@@ -8,8 +8,7 @@ struct LoomTextActionHit {
     let rect: CGRect
 
     func same(as other: LoomTextActionHit?) -> Bool {
-        guard let other, let element, other.element === element else { return false }
-        return other.index == index && other.action.id == action.id
+        LoomTextActionRules.isSameHit(element: element, index: index, id: action.id, other: other.map { ($0.element, $0.index, $0.action.id) })
     }
 }
 
@@ -23,26 +22,15 @@ extension TextBox {
     }
 
     func actionHit(at point: CGPoint) -> (index: Int, rect: CGRect)? {
-        for (i, action) in actions.enumerated() {
-            if case let .rect(rect) = action.area, rect.contains(point) { return (i, rect) }
-        }
-        for (i, action) in actions.enumerated() {
-            guard case .range = action.area else { continue }
-            if let rect = actionRects(i).first(where: { $0.contains(point) }) { return (i, rect) }
-        }
-        return nil
+        LoomTextActionRules.firstHit(in: actions, isArea: { if case .rect = $0.area { return true }; return false }) { index, action in
+            if case let .rect(rect) = action.area { return rect.contains(point) ? rect : nil }
+            return actionRects(index).first { $0.contains(point) }
+        }.map { ($0.index, $0.frame) }
     }
 }
 
 extension LoomView {
-    func textActionHandler(_ e: Element) -> (Element, Int32)? {
-        var p: Element? = e
-        while let x = p {
-            if let a = x.style.onTextAction { return (x, a) }
-            p = x.parent
-        }
-        return nil
-    }
+    func textActionHandler(_ e: Element) -> (Element, Int32)? { LoomTextActionRules.handler(of: e) }
 
     func textActionHit(at p: CGPoint) -> LoomTextActionHit? {
         guard pointerCensus.contains(.textActions),
@@ -66,22 +54,14 @@ extension LoomView {
 
     @discardableResult
     func performTextAction(_ phase: String, _ hit: LoomTextActionHit) -> Bool {
-        guard let e = hit.element, let (owner, action) = textActionHandler(e) else { return false }
-        let r = hit.rect
-        runtime.perform(action: action, on: owner, arguments: [
-            .string(phase), .string(hit.action.id), hit.action.payload,
-            .double(Double(r.minX)), .double(Double(r.minY)), .double(Double(r.width)), .double(Double(r.height))
-        ])
-        return true
+        LoomTextActionRules.perform(phase, element: hit.element, id: hit.action.id, payload: hit.action.payload, frame: hit.rect, in: runtime, directInput: false)
     }
 
     func updateTextActionHover(_ p: CGPoint?) {
-        let now = p.flatMap { textActionHit(at: $0) }
-        if let old = hoveredTextAction, old.same(as: now) { return }
-        let old = hoveredTextAction
-        hoveredTextAction = now
-        if let old { performTextAction("exit", old) }
-        if let now { performTextAction("enter", now) }
+        guard let change = LoomTextActionRules.hoverTransition(from: hoveredTextAction, to: p.flatMap { textActionHit(at: $0) }, isSame: { $0.same(as: $1) }) else { return }
+        hoveredTextAction = change.enter
+        if let old = change.exit { performTextAction("exit", old) }
+        if let now = change.enter { performTextAction("enter", now) }
     }
 
     func textActionAccessibilityChildren(of e: Element, parent: LoomAccessibilityElement) -> [Any] {

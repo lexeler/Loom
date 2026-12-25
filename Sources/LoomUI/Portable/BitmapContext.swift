@@ -14,17 +14,24 @@ final class LoomBitmapContext: LoomDrawingContext {
         var blend = LoomPictureDrawing.Blend.normal
     }
 
+    private typealias Outline = (shape: LoomShapeCoverage.Shape, transform: CGAffineTransform)
+
     private var picture: LoomSoftwarePicture
     private var state: State
     private var saved: [State] = []
-    private var path: [(rect: CGRect, transform: CGAffineTransform)] = []
+    private var layers: [(under: LoomSoftwarePicture, state: State, saved: Int)] = []
+    private var path: [Outline] = []
     private var allowsAntialiasing = true
     private var isWhole = true
 
     init?(width: Int, height: Int) {
-        guard width > 0, height > 0, let picture = LoomSoftwarePicture(LoomPictureDrawing(size: CGSize(width: width, height: height)), packedRows: LoomPixelImage.packsBGRARows, grid: { _ in nil }) else { return nil }
+        guard width > 0, height > 0, let picture = Self.blank(width, height) else { return nil }
         self.picture = picture
         state = State(area: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
+    private static func blank(_ width: Int, _ height: Int) -> LoomSoftwarePicture? {
+        LoomSoftwarePicture(LoomPictureDrawing(size: CGSize(width: width, height: height)), packedRows: LoomPixelImage.packsBGRARows, grid: { _ in nil })
     }
 
     private var flip: CGAffineTransform { CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(picture.height)) }
@@ -34,6 +41,8 @@ final class LoomBitmapContext: LoomDrawingContext {
     var boundingBoxOfClipPath: CGRect {
         state.area.isNull ? .null : state.area.applying(device.inverted())
     }
+
+    var ctm: CGAffineTransform { state.transform }
 
     var interpolationQuality: LoomPictureDrawing.Quality {
         get { state.quality }
@@ -51,12 +60,33 @@ final class LoomBitmapContext: LoomDrawingContext {
     func setShouldAntialias(_ antialiases: Bool) { state.antialiases = antialiases }
     func setAllowsFontSmoothing(_ allows: Bool) {}
     func setShouldSmoothFonts(_ smooths: Bool) {}
-    func addRect(_ rect: CGRect) { path.append((rect, device)) }
+    func addRect(_ rect: CGRect) { path.append((.rect(rect), device)) }
     func addRects(_ rects: [CGRect]) { rects.forEach(addRect) }
+    func addPath(_ path: CGPath) { self.path.append((.path(LoomPathArea(path.mapped { [device] in $0.applying(device) })), .identity)) }
 
-    func clip(to rect: CGRect) { clip([(rect, device)], snaps: isCrisp) }
-    func clip(to rects: [CGRect]) { clip(rects.map { ($0, device) }) }
-    func clip(using rule: LoomPathFillRule) { clip(path, evenOdd: rule == .evenOdd, snaps: isCrisp) }
+    func clip(to rect: CGRect) { clip([(.rect(rect), device)], snaps: isCrisp) }
+    func clip(to rect: CGRect, cornerRadius: CGFloat) { clip([(cornerRadius > 0 ? .roundedRect(rect, cornerRadius) : .rect(rect), device)], snaps: isCrisp) }
+    func clip(to rects: [CGRect]) { clip(rects.map { (.rect($0), device) }) }
+
+    func clip(using rule: LoomPathFillRule) {
+        for case let (.path(area), _) in path { area.evenOdd = rule == .evenOdd }
+        clip(path, evenOdd: rule == .evenOdd, snaps: isCrisp)
+    }
+
+    func beginTransparencyLayer(auxiliaryInfo: Never?) {
+        layers.append((picture, state, saved.count))
+        if let layer = Self.blank(picture.width, picture.height) { picture = layer } else { isWhole = false }
+        (state.mask, state.blend) = (nil, .normal)
+    }
+
+    func endTransparencyLayer() {
+        guard let layer = layers.popLast() else { return }
+        let drawn = picture.grid.image
+        (picture, state) = (layer.under, layer.state)
+        saved.removeLast(max(0, saved.count - layer.saved))
+        guard let drawn else { return isWhole = false }
+        paint(.image(drawn, CGRect(x: 0, y: 0, width: picture.width, height: picture.height), .none), flip)
+    }
 
     func fill(_ rect: CGRect) {
         path = []
@@ -94,15 +124,15 @@ final class LoomBitmapContext: LoomDrawingContext {
 
     func makeImage() -> LoomPixelImage? { isWhole ? picture.grid.image : nil }
 
-    private func clip(_ shapes: [(rect: CGRect, transform: CGAffineTransform)], evenOdd: Bool = false, snaps: Bool = false) {
+    private func clip(_ shapes: [Outline], evenOdd: Bool = false, snaps: Bool = false) {
         path = []
-        let shapes = shapes.filter { !$0.rect.isNull }
+        let shapes = shapes.filter { !$0.shape.bounds.isNull }
         guard !shapes.isEmpty else { return }
-        let frame = shapes.reduce(CGRect.null) { $0.union($1.rect.applying($1.transform)) }, first = shapes[0].transform
+        let frame = shapes.reduce(CGRect.null) { $0.union($1.shape.bounds.applying($1.transform)) }, first = shapes[0].transform
         state.area = state.area.intersection(snaps ? frame.integral : frame)
         guard state.area.width > 0, state.area.height > 0 else { return state.mask = nil }
-        if shapes.count == 1, first.b == 0 && first.c == 0 || first.a == 0 && first.d == 0, state.area == state.area.integral { return }
-        var mask = LoomShapeCoverage.joined(shapes.compactMap { LoomShapeCoverage(.rect($0.rect), transform: $0.transform) }, evenOdd: evenOdd, width: picture.width, height: picture.height)
+        if shapes.count == 1, case .rect = shapes[0].shape, first.b == 0 && first.c == 0 || first.a == 0 && first.d == 0, state.area == state.area.integral { return }
+        var mask = LoomShapeCoverage.joined(shapes.compactMap { LoomShapeCoverage($0.shape, transform: $0.transform) }, evenOdd: evenOdd, width: picture.width, height: picture.height)
         if isCrisp { mask = mask.map(LoomSoftwarePicture.Clip.crisp) }
         state.mask = state.mask.map { zip($0, mask).map { $0 * $1 } } ?? mask
     }

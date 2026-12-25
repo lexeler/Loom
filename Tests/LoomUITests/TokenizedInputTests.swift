@@ -1,3 +1,4 @@
+import LoomCore
 import AppKit
 import XCTest
 @testable import LoomUI

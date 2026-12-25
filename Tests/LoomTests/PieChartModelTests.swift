@@ -6,13 +6,13 @@ final class PieChartModelTests: XCTestCase {
 
     func testCountsStartAtMeanAndRetargetFromShownValue() {
         let model = Model(items: [.init(id: "a", count: 10, color: 1), .init(id: "b", count: 30, color: 2)])
-        var counts = model.counts(from: Model(), counting: [:], animated: false)
+        var counts = model.counts(from: Model(), counting: [:])
         XCTAssertEqual(model.shown(model.items[0], counting: counts), 20)
         model.stepCount(&counts)
         XCTAssertEqual(counts["a"]?.value, 19)
         XCTAssertEqual(counts["b"]?.value, 21)
         let next = Model(items: [.init(id: "b", count: 20, color: 2)])
-        counts = next.counts(from: model, counting: counts, animated: true)
+        counts = next.counts(from: model, counting: counts)
         XCTAssertEqual(counts, ["b": Model.Count(value: 21, time: 0)])
         next.stepCount(&counts)
         next.stepCount(&counts)
@@ -21,15 +21,22 @@ final class PieChartModelTests: XCTestCase {
     }
 
     func testHitAndTooltipUseVisibleSliceInRectangularBounds() {
-        let model = Model(items: [.init(id: "a", count: 0, color: 1), .init(id: "b", count: 10, color: 2)])
-        let size = CGSize(width: 300, height: 200)
-        let range = LoomPieChartSimulation.SliceRange(id: "b", start: .pi / 4, end: 3 * .pi / 4)
-        func slice(_ id: String) -> LoomPieChartSimulation.SliceRange? { id == "b" ? range : nil }
-        let origin = PieChartLayout(size: size, strokeWidth: 1).tooltipOrigin(range)
+        let layout = PieChartLayout(size: CGSize(width: 300, height: 200), strokeWidth: 1)
+        let edges: [CGFloat] = [0, .pi / 4, 3 * .pi / 4, 2 * .pi]
+        let slices = (0..<3).map { PieChartSector(index: $0, count: 1, start: edges[$0], end: edges[$0 + 1], radius: 91) }
+        let origin = layout.tooltipOrigin(slices[1])
         XCTAssertEqual(origin, CGPoint(x: 150, y: 172))
-        XCTAssertEqual(model.item(at: origin, size: size, slice: slice), model.items.last)
-        XCTAssertEqual(model.click(at: origin, size: size, slice: slice), "b")
-        XCTAssertNil(model.click(at: CGPoint(x: 150, y: 100), size: size, slice: slice))
+        XCTAssertEqual(layout.sector(at: origin, in: slices), slices[1])
+        XCTAssertNil(layout.sector(at: CGPoint(x: 150, y: 100), in: slices))
+        XCTAssertNil(layout.sector(at: origin, in: []))
+    }
+
+    func testAHitIsInsideTheRingAndFindsASliceThatPassesTheFullTurn() {
+        let layout = PieChartLayout(size: CGSize(width: 200, height: 200), strokeWidth: 10)
+        let slices = [PieChartSector(index: 0, count: 1, start: .pi, end: 2 * .pi, radius: 82), PieChartSector(index: 1, count: 1, start: 2 * .pi, end: 3 * .pi, radius: 82)]
+        for y in [100, 139, 183, 199] as [CGFloat] { XCTAssertNil(layout.sector(at: CGPoint(x: 100, y: y), in: slices), "\(y)") }
+        for y in [141, 160, 181] as [CGFloat] { XCTAssertEqual(layout.sector(at: CGPoint(x: 100, y: y), in: slices)?.index, 1, "\(y)") }
+        XCTAssertEqual(layout.sector(at: CGPoint(x: 100, y: 40), in: slices)?.index, 0)
     }
 
     func testRadiusAndPercentageLabels() {
@@ -45,6 +52,20 @@ final class PieChartModelTests: XCTestCase {
         XCTAssertEqual(layout.percentage(4, total: 100), "4%")
         XCTAssertEqual(layout.percentage(1, total: 3), "33%")
         XCTAssertNil(layout.percentage(3, total: 3))
+    }
+
+    func testTheTotalSitsInTheMiddleOfTheHole() {
+        XCTAssertEqual(PieChartLayout(size: CGSize(width: 100, height: 200), strokeWidth: 1).totalLimit, 40)
+        XCTAssertEqual(PieChartLayout(size: CGSize(width: 100, height: 140), strokeWidth: 1).totalFrame(CGSize(width: 31, height: 19)), CGRect(x: 35, y: 61, width: 31, height: 19))
+    }
+
+    func testBothEdgesOfTheRingAreDarker() {
+        XCTAssertEqual(PieChartShade.brightness, 0.96)
+        XCTAssertEqual(PieChartShade.stops.map(\.place), [0.5, 0.65, 0.75, 0.85, 1])
+        XCTAssertEqual(PieChartShade.stops.map(\.amount), [1, 0, 0, 0, 1])
+        for (place, amount) in [(0.2, 1), (0.5, 1), (0.575, 0.5), (0.65, 0), (0.7, 0), (0.85, 0), (0.925, 0.5), (1, 1), (1.2, 1)] as [(Double, Double)] {
+            XCTAssertEqual(PieChartShade.amount(at: place), amount, accuracy: 1e-9, "\(place)")
+        }
     }
 
     func testParticleFramesSpanOneCycle() throws {
@@ -85,8 +106,8 @@ final class PieChartModelTests: XCTestCase {
     func testTheCountUpRunsAtItsOwnRateAndLands() {
         let model = Model(items: [.init(id: "a", count: 100, color: 1), .init(id: "b", count: 300, color: 2)])
         var fast = PieChartCountUp(), slow = PieChartCountUp()
-        fast.begin(model, from: Model(), animated: false, at: 5)
-        slow.begin(model, from: Model(), animated: false, at: 5)
+        fast.begin(model, from: Model(), at: 5)
+        slow.begin(model, from: Model(), at: 5)
         XCTAssertTrue(fast.isRunning)
         XCTAssertFalse(fast.advance(model, to: 5.001))
         for frame in 1...30 { _ = fast.advance(model, to: 5 + Double(frame) / 120) }
@@ -104,11 +125,15 @@ final class PieChartModelTests: XCTestCase {
         XCTAssertFalse(hover.isRunning(at: 0))
         hover.retarget(["a", "b"], selected: "a", at: 1)
         XCTAssertTrue(hover.isRunning(at: 1))
+        XCTAssertEqual(hover.frames, 17)
         XCTAssertEqual(hover.shrink(1, frame: hover.frame(at: 1)), 0)
         let middle = hover.shrink(1, frame: hover.frame(at: 1.05))
         XCTAssertTrue(middle > 0 && middle < 1)
         XCTAssertEqual(hover.shrink(0, frame: hover.frame(at: 9)), 0)
         XCTAssertEqual(hover.shrink(1, frame: hover.frame(at: 9)), 1)
+        var released = hover
+        released.retarget(["a", "b"], selected: nil, at: 9)
+        XCTAssertEqual(released.frames, 32, "the others grow back when nothing is selected any more")
         hover.retarget(["b", "c"], selected: nil, at: 1.05)
         XCTAssertEqual(hover.shrink(0, frame: 0), middle)
         XCTAssertEqual(hover.shrink(1, frame: 0), 0)

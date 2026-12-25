@@ -13,6 +13,16 @@ final class PortableHostMembersTests: XCTestCase {
         override func playbackChanged() { played.append(isPlayable) }
     }
 
+    private final class PressSurface: LoomViewSurface {
+        let session: LoomLayoutSession
+        var inputCaptureHint: String?
+        var presses: [Bool] = []
+
+        init(_ request: LoomViewSurfaceRequest) { session = LoomPlainSurface(request).session }
+        func wear(_ theme: LoomTheme) {}
+        func press(_ element: Element, _ pressed: Bool) { presses.append(pressed) }
+    }
+
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
 
     private func view(_ source: String, layers: LoomHostedLayerFactory? = nil) throws -> LoomView {
@@ -286,6 +296,100 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertGreaterThan(text.frame.height, wide)
     }
 
+    func testAttributedTextContentFilterAndMutableAlignment() throws {
+        typealias Label = LoomCoreTextBackend.Label
+        let font = LoomFont.systemFont(ofSize: 13), black = LoomColor(red: 0, green: 0, blue: 0, alpha: 1)
+        let label = Label("Wide line\nx", font: font, color: black)
+        let text = LoomAttributedText(frame: .zero, alignment: .leading, usesNativeFontSmoothing: false)
+        window.root.addSubview(text)
+        text.setContentFilter(nil)
+        text.update(label, width: 100, lineLimit: 3, alignment: .center)
+        let loom = try XCTUnwrap(text.subviews.first as? LoomView)
+        let centered = try XCTUnwrap(loom.hostTextRegistry?.entry("text")?.layout)
+        XCTAssertEqual(centered.lines.count, 2)
+        let centerX = try XCTUnwrap(centered.origins.last?.x)
+        XCTAssertGreaterThan(centerX, 0)
+        text.update(label, width: 100, lineLimit: 3, alignment: .trailing)
+        let trailingX = try XCTUnwrap(loom.hostTextRegistry?.entry("text")?.layout.origins.last?.x)
+        XCTAssertEqual(trailingX, centerX * 2, accuracy: 0.5)
+        text.update(label, width: 100, lineLimit: 3, alignment: .center)
+        text.resize(80)
+        let resized = try XCTUnwrap(loom.hostTextRegistry?.entry("text")?.layout)
+        XCTAssertEqual(resized.lines.count, 2)
+        XCTAssertGreaterThan(try XCTUnwrap(resized.origins.last?.x), 0)
+        XCTAssertNil(loom.theme.hostTextContentFilter)
+        let hidden = LoomHostTextContentFilter(id: "hide") { pixels, _, _, _ in
+            for index in pixels.indices { pixels[index] = 0 }
+        }
+        text.setContentFilter(hidden)
+        text.update(label, width: 90, lineLimit: 3, alignment: .center)
+        XCTAssertEqual(loom.theme.hostTextContentFilter?.id, AnyHashable("hide"))
+        text.setContentFilter(nil)
+        text.update(label, width: 95, lineLimit: 3, alignment: .center)
+        XCTAssertNil(loom.theme.hostTextContentFilter)
+    }
+
+    func testAttributedTextSyncsSmoothingFilterRoleAndBounds() throws {
+        typealias Label = LoomCoreTextBackend.Label
+        let font = LoomFont.systemFont(ofSize: 13), black = LoomColor(red: 0, green: 0, blue: 0, alpha: 1)
+        let linked = Label.markdown("Get [Premium](premium) now", font: font, boldFont: font, color: black, linkColor: black)
+        let plain = Label.markdown("Plain text only", font: font, boldFont: font, color: black, linkColor: black)
+        let text = LoomAttributedText(frame: .zero, alignment: .natural, usesNativeFontSmoothing: true)
+        let flat = LoomAttributedText(frame: .zero, alignment: .natural, usesNativeFontSmoothing: false)
+        let loom = try XCTUnwrap(text.subviews.first as? LoomView)
+        let flatLoom = try XCTUnwrap(flat.subviews.first as? LoomView)
+        XCTAssertFalse(text.masksToBounds)
+
+        window.backingScaleFactor = 1
+        window.root.addSubview(text)
+        window.root.addSubview(flat)
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.smooth), .bool(true))
+        XCTAssertEqual(flatLoom.runtime.value(of: LoomAttributedTextDocument.Slot.smooth), .bool(false))
+
+        text.update(linked, width: 180, lineLimit: 2, alignment: .trailing)
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.role), .string("none"))
+        XCTAssertEqual(loom.runtime.root.style.accessibilityRole, "none")
+        XCTAssertNil(text.hitTest(CGPoint(x: 10, y: 10)))
+
+        text.onLink = { _ in }
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.role), .string(""))
+        XCTAssertEqual(loom.runtime.root.style.accessibilityRole, "")
+        text.isHidden = true
+        XCTAssertNil(text.hitTest(CGPoint(x: 10, y: 10)))
+        text.isHidden = false
+
+        window.backingScaleFactor = 2
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.smooth), .bool(false))
+        XCTAssertFalse(loom.runtime.root.style.smoothFonts)
+        window.backingScaleFactor = 1
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.smooth), .bool(true))
+        XCTAssertTrue(loom.runtime.root.style.smoothFonts)
+
+        var filterCalls = 0
+        let first = LoomHostTextContentFilter(id: "tint") { _, _, _, _ in filterCalls += 1 }
+        let duplicate = LoomHostTextContentFilter(id: "tint") { _, _, _, _ in filterCalls += 10 }
+        let second = LoomHostTextContentFilter(id: "other") { _, _, _, _ in filterCalls += 100 }
+        text.setContentFilter(first)
+        XCTAssertEqual(loom.theme.hostTextContentFilter?.id, AnyHashable("tint"))
+        text.setContentFilter(duplicate)
+        var bytes: [UInt8] = [0, 0, 0, 0]
+        loom.theme.hostTextContentFilter?.applyBGRA(&bytes, 1, 1, 4)
+        XCTAssertEqual(filterCalls, 1)
+        text.setContentFilter(second)
+        XCTAssertEqual(loom.theme.hostTextContentFilter?.id, AnyHashable("other"))
+        text.setContentFilter(nil)
+        XCTAssertNil(loom.theme.hostTextContentFilter)
+
+        text.update(plain, width: 180, lineLimit: 1)
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.role), .string("none"))
+        XCTAssertNil(text.hitTest(CGPoint(x: 10, y: 10)))
+
+        text.update(Label.markdown("", font: font, boldFont: font, color: black, linkColor: black), width: 180, lineLimit: 1)
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.content), .list([]))
+        XCTAssertEqual(text.frame.size, .zero)
+        XCTAssertEqual(loom.frame, .zero)
+    }
+
     func testAnArtworkKnowsWhetherThePointerIsOverIt() throws {
         let artwork = Artwork(), view = try view("Media(\"art\").frame(width: 30, height: 30)", layers: { _ in nil })
         view.hostedLayers = { _ in artwork }
@@ -308,6 +412,22 @@ final class PortableHostMembersTests: XCTestCase {
         view.updateNow()
         XCTAssertTrue(view.pressScale(try XCTUnwrap(view.element(id: "scales")), on: true))
         XCTAssertFalse(view.pressScale(try XCTUnwrap(view.element(id: "plain")), on: true))
+    }
+
+    func testAPressFromOutsideDoesNotScaleWhileTheHostSwitchesScalingOff() throws {
+        let previous = (LoomView.makeSurface, LoomView.allowsPressScaling)
+        defer { (LoomView.makeSurface, LoomView.allowsPressScaling) = previous }
+        LoomView.makeSurface = { PressSurface($0) }
+        let view = try view("Rect().frame(width: 10, height: 10).pressScale(0.9).id(\"scales\")")
+        view.updateNow()
+        let button = try XCTUnwrap(view.element(id: "scales")), surface = try XCTUnwrap(view.surface as? PressSurface)
+        LoomView.allowsPressScaling = false
+        XCTAssertTrue(view.pressScale(button, on: true))
+        XCTAssertEqual(surface.presses, [])
+        XCTAssertTrue(view.pressScale(button, on: false))
+        LoomView.allowsPressScaling = true
+        XCTAssertTrue(view.pressScale(button, on: true))
+        XCTAssertEqual(surface.presses, [false, true])
     }
 }
 #endif

@@ -375,12 +375,18 @@ void loom_host_title(const char *_Nonnull text);
 void loom_host_on_window(void (*_Nonnull shown)(uint32_t id), void (*_Nonnull closed)(uint32_t id));
 void loom_host_open_window(uint32_t id, const char *_Nonnull title, float width, float height);
 void loom_host_close_window(uint32_t id);
+void loom_host_on_close(bool (*_Nonnull ask)(uint32_t id));
 typedef struct { uint32_t state; float x, y, width, height; } LoomWindowPlace;
 void loom_host_on_place(void (*_Nonnull changed)(LoomWindowPlace place));
+void loom_host_on_corner(void (*_Nonnull moved)(float x, float y));
 void loom_host_place_window(uint32_t id, LoomWindowPlace place);
+void loom_host_float_window(uint32_t id);
+void loom_host_takes_mouse(bool takes);
+void loom_host_reframe_window(uint32_t id, LoomWindowPlace place);
 void loom_host_limit_window(uint32_t id, float width, float height);
 void loom_host_cover_title_bar(uint32_t id, float x, float y);
 void loom_host_move_window(uint32_t clicks);
+float loom_host_frame_inset(const char *_Nonnull title, uint32_t color);
 void loom_host_full_screen(uint32_t wanted);
 uint32_t loom_host_select_window(uint32_t id);
 bool loom_host_capture(const char *_Nonnull path, float width, float height, float scale,
@@ -422,10 +428,13 @@ void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint3
 void loom_host_redraw(void);
 void loom_host_drawing(void);
 double loom_host_refresh(void);
+void loom_host_redraw_window(uint32_t id);
 bool loom_host_active(void);
+bool loom_app_active(void);
 bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
 void loom_host_activate(void);
+void loom_host_activate_main(void);
 void loom_host_hide(void);
 void loom_host_stay_in_tray(bool wanted);
 void loom_host_attention(void);
@@ -460,6 +469,12 @@ bool loom_camera_read(LoomMaskBuffer pixels);
 static inline bool loom_camera_copy(uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_camera_read((LoomMaskBuffer){data, length});
 }
+typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomVideoPixels;
+typedef struct { uint32_t width, height, turn, sound_rate, bit_rate; bool bt601, full_range; } LoomMovieFormat;
+bool loom_movie_pixels(LoomVideoPixels planes, LoomMovieFormat format, LoomMaskBuffer rgba);
+static inline bool loom_movie_still(const uint8_t *_Nonnull planes, size_t count, LoomMovieFormat format, uint8_t *_Nonnull rgba, size_t length) {
+    return count > 0 && length > 0 && loom_movie_pixels((LoomVideoPixels){planes, count}, format, (LoomMaskBuffer){rgba, length});
+}
 typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomSoundBytes;
 bool loom_sound_audible(void);
 void loom_sound_volume(uint32_t id, float volume);
@@ -488,9 +503,9 @@ static inline ptrdiff_t loom_microphone_copy(uint32_t id, uint8_t *_Nonnull data
 }
 void loom_microphone_close(uint32_t id);
 uint32_t loom_sound_open(float volume);
-void loom_sound_start(uint32_t id, LoomSoundBytes bytes);
-static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, size_t length) {
-    loom_sound_start(id, (LoomSoundBytes){data, length});
+void loom_sound_start(uint32_t id, LoomSoundBytes bytes, int32_t repeats);
+static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, size_t length, int32_t repeats) {
+    loom_sound_start(id, (LoomSoundBytes){data, length}, repeats);
 }
 #endif
 #endif
@@ -708,7 +723,6 @@ static inline bool loom_passkey_copy(uint32_t id, uint8_t *_Nonnull data, size_t
     return length > 0 && loom_passkey_take(id, (LoomClipboardBuffer){data, length});
 }
 typedef struct { uint32_t width, height, rate, rate_base, bit_rate, key_interval; bool hevc; } LoomVideoFormat;
-typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomVideoPixels;
 bool loom_video_start(uint32_t id, const char *_Nonnull path, LoomVideoFormat format, void (*_Nonnull wanted)(uint32_t id), void (*_Nonnull finished)(uint32_t id, bool done));
 void loom_video_frame(uint32_t id, LoomVideoPixels rgba, int64_t time, int64_t duration);
 void loom_video_end(uint32_t id);
@@ -725,7 +739,6 @@ void loom_video_cut_stop(uint32_t id);
 static inline bool loom_video_still_pixels(const char *_Nonnull path, int64_t time, LoomVideoView view, uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_video_still(path, time, view, (LoomVideoPicture){data, length});
 }
-typedef struct { uint32_t width, height, turn, sound_rate, bit_rate; bool bt601, full_range; } LoomMovieFormat;
 bool loom_movie_start(uint32_t id, const char *_Nonnull path, LoomMovieFormat format, void (*_Nonnull finished)(uint32_t id, bool done));
 uint32_t loom_movie_frame(uint32_t id, LoomVideoPixels planes, int64_t time);
 uint32_t loom_movie_sound(uint32_t id, LoomVideoPixels samples);
@@ -733,15 +746,11 @@ void loom_movie_finish(uint32_t id, int64_t end);
 void loom_movie_cancel(uint32_t id);
 bool loom_movie_join(uint32_t id, const char *_Nonnull paths, const char *_Nonnull output, int64_t start, int64_t end, void (*_Nonnull finished)(uint32_t id, int64_t length));
 void loom_movie_join_stop(uint32_t id);
-bool loom_movie_pixels(LoomVideoPixels planes, LoomMovieFormat format, LoomMaskBuffer rgba);
 static inline uint32_t loom_movie_add_frame(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t time) {
     return length > 0 ? loom_movie_frame(id, (LoomVideoPixels){data, length}, time) : 2;
 }
 static inline uint32_t loom_movie_add_sound(uint32_t id, const uint8_t *_Nonnull data, size_t length) {
     return length > 0 ? loom_movie_sound(id, (LoomVideoPixels){data, length}) : 2;
-}
-static inline bool loom_movie_still(const uint8_t *_Nonnull planes, size_t count, LoomMovieFormat format, uint8_t *_Nonnull rgba, size_t length) {
-    return count > 0 && length > 0 && loom_movie_pixels((LoomVideoPixels){planes, count}, format, (LoomMaskBuffer){rgba, length});
 }
 bool loom_film_open(uint32_t id, const char *_Nonnull path, void (*_Nonnull picture)(uint32_t id, uint32_t width, uint32_t height), void (*_Nonnull event)(uint32_t id, uint32_t kind, int64_t value));
 void loom_film_play(uint32_t id);
@@ -939,6 +948,7 @@ bool loom_host_drag_picture(uint32_t image, float x, float y, float w, float h);
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
 void loom_host_on_key_up(void (*_Nonnull released)(const char *_Nonnull name));
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
+void loom_host_on_turn(void (*_Nonnull change)(uint32_t kind, float x, float y, float degrees));
 void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 void loom_host_on_lift(bool (*_Nonnull lift)(void));
 uint32_t loom_host_scroll_modifiers(void);

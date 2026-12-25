@@ -285,7 +285,7 @@ final class InstanceRecordTests: XCTestCase {
     func testListsWithChangingTexturesTakeTurnsAndNeverDisappear() throws {
         let side = 1024, count = 5
         let (fills, elements) = try batches(count, "LOOM_INSTANCE(solid) { return half4(1); }")
-        let arguments = ShaderArguments([], try Palette(file: nil, name: "Day")), asset = try XCTUnwrap(InstanceAsset(["asset": "pair"]))
+        let arguments = ShaderArguments([], try Palette(file: nil, name: "Day")), asset = try XCTUnwrap(ShaderInstances.asset(["asset": "pair"]))
         let items = [try XCTUnwrap(LoomShaderInstanceSpec(["x": 4, "y": 4, "width": 8, "height": 8]))]
         let ids = elements.map { _ in loom_image_create() }
         defer { ids.forEach(loom_image_close) }
@@ -357,7 +357,7 @@ final class InstanceRecordTests: XCTestCase {
         XCTAssertEqual(texture.sample(SIMD2(.nan, 0)), .zero)
         XCTAssertFalse(InstanceTexture.accepts(width: Int.max, height: 1))
         XCTAssertFalse(InstanceTexture.accepts(width: 1024, height: 1025))
-        XCTAssertNil(InstanceAsset(["asset": "pair", "grid": [2, 0]]))
-        XCTAssertNil(InstanceAsset(["asset": "pair", "filter": "trilinear"]))
+        XCTAssertNil(ShaderInstances.asset(["asset": "pair", "grid": [2, 0]]))
+        XCTAssertNil(ShaderInstances.asset(["asset": "pair", "filter": "trilinear"]))
     }
 }

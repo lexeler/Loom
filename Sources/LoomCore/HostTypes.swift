@@ -38,6 +38,27 @@ package protocol LoomFocusHost: LoomHost, LoomFocusTarget {
     func isInside(_ host: LoomHost) -> Bool
 }
 
+package protocol LoomFocusProxy: LoomFocusTarget {
+    var focusHost: LoomFocusHost? { get }
+    var resolvedFocus: LoomFocusTarget? { get }
+}
+
+package struct LoomFocusReturn {
+    package private(set) weak var host: LoomFocusHost?
+    private let proxy: LoomFocusProxy?
+
+    package init(_ target: LoomFocusTarget?, host: LoomFocusHost?) {
+        proxy = target as? LoomFocusProxy
+        self.host = proxy?.focusHost ?? host
+    }
+
+    package func target(in window: LoomHostWindow, allowing accepts: (LoomFocusHost) -> Bool) -> LoomFocusTarget? {
+        guard window.isKeyWindow, let host, host.frameWindow === window, !host.isHiddenOrHasHiddenAncestor, accepts(host) else { return nil }
+        if let proxy { return proxy.resolvedFocus }
+        return host
+    }
+}
+
 package protocol LoomSecretTextHost: LoomHost, LoomFocusTarget {
     var stringValue: String { get set }
 }

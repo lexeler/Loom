@@ -51,7 +51,6 @@ impl Shield {
         lowers
     }
 
-    #[cfg(target_os = "windows")]
     fn covers(self) -> bool {
         self.wanted || self.raised
     }
@@ -77,7 +76,6 @@ fn exclude(excluded: bool) -> bool {
     applied && !failed
 }
 
-#[cfg(target_os = "windows")]
 pub fn cover() {
     let mut shield = SHIELD.get();
     if shield.covers() {
@@ -133,10 +131,20 @@ pub fn settle(window: &mut Window, cx: &mut App, wanted: bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     const DOWN: Shield = Shield { wanted: false, raised: false, lowering: 0 };
+
+    pub fn is_raised_again(during: impl FnOnce()) -> bool {
+        SHIELD.set(Shield { wanted: true, raised: true, lowering: 0 });
+        during();
+        !SHIELD.replace(DOWN).raised
+    }
+
+    pub fn is_wanted() -> bool {
+        SHIELD.replace(DOWN).wanted
+    }
 
     #[test]
     fn a_protected_view_raises_the_shield_once() {

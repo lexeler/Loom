@@ -54,57 +54,48 @@ final class FlattenRulesTests: XCTestCase {
         ], false, Flattener.isTextBox)
     }
 
-    private func isBare(_ cell: String, in container: String = "LazyGrid(columns: 3, cellHeight: 40)", margin: CGSize = .zero) throws -> Bool {
+    private func cellKind(_ cell: String, in container: String = "LazyGrid(columns: 3, cellHeight: 40)", margin: CGSize = .zero) throws -> Flattener.TextCellKind {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("ScrollView { \(container) { for n in [1] key n { \(cell) } } }"), trust: .app)
         for rows in runtime.lazyForEaches { runtime.realize(rows, row: 0) }
         _ = runtime.flush()
         LayoutEngine(measurer: Measurer()).layout(runtime.root, in: CGSize(width: 200, height: 400))
         func find(_ e: Element) -> Element? { e.style.id == "cell" ? e : e.children.lazy.compactMap(find).first }
-        return try withExtendedLifetime(runtime) { Flattener.isBareText(try XCTUnwrap(find(XCTUnwrap(runtime.root)), cell), margin: margin) { $0 != .token("clear") } }
-    }
-
-    private func isSolid(_ cell: String, in container: String = "LazyGrid(columns: 3, cellHeight: 40)", margin: CGSize = .zero) throws -> Bool {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("ScrollView { \(container) { for n in [1] key n { \(cell) } } }"), trust: .app)
-        for rows in runtime.lazyForEaches { runtime.realize(rows, row: 0) }
-        _ = runtime.flush()
-        LayoutEngine(measurer: Measurer()).layout(runtime.root, in: CGSize(width: 200, height: 400))
-        func find(_ e: Element) -> Element? { e.style.id == "cell" ? e : e.children.lazy.compactMap(find).first }
-        return try withExtendedLifetime(runtime) { Flattener.isSolidText(try XCTUnwrap(find(XCTUnwrap(runtime.root)), cell), margin: margin) { $0 != .token("clear") } }
+        return try withExtendedLifetime(runtime) { Flattener.textCellKind(try XCTUnwrap(find(XCTUnwrap(runtime.root)), cell), margin: margin) { $0 != .token("surface") } }
     }
 
     func testACellThatOnlyHoldsTextIsBare() throws {
         let text = #"ZStack { Text("a") }.id("cell")"#
-        for style in [#".transition("pop").background("clear").cornerRadius(10)"#, #".transition("pop")"#, #".transition("fade")"#, #".fillWidth().fillHeight().transition("scale")"#] {
-            XCTAssertTrue(try isBare(text + style), style)
+        for style in [#".transition("pop").background("clear").cornerRadius(10)"#, #".background("clear").cornerRadius(10).transition("pop")"#, #".background(.surface).transition("pop")"#, #".transition("pop")"#, #".transition("fade")"#, #".fillWidth().fillHeight().transition("scale")"#] {
+            XCTAssertEqual(try cellKind(text + style), .bare, style)
         }
         for style in [".background(.accent)", ".opacity(0.5)", ".border(.separator, 1)", ".border(bottom: 1)", ".clip()", #".transition("grow|shrink")"#, ".pressColor(.accent)", #".matchedGeometry("a")"#] {
-            XCTAssertFalse(try isBare(text + style), style)
+            XCTAssertEqual(try cellKind(text + style), .none, style)
         }
-        XCTAssertFalse(try isBare(#"ZStack { Text("a"); Rect() }.id("cell")"#))
-        XCTAssertFalse(try isBare(#"ZStack { Text("a").opacity(0.5) }.id("cell")"#))
-        XCTAssertFalse(try isBare(#"Text("a").id("cell")"#))
-        XCTAssertFalse(try isBare(text, in: "List"), "a row of a list has its own rules")
+        XCTAssertEqual(try cellKind(#"ZStack { Text("a"); Rect() }.id("cell")"#), .none)
+        XCTAssertEqual(try cellKind(#"ZStack { Text("a").opacity(0.5) }.id("cell")"#), .none)
+        XCTAssertEqual(try cellKind(#"Text("a").id("cell")"#), .none)
+        XCTAssertEqual(try cellKind(text, in: "List"), .none, "a row of a list has its own rules")
     }
 
     func testACellWithSolidBackgroundAndUniformCornersIsSolidText() throws {
         let text = #"ZStack { Text("a") }.id("cell")"#
         for style in [#".background("accent@0.1").cornerRadius(10).transition("pop")"#, #".background(.accent).transition("fade")"#, #".fillWidth().fillHeight().background(.accent).cornerRadius(8).transition("scale")"#] {
-            XCTAssertTrue(try isSolid(text + style), style)
+            XCTAssertEqual(try cellKind(text + style), .solid, style)
         }
-        for style in [#".transition("pop")"#, #".background("clear").cornerRadius(10).transition("pop")"#, #".background(.accent).cornerRadius(8, curve: "drawn").transition("pop")"#, #".background(.accent).cornerRadius(topLeading: 8).transition("pop")"#, #".background(.accent).clip().transition("pop")"#, #".background(.accent).border(.separator, 1).transition("pop")"#, #".background(.accent).opacity(0.5).transition("pop")"#, #".background(.accent).pressColor(.surface).transition("pop")"#, #".background(.accent).transition("grow|shrink")"#] {
-            XCTAssertFalse(try isSolid(text + style), style)
+        for style in [#".background(.accent).cornerRadius(8, curve: "drawn").transition("pop")"#, #".background(.accent).cornerRadius(topLeading: 8).transition("pop")"#, #".background(.accent).clip().transition("pop")"#, #".background(.accent).border(.separator, 1).transition("pop")"#, #".background(.accent).opacity(0.5).transition("pop")"#, #".background(.accent).pressColor(.surface).transition("pop")"#, #".background(.accent).transition("grow|shrink")"#] {
+            XCTAssertEqual(try cellKind(text + style), .none, style)
         }
-        XCTAssertFalse(try isSolid(text + #".background(.accent).transition("pop")"#, in: "List"))
+        XCTAssertEqual(try cellKind(text + #".background(.accent).transition("pop")"#, in: "List"), .none)
     }
 
     func testTextThatDoesNotFitItsCellKeepsItsOwnLayer() throws {
         func cell(_ size: Int, _ text: String = #"Text("a")"#) -> String { "ZStack { \(text) }.frame(width: \(size), height: \(size)).transition(\"pop\").id(\"cell\")" }
         let margin = CGSize(width: 2, height: 3)
-        XCTAssertTrue(try isBare(cell(10)))
-        XCTAssertFalse(try isBare(cell(9)))
-        XCTAssertTrue(try isBare(cell(16), margin: margin))
-        XCTAssertFalse(try isBare(cell(15), margin: margin))
-        XCTAssertFalse(try isBare(cell(15, #"if true { Text("a") }"#), margin: margin))
+        XCTAssertEqual(try cellKind(cell(10)), .bare)
+        XCTAssertEqual(try cellKind(cell(9)), .none)
+        XCTAssertEqual(try cellKind(cell(16), margin: margin), .bare)
+        XCTAssertEqual(try cellKind(cell(15), margin: margin), .none)
+        XCTAssertEqual(try cellKind(cell(15, #"if true { Text("a") }"#), margin: margin), .none)
     }
 
     func testATransitionOfABareCellIsNoReasonForAnotherLayer() throws {

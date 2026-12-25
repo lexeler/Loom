@@ -19,5 +19,4 @@
 @_exported import struct LoomCore.LoomTimeValue
 @_exported import struct LoomCore.LoomHSV
 @_exported import enum LoomCore.LoomWallpaperGradient
-@_exported import class LoomCore.LoomIconCatalog
 #endif

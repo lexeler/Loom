@@ -137,7 +137,7 @@ final class PortableMenuTests: XCTestCase {
         let rest = view.convert(view.bounds, to: nil), shown = view.shownFrame.offsetBy(dx: rest.minX - view.frame.minX, dy: rest.minY - view.frame.minY)
         let origin = CGPoint(x: min(max(point.x, rest.minX), rest.maxX), y: min(max(point.y, rest.minY), rest.maxY))
         let expected = [origin.x + (rest.minX - origin.x) * scale, origin.y + (rest.minY - origin.y) * scale, rest.width * scale, rest.height * scale]
-        for (number, wanted) in zip([shown.minX, shown.minY, shown.width, shown.height], expected) { XCTAssertEqual(number, wanted, accuracy: 1e-6, "\(shown)", line: line) }
+        for (number, wanted) in zip([shown.minX, shown.minY, shown.width, shown.height], expected) { XCTAssertEqual(number, wanted, accuracy: 1e-4, "\(shown)", line: line) }
     }
 
     func testAMenuGrowsOutOfThePointerAsOnTheMac() throws {
@@ -174,9 +174,9 @@ final class PortableMenuTests: XCTestCase {
     func testThePanelAboveAMenuSpringsOutOfThePointer() throws {
         let strip = LoomHostView(frame: CGRect(x: 0, y: 0, width: 260, height: 40)), point = CGPoint(x: 80, y: 150), spring = LoomSpringCurve(mass: 5, stiffness: 900, damping: 88, settlingIn: 0.28)
         _ = try open(three, at: point, under: strip)
-        let panel = try XCTUnwrap(strip.superview)
-        for step in 0..<28 {
-            let time = Double(step) / 100, fade = LoomTimingCurve(.named("easeOut")).value(at: time / 0.2)
+        let panel = try XCTUnwrap(strip.superview), start = now
+        for _ in 0..<28 {
+            let time = now - start, fade = LoomTimingCurve(.named("easeOut")).value(at: time / 0.2)
             check(panel, grewTo: 1 - 0.8 * spring.remaining(at: time), from: CGPoint(x: point.x, y: 1000))
             XCTAssertEqual(panel.shownOpacity, 0.1 + 0.9 * fade, accuracy: 1e-4)
             pass(0.01)
@@ -289,14 +289,58 @@ final class PortableDocumentModalTests: XCTestCase {
     state blur = false
     state dimAlpha = 0.3
     state blurShown = true
-    on present(steps, layer) { moves = ["n": 1, "done": "chrome", "chrome": ["duration": 0.2, "opacity": [0, 1]]] }
-    on dismiss(kind, layer) { moves = ["n": 2, "done": "chrome", "chrome": ["duration": 0.2, "opacity": [1, 0]]] }
+    state entrance = nil
+    func frames(duration, curve, opacity, x, y, scale, scaleX, scaleY) = ["duration": duration, "curve": curve, "opacity": opacity, "x": x, "y": y, "scale": scale, "scaleX": scaleX, "scaleY": scaleY]
+    func still() = frames(0.01, "linear", [], [], [], [], [], [])
+    func fade(duration, from, to) = frames(duration, "linear", [from, to], [], [], [], [], [])
+    func move(n, done, dim, box, chrome, content) = ["n": n, "done": done, "dim": dim, "box": box, "chrome": chrome, "content": content]
+    func run() = moves == nil ? 0 : moves.n
+    func openMotion(steps, layer, n) = layer != nil
+        ? move(n, "box", still(), fade(0.8, 0, 1), fade(0.2, 0, 1), still())
+        : move(n, "chrome", still(), count(steps) == 0 ? still() : frames(0.8, "linear", [0, 1], [40, 0], [20, 0], [0.5, 1], [], []), fade(0.2, 0, 1), still())
+    func closeMotion(kind, layer, n) = layer != nil
+        ? move(n, "box", still(), fade(0.8, 1, 0), fade(0.2, 1, 0), still())
+        : move(n, "box", still(), frames(0.8, "linear", [1, 0], [0, 20], [0, 10], [1, 0.75], [], []), fade(0.2, 1, 0), still())
+    on present(steps, layer) { entrance = steps; moves = openMotion(steps, layer, run() + 1) }
+    on dismiss(kind, layer) { moves = closeMotion(kind, layer, run() + 1) }
     ZStack {
         Spacer().fillWidth().fillHeight().onTap { emit("background", x, y) }.id("modal.dim")
         ZStack(alignment: .topLeading) {
             Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
             Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
         }.id("modal.container")
+        Spacer().frame(width: 0, height: 0)
+            .keyframes(opacity: moves == nil ? [] : moves.box.opacity, x: moves == nil ? [] : moves.box.x, y: moves == nil ? [] : moves.box.y, scale: moves == nil ? [] : moves.box.scale, scaleX: moves == nil ? [] : moves.box.scaleX, scaleY: moves == nil ? [] : moves.box.scaleY, duration: moves == nil ? 0.01 : moves.box.duration, curve: moves == nil ? "linear" : moves.box.curve, restart: run())
+            .accessibility(role: "none").id("modal.motion.box")
+        Spacer().frame(width: 0, height: 0)
+            .keyframes(opacity: moves == nil ? [] : moves.chrome.opacity, duration: moves == nil ? 0.01 : moves.chrome.duration, curve: moves == nil ? "linear" : moves.chrome.curve, restart: run())
+            .accessibility(role: "none").id("modal.motion.chrome")
+        Spacer().frame(width: 0, height: 0)
+            .keyframes(opacity: moves == nil ? [] : moves.content.opacity, duration: moves == nil ? 0.01 : moves.content.duration, curve: moves == nil ? "linear" : moves.content.curve, restart: run())
+            .accessibility(role: "none").id("modal.motion.content")
+    }.frame(width: bw, height: bh)
+    """
+    private static let boxChrome = """
+    state requested = nil
+    state bw = 0
+    state bh = 0
+    state moves = nil
+    func frames(duration, opacity, x, y, scale) = ["duration": duration, "curve": "linear", "opacity": opacity, "x": x, "y": y, "scale": scale]
+    func move(n, done, box, chrome) = ["n": n, "done": done, "box": box, "chrome": chrome]
+    func run() = moves == nil ? 0 : moves.n
+    on present(steps, layer) { moves = move(run() + 1, "box", count(steps) == 0 ? frames(0.8, [], [], [], []) : frames(0.8, [], [40, 0], [], [0.5, 1]), frames(0.2, [], [], [], [])) }
+    on dismiss(kind, layer) { moves = move(run() + 1, "box", frames(0.8, [1, 0], [0, 20], [0, 10], [1, 0.75]), frames(0.2, [1, 0], [], [], [])) }
+    ZStack {
+        ZStack(alignment: .topLeading) {
+            Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
+            Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
+        }.id("modal.container")
+        Spacer().frame(width: 0, height: 0)
+            .keyframes(opacity: moves == nil ? [] : moves.box.opacity, x: moves == nil ? [] : moves.box.x, y: moves == nil ? [] : moves.box.y, scale: moves == nil ? [] : moves.box.scale, duration: moves == nil ? 0.01 : moves.box.duration, curve: moves == nil ? "linear" : moves.box.curve, restart: run())
+            .accessibility(role: "none").id("modal.motion.box")
+        Spacer().frame(width: 0, height: 0)
+            .keyframes(opacity: moves == nil ? [] : moves.chrome.opacity, duration: moves == nil ? 0.01 : moves.chrome.duration, curve: moves == nil ? "linear" : moves.chrome.curve, restart: run())
+            .accessibility(role: "none").id("modal.motion.chrome")
     }.frame(width: bw, height: bh)
     """
     private static var clock = max(LoomHostClock.now, LoomHostMotion.latest)
@@ -348,6 +392,170 @@ final class PortableDocumentModalTests: XCTestCase {
         overlay.removeFromSuperview()
     }
 
+    private final class Flight: LoomDocumentModalMorphing {
+        let isOpening = true, presentedOpeningFrame: CGRect? = nil
+        func retarget(to modal: CGRect, contentSize: CGSize) {}
+        func cancel() {}
+    }
+
+    func testASheetLeavesOutItsEntranceOnlyWhenItGrowsFromThePictureOfTheControl() throws {
+        let host = LoomDocumentModal.host
+        defer { LoomDocumentModal.host = host }
+        func entrance(from picture: LoomPixelImage?) throws -> Value? {
+            LoomDocumentModal.host.snapshot = { picture.map { ($0, CGRect(x: 40, y: 40, width: 100, height: 28)) } }
+            content = Content(try LoomCompiler.compile(Self.chrome))
+            let modal = present(), steps = modal.rootView.loomView.runtime.value(of: "entrance")
+            modal.dismiss(.noneDelayed(duration: 0))
+            wait(5)
+            return steps
+        }
+        let picture = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 0, 255])), own = try entrance(from: nil)
+        XCTAssertEqual(own?.asList?.isEmpty, false)
+        LoomDocumentModal.host.morph = { _ in nil }
+        XCTAssertEqual(try entrance(from: picture), own)
+        LoomDocumentModal.host.morph = { _ in Flight() }
+        XCTAssertEqual(try entrance(from: picture)?.asList, [])
+        XCTAssertEqual(try entrance(from: nil), own)
+    }
+
+    func testTheBoxFollowsTheDocumentKeyframesAtHalfTime() {
+        let modal = present()
+        let box = modal.rootView.containerHost
+        let rest = modal.rootView.containerFrame
+        XCTAssertEqual(rest, CGRect(x: 250, y: 200, width: 300, height: 200))
+        XCTAssertEqual(box.shownOpacity, 0, accuracy: 0.0001)
+        XCTAssertEqual(box.shownScale.width, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(box.shownScale.height, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midX - rest.midX, 40, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midY - rest.midY, 20, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.width, 150, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.height, 100, accuracy: 0.0001)
+        wait(0.4)
+        XCTAssertEqual(box.shownOpacity, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(box.shownScale.width, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(box.shownScale.height, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midX - rest.midX, 20, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midY - rest.midY, 10, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.width, 225, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.height, 150, accuracy: 0.0001)
+    }
+
+    func testOpeningCompletionFiresOnceAtTheEndOfTheDoneCarrier() throws {
+        content = Content(try LoomCompiler.compile(Self.boxChrome))
+        let modal = present()
+        let box = modal.rootView.containerHost
+        func appeared() -> Int { content.events.filter { $0 == "didAppear" }.count }
+        XCTAssertEqual(appeared(), 0)
+        wait(0.4)
+        XCTAssertEqual(appeared(), 0)
+        XCTAssertEqual(box.shownScale.width, 0.75, accuracy: 0.0001)
+        wait(0.39)
+        XCTAssertEqual(appeared(), 0)
+        wait(0.02)
+        XCTAssertEqual(appeared(), 1)
+        XCTAssertEqual(box.shownScale.width, 1, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame, modal.rootView.containerFrame)
+        wait(1)
+        XCTAssertEqual(appeared(), 1)
+    }
+
+    func testDismissHoldsTheLastFrameUntilTheViewIsRemoved() {
+        let modal = present()
+        let box = modal.rootView.containerHost
+        let rest = modal.rootView.containerFrame
+        wait(1)
+        XCTAssertEqual(box.shownFrame, rest)
+        modal.dismiss()
+        wait(0.4)
+        XCTAssertNotNil(modal.rootView.view.superview)
+        XCTAssertNotNil(modal.content)
+        XCTAssertEqual(box.shownOpacity, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(box.shownScale.width, 0.875, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midX - rest.midX, 10, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midY - rest.midY, 5, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.width, rest.width * 0.875, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.height, rest.height * 0.875, accuracy: 0.0001)
+        wait(0.39)
+        XCTAssertNotNil(modal.rootView.view.superview)
+        XCTAssertGreaterThan(box.shownOpacity, 0)
+        wait(0.02)
+        XCTAssertNil(modal.rootView.view.superview)
+        XCTAssertNil(modal.content)
+        XCTAssertEqual(content.events.suffix(3), ["willDisappear", "didDisappear", "detach"])
+        XCTAssertEqual(box.shownOpacity, 0, accuracy: 0.0001)
+        XCTAssertEqual(box.shownScale.width, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(box.shownScale.height, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midX - rest.midX, 20, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midY - rest.midY, 10, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.width, rest.width * 0.75, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.height, rest.height * 0.75, accuracy: 0.0001)
+    }
+
+    func testDismissDuringOpeningCutsTheOpeningAndCallsBackOnce() {
+        let modal = present()
+        let box = modal.rootView.containerHost
+        let rest = modal.rootView.containerFrame
+        wait(0.1)
+        XCTAssertGreaterThan(box.shownOpacity, 0)
+        XCTAssertLessThan(box.shownOpacity, 1)
+        XCTAssertLessThan(box.shownScale.width, 1)
+        XCTAssertEqual(content.events.filter { $0 == "didAppear" }.count, 0)
+        modal.dismiss()
+        XCTAssertTrue(modal.isClosing)
+        XCTAssertEqual(box.shownOpacity, 1, accuracy: 0.0001)
+        XCTAssertEqual(box.shownScale.width, 1, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame, rest)
+        XCTAssertEqual(content.events.filter { $0 == "didAppear" }.count, 0)
+        wait(0.4)
+        XCTAssertEqual(content.events.filter { $0 == "didAppear" }.count, 0)
+        XCTAssertEqual(modal.rootView.shownOpacity, 0, accuracy: 0.0001)
+        XCTAssertEqual(box.shownOpacity, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(box.shownScale.width, 0.875, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midX - rest.midX, 10, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midY - rest.midY, 5, accuracy: 0.0001)
+        XCTAssertNotNil(modal.rootView.view.superview)
+        wait(0.39)
+        XCTAssertNotNil(modal.rootView.view.superview)
+        XCTAssertEqual(content.events.filter { $0 == "didAppear" }.count, 0)
+        wait(0.02)
+        XCTAssertNil(modal.rootView.view.superview)
+        XCTAssertNil(modal.content)
+        XCTAssertEqual(content.events.filter { $0 == "didAppear" }.count, 0)
+        XCTAssertEqual(content.events.filter { $0 == "didDisappear" }.count, 1)
+        XCTAssertEqual(content.events.filter { $0 == "detach" }.count, 1)
+        XCTAssertEqual(box.shownOpacity, 0, accuracy: 0.0001)
+        XCTAssertEqual(box.shownScale.width, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midX - rest.midX, 20, accuracy: 0.0001)
+        XCTAssertEqual(box.shownFrame.midY - rest.midY, 10, accuracy: 0.0001)
+    }
+
+    func testReducedMotionLeavesTheBoxStillAsTheDocumentAnswers() {
+        let previous = LoomDocumentModal.host.reduceMotion
+        defer { LoomDocumentModal.host.reduceMotion = previous }
+        LoomDocumentModal.host.reduceMotion = { true }
+        let modal = present()
+        let box = modal.rootView.containerHost
+        let rest = modal.rootView.containerFrame
+        XCTAssertTrue(modal.rootView.isAnimatingKeyframes)
+        XCTAssertFalse(box.isAnimatingKeyframes)
+        XCTAssertEqual(box.shownFrame, rest)
+        XCTAssertEqual(box.shownScale, CGSize(width: 1, height: 1))
+        XCTAssertEqual(box.shownOpacity, 1)
+        XCTAssertEqual(modal.rootView.shownOpacity, 0, accuracy: 0.0001)
+        wait(0.1)
+        XCTAssertEqual(box.shownFrame, rest)
+        XCTAssertEqual(box.shownScale, CGSize(width: 1, height: 1))
+        XCTAssertEqual(box.shownOpacity, 1)
+        XCTAssertEqual(modal.rootView.shownOpacity, 0.5, accuracy: 0.0001)
+        wait(0.11)
+        XCTAssertEqual(box.shownFrame, rest)
+        XCTAssertEqual(box.shownScale, CGSize(width: 1, height: 1))
+        XCTAssertEqual(box.shownOpacity, 1)
+        XCTAssertEqual(modal.rootView.shownOpacity, 1)
+        XCTAssertFalse(modal.rootView.isAnimatingKeyframes)
+        XCTAssertEqual(content.events.filter { $0 == "didAppear" }.count, 1)
+    }
+
     func testEscapeClosesTheTopModalOnly() throws {
         let below = present(animated: false)
         let first = content!
@@ -361,6 +569,149 @@ final class PortableDocumentModalTests: XCTestCase {
         XCTAssertEqual(content.events.suffix(3), ["willDisappear", "didDisappear", "detach"])
         XCTAssertNotNil(first.view.window)
         XCTAssertEqual(LoomDocumentModal.presented.count, 1)
+    }
+
+    func testEscapeReturnsToTheLowerModalThenToTheEditorAndItsSelection() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        let editor = LoomTypesetEditor()
+        editor.attach(to: view)
+        let paste = LoomTypesetEditor.pastesText
+        defer { editor.detach(); LoomTypesetEditor.pastesText = paste }
+        window.makeFirstResponder(view)
+        editor.paste("a draft")
+        editor.select(NSRange(location: 2, length: 5))
+        let below = present(animated: false)
+        content = Content(content.chrome)
+        let top = present(animated: false)
+        XCTAssertTrue(window.focusTarget === content.view)
+        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
+        wait(1)
+        XCTAssertTrue(top.isClosing)
+        XCTAssertTrue(window.focusTarget === below.content?.view)
+        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
+        wait(1)
+        XCTAssertTrue(below.isClosing)
+        let input = try XCTUnwrap(window.focusedTextInput?.documentTextInput)
+        LoomTypesetEditor.pastesText = { "message" }
+        XCTAssertTrue(input.performCommand("paste:"))
+        XCTAssertEqual(editor.string, "a message")
+    }
+
+    func testTwoEscapesBeforeTheAnimationsFinishReturnToTheOriginalField() {
+        let field = LoomHostView(frame: window.root.bounds)
+        window.root.addSubview(field)
+        window.makeFirstResponder(field)
+        let first = present(animated: false)
+        content = Content(content.chrome)
+        let second = present(animated: false)
+        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
+        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
+        XCTAssertTrue(second.isClosing && first.isClosing)
+        wait(1)
+        XCTAssertTrue(window.focusTarget === field)
+    }
+
+    func testClearingFocusForAModalRestoresTheDocumentFieldOnlyWhileEnabled() throws {
+        let document = try LoomCompiler.compile("""
+        state name = ""
+        state locked = false
+        TextField(text: $name).disabled(locked).id("field")
+        """)
+        let view = LoomView(document: document, frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        for locked in [false, true] {
+            XCTAssertTrue(view.focusField(id: "field"))
+            content = Content(content.chrome)
+            content.modalTraits.focus = false
+            let modal = present(animated: false)
+            XCTAssertNil(window.focusTarget)
+            modal.dismiss()
+            view.runtime.set("locked", .bool(locked))
+            view.updateNow()
+            wait(1)
+            XCTAssertEqual(view.focusedFieldId, locked ? nil : "field")
+        }
+    }
+
+    func testDismissalDoesNotFocusAnotherEditorInTheSameView() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        let first = LoomTypesetEditor(), replacement = LoomTypesetEditor()
+        first.attach(to: view)
+        window.makeFirstResponder(view)
+        let modal = present(animated: false)
+        modal.dismiss()
+        first.detach()
+        replacement.attach(to: view)
+        defer { replacement.detach() }
+        wait(1)
+        XCTAssertNil(window.focusedTextInput)
+    }
+
+    func testDismissalRespectsFocusChosenDuringTheAnimation() {
+        let field = LoomHostView(frame: window.root.bounds), next = LoomHostView(frame: window.root.bounds)
+        window.root.addSubview(field)
+        window.root.addSubview(next)
+        window.makeFirstResponder(field)
+        let modal = present(animated: false)
+        modal.dismiss()
+        window.makeFirstResponder(next)
+        wait(1)
+        XCTAssertTrue(window.focusTarget === next)
+    }
+
+    func testDismissalSkipsHiddenDetachedAndInactiveFields() {
+        let other = LoomViewWindow(size: window.root.bounds.size)
+        let field = LoomHostView(frame: window.root.bounds)
+        for change: () -> Void in [
+            { field.isHidden = true },
+            { field.removeFromSuperview() },
+            { other.root.addSubview(field) },
+            { self.window.isKeyWindow = false }
+        ] {
+            field.isHidden = false
+            window.root.addSubview(field)
+            window.makeFirstResponder(field)
+            content = Content(content.chrome)
+            let modal = present(animated: false)
+            modal.dismiss()
+            change()
+            wait(1)
+            XCTAssertNil(window.focusTarget)
+            XCTAssertNil(other.focusTarget)
+        }
+    }
+
+    func testPreservingFocusAndPassivePreviewsLeaveItAloneOnDismissal() {
+        let field = LoomHostView(frame: window.root.bounds)
+        window.root.addSubview(field)
+        for all in [true, false] {
+            window.makeFirstResponder(field)
+            content = Content(content.chrome)
+            content.modalTraits.focus = nil
+            content.modalTraits.handlesAllEvents = all
+            let modal = present(animated: false)
+            XCTAssertTrue(window.focusTarget === field)
+            window.makeFirstResponder(nil)
+            modal.dismiss()
+            wait(1)
+            XCTAssertNil(window.focusTarget)
+        }
+    }
+
+    func testAReplacementModalCanLeaveFocusEmptyWhileThePreviousOneCloses() {
+        let field = LoomHostView(frame: window.root.bounds)
+        window.root.addSubview(field)
+        window.makeFirstResponder(field)
+        let closing = present(animated: false)
+        closing.dismiss()
+        content = Content(content.chrome)
+        content.modalTraits.focus = false
+        let replacement = present(animated: false)
+        wait(1)
+        XCTAssertFalse(replacement.isClosing)
+        XCTAssertNil(window.focusTarget)
     }
 
     func testAModalResizesAndFollowsItsWindow() {

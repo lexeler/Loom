@@ -152,6 +152,7 @@ public final class LoomClusterLine: LoomLineGeometry {
             }
             var trailing: CGFloat = 0, hanging: CGFloat = 0, hasTab = false
             for cluster in clusters.reversed() {
+                if !cluster.isWhitespace, cluster.advance == 0 { continue }
                 guard cluster.isWhitespace else { break }
                 trailing += cluster.advance
                 hasTab = hasTab || cluster.direction == .tab
@@ -928,6 +929,10 @@ public struct LoomClusterText {
 
     public func mark(_ text: String, font: LoomFont, color: LoomColor) -> LoomClusterLine {
         LoomClusterText([Run(text, style: LoomClusterStyle(font: font, color: color))], shaper: shaper).breaker().rest(at: 0)
+    }
+
+    func mark(_ text: String, style: LoomClusterStyle) -> LoomClusterLine {
+        LoomClusterText([Run(text, style: style)], shaper: shaper).breaker().rest(at: 0)
     }
 
     public func style(at location: Int, effectiveRange: inout NSRange) -> LoomClusterStyle? {

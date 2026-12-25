@@ -12,19 +12,20 @@ enum LoomFontFallback {
 }
 
 extension LoomFontWeight {
-    public init(named name: String) {
-        switch name {
-        case "ultraLight": self = .ultraLight
-        case "thin": self = .thin
-        case "light": self = .light
-        case "medium": self = .medium
-        case "semibold": self = .semibold
-        case "bold": self = .bold
-        case "heavy": self = .heavy
-        case "black": self = .black
-        default: self = .regular
-        }
-    }
+    private typealias Step = (name: String, weight: LoomFontWeight, number: Double)
+    private static let steps: [Step] = [
+        ("ultraLight", .ultraLight, 100), ("thin", .thin, 200), ("light", .light, 300), ("regular", .regular, 400), ("medium", .medium, 500),
+        ("semibold", .semibold, 600), ("bold", .bold, 700), ("heavy", .heavy, 800), ("black", .black, 900),
+    ]
+    private var step: Step { Self.steps.last { $0.weight <= self } ?? Self.steps[0] }
+
+    public static let names = steps.map { $0.name }
+
+    public init(named name: String) { self = Self.steps.first { $0.name == name }?.weight ?? .regular }
+    public init(number: Double) { self = (Self.steps.last { $0.number <= number } ?? Self.steps[0]).weight }
+
+    public var name: String { step.name }
+    public var number: Double { step.number }
 }
 
 final class LoomSlantedFaces {

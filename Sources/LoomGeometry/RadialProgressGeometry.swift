@@ -54,6 +54,10 @@ public struct RadialProgressGlyphGeometry {
         return ringPathDiameter(diameter: diameter, lineWidth: lineWidth, twist: twist) / 2.0 - lineWidth / 2.0
     }
 
+    @inlinable public static func ringCenter(diameter: CGFloat, scale: CGFloat) -> LoomPoint {
+        return LoomPoint(x: diameter / 2.0, y: (diameter / 2.0 * scale).rounded(.down) / scale)
+    }
+
     @inlinable public static func cross(diameter: CGFloat, ringInnerRadius: CGFloat) -> RadialProgressGlyphGeometry {
         let lineWidth: CGFloat = 2.0
         let crossSize: CGFloat = min(diameter < 40 ? 9 : 14.0, max(0, ringInnerRadius - lineWidth / 2.0 - ringGap) * sqrt(2.0))

@@ -173,9 +173,7 @@ extension Screen {
     }
 
     private func menu(for misspelling: EditMenu.Misspelling, at p: CGPoint, enabled: Set<EditMenu.Command>) -> EditMenu {
-        let face = type.palette.face(.init()), widest = misspelling.commands.map { Double(type.line($0.title, face, .clear).size.width) }.max() ?? 0
-        return EditMenu(at: p, commands: misspelling.commands + EditMenu.Command.editing, enabled: enabled.union(misspelling.commands).subtracting([.noGuesses]),
-                        width: min(EditMenu.widest, max(EditMenu.width, widest.rounded(.up) + EditMenu.inset * 2 + 20)), misspelling: misspelling, in: top.size)
+        EditMenu(at: p, commands: misspelling.commands + EditMenu.Command.editing, enabled: enabled.union(misspelling.commands).subtracting([.noGuesses]), misspelling: misspelling, on: self)
     }
 
     func choose(_ command: EditMenu.Command, for misspelling: EditMenu.Misspelling) -> Bool {

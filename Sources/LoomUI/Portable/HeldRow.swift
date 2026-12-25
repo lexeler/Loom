@@ -1,16 +1,7 @@
 import Foundation
 import LoomCore
 
-struct LoomHeldRow {
-    let key: Value
-    var offset: CGFloat
-    var index: Int?
-
-    init(key: Value, offset: CGFloat) {
-        self.key = key
-        self.offset = offset
-    }
-
+extension LoomHeldRow {
     init?(firstShownIn scroll: Element, of runtime: LoomRuntime) {
         for rows in runtime.lazyForEaches {
             guard let (owner, top) = rows.verticalListPlace, owner === scroll,
@@ -20,22 +11,91 @@ struct LoomHeldRow {
         }
         return nil
     }
+}
 
-    func place(in scroll: Element, of runtime: LoomRuntime) -> (index: Int, target: CGFloat?)? {
-        for rows in runtime.lazyForEaches {
-            guard let (owner, top) = rows.verticalListPlace, owner === scroll, let found = runtime.lazyIndex(of: key, in: rows, hint: index), found < rows.rowOffsets.count else { continue }
-            let target = min(max(0, top + rows.rowOffsets[found] - offset), scroll.maxScrollOffset)
-            return (found, target == scroll.scrollOffset.y ? nil : target)
-        }
-        return nil
+public extension LoomView {
+    struct LoomScrollPosition: Equatable {
+        public var key: Value
+        public var offset: CGFloat
+        public init(key: Value, offset: CGFloat) { (self.key, self.offset) = (key, offset) }
+
+        fileprivate var row: LoomHeldRow { LoomHeldRow(key: key, offset: offset) }
     }
 
-    func settledOffset(in scroll: Element, of runtime: LoomRuntime) -> CGFloat? {
-        for rows in runtime.lazyForEaches {
-            guard let (owner, top) = rows.verticalListPlace, owner === scroll, let index, index < rows.rowOffsets.count, let row = rows.lazyRows?[index], runtime.rowKey(of: row) == key else { continue }
-            let settled = top + rows.rowOffsets[index] - scroll.scrollOffset.y
-            return abs(settled - offset) > 0.01 ? settled : nil
+    func scrollElement(id: String) -> Element? { scrollIndex.scroll(id: id, in: runtime, committed: committed) }
+
+    func scrollPosition() -> LoomScrollPosition? { firstScroll().flatMap { scrollPosition(of: $0) } }
+
+    func scrollPosition(id: String) -> LoomScrollPosition? {
+        scrollElement(id: id).flatMap { scrollPosition(of: $0) }
+    }
+
+    func scrollPosition(of scroll: Element) -> LoomScrollPosition? {
+        LoomHeldRow(firstShownIn: scroll, of: runtime).map { LoomScrollPosition(key: $0.key, offset: $0.offset) }
+    }
+
+    func setScrollPosition(_ position: LoomScrollPosition?) {
+        setScrollPosition(position, updateImmediately: true)
+    }
+
+    func setScrollPosition(_ position: LoomScrollPosition?, updateImmediately: Bool) {
+        #if DEBUG
+        if LoomView.anchorLog { NSLog("loom.anchor hold %@ offset %.1f", position.map { "\($0)" } ?? "release", scrollIndex.first(in: runtime)?.scrollOffset.y ?? -1) }
+        #endif
+        heldRows.first = position?.row
+        if updateImmediately, position != nil, committed { updateNow() }
+    }
+
+    func setScrollPosition(_ position: LoomScrollPosition?, in scroll: Element, updateImmediately: Bool = true) {
+        heldRows.set(position?.row, in: scroll)
+        if updateImmediately, position != nil, committed { updateNow() }
+    }
+
+    @discardableResult
+    func setScrollPosition(_ position: LoomScrollPosition?, inScrollWithID id: String, updateImmediately: Bool = true) -> Bool {
+        guard let scroll = scrollElement(id: id) else { return false }
+        setScrollPosition(position, in: scroll, updateImmediately: updateImmediately)
+        return true
+    }
+
+    func anchorNextUpdate(_ position: LoomScrollPosition, in scroll: Element) {
+        heldRows.set(position.row, in: scroll, once: true)
+    }
+}
+
+extension LoomView {
+    #if DEBUG
+    static let anchorLog = ProcessInfo.processInfo.environment["TG_LOOM_ANCHOR_LOG"] == "1"
+    #endif
+
+    func releaseHeldPositionForNavigation(_ scroll: Element? = nil) {
+        heldRows.release(scroll, firstScroll: scrollIndex.first(in: runtime))
+    }
+
+    private func visitHeldRows(_ visit: (Element, LoomHeldRow, ObjectIdentifier?) -> Void) {
+        if let row = heldRows.first, let scroll = scrollIndex.first(in: runtime) { visit(scroll, row, nil) }
+        for (id, held) in heldRows.lists {
+            if let scroll = held.scroll { visit(scroll, held.row, id) } else { heldRows.lists[id] = nil }
         }
-        return nil
+    }
+
+    func rebaseHeldRows() {
+        visitHeldRows { scroll, row, id in
+            let source = runtime
+            if let offset = row.settledOffset(in: scroll, of: source), runtime === source, heldRows[id] == row { heldRows[id]?.offset = offset }
+        }
+    }
+
+    func placeHeldRows() -> Bool {
+        var moved = false
+        visitHeldRows { scroll, row, id in
+            let source = runtime
+            guard let place = row.place(in: scroll, of: source), runtime === source, heldRows[id] == row else { return }
+            if row.index != place.index { heldRows[id]?.index = place.index }
+            guard let target = place.target else { return }
+            setAnchoredOffset(scroll, target)
+            moved = true
+        }
+        return moved
     }
 }

@@ -3,16 +3,9 @@ import Foundation
 import LoomCore
 
 extension Affine {
-    var isUniform: Bool {
-        let across = hypot(a, b), down = hypot(c, d)
-        return across > 0 && abs(across - down) <= across * 1e-4 && abs(a * c + b * d) <= across * down * 1e-4
-    }
+    var isUniform: Bool { LoomVectorGeometry.uniformScale(a: a, b: b, c: c, d: d) != nil }
 
     fileprivate var matrix: LoomMatrix { LoomMatrix(a: Float(a), b: Float(b), c: Float(c), d: Float(d), tx: Float(tx), ty: Float(ty)) }
-}
-
-extension VectorNode {
-    var isStroked: Bool { !stroke.isNone && strokeWidth > 0 }
 }
 
 extension VectorContent {
@@ -69,7 +62,7 @@ extension VectorContent {
             if !n.fill.isNone, n.isStroked { return true }
             let join = stroke?.join(n) ?? UInt32(n.join)
             let strokeWidth = stroke?.lineWidth.map { $0 * (stroke?.unit ?? 1) } ?? Double(n.strokeWidth) * t.magnitude
-            let reach = n.isStroked ? strokeWidth * max(join == 0 ? Double(n.miter) : 1, 1.5) / 2 : 0
+            let reach = n.isStroked ? LoomVectorGeometry.strokeReach(width: strokeWidth, miterLimit: Double(n.miter), mitered: join == 0) : 0
             let area = pathBounds(n, at: t).insetBy(dx: -reach, dy: -reach)
             return areas.intersectsPreviousOrAppend(area)
         }
@@ -77,10 +70,7 @@ extension VectorContent {
     }
 
     func placement(_ g: VectorGradient, on n: VectorNode) -> Affine? {
-        let own = affine(g.transform)
-        if g.userSpace { return own }
-        guard let box = box(n), !box.isEmpty else { return nil }
-        return own.then(.scale(Double(box.width), Double(box.height))).then(.translation(Double(box.minX), Double(box.minY)))
+        gradientTransform(g) { box(n) }.map { Affine($0) }
     }
 }
 

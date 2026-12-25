@@ -2,47 +2,18 @@ import CLoomHost
 import Foundation
 import LoomCore
 
-struct PieChartFade {
-    private static let duration = 0.2
-    private static let curve = LoomTimingCurve(.named("easeOut"))
-    private var from = 0.0
-    private var to = 0.0
-    private var start = 0.0
-
-    func value(at time: Double) -> Double { isRunning(at: time) ? from + (to - from) * Self.curve.value(at: max(0, (time - start) / Self.duration)) : to }
-
-    func isRunning(at time: Double) -> Bool { from != to && time < start + Self.duration }
-
-    mutating func show(_ shown: Bool, at time: Double) {
-        guard to != (shown ? 1 : 0) else { return }
-        from = value(at: time)
-        to = shown ? 1 : 0
-        start = time
-    }
-}
-
 final class PieChart {
-    typealias Model = PieChartModel<Ink, Value, String>
+    typealias State = PieChartState<Ink, Value, String>
 
     private struct Key: Equatable {
         let style: UInt64
         let palette: Int
     }
 
-    private(set) var model = Model()
-    private(set) var sectors: [PieChartSector] = []
-    private(set) var total: CGFloat = 0
-    private(set) var hovered: String?
-    private(set) var bubble: (badge: Value, origin: CGPoint)?
-    private(set) var fade = PieChartFade()
+    private(set) var state = State()
     private(set) var roll: LoomCounterRoll?
     var drift = PieChartDrift()
-    private var countUp = PieChartCountUp()
-    private var hover = PieChartHover()
-    private var size = CGSize.zero
     private var key: Key?
-    private var dismissed: CGPoint?
-    private var pointer: CGPoint?
     private var label: (text: String, line: LoomCounterRoll.Line?)?
     private var totalText: (text: String, limit: CGFloat, generation: Int, line: PieChartTotal<TextBlock>)?
 
@@ -52,37 +23,15 @@ final class PieChart {
         return chart
     }
 
-    var layout: PieChartLayout { PieChartLayout(size: size, strokeWidth: model.strokeWidth) }
-
     func update(_ e: Element, _ palette: Palette, _ generation: Int, size: CGSize, pointer: CGPoint?, still: Bool, at time: Double) {
-        let key = Key(style: UInt64(e.styleStamp), palette: generation)
-        self.size = size
-        if key != self.key {
-            let previous = model, started = self.key != nil
-            self.key = key
-            model = Self.model(e, palette)
-            if !still { countUp.begin(model, from: previous, animated: started, at: time) }
-        }
-        if still { countUp.cancel() } else { _ = countUp.advance(model, to: time) }
-        let ids = model.items.map(\.id)
-        if hover.ids != ids { hover.retarget(ids, selected: hovered, at: time) }
-        lay(at: time)
-        if pointer != dismissed { dismissed = nil }
-        self.pointer = pointer
-        let item = pointer.flatMap { model.item(at: $0, size: size, slice: slice) }
-        if item?.id != hovered {
-            hovered = item?.id
-            hover.retarget(ids, selected: hovered, at: time)
-        }
-        let badge = dismissed == nil ? item?.badge : nil
-        if let badge, let slice = item.flatMap({ slice($0.id) }) { bubble = (badge, layout.tooltipOrigin(slice)) }
-        fade.show(badge != nil, at: time)
-        if fade.value(at: time) == 0, badge == nil, !fade.isRunning(at: time) { bubble = nil }
+        let key = Key(style: UInt64(e.styleStamp), palette: generation), model = key == self.key ? state.model : Self.model(e, palette)
+        self.key = key
+        state.update(model: model, size: size, pointer: pointer, still: still, at: time)
     }
 
-    private static func model(_ e: Element, _ palette: Palette) -> Model {
+    private static func model(_ e: Element, _ palette: Palette) -> State.Model {
         let s = e.style
-        var model = Model(items: Model.items(s.steps, color: { palette.ink($0, "accent") }, badge: { $0 }, particle: { $0 }))
+        var model = State.Model(items: State.Model.items(s.steps, color: { palette.ink($0, "accent") }, badge: { $0 }, particle: { $0 }))
         model.text = s.text
         model.stroke = palette.ink(s.borderColor, "background")
         model.strokeWidth = s.lineWidth ?? 1
@@ -91,26 +40,12 @@ final class PieChart {
         return model
     }
 
-    private func lay(at time: Double) {
-        let frame = hover.frame(at: time)
-        (sectors, total) = layout.sectors(model, counting: countUp.counts) { hover.shrink($0, frame: frame) }
-    }
+    func click(at point: CGPoint) -> String? { state.click(at: point) }
 
-    func slice(_ id: String) -> LoomPieChartSimulation.SliceRange? {
-        sectors.last { model.items[$0.index].id == id }.map { LoomPieChartSimulation.SliceRange(id: id, start: Double($0.start), end: Double($0.end)) }
-    }
-
-    func click(at point: CGPoint) -> String? {
-        dismissed = pointer
-        return model.click(at: point, size: size, slice: slice)
-    }
-
-    func isMoving(at time: Double) -> Bool {
-        countUp.isRunning || hover.isRunning(at: time) || fade.isRunning(at: time) || roll != nil
-    }
+    func isMoving(at time: Double) -> Bool { state.isMoving(at: time) || state.isFading(at: time) || roll != nil }
 
     func fittedTotal(_ type: Typesetter) -> PieChartTotal<TextBlock> {
-        let text = model.text, limit = layout.innerRadius * 2
+        let text = state.model.text, limit = state.layout.totalLimit
         if let known = totalText, known.text == text, known.limit == limit, known.generation == type.generation { return known.line }
         let ink = Ink(0, 0, 0)
         let line = PieChartTotal<TextBlock>.fitting(limit) { size, width in
@@ -143,25 +78,25 @@ extension Painter {
     func pieChart(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         guard bounds.width > 1, bounds.height > 1 else { return }
         let chart = PieChart.of(e)
-        chart.update(e, palette, type.generation, size: bounds.size, pointer: hovered === e ? chartPointer : nil, still: reducesMotion || isFixture, at: time)
-        let layout = chart.layout, model = chart.model, moved = c.moved(Double(layout.chartFrame.minX), Double(layout.chartFrame.minY), opacity: 1)
-        for sector in chart.sectors { slice(sector, model, layout, moved) }
+        chart.update(e, palette, type.generation, size: bounds.size, pointer: hoveredChart === e ? chartPointer : nil, still: reducesMotion || isFixture, at: time)
+        let state = chart.state, layout = state.layout, model = state.model, moved = c.moved(Double(layout.chartFrame.minX), Double(layout.chartFrame.minY), opacity: 1)
+        for sector in state.sectors { slice(sector, model, layout, moved) }
         let drifts = !reducesMotion && glass.keyWindow() && model.items.contains { $0.particle.flatMap(images.art) != nil }, drifted = reducesMotion ? 0 : chart.drift.time(at: time, runs: drifts)
         if drifts { again(1.0 / 60) }
-        for sector in chart.sectors {
+        for sector in state.sectors {
             if let name = model.items[sector.index].particle { drift(name, in: sector, layout, moved, at: drifted) }
-            guard let text = layout.percentage(sector.count, total: chart.total) else { continue }
+            guard let text = layout.percentage(sector.count, total: state.total) else { continue }
             let (size, center) = layout.label(sector.middle, sector.radius), block = type.line(text, Self.pieFace(Double(size)), model.labelColor ?? Ink(1, 1, 1))
             moved.text(block, x: Double(center.x - block.size.width / 2), y: Double(center.y - block.size.height / 2), width: Double(block.size.width), align: .start)
         }
-        sum(chart, e, c, bounds)
-        if let bubble = chart.bubble { badge(bubble.badge, at: bubble.origin, e, c.moved(0, 0, opacity: chart.fade.value(at: time))) }
+        sum(chart, e, c)
+        for bubble in [state.leaving, state.bubble].compactMap({ $0 }) { badge(bubble.badge, at: bubble.origin, e, c.moved(0, 0, opacity: bubble.opacity(at: time))) }
         if chart.isMoving(at: time) { again(1.0 / 60) }
     }
 
     static func pieFace(_ size: Double) -> Face { Face(family: Palette.rounded, size: size, weight: Palette.weight("bold")) }
 
-    private func slice(_ sector: PieChartSector, _ model: PieChart.Model, _ layout: PieChartLayout, _ c: Canvas) {
+    private func slice(_ sector: PieChartSector, _ model: PieChart.State.Model, _ layout: PieChartLayout, _ c: Canvas) {
         let x = Double(layout.center.x), y = Double(layout.center.y), start = Double(sector.start), end = Double(sector.end)
         let inner = Double(layout.innerRadius), outer = Double(sector.radius), ink = model.items[sector.index].color
         func ring(_ radius: Double, _ ink: Ink) {
@@ -178,7 +113,7 @@ extension Painter {
             ring(outer, ink)
         } else {
             let bands = PieChartShade.bands(outer: outer)
-            for band in bands { ring(band.radius, ink.mixed(ink.shaded(0.96), band.shade)) }
+            for band in bands { ring(band.radius, ink.mixed(ink.shaded(PieChartShade.brightness), band.shade)) }
         }
         guard let stroke = model.stroke, model.strokeWidth > 0 else { return }
         let half = Double(model.strokeWidth) / 2, width = Float(half * c.t.magnitude), packed = stroke.faded(c.alpha).packed
@@ -217,9 +152,9 @@ extension Painter {
         }
     }
 
-    private func sum(_ chart: PieChart, _ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let text = chart.model.text, ink = chart.model.textColor ?? palette.ink(nil, "text"), total = chart.fittedTotal(type)
-        let origin = CGPoint(x: ((bounds.width - total.size.width) / 2).rounded(), y: ((bounds.height - total.size.height) / 2).rounded())
+    private func sum(_ chart: PieChart, _ e: Element, _ c: Canvas) {
+        let text = chart.state.model.text, ink = chart.state.model.textColor ?? palette.ink(nil, "text"), total = chart.fittedTotal(type)
+        let origin = chart.state.layout.totalFrame(total.size).origin
         let edges = total.cells.map { Double($0.x) } + [total.cells.last.map { Double($0.x + $0.advance) } ?? 0]
         chart.show(text, LoomCounterRoll.Line(segments: total.segments, edges: edges, width: Double(total.size.width), origin: Double(origin.x)), still: reducesMotion, at: time)
         guard let roll = chart.roll else {
@@ -243,21 +178,16 @@ extension Painter {
     }
 }
 
-enum PieChartShade {
-    private static let steps = 4
-
-    static func shade(_ radius: Double) -> Double {
-        let place = radius / 100
-        return place < 0.65 ? min(1, (0.65 - place) / 0.15) : max(0, min(1, (place - 0.85) / 0.15))
-    }
-
+extension PieChartShade {
     static func bands(outer: Double) -> [(radius: Double, shade: Double)] {
-        let parts: [Double] = (0...steps).map { 15 * Double($0) / Double(steps) }
-        let edges: [Double] = parts.map { 50 + $0 } + parts.map { 85 + $0 }
+        let steps = 4, reach = Double(PieChartLayout.side / 2)
+        let edges = zip(stops, stops.dropFirst()).filter { $0.amount != $1.amount }.flatMap { from, to in
+            (0...steps).map { reach * (from.place + (to.place - from.place) * Double($0) / Double(steps)) }
+        }
         let radii = edges.filter { $0 < outer } + [outer]
         return radii.indices.reversed().map { i in
             let middle = i == 0 ? radii[i] : (radii[i - 1] + radii[i]) / 2
-            return (radii[i], shade(middle))
+            return (radii[i], amount(at: middle / reach))
         }
     }
 

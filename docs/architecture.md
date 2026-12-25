@@ -279,17 +279,6 @@ LoomDesktop takes the same rules from `AlphaMorphologyPlan` in LoomCore and appl
 
 `.pointerTransform` maps absolute hover coordinates into the bounds of the element or a named ancestor. One per-view frame subscriber writes the composed matrices into the existing layers in one transaction. Pointer input does not write document state. Each layer may use its own parallax, rotation, perspective, depth and zoom and may forward the pose to a shader argument. The frame clock requests the fast display rate up to 120 Hz at app trust. Untrusted documents use the existing 30 Hz cap. See the [surface reference](../Sources/LoomCompiler/Docs/surface.md#pointertransform) for a layered example.
 
-## Inverting transforms
-
-`LoomTransform3D.checkedInverse()` returns nil when a transform has no usable 3D inverse. Nil doesn't mean the layer is invisible: a layer flattened along z has no inverse and is still on screen, while an edge-on layer has one. To map a pointer into a layer, intersect the layer's plane; passing z = 0 through the inverse is wrong for any tilted layer.
-
-Comparing the determinant with zero isn't enough, because rounding leaves most rotated singular transforms a tiny nonzero one. Two checks catch different cases:
-
-- **Cancellation.** The determinant must exceed 1e-12 of the summed magnitude of its 24 products. This catches two flattened axes, where the inverse can look moderate.
-- **Condition.** The summed magnitude of the entries times that of the inverse entries must stay below 1e12, with lengths measured in units of the transform's own largest offset, or of 1 when that is smaller. This catches a flattened layer that is turned and turned back, where one column holds only rounding noise. The unit keeps a long scroll from looking singular.
-
-A determinant below the smallest normal number and nonfinite values give nil too. The checks compare against rounding noise, so extreme inputs can still fall on the wrong side: a flattened layer whose noise is then scaled up along z by far more than 1000, or nested perspective layers with tiny scales or offsets of many perspective distances.
-
 ## Image sampling
 
 `.sampling("nearest" / "linear" / "trilinear")` sets the Core Animation minification and magnification filters of the element's layer, and of the host's layer when the element is a `Media`. `trilinear` minifies through mipmaps and magnifies linearly; an empty value restores the `CALayer` default, linear. Recycled and unhosted layers get the default back. The element keeps its own layer, so it is never drawn into a flattened row bitmap. See the [views reference](../Sources/LoomCompiler/Docs/views.md#image).

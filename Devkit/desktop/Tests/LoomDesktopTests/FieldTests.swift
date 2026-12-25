@@ -1528,7 +1528,7 @@ final class FieldTests: XCTestCase {
         field.edit.select(0..<3)
         window.down(try point(child, field, on: 1), button: 1, clicks: 1, modifiers: 0)
         let menu = try XCTUnwrap(child.openMenu), nodes = window.accessNodes()
-        XCTAssertEqual(nodes.map(\.label), menu.rows.map { $0.command.title })
+        XCTAssertEqual(nodes.map(\.label), menu.rows.map(\.title))
         XCTAssertEqual(nodes.map(\.role), menu.rows.map { _ in .menuItem })
         XCTAssertEqual(nodes.filter(\.enabled).map(\.label), ["Cut", "Copy", "Paste", "Delete", "Select All"])
         XCTAssertEqual(nodes.first?.frame, menu.rows.first?.frame)

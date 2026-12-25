@@ -11,11 +11,7 @@ public struct LoomTimePickerSpeech: Equatable {
     public let fields: [Field]
 
     public init(_ time: LoomTimeValue, label: String, localized: (String) -> String?) {
-        func name(_ word: String) -> String {
-            let key = "VoiceOver.Common." + word
-            guard let text = localized(key), text != key else { return word }
-            return text
-        }
+        func name(_ word: String) -> String { LoomAppText("VoiceOver.Common." + word, word).text(localized) }
         self.label = label.isEmpty ? name("Time") : label
         value = time.digits.joined(separator: ":")
         fields = zip(Self.units, time.fields).map { Field(label: name($0), value: String($1)) }

@@ -1,5 +1,6 @@
 #if os(Windows) && LOOM_PLATFORM_SERVICES
 import Foundation
+import HostInput
 import PlatformServices
 import PlatformWindows
 import XCTest
@@ -188,15 +189,6 @@ final class MovieWriterTests: XCTestCase {
         XCTAssertNil(join([folder.appendingPathComponent("missing.mp4")], nil, folder.appendingPathComponent("none.mp4")))
         XCTAssertNil(join(["a\nb", "a\0b"].map(folder.appendingPathComponent), nil, folder.appendingPathComponent("none.mp4")))
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("none.mp4").path))
-    }
-
-    func testAPhotoIsAnUprightJPEG() throws {
-        let still = try XCTUnwrap(CameraStill(try frame(width: 64, height: 32, look: .init(matrix: .bt601, isFullRange: true, turn: .quarter))))
-        XCTAssertEqual([still.width, still.height], [32, 64])
-        XCTAssertEqual(still.rgba.count, 32 * 64 * 4)
-        XCTAssertEqual(Array(still.rgba.prefix(4)), [165, 86, 177, 255])
-        let photo = try XCTUnwrap(still.jpeg(Platform.headless()))
-        XCTAssertEqual(photo.prefix(3), Data([0xFF, 0xD8, 0xFF]))
     }
 
     func testThePlatformRecordsStories() throws {

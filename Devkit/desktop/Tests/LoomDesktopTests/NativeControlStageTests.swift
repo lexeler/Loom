@@ -7,13 +7,14 @@ import LoomUI
 import XCTest
 
 final class NativeControlStageTests: XCTestCase {
-    private final class Input: LoomHostProvider, LoomFocusProvider {
+    private final class Input: LoomNativeTextInput, LoomHostProvider, LoomFocusProvider {
         let field = LoomHostView(frame: .zero)
         var nativeHost: LoomHost { field }
         var focusTarget: LoomFocusTarget? { field }
         var onSubmit: ((String) -> Void)?
+        var shakes = 0
         func update(_ element: Element, theme: LoomTheme, animated: Bool) { field.backgroundColor = theme.isDark ? .white : .black }
-        func shake() {}
+        func shake() { shakes += 1 }
     }
 
     private let size = CGSize(width: 200, height: 80)
@@ -145,6 +146,38 @@ final class NativeControlStageTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes().map(\.label), ["City"])
         view.update(context: context(hosted: nil))
         XCTAssertEqual(screen.accessNodes().map(\.label), ["Name", "City"])
+    }
+
+    func testShakeWholeMovesContainerAndHostedControlTogetherAndBeepsOnce() throws {
+        let inside = Input(), outside = Input()
+        let beep = Screen.beep
+        var beeps = 0
+        Screen.beep = { beeps += 1 }
+        defer { Screen.beep = beep }
+        let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { element, _ in
+            guard element.kind == .textField else { return nil }
+            return element.style.id == "inside" ? inside : outside
+        })
+        let (view, screen) = try show("""
+        state a = ""
+        state b = ""
+        VStack(spacing: 0) {
+            HStack { TextField("Inside", text: $a).frame(width: 120, height: 30).id("inside") }.frame(width: 180, height: 40).background(.card).id("card")
+            TextField("Outside", text: $b).frame(width: 120, height: 30).id("outside")
+        }
+        """, context)
+        let card = try XCTUnwrap(screen.element(withId: "card"))
+        let now = 5.0
+        LoomHostMotion.now = { now }
+        view.shakeWhole(id: "card")
+        XCTAssertEqual(beeps, 1)
+        frame(Float(size.width), Float(size.height), 1, now)
+        XCTAssertEqual(beeps, 1)
+        XCTAssertEqual(try XCTUnwrap(screen.painter.shakes.offset(card, at: now)), -LoomShakeMotion.distance)
+        XCTAssertEqual(Double(inside.field.shownFrame.minX - inside.field.frame.minX), -LoomShakeMotion.distance, accuracy: 0.01)
+        XCTAssertEqual(Double(outside.field.shownFrame.minX - outside.field.frame.minX), 0)
+        XCTAssertEqual(inside.shakes, 0)
+        XCTAssertFalse(view.window?.focusTarget === inside.field)
     }
 }
 #endif

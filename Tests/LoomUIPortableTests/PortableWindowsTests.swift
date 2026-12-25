@@ -2,8 +2,9 @@
 import Foundation
 import LoomCompiler
 import LoomCore
+import LoomCoreAnimation
 @testable import LoomNavigation
-@testable import LoomUI
+@_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
 final class PortableWindowsTests: XCTestCase {
@@ -11,6 +12,7 @@ final class PortableWindowsTests: XCTestCase {
         var log: [String] = []
         func present(_ window: LoomPresentedWindow) { log.append("present \(window.name)") }
         func withdraw(_ window: LoomPresentedWindow) { log.append("withdraw \(window.name)") }
+        func activate(_ window: LoomPresentedWindow) { log.append("activate \(window.name)") }
         func place(_ window: LoomPresentedWindow, _ frame: CGRect) { log.append("place \(Int(frame.minX)) \(Int(frame.width))") }
         func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool) { log.append("full \(full)") }
         func setTitle(_ window: LoomPresentedWindow, _ title: String) { log.append("title \(title)") }
@@ -43,7 +45,7 @@ final class PortableWindowsTests: XCTestCase {
         window.slide(by: CGSize(width: 10, height: 0))
         window.toggleFullScreen(nil)
         window.orderOut(nil)
-        XCTAssertEqual(presenter.log, ["present Sample", "present Sample", "title Title", "place 5 200", "place 15 200", "full true", "withdraw Sample"])
+        XCTAssertEqual(presenter.log, ["present Sample", "present Sample", "activate Sample", "title Title", "place 5 200", "place 15 200", "full true", "withdraw Sample"])
         XCTAssertEqual(window.seen, ["shown", "shown", "full true", "hidden"])
         XCTAssertFalse(window.isVisible)
     }
@@ -55,6 +57,17 @@ final class PortableWindowsTests: XCTestCase {
         window.closeInterceptor = nil
         window.close()
         XCTAssertEqual(window.seen, ["closing", "hidden"])
+    }
+
+    func testTheSystemClosesAndTurnsAWindowWithoutBeingAskedBack() {
+        window.closeInterceptor = { true }
+        window.turned(fullScreen: true)
+        window.turned(fullScreen: true)
+        window.closedBySystem()
+        window.closedBySystem()
+        XCTAssertEqual(presenter.log, [])
+        XCTAssertEqual(window.seen, ["full true", "closing", "hidden"])
+        XCTAssertFalse(window.isVisible)
     }
 
     func testContentFillsTheWindowAndFollowsItsSize() {
@@ -80,7 +93,14 @@ final class PortableWindowsTests: XCTestCase {
         XCTAssertEqual([shade.frame, view.frame], [CGRect](repeating: CGRect(x: 20, y: 30, width: 60, height: 40), count: 2))
         surface.appear(.classic, from: .zero, of: window.root) { _ in }
         XCTAssertEqual(view.alphaValue, 1)
+        XCTAssertTrue(window.root.hitTest(CGPoint(x: 40, y: 50)) === view)
+        surface.fade {}
+        XCTAssertTrue(window.root.hitTest(CGPoint(x: 40, y: 50)) === window.root)
+        surface.appear(.classic, from: .zero, of: window.root) { _ in }
+        XCTAssertTrue(window.root.hitTest(CGPoint(x: 40, y: 50)) === view)
+        surface.fade {}
         surface.remove()
+        XCTAssertTrue(view.userInteractionEnabled)
         XCTAssertTrue(view.superview == nil && window.root.subviews.isEmpty)
         XCTAssertEqual(view.frame, CGRect(x: 1, y: 2, width: 3, height: 4))
         XCTAssertEqual(view.cornerRadius, 2)
@@ -129,7 +149,7 @@ final class PortableWindowsTests: XCTestCase {
                 assert(view.shownFrame, expected)
                 XCTAssertEqual(shadow.hosted.shownFrame.offsetBy(dx: whole.minX, dy: whole.minY).midX, expected.midX, accuracy: 1e-6)
                 XCTAssertEqual(shadow.hosted.shownScale.width, view.shownScale.width, accuracy: 1e-6)
-                XCTAssertEqual(shadow.shownOpacity, view.shownOpacity, accuracy: 1e-6)
+                XCTAssertEqual(shadow.hosted.shownOpacity, view.shownOpacity, accuracy: 1e-6)
                 XCTAssertEqual(view.shownOpacity == 0, seconds == 0)
                 XCTAssertEqual(ends, [])
             }
@@ -142,30 +162,71 @@ final class PortableWindowsTests: XCTestCase {
         }
     }
 
+    private func assert(_ view: LoomHostView, shows part: CGRect, line: UInt = #line) {
+        assert(view.shownFrame, part, line: line)
+        assert(view.shownContent?.offsetBy(dx: view.shownFrame.minX, dy: view.shownFrame.minY), view.frame, line: line)
+    }
+
     func testAPopoverIsUncoveredFromItsSource() throws {
         try timed { pass in
-            let (surface, view, shadow, button) = try popover()
+            let (surface, view, shadow, button) = try popover(), whole = view.frame
             var ends: [Bool] = []
             surface.appear(.reveal, from: button.bounds, of: button) { ends.append($0) }
             for seconds in [0, 0.05] {
                 pass(seconds)
                 let left = spring(0.25, seconds)
-                assert(view.shownMask?.frame, CGRect(x: -50 * left, y: 60 * left, width: 100 - 60 * left, height: 60 - 40 * left))
-                XCTAssertEqual(view.shownMask?.radius, 8)
-                assert(window.root.subviews[2].frame, CGRect(x: 60 - 50 * left, y: 10 + 60 * left, width: 100 - 60 * left, height: 60 - 40 * left))
-                XCTAssertEqual([window.root.subviews[2].backgroundColor, view.backgroundColor], [.white, .clear])
-                XCTAssertEqual(view.shownFrame, view.frame)
+                assert(view, shows: CGRect(x: 60 - 50 * left, y: 10 + 60 * left, width: 100 - 60 * left, height: 60 - 40 * left))
+                XCTAssertEqual(view.frame, whole)
                 XCTAssertEqual(view.shownOpacity, 1)
-                XCTAssertEqual(shadow.shownOpacity == 0, seconds == 0)
+                XCTAssertEqual(shadow.hosted.shownFrame, shadow.hosted.frame)
+                XCTAssertEqual(shadow.hosted.shownOpacity == 0, seconds == 0)
             }
             XCTAssertEqual(ends, [])
             pass(1)
             XCTAssertEqual(ends, [true])
-            XCTAssertNil(view.shownMask)
-            XCTAssertEqual([window.root.subviews[2].backgroundColor, view.backgroundColor], [.clear, .white])
-            XCTAssertEqual(window.root.subviews[2].frame, .zero)
-            surface.move(to: CGRect(x: 50, y: 0, width: 120, height: 90), corner: 9)
-            XCTAssertNil(view.layer?.mask)
+            XCTAssertEqual(view.shownFrame, whole)
+            XCTAssertNil(view.shownContent)
+        }
+    }
+
+    func testAnInterruptedRevealGoesOnFromItsPresentation() throws {
+        try timed { pass in
+            let (surface, view, _, button) = try popover(), layer = try XCTUnwrap(view.layer)
+            surface.appear(.reveal, from: button.bounds, of: button) { _ in }
+            pass(0)
+            pass(0.05)
+            let seen = try XCTUnwrap(layer.presentation()).bounds, frame = view.shownFrame, content = try XCTUnwrap(view.shownContent)
+            assert(seen, CGRect(x: frame.minX - view.frame.minX, y: frame.minY - view.frame.minY, width: frame.width, height: frame.height))
+            layer.apply(.named("linear", 1), keyPath: "bounds", from: seen, to: layer.bounds, key: "popoverBounds")
+            pass(0)
+            assert(view.shownFrame, frame)
+            assert(view.shownContent, content)
+            surface.remove()
+        }
+    }
+
+    func testAPopoverIsUncoveredFromItsCornerFasterAcrossThanDown() throws {
+        try timed { pass in
+            let (surface, view, shadow, button) = try popover(), whole = view.frame
+            var ends: [Bool] = []
+            surface.appear(.bottomRight, from: button.bounds, of: button) { ends.append($0) }
+            for (step, seconds) in [0, 0.03, 0.06, 0.12, 0.15].enumerated() {
+                pass(step == 0 ? 0 : seconds - [0, 0.03, 0.06, 0.12, 0.15][step - 1])
+                func left(_ duration: Double) -> CGFloat { CGFloat(1 - LoomAnimationTiming.bezier(0, 0.55, 0.45, 1, min(1, seconds / duration))) }
+                let across = 50 * left(0.12), down = 42 * left(0.18)
+                assert(view, shows: CGRect(x: 60 + across, y: 10 + down, width: 100 - across, height: 60 - down))
+                XCTAssertEqual(view.shownOpacity, 1 - Double(left(0.06)), accuracy: 1e-6)
+                XCTAssertEqual(shadow.hosted.shownOpacity, 1 - Double(left(0.2)), accuracy: 1e-6)
+                XCTAssertEqual(shadow.hosted.shownFrame, shadow.hosted.frame)
+            }
+            XCTAssertEqual(ends, [])
+            pass(0.04)
+            XCTAssertEqual(view.shownFrame, whole)
+            XCTAssertNil(view.shownContent)
+            XCTAssertEqual(ends, [])
+            pass(0.011)
+            XCTAssertEqual(ends, [true])
+            XCTAssertFalse(LoomHostMotion.isRunning)
         }
     }
 
@@ -176,14 +237,13 @@ final class PortableWindowsTests: XCTestCase {
                 var ends: [Bool] = []
                 surface.appear(motion, from: button.bounds.offsetBy(dx: 400, dy: 400), of: button) { ends.append($0) }
                 pass(seconds - 0.01)
-                let near = motion == .reveal ? try XCTUnwrap(view.shownMask).frame : view.shownFrame
+                let near = view.shownFrame
                 XCTAssertNotEqual(near, whole)
                 for gap in [near.minX, near.minY, near.maxX - 360, near.maxY - 400] { XCTAssertEqual(gap, 0, accuracy: 0.7) }
                 XCTAssertEqual(ends, motion == .reveal ? [] : [true])
                 XCTAssertTrue(LoomHostMotion.isRunning)
                 pass(0.011)
                 XCTAssertEqual(ends, [true])
-                XCTAssertNil(view.shownMask)
                 XCTAssertEqual(view.shownFrame, whole)
                 XCTAssertEqual(shadow.hosted.shownFrame, shadow.hosted.frame)
                 XCTAssertFalse(LoomHostMotion.isRunning)
@@ -204,27 +264,12 @@ final class PortableWindowsTests: XCTestCase {
                     pass(0.05)
                     surface.tint(black)
                     let shown = own == .clear ? black : own
-                    XCTAssertEqual(window.root.subviews.map(\.backgroundColor), [.clear, shown, .clear])
+                    XCTAssertEqual(window.root.subviews.map(\.backgroundColor), [.clear, shown])
                     if !closes { pass(1) }
-                    if !closes { XCTAssertEqual(view.backgroundColor, shown) }
+                    XCTAssertEqual(view.backgroundColor, shown)
                     surface.remove()
                     XCTAssertEqual(view.backgroundColor, own)
                 }
-            }
-        }
-    }
-
-    func testAPopoverGivesTheMaskOfItsViewBack() throws {
-        for closes in [false, true] {
-            try timed { pass in
-                let (surface, view, _, button) = try popover(), own = SimpleLayer()
-                view.layer?.mask = own
-                surface.appear(.reveal, from: button.bounds, of: button) { _ in }
-                pass(0.05)
-                XCTAssertNotNil(view.shownMask)
-                if closes { surface.remove() } else { pass(1) }
-                XCTAssertTrue(view.layer?.mask === own)
-                XCTAssertNil(view.shownMask)
             }
         }
     }
@@ -242,7 +287,7 @@ final class PortableWindowsTests: XCTestCase {
                     let (surface, view, _, _) = try popover(), source = turned ? CGRect(x: 65, y: 60, width: 20, height: 10) : CGRect(x: 15, y: 60 - offset, width: 20, height: 10)
                     surface.appear(motion, from: button.bounds, of: button) { _ in }
                     pass(0)
-                    if motion == .reveal { assert(view.shownMask?.frame.offsetBy(dx: 60, dy: 10), source) } else { assert(view.shownFrame, CGRect(x: source.midX - 5, y: source.midY - 3, width: 10, height: 6)) }
+                    if motion == .reveal { assert(view, shows: source) } else { assert(view.shownFrame, CGRect(x: source.midX - 5, y: source.midY - 3, width: 10, height: 6)) }
                     surface.remove()
                 }
             }
@@ -261,8 +306,8 @@ final class PortableWindowsTests: XCTestCase {
                     if removes { surface.remove() } else { pass(1) }
                     XCTAssertEqual(ends, 1)
                     XCTAssertFalse(LoomHostMotion.isRunning)
-                    XCTAssertFalse(view.isAnimatingKeyframes || shadow.hosted.isMoving)
-                    XCTAssertNil(view.shownMask)
+                    XCTAssertFalse(view.layer?.isMoving == true || shadow.hosted.isMoving)
+                    XCTAssertNil(view.shownContent)
                     XCTAssertEqual(view.superview == nil, removes)
                     XCTAssertEqual(view.backgroundColor, removes ? .clear : .white)
                 }
@@ -277,24 +322,49 @@ final class PortableWindowsTests: XCTestCase {
                 var ends: [Bool] = [], closed = 0
                 surface.appear(motion, from: button.bounds, of: button) { ends.append($0) }
                 pass(0.05)
-                let shown = view.shownOpacity
+                let shown = view.shownOpacity, shade = shadow.hosted.shownOpacity, frame = view.shownFrame
                 surface.fade { closed += 1 }
                 XCTAssertEqual(view.shownOpacity, shown, accuracy: 1e-6)
+                XCTAssertEqual(shadow.hosted.shownOpacity, shade, accuracy: 1e-6)
+                XCTAssertEqual(view.shownFrame, frame)
                 pass(0.05)
                 XCTAssertLessThan(view.shownOpacity, shown)
-                XCTAssertLessThan(shadow.shownOpacity, 1)
+                XCTAssertLessThan(shadow.hosted.shownOpacity, shade)
+                XCTAssertGreaterThan(view.shownFrame.width, frame.width)
                 XCTAssertEqual(closed, 0)
                 pass(0.11)
                 XCTAssertEqual(closed, 1)
-                XCTAssertEqual(window.root.subviews.dropFirst().map(\.shownOpacity), [0, 0, 0])
+                XCTAssertEqual([view.shownOpacity, shadow.hosted.shownOpacity], [0, 0])
+                pass(1)
+                XCTAssertFalse(LoomHostMotion.isRunning)
                 surface.remove()
                 XCTAssertEqual(ends.count, 1)
                 XCTAssertEqual(window.root.subviews, [button])
-                XCTAssertFalse(view.isAnimatingKeyframes)
+                XCTAssertNil(view.layer?.animationKeys())
+                XCTAssertNil(shadow.hosted.animationKeys())
                 XCTAssertFalse(LoomHostMotion.isRunning)
-                XCTAssertNil(view.layer?.mask)
                 XCTAssertEqual(view.shownFrame, .zero)
                 XCTAssertEqual(view.shownOpacity, 1)
+            }
+        }
+    }
+
+    func testAnOpeningReplacedByAnotherReportsItsEndOnce() throws {
+        let motions = [LoomPopoverSurface.Motion.classic, .reveal, .bottomRight]
+        for first in motions {
+            for second in motions {
+                try timed { pass in
+                    let (surface, view, shadow, button) = try popover(), whole = view.frame
+                    var ends: [String] = []
+                    surface.appear(first, from: button.bounds, of: button) { _ in ends.append("first") }
+                    pass(0.05)
+                    surface.appear(second, from: button.bounds, of: button) { ends.append("second \($0)") }
+                    pass(1)
+                    XCTAssertEqual(ends.sorted(), ["first", "second true"], "\(first) \(second)")
+                    XCTAssertEqual(view.shownFrame, whole)
+                    XCTAssertEqual([view.shownOpacity, shadow.hosted.shownOpacity], [1, 1])
+                    XCTAssertFalse(LoomHostMotion.isRunning)
+                }
             }
         }
     }
@@ -309,17 +379,15 @@ final class PortableWindowsTests: XCTestCase {
                 surface.move(to: next, corner: 9)
                 pass(0.05)
                 if motion == .reveal {
-                    let left = spring(0.25, 0.1), shown = CGRect(x: 50 - 40 * left, y: 20 + 50 * left, width: 120 - 80 * left, height: 50 - 30 * left)
-                    assert(view.shownMask?.frame, shown.offsetBy(dx: -50, dy: -20))
-                    assert(window.root.subviews[2].frame, shown)
-                    XCTAssertEqual(view.shownMask?.radius, 9)
+                    let left = spring(0.25, 0.1)
+                    assert(view, shows: CGRect(x: 50 - 50 * left, y: 20 + 60 * left, width: 120 - 60 * left, height: 50 - 40 * left))
+                    XCTAssertEqual(view.shownCornerRadius, 9)
                 }
                 pass(1)
                 XCTAssertEqual(view.shownFrame, next)
                 XCTAssertEqual(shadow.frame, next)
                 XCTAssertEqual(shadow.hosted.shownFrame, shadow.hosted.frame)
-                XCTAssertNil(view.shownMask)
-                XCTAssertEqual(window.root.subviews[2].frame, .zero)
+                XCTAssertNil(view.shownContent)
             }
         }
     }
@@ -338,7 +406,6 @@ final class PortableWindowsTests: XCTestCase {
                 XCTAssertEqual(view.shownFrame, frame)
                 XCTAssertEqual(view.shownOpacity, 1)
                 XCTAssertEqual(view.cornerRadius, 6)
-                XCTAssertNil(view.shownMask)
                 pass(1)
                 XCTAssertEqual(view.shownFrame, frame)
                 XCTAssertEqual(ends, [false])
@@ -352,16 +419,16 @@ final class PortableWindowsTests: XCTestCase {
             let (surface, view, _, button) = try popover(), second = LoomHostView(frame: .zero)
             surface.appear(.reveal, from: button.bounds, of: button) { _ in }
             pass(0.02)
-            XCTAssertTrue(window.root.subviews[2].frame.contains(CGPoint(x: 40, y: 75)))
+            XCTAssertTrue(view.shownFrame.contains(CGPoint(x: 40, y: 75)))
             XCTAssertTrue(window.root.hitTest(CGPoint(x: 40, y: 75)) === button)
             XCTAssertTrue(window.root.hitTest(CGPoint(x: 165, y: 40)) === window.root)
             let other = LoomPopoverSurface(second, in: window.root, frame: CGRect(x: 100, y: 20, width: 90, height: 40), corner: 8, background: .white)
-            XCTAssertTrue(window.root.subviews[3] === view)
-            XCTAssertEqual(window.root.subviews.count, 7)
+            XCTAssertTrue(window.root.subviews[2] === view)
+            XCTAssertEqual(window.root.subviews.count, 5)
             XCTAssertTrue(window.root.subviews.last === second)
             XCTAssertTrue(window.root.hitTest(CGPoint(x: 120, y: 30)) === second)
             other.remove()
-            XCTAssertEqual(window.root.subviews.count, 4)
+            XCTAssertEqual(window.root.subviews.count, 3)
         }
     }
 
@@ -467,6 +534,23 @@ final class PortableWindowsTests: XCTestCase {
         XCTAssertEqual(event.characters, "\r")
         XCTAssertEqual(event.eventModifiers, .shift)
         XCTAssertEqual(event.locationInWindow, CGPoint(x: 3, y: 4))
+    }
+
+    func testAWindowOverAnotherKnowsThePointerThatTheOtherOneHeardLast() {
+        let overlay = Window(size: CGSize(width: 240, height: 140)), stranger = Window(size: CGSize(width: 200, height: 100))
+        window.setFrameOrigin(CGPoint(x: 50, y: 60))
+        overlay.setFrameOrigin(CGPoint(x: 30, y: 40))
+        overlay.pointerHost = window
+        func hear(_ kind: LoomEventKind, _ window: LoomViewWindow, _ x: CGFloat, _ y: CGFloat) { _ = window.send(HostEvent(kind, in: window, at: CGPoint(x: x, y: y))) }
+        hear(.primaryDragged, window, 10, 20)
+        XCTAssertEqual([window, overlay, stranger].map(\.mouseLocationOutsideOfEventStream), [CGPoint(x: 10, y: 20), CGPoint(x: 30, y: 40), CGPoint(x: -1, y: -1)])
+        hear(.moved, overlay, 5, 6)
+        XCTAssertEqual([window, overlay].map(\.mouseLocationOutsideOfEventStream), [CGPoint(x: -15, y: -14), CGPoint(x: 5, y: 6)])
+        hear(.moved, window, 7, 8)
+        hear(.exited, overlay, -1, -1)
+        XCTAssertEqual([window, overlay].map(\.mouseLocationOutsideOfEventStream), [CGPoint(x: 7, y: 8), CGPoint(x: 27, y: 28)])
+        hear(.moved, stranger, 1, 2)
+        XCTAssertEqual([window, stranger].map(\.mouseLocationOutsideOfEventStream), [CGPoint(x: 7, y: 8), CGPoint(x: 1, y: 2)])
     }
 }
 #endif

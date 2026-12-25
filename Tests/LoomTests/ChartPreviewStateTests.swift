@@ -36,7 +36,7 @@ final class ChartPreviewStateTests: XCTestCase {
         var state = preview()
         state.applyInteractiveVisible(["a"])
         XCTAssertEqual(state.visibleMask, [true, false])
-        state.beginPieZoom(data: state.data, range: 0...0.5)
+        state.showPie(ChartPieZoom(data: state.data, range: 0...0.5))
         configure(&state, value: 2)
         XCTAssertFalse(state.isPieZoomed)
         XCTAssertEqual(state.visibleMask, [true, false])
@@ -98,7 +98,7 @@ final class ChartPreviewStateTests: XCTestCase {
         state.setInteractiveRange(0.4...0.9)
         XCTAssertEqual(state.cursor(at: CGPoint(x: 96, y: 10), in: area), "resizeLeftRight")
         XCTAssertNil(state.cursor(at: CGPoint(x: 96, y: 60), in: area))
-        state.beginPieZoom(data: state.data, range: 0...0.5)
+        state.showPie(ChartPieZoom(data: state.data, range: 0...0.5))
         XCTAssertEqual(state.range, 0...0.5)
         XCTAssertTrue(state.isPaged)
         XCTAssertEqual(state.selectAdjacentPage(1), 0.5...1)
@@ -110,7 +110,7 @@ final class ChartPreviewStateTests: XCTestCase {
 
     func testADragInAPieStaysOnItsDays() throws {
         var state = preview()
-        state.beginPieZoom(data: state.data, range: 0...0.5)
+        state.showPie(ChartPieZoom(data: state.data, range: 0...0.5))
         XCTAssertNil(state.beginDrag(at: 116, in: area, clicks: 1))
         XCTAssertEqual(try XCTUnwrap(state.continueDrag(to: 196, in: area)), 0.5...1)
         XCTAssertEqual(state.range, 0.5...1)
@@ -132,19 +132,19 @@ final class ChartPreviewStateTests: XCTestCase {
     func testAPieKeepsTheRangeOfTheStripForItsEnd() {
         var state = preview()
         state.setInteractiveRange(0.1...0.4)
-        state.beginPieZoom(data: state.data, range: 0...0.5)
+        state.showPie(ChartPieZoom(data: state.data, range: 0...0.5))
         state.setInteractiveRange(0.5...1)
         configure(&state, range: .null)
         XCTAssertEqual(state.range, 0.5...1)
         XCTAssertFalse(state.updateRange(pair(0.2, 0.8)))
         XCTAssertEqual(state.range, 0.5...1)
-        state.endPieZoom()
+        state.showPie(nil)
         XCTAssertFalse(state.isPieZoomed)
         XCTAssertEqual(state.range, 0.2...0.8)
         state.setInteractiveRange(0.1...0.4)
-        state.beginPieZoom(data: state.data, range: 0...0.5)
+        state.showPie(ChartPieZoom(data: state.data, range: 0...0.5))
         state.setInteractiveRange(0.5...1)
-        state.endPieZoom()
+        state.showPie(nil)
         XCTAssertEqual(state.range, 0.1...0.4)
     }
 
@@ -172,7 +172,7 @@ final class ChartPreviewStateTests: XCTestCase {
         XCTAssertEqual(state.take(.period(.shorter)), 0.25...0.75)
         XCTAssertEqual(state.range, 0.25...0.75)
         XCTAssertEqual(state.take(.period(.whole)), 0...1)
-        state.beginPieZoom(data: state.data, range: 0...0.5)
+        state.showPie(ChartPieZoom(data: state.data, range: 0...0.5))
         XCTAssertEqual(state.take(.page(1)), 0.5...1)
     }
 
@@ -188,12 +188,12 @@ final class ChartPreviewStateTests: XCTestCase {
         XCTAssertNil(step())
         state.applyInteractiveVisible(["a"])
         XCTAssertEqual(step()?.mask, [true, false])
-        state.beginPieZoom(data: ChartData(x: [0], series: series(["a", "b"])), range: 0...1)
+        state.showPie(ChartPieZoom(data: ChartData(x: [0], series: series(["a", "b"])), range: 0...1))
         key = nil
         let zoomed = step()
         XCTAssertEqual(zoomed?.type, .stackedBars)
         XCTAssertEqual(zoomed?.count, 1)
-        state.endPieZoom()
+        state.showPie(nil)
         XCTAssertEqual(step()?.count, 2)
     }
 

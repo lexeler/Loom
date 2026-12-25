@@ -65,6 +65,66 @@ final class MatchedExitTests: XCTestCase {
         XCTAssertEqual(from.y, layer.position.y, accuracy: 0.5)
     }
 
+    private func makeUnstyled() throws -> LoomView {
+        let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+        state big = false
+        ZStack(alignment: .topLeading) {
+            if big {
+                Rect().fill(.blue).frame(width: 80, height: 80).matchedGeometry("m").id("new")
+            } else {
+                Rect().fill(.red).frame(width: 40, height: 40).matchedGeometry("m").id("old")
+            }
+        }
+        """).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        view.structuralAnimation = 0
+        view.updateNow()
+        return view
+    }
+
+    func testAMatchedMoveWithoutAStyleCurveUsesDefaultTimingAtTheStyleDuration() throws {
+        let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+        state big = false
+        ZStack(alignment: .topLeading) {
+            if big {
+                Rect().fill(.blue).frame(width: 80, height: 80).matchedGeometry("m").animation(0.3).id("new")
+            } else {
+                Rect().fill(.red).frame(width: 40, height: 40).matchedGeometry("m").animation(0.3).id("old")
+            }
+        }
+        """).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        view.structuralAnimation = 0
+        view.updateNow()
+        view.runtime.set("big", .bool(true))
+        view.updateNow()
+        let layer = try XCTUnwrap(view.element(id: "new")?.renderObject as? LoomLayer)
+        let move = try XCTUnwrap(layer.animation(forKey: "loom.matched.position") as? CABasicAnimation)
+        XCTAssertFalse(move is CASpringAnimation)
+        XCTAssertEqual(move.duration, 0.3, accuracy: 0.001)
+        XCTAssertEqual(move.timingFunction, CAMediaTimingFunction(name: .default))
+    }
+
+    func testAMatchedMoveTakesTheUpdateCurveThenEaseOut() throws {
+        let spring = LoomCurve(kind: .spring(mass: 1, stiffness: 555.027, damping: 47.118, springDuration: 0.5), duration: 0.5, delay: 0)
+        let springView = try makeUnstyled()
+        springView.runtime.animateNextFlush(0.5, curve: spring)
+        springView.runtime.set("big", .bool(true))
+        springView.updateNow()
+        let springLayer = try XCTUnwrap(springView.element(id: "new")?.renderObject as? LoomLayer)
+        let springMove = try XCTUnwrap(springLayer.animation(forKey: "loom.matched.position"))
+        XCTAssertTrue(springMove is CASpringAnimation)
+        XCTAssertEqual(springMove.duration, 0.5, accuracy: 0.001)
+
+        let easedView = try makeUnstyled()
+        easedView.runtime.animateNextFlush(0.4)
+        easedView.runtime.set("big", .bool(true))
+        easedView.updateNow()
+        let easedLayer = try XCTUnwrap(easedView.element(id: "new")?.renderObject as? LoomLayer)
+        let easedMove = try XCTUnwrap(easedLayer.animation(forKey: "loom.matched.position") as? CABasicAnimation)
+        XCTAssertFalse(easedMove is CASpringAnimation)
+        XCTAssertEqual(easedMove.duration, 0.4, accuracy: 0.001)
+        XCTAssertEqual(easedMove.timingFunction, CAMediaTimingFunction(name: .easeOut))
+    }
+
     func testAMatchedCircleStaysRoundWhileItGrows() throws {
         let view = LoomView(document: try Document(data: LoomCompiler.compile("""
         state big = false

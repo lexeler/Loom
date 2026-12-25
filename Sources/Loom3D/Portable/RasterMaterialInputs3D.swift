@@ -16,7 +16,7 @@ final class RasterMaterialInputs3D: MaterialInputs3D {
             case let .noise(seed, w, h):
                 guard let space = LoomTextureReservation(width: w, height: h) else { return nil }
                 (storage, width, height) = (space, w, h)
-                values = LoomShaderTextureSpec.noise(seed: seed, count: w * h).map { Float($0) / 255 }
+                values = LoomShaderTextureSpec.noiseFloats(seed: seed, count: w * h)
             case let .values(list, w, h):
                 guard let space = LoomTextureReservation(width: w, height: h) else { return nil }
                 (storage, width, height, values) = (space, w, h, list)

@@ -52,6 +52,7 @@ protocol ScreenTextHost: AnyObject {
     func takesCopy(_ text: String, ofSelection: Bool) -> Bool
     func keepsTextSelection(in selected: Element, pressing element: Element) -> Bool
     func pressed(onText: Bool, extending: Bool)
+    func takePointerFocus()
     func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool?
 }
 

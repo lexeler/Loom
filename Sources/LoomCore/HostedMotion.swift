@@ -31,6 +31,14 @@ package struct LoomSlide: Equatable {
 public struct LoomHostedMotion: Equatable {
     package enum Pace: Equatable {
         case timing(LoomTiming), gentleSpring, bouncySpring
+
+        package func curve(over duration: Double) -> LoomCurve {
+            switch self {
+            case let .timing(timing): return .timed(timing, duration: duration, delay: 0)
+            case .gentleSpring: return LoomEntranceTrack.Motion.spring(.soft, seconds: duration).curve(side: .named("linear"))
+            case .bouncySpring: return LoomEntranceTrack.Motion.spring(.stiff, seconds: duration).curve(side: .named("linear"))
+            }
+        }
     }
 
     package struct Slide: Equatable {
@@ -127,4 +135,32 @@ public struct LoomHostedMotion: Equatable {
         guard duration > 0 else { return nil }
         return owner.style.animationCurve ?? LoomCurve(kind: .timing("easeInOut"), duration: duration, delay: 0)
     }
+}
+
+package struct LoomNativeMotion {
+    package let enter: LoomTransition.Side
+    package let exit: LoomTransition.Side?
+    package let owner: Element
+    private let longest: Double
+
+    private init(_ owner: Element, longest: Double) {
+        (self.owner, self.longest) = (owner, longest)
+        let transition = LoomTransition(owner.style.transition)
+        enter = transition.enter
+        exit = transition.exit
+    }
+
+    package static func owner(_ e: Element, longest: Double = .infinity) -> LoomNativeMotion? { LoomHostedMotion.owner(of: e).map { LoomNativeMotion($0, longest: longest) } }
+
+    package func bounded(_ duration: Double) -> Double { min(longest, max(0, duration)) }
+
+    package var duration: Double { bounded(LoomSideMotion.duration(owner.style.animation)) }
+
+    package var timing: LoomTiming { LoomSideMotion.timing(ofView: owner.style.animationCurve) }
+
+    package var curve: LoomCurve? { LoomHostedMotion.moveCurve(of: owner)?.bounded(longest) }
+}
+
+extension LoomCurve {
+    package func bounded(_ longest: Double) -> LoomCurve { LoomCurve(kind: kind, duration: min(longest, duration), delay: min(longest, delay)) }
 }

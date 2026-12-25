@@ -166,7 +166,6 @@ extension Screen {
             if scrolls || child.passesToHost(local, wheel) {
                 wheelPath.taker = child
                 glideOwner = GlideOwner(screen: child)
-                if scrolls, child.glideOwner != nil, child !== hoveredChild { movesUnderPointer = true }
                 return true
             }
             guard waits || child.passesThroughNonInteractive || child.declines(wheel, at: local) else { return false }
@@ -184,7 +183,7 @@ extension Screen {
         if owner.kind == .screen { owner.screen?.endGlide() }
         if owner.kind == .host, let last = owner.last { _ = hostWheel?(last, HostWheel(momentum: .ended)) }
         guard owner.kind == .action, let last = owner.last, let e = owner.element, fieldIsVisible(e), !e.style.disabled,
-              let action = e.style.onScroll, let local = window(e).inverse?.apply(last) else { return }
+              let action = e.style.onScroll, let local = inside(last, of: e) else { return }
         performScroll(action, on: e, at: local, dx: 0, dy: 0, precise: true, momentum: "ended")
     }
 
@@ -230,7 +229,7 @@ extension Screen {
     private func deliverScroll(_ phase: LoomEventPhase, to found: Element?, at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Element? {
         guard case let .delivers(delivery) = scrollRoute.route(phase: phase, momentum: [], find: { found }) else { return nil }
         let e = delivery.element
-        guard fieldIsVisible(e), !e.style.disabled, let action = e.style.onScroll, let local = window(e).inverse?.apply(p) else { return nil }
+        guard fieldIsVisible(e), !e.style.disabled, let action = e.style.onScroll, let local = inside(p, of: e) else { return nil }
         performScroll(action, on: e, at: local, dx: dx, dy: dy, precise: precise, phase: delivery.phase)
         return e
     }
@@ -245,7 +244,6 @@ extension Screen {
         tooltips.dismiss()
         if owner.kind == .screen {
             guard let child = owner.screen, nested.values.contains(where: { $0 === child }) else { return false }
-            if child !== hoveredChild { movesUnderPointer = true }
             return child.glide(child.local(p), dx: dx, dy: dy)
         }
         if owner.kind == .host { return hostWheel?(p, HostWheel(dx: dx, dy: dy, momentum: owner.last == nil ? .began : .changed)) == true }
@@ -258,7 +256,7 @@ extension Screen {
         }
         guard let e = owner.element, fieldIsVisible(e) else { return false }
         if owner.kind == .action {
-            guard let action = e.style.onScroll, !e.style.disabled, let local = window(e).inverse?.apply(p) else { return false }
+            guard let action = e.style.onScroll, !e.style.disabled, let local = inside(p, of: e) else { return false }
             performScroll(action, on: e, at: local, dx: dx, dy: dy, precise: true, momentum: owner.last == nil ? "began" : "changed")
             hoverAfterScroll(p)
             return true

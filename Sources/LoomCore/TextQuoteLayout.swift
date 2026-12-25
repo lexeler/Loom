@@ -7,7 +7,14 @@ public enum TextQuoteMetrics {
     public static let headerInset: CGFloat = 8
     public static let bar: CGFloat = 3
     public static let radius: CGFloat = 3
-
+    public static let fillAlpha: CGFloat = 0.1
+    public static let codeFillAlpha: CGFloat = 0.25
+    public static let headerFillAlpha: CGFloat = 0.2
+    @inlinable public static func backgroundAlpha(code: Bool) -> CGFloat { code ? codeFillAlpha : fillAlpha }
+    @inlinable public static func opensHeader(link: String?, header: String?) -> Bool { link != nil && header?.isEmpty == false }
+    @inlinable public static func headerFrame(in frame: CGRect, hasHeader: Bool) -> CGRect? { hasHeader ? CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: headerBar) : nil }
+    @inlinable public static func headerOrigin(in frame: CGRect, ascent: CGFloat, height: CGFloat) -> CGPoint { CGPoint(x: frame.minX + headerInset, y: frame.minY + headerBaseline(ascent: ascent, height: height)) }
+    @inlinable public static func barFrame(in frame: CGRect, width: CGFloat = bar) -> CGRect { CGRect(x: frame.minX, y: frame.minY, width: width, height: frame.height) }
     public static func headerBaseline(ascent: CGFloat, height: CGFloat) -> CGFloat { floor((headerBar - height) / 2) - 1 + ceil(ascent) }
 
     public static func icon(_ size: CGSize, in box: CGRect, hasHeader: Bool) -> CGRect {
@@ -19,20 +26,50 @@ public enum TextQuoteMetrics {
 public struct TextQuoteStripes {
     public static let step: CGFloat = 18
     public static let slant: CGFloat = 3
+    public static let monochromeBaseAlpha: CGFloat = 0.2
+    public static let monochromeTertiaryAlpha: CGFloat = 0.4
 
     public let isMonochrome: Bool
     public let height: CGFloat
     private let first: CGFloat
 
     public init(secondaryAlpha: CGFloat, hasTertiary: Bool) {
-        isMonochrome = abs(secondaryAlpha - 0.2) < 0.001
+        isMonochrome = abs(secondaryAlpha - Self.monochromeBaseAlpha) < 0.001
         height = hasTertiary ? 6 : 9
         first = hasTertiary ? (isMonochrome ? -2 : 0) : (isMonochrome ? -4 : 5)
     }
-
+    @inlinable public static func radius(_ bar: CGRect, maxRadius: CGFloat = TextQuoteMetrics.radius) -> CGFloat { min(maxRadius, bar.height / 2) }
     public func tops(in bar: CGRect, isTertiary: Bool = false) -> [CGFloat] {
         guard bar.height < 1_000_000 else { return [] }
         return stride(from: 0, to: bar.height, by: Self.step).map { bar.minY + first + $0 + (isTertiary ? height : 0) }
+    }
+    @inlinable public func parallelogram(_ top: CGFloat, in bar: CGRect) -> [CGPoint] {
+        let left = top + Self.slant
+        return [CGPoint(x: bar.minX, y: left), CGPoint(x: bar.maxX, y: top), CGPoint(x: bar.maxX, y: top + height), CGPoint(x: bar.minX, y: left + height)]
+    }
+    public func shape(_ top: CGFloat, in bar: CGRect) -> [CGPoint] {
+        let left = top + Self.slant, radius = Self.radius(bar)
+        guard top < bar.minY + radius || left + height > bar.maxY - radius else { return parallelogram(top, in: bar) }
+        var columns = (0...4).map { step -> (x: CGFloat, corner: CGFloat) in
+            let angle = CGFloat(step) * .pi / 8
+            return (radius * (1 - cos(angle)), radius * (1 - sin(angle)))
+        }
+        if radius < bar.width { columns.append((bar.width, 0)) }
+        var upper: [CGPoint] = [], lower: [CGPoint] = [], last: (point: CGPoint, room: CGFloat)?
+        for (x, corner) in columns {
+            let edge = left - Self.slant * x / bar.width, point = CGPoint(x: bar.minX + x, y: max(edge, bar.minY + corner))
+            let room = min(edge + height, bar.maxY - corner) - point.y
+            if let last, (last.room > 0) != (room > 0) {
+                let part = last.room / (last.room - room)
+                upper.append(CGPoint(x: last.point.x + (point.x - last.point.x) * part, y: last.point.y + (point.y - last.point.y) * part))
+            }
+            if room > 0 {
+                upper.append(point)
+                lower.append(CGPoint(x: point.x, y: point.y + room))
+            }
+            last = (point, room)
+        }
+        return upper + lower.reversed()
     }
 }
 

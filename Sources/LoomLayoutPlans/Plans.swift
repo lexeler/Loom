@@ -10,6 +10,7 @@ public enum LoomPlans {
     public static let drawer = load("DrawerLayout")
     public static let modal = load("ModalLayout")
     public static let chrome = load("ChromeLayout")
+    public static let morph = load("MorphLayout")
 
     private static func load(_ name: String) -> Document {
         guard let url = Bundle.module.url(forResource: name, withExtension: "loomb", subdirectory: "Plans"),

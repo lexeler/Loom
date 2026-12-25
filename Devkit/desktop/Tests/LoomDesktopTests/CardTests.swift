@@ -742,7 +742,7 @@ final class CardTests: XCTestCase {
             let close = try XCTUnwrap(window.accessNodes().first { isModal ? $0.label == "Close" : $0.element.style.id == "done" })
             mouse(1, Float(field.midX), Float(field.midY), 1, 1, 0)
             draw()
-            XCTAssertEqual(window.accessNodes().map(\.label), EditMenu.Command.editing.map(\.title))
+            XCTAssertEqual(window.accessNodes().map(\.label), EditMenu.Command.editing.map { $0.title { _ in nil } })
             close.screen?.perform(close, .press, value: .nan, text: "")
             XCTAssertNotNil(Desktop.card)
             try press("escape")

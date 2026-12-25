@@ -19,6 +19,11 @@ public extension LoomView {
         set { hostRules.rigidRows = newValue }
     }
 
+    var suppressesRowMotion: Bool {
+        get { hostRules.suppressesRowMotion }
+        set { hostRules.suppressesRowMotion = newValue }
+    }
+
     var fadesOffscreenListMoves: Bool {
         get { hostRules.fadesOffscreenMoves }
         set { hostRules.fadesOffscreenMoves = newValue }
@@ -34,7 +39,7 @@ public extension LoomView {
         set {
             guard hostRules.fractionalFrameIDs != newValue else { return }
             hostRules.fractionalFrameIDs = newValue
-            LoomHostMotion.requestFrame()
+            LoomHostMotion.requestFrame(in: window)
         }
     }
 }

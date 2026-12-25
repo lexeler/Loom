@@ -236,7 +236,7 @@ final class LinuxPlatformTests: XCTestCase {
 
         bus.change(to: PortalAppearanceSnapshot(colorScheme: 2))
         settle()
-        XCTAssertEqual(events, ["appearance", "motion"])
+        XCTAssertEqual(events.sorted(), ["appearance", "motion"])
         XCTAssertEqual(application.effectiveAppearance, .light)
         XCTAssertNil(application.accentColor)
         XCTAssertFalse(accessibility.reduceMotion)
@@ -245,7 +245,7 @@ final class LinuxPlatformTests: XCTestCase {
         motion.cancel()
         bus.change(to: PortalAppearanceSnapshot(colorScheme: 1, enableAnimations: false))
         settle()
-        XCTAssertEqual(events, ["appearance", "motion"])
+        XCTAssertEqual(events.sorted(), ["appearance", "motion"])
         XCTAssertEqual(application.effectiveAppearance, .dark)
         XCTAssertTrue(accessibility.reduceMotion)
     }

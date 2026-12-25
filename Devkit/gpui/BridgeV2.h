@@ -14,6 +14,7 @@ void loom_gpui_v2_destroy(LoomSurface surface);
 typedef struct { const LoomBytes *parts; size_t count; } LoomFrame;
 bool loom_gpui_v2(LoomSurface surface, LoomFrame frame);
 bool loom_gpui_v2_stage(LoomSurface surface, LoomFrame frame);
+bool loom_gpui_v2_idle(LoomSurface surface, bool still);
 
 enum LoomOpcode {
     LoomBegin = 1, LoomEnd = 2, LoomQuad = 3, LoomLinearGradient = 4, LoomImage = 5, LoomPath = 6,

@@ -12,18 +12,7 @@ final class TokenList {
         let clear: CGRect
     }
 
-    struct Hit {
-        let token: Token
-        let clears: Bool
-    }
-
-    static let tallest: CGFloat = 108
-    private static let row: CGFloat = 22
-    private static let gap = CGSize(width: 5, height: 4)
-    private static let chrome: CGFloat = 34
-    private static let titleInset: CGFloat = 9
-    private static let clearInset: CGFloat = 8
-    private static let clearSide: CGFloat = 13
+    typealias Hit = LoomTokenHit<Token>
 
     let tokens: [Token]
     let input: CGRect
@@ -41,8 +30,9 @@ final class TokenList {
         self.width = width
         let mirrored = e.rightToLeft
         self.mirrored = mirrored
-        let items = Self.read(source), face = Face(family: Palette.system, size: 14, weight: Palette.weight("regular"))
-        let room = Double(max(0, width - Self.gap.width * 2 - Self.chrome))
+        let items = LoomTokenFlow.read(source).map { (id: $0.id, title: $0.title.split(whereSeparator: \.isNewline).joined(separator: " ")) }
+        let face = Face(family: Palette.system, size: 14, weight: Palette.weight("regular"))
+        let room = Double(max(0, width - LoomTokenFlow.spacing.x * 2 - LoomTokenFlow.tokenChrome))
         let labels = items.map { item in
             let whole = type.line(item.title, face, Ink(0, 0, 0))
             return Double(whole.size.width) <= room ? whole : type.line(item.title, face, Ink(0, 0, 0), width: room)
@@ -55,34 +45,17 @@ final class TokenList {
         }
         lastPart = last
         func placed(_ rect: CGRect) -> CGRect { mirrored ? CGRect(x: width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect }
-        let widths = labels.map { $0.size.width + Self.chrome }, places = Self.place(widths, in: width)
+        let widths = labels.map { $0.size.width + LoomTokenFlow.tokenChrome }, places = LoomTokenFlow.layout(widths: widths, width: width)
         tokens = items.indices.map { i in
             let at = places.origins[i], text = labels[i].size
-            return Token(id: items[i].id, part: parts[i], title: items[i].title, label: labels[i], frame: placed(CGRect(origin: at, size: CGSize(width: widths[i], height: Self.row))),
-                         text: placed(CGRect(origin: CGPoint(x: at.x + Self.titleInset, y: at.y + ((Self.row - text.height) / 2).rounded()), size: text)).origin,
-                         clear: placed(CGRect(x: at.x + widths[i] - Self.clearInset - Self.clearSide, y: at.y + (Self.row - Self.clearSide) / 2, width: Self.clearSide, height: Self.clearSide)))
+            let chip = LoomTokenFlow.token(title: text, clear: CGSize(width: 13, height: 13), rasterized: false)
+            return Token(id: items[i].id, part: parts[i], title: items[i].title, label: labels[i], frame: placed(CGRect(origin: at, size: chip.size)),
+                         text: placed(chip.title.offsetBy(dx: at.x, dy: at.y)).origin,
+                         clear: placed(chip.clear.offsetBy(dx: at.x, dy: at.y)))
         }
         let end = places.end
-        input = placed(CGRect(x: end.x + Self.gap.width, y: end.y, width: max(0, width - end.x - Self.gap.width * 2), height: Self.row))
-        height = max(30, end.y + Self.row + Self.gap.height)
-    }
-
-    static func read(_ value: Value) -> [(id: Int, title: String)] {
-        (value.asList ?? []).enumerated().map { index, item in
-            let fields = item.fields, title = fields.map { $0["title"]?.text ?? $0["name"]?.text ?? "" } ?? item.text
-            return (fields?["id"]?.asInt ?? index, title.split(whereSeparator: \.isNewline).joined(separator: " "))
-        }
-    }
-
-    static func place(_ widths: [CGFloat], in width: CGFloat) -> (origins: [CGPoint], end: CGPoint) {
-        var origins: [CGPoint] = [], at = CGPoint(x: gap.width, y: gap.height)
-        for (index, own) in widths.enumerated() {
-            origins.append(at)
-            at.x += own + gap.width
-            let next = index + 1 < widths.count ? widths[index + 1] : min(80, width / 3)
-            if width - (at.x + next + gap.width) < gap.width { at = CGPoint(x: gap.width, y: at.y + row + gap.height) }
-        }
-        return (origins, at)
+        input = placed(CGRect(x: end.x + LoomTokenFlow.spacing.x, y: end.y, width: max(0, width - end.x - LoomTokenFlow.spacing.x * 2), height: LoomTokenFlow.tokenHeight))
+        height = places.contentHeight
     }
 
     static func hint(_ e: Element) -> String { e.kind == .tokenField && e.style.steps.asList?.isEmpty == false ? "" : e.style.placeholder }
@@ -109,14 +82,14 @@ final class TokenList {
 
     func hit(_ p: CGPoint, in e: Element) -> Hit? {
         let origin = origin(e), at = CGPoint(x: p.x - origin.x, y: p.y - origin.y)
-        return tokens.last { $0.frame.contains(at) && !removed.contains($0.part) }.map { Hit(token: $0, clears: $0.clear.contains(at)) }
+        return LoomTokenHit(at: at, in: tokens, frame: \.frame, clear: \.clear, clearIsLocal: false, active: { !removed.contains($0.part) })
     }
 
     func reveal(_ part: UInt32?, in e: Element) {
         let over = overflow(e), offset = min(max(0, e.scrollOffset.y), over)
         guard over > 0 else { return }
-        let frame = tokens.first { $0.part == part }?.frame ?? input, top = e.style.padding.top + frame.minY - Self.gap.height
-        e.scrollOffset.y = min(over, max(0, min(top, max(offset, top + Self.row + Self.gap.height * 2 - e.frame.height))))
+        let frame = tokens.first { $0.part == part }?.frame ?? input, top = e.style.padding.top + frame.minY - LoomTokenFlow.spacing.y
+        e.scrollOffset.y = min(over, max(0, min(top, max(offset, top + LoomTokenFlow.tokenHeight + LoomTokenFlow.spacing.y * 2 - e.frame.height))))
     }
 
     var kept: [Token] { removed.isEmpty ? tokens : tokens.filter { !removed.contains($0.part) } }

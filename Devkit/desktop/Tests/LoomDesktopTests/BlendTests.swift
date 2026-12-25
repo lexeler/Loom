@@ -69,7 +69,7 @@ final class BlendTests: XCTestCase {
             let painter = Painter(type: type, images: images, document: document)
             let root = session.layout(in: size)
             var draws = 0
-            painter.embed = { _, _, canvas, bounds, _ in
+            painter.embed = { _, _, canvas, bounds, _, _ in
                 draws += 1
                 XCTAssertEqual(canvas.mixing != nil, captureBlend)
                 XCTAssertEqual(canvas.alpha, 1)

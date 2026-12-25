@@ -117,6 +117,29 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertNil(change("items", .list([.int(1)])))
     }
 
+    func testTheCurveOfAnAnimatedUpdateStaysUntilItIsTaken() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        meta structuralAnimation = 0.2
+        state items = [1, 2]
+        state wide = false
+        VStack(spacing: 0) { for item in items key item { Rect().frame(width: wide ? 80 : 40, height: 10) } }
+        """), measurer: FixedMeasurer()), size = CGSize(width: 200, height: 200)
+        func curve(_ slot: String, _ value: Value, _ asked: LoomCurve? = nil) -> LoomCurve? {
+            session.moveCurve = nil
+            if let asked { session.runtime.animateNextFlush(asked.duration, curve: asked) }
+            session.runtime.set(slot, value)
+            _ = session.layout(in: size)
+            return session.moveCurve
+        }
+        _ = session.layout(in: size)
+        XCTAssertNil(curve("wide", .bool(true)))
+        XCTAssertEqual(curve("items", .list([.int(3), .int(1), .int(2)])), LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0))
+        let spring = LoomCurve.spring(response: 0.4, bounce: 0.2)
+        XCTAssertEqual(curve("wide", .bool(false), spring), spring)
+        _ = session.layout(in: size)
+        XCTAssertEqual(session.moveCurve, spring)
+    }
+
     func testRowsBuiltByScrollingOrOnRequestAreNoStructuralUpdate() throws {
         let session = LoomLayoutSession(document: try LoomCompiler.compile("""
         meta structuralAnimation = 0.2

@@ -77,7 +77,7 @@ extension LoomSplit {
     func showResizeCursor() {}
 
     var animationsVisible: Bool {
-        SplitInteractionPolicy.visible(clock: clockNow != nil, window: window, assumed: LoomFrameClock.assumeVisible, showing: { $0.isVisible }, minimized: { _ in false },
+        SplitInteractionPolicy.visible(clock: clockNow != nil, window: window, assumed: LoomFrameClock.assumeVisible, showing: { $0.isVisible && $0.isOccluded != true }, minimized: { $0.isMiniaturized },
                                        hidden: view.isHiddenOrHasHiddenAncestor, empty: bounds.isEmpty)
     }
 }

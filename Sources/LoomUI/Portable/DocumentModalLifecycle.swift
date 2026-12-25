@@ -85,7 +85,7 @@ extension LoomDocumentModal {
     }
 
     static func shouldRelayoutContent(before: CGSize, page: CGSize, contentSize: @autoclosure () -> CGSize, resizing: Bool) -> Bool {
-        before != page || (resizing && contentSize() != page)
+        page != .zero && (before != page || (resizing && contentSize() != page))
     }
 
     static func resizeValues(_ extra: [String: Value], size: CGSize) -> [String: Value] {

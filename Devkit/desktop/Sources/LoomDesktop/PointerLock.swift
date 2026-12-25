@@ -121,6 +121,7 @@ final class PointerLock {
     func scroll(dx: Double, dy: Double, precise: Bool) { screen?.scrollAction(at: place, dx: dx, dy: dy, precise: precise) }
 
     func pinch(by magnification: Double, _ phase: Screen.Pinch) { screen?.pinch(place, by: magnification, phase) }
+    func twist(by degrees: Double, _ phase: Screen.Pinch) { screen?.twist(place, by: degrees, phase) }
 
     static func takesKey(_ name: String, modifiers: UInt32) -> Bool {
         guard let look = active else { return false }

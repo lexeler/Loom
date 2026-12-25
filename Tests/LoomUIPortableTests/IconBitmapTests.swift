@@ -56,7 +56,7 @@ final class IconBitmapTests: XCTestCase {
         let rect = CGRect(x: 1, y: 1, width: 1, height: 1)
         for tint in [nil, LoomColor.white] {
             let target = Target()
-            bitmap.paint(on: target, rect: .zero, tint: tint)
+            for empty in [CGRect.zero, CGRect(x: 1, y: 1, width: 0, height: 1), CGRect(x: 1, y: 1, width: 1, height: 0)] { bitmap.paint(on: target, rect: empty, tint: tint) }
             XCTAssertTrue(target.calls.isEmpty)
             bitmap.paint(on: target, rect: rect, tint: tint)
             XCTAssertTrue(target.pixels === image)

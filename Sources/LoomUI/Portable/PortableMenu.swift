@@ -38,7 +38,7 @@ public final class LoomMenuPanel: LoomHostView {
         self.shadow = shadow.map { LoomMenuShadowLayer(radius: $0.radius, opacity: $0.opacity, drop: $0.drop) }
         edges = (rim ? [look.rim, look.hairline] : []).map { edge in
             let line = SimpleLayer()
-            (line.borderWidth, line.borderColor) = (edge.width, LoomColor(red: edge.gray, green: edge.gray, blue: edge.gray, alpha: edge.alpha))
+            (line.borderWidth, line.borderColor) = (edge.width, LoomColor.loomSRGB(red: edge.gray, green: edge.gray, blue: edge.gray, alpha: edge.alpha))
             (line.cornerRadius, line.zPosition) = (cornerRadius + edge.outset, 1)
             return line
         }
@@ -46,7 +46,7 @@ public final class LoomMenuPanel: LoomHostView {
         super.init(frame: CGRect(origin: .zero, size: content.frame.size))
         (self.cornerRadius, masksToBounds) = (cornerRadius, false)
         self.fill.backgroundColor = fill
-        materialView?.backgroundColor = LoomColor(red: look.ground, green: look.ground, blue: look.ground, alpha: 1)
+        materialView?.backgroundColor = LoomColor.loomSRGB(red: look.ground, green: look.ground, blue: look.ground, alpha: 1)
         for part in [materialView, self.fill].compactMap({ $0 }) {
             (part.cornerRadius, part.isEventLess) = (cornerRadius, true)
             addSubview(part)

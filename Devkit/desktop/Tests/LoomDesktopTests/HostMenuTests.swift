@@ -356,6 +356,81 @@ final class HostMenuTests: HostMenuTestCase {
         XCTAssertEqual(delivered(), ["pick a"])
     }
 
+    func testAnUpdateKeepsTheOpenSubmenuWhenAnotherRowIsHovered() throws {
+        let screen = try open("""
+        on picked(id) { emit("pick", id) }
+        on insertRow() {
+            ui.menuUpdate([
+                ["title": "Pin", "id": "pin"],
+                ["title": "Reply", "id": "reply"],
+                ["title": "Forward", "id": "forward", "items": ["Saved", "Group"]],
+                ["title": "Mute", "id": "mute", "items": ["Hour", "Week"]]
+            ])
+        }
+        on updateMute() {
+            ui.menuUpdate([
+                ["title": "Pin", "id": "pin"],
+                ["title": "Reply", "id": "reply"],
+                ["title": "Forward", "id": "forward", "items": ["Saved", "Group"]],
+                ["title": "Mute", "id": "mute", "items": ["Forever", "Week"]]
+            ])
+        }
+        Rect().fillWidth().fillHeight().onMenu {
+            ui.menu("picked", [
+                ["title": "Reply", "id": "reply"],
+                ["title": "Forward", "id": "forward", "items": ["Saved", "Group"]],
+                ["title": "Mute", "id": "mute", "items": ["Hour", "Day"]]
+            ])
+        }
+        """)
+        click(screen, CGPoint(x: 40, y: 30), button: 1)
+        screen.move(try middle(screen, 0, 2), held: false)
+        screen.frame(size, scale: 1, time: 0.2)
+        XCTAssertEqual(screen.hostMenu?.levels.count, 2)
+        XCTAssertEqual(screen.hostMenu?.levels[1].parentRow, 2)
+        XCTAssertEqual(titles(screen, 1), ["Hour", "Day"])
+
+        screen.move(try middle(screen, 0, 0), held: false)
+        XCTAssertEqual(screen.hostMenu?.levels[0].selected, 0)
+        screen.send("insertRow")
+        XCTAssertEqual(screen.hostMenu?.levels.count, 2)
+        XCTAssertEqual(screen.hostMenu?.levels[1].parentRow, 3)
+        XCTAssertEqual(titles(screen, 1), ["Hour", "Week"])
+
+        screen.move(try middle(screen, 0, 2), held: false)
+        XCTAssertEqual(screen.hostMenu?.levels[0].selected, 2)
+        screen.send("updateMute")
+        XCTAssertEqual(screen.hostMenu?.levels.count, 2)
+        XCTAssertEqual(screen.hostMenu?.levels[1].parentRow, 3)
+        XCTAssertEqual(titles(screen, 1), ["Forever", "Week"])
+    }
+
+    func testUnselectableRowsDoNotBecomeSelectedOnUpdateOrCoveringOpen() throws {
+        prepareDesktopText()
+        let screen = try open("""
+        on picked(id) { emit("pick", id) }
+        on makeSlider() {
+            ui.menuUpdate([
+                ["title": "Speed", "id": "speed", "slider": ["min": 0, "max": 2, "value": 1]],
+                ["title": "Done", "id": "done"]
+            ])
+        }
+        Rect().fillWidth().fillHeight().onTap {
+            ui.menu("picked", [["title": "Speed", "id": "speed"], ["title": "Done", "id": "done"]])
+        }
+        """)
+        click(screen, CGPoint(x: 40, y: 30))
+        XCTAssertTrue(screen.takes("down", modifiers: 0))
+        XCTAssertEqual(screen.hostMenu?.levels.first?.selected, 0)
+        screen.send("makeSlider")
+        XCTAssertNil(screen.hostMenu?.levels.first?.selected)
+        XCTAssertTrue(screen.takes("escape", modifiers: 0))
+
+        let slider: Value = .record(["title": .string("Speed"), "slider": .record(["min": .int(0), "max": .int(2), "value": .int(1)])])
+        XCTAssertTrue(screen.showMenu([slider, .string("Done")], covering: CGRect(x: 40, y: 30, width: 120, height: 28)) { _ in })
+        XCTAssertNil(screen.hostMenu?.levels.first?.selected)
+    }
+
     func testAScreenReaderPressOpensTheMenuAtTheControl() throws {
         let screen = try open("""
         on picked(id) { emit("pick", id) }

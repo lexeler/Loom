@@ -78,7 +78,7 @@ final class HostedHitPolicyTests: XCTestCase {
         return Array(Set(heard)).sorted()
     }
 
-    private let page = ["page hover", "page menu", "page tap"], photo = ["photo hover", "photo menu", "photo tap"], inner = ["inner hover", "inner menu", "inner tap"]
+    private let page = ["page hover", "page menu", "page tap"], photo = ["page hover", "photo hover", "photo menu", "photo tap"], inner = ["inner hover", "inner menu", "inner tap", "page hover"]
 
     func testAViewThatTakesNoHitsLeavesThePointerToTheDocument() throws {
         try show(.none)
@@ -130,7 +130,7 @@ final class HostedHitPolicyTests: XCTestCase {
         try show(.view, photo: "ZStack { Media(\"inner\").fillWidth().fillHeight() }.fillWidth().fillHeight()")
         let holder = try XCTUnwrap(hosted["photo"])
         holder.claimsHitBeforeSubviews = { $0.x < 200 }
-        XCTAssertEqual(use(), [])
+        XCTAssertEqual(use(), ["page hover", "page menu"])
         XCTAssertEqual(use(x: 300), inner)
         (holder.claimsHitBeforeSubviews, holder.hostHitTest) = (nil, { $0.x < 200 ? nil : $1() })
         XCTAssertEqual(use(), page)
@@ -161,7 +161,7 @@ final class HostedHitPolicyTests: XCTestCase {
         hosted["photo"]?.allowsHitTest = { _ in false }
         for kind: UInt32 in 0...2 { mouse(kind, 395, 5, 0, 1, 0) }
         XCTAssertNil(screen.openMenu)
-        XCTAssertEqual(heard, [])
+        XCTAssertEqual(heard, ["page hover"])
         XCTAssertEqual(use(), page)
     }
 
@@ -197,7 +197,7 @@ final class HostedHitPolicyTests: XCTestCase {
             let view = try showPage(slot)
             owner.setPresentationHosts([(try XCTUnwrap(owner.element(id: "part")), host)])
             draw(3)
-            XCTAssertEqual(use(), photo)
+            XCTAssertEqual(use(), photo.filter { $0 != "page hover" })
             view.hitTestRegions = [CGRect(x: 0, y: 0, width: 50, height: 300)]
             XCTAssertEqual(use(), ["cover hover", "cover menu", "cover tap"])
             for each in [view, cover, owner] { each.removeFromSuperview() }
@@ -207,18 +207,18 @@ final class HostedHitPolicyTests: XCTestCase {
 
     func testAViewInsideAPresentedElementFollowsItsPolicy() throws {
         for policy in [LoomNativeHitPolicy.view, .none] {
-            let inner = try slot("inner", Self.photo, policy), owner = try XCTUnwrap(slot("owner", "ZStack { Media(\"inner\").frame(width: 200, height: 200) }.frame(width: 200, height: 200).id(\"part\")", .view).view as? LoomView)
-            owner.media = { _, _ in inner }
+            let slot = try slot("inner", Self.photo, policy), owner = try XCTUnwrap(self.slot("owner", "ZStack { Media(\"inner\").frame(width: 200, height: 200) }.frame(width: 200, height: 200).id(\"part\")", .view).view as? LoomView)
+            owner.media = { _, _ in slot }
             owner.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
             window.root.addSubview(owner)
             owner.updateNow()
-            let cover = try XCTUnwrap(slot("cover", Self.photo, .view).view as? LoomView), host = LoomPresentationHost(frame: owner.frame)
+            let cover = try XCTUnwrap(self.slot("cover", Self.photo, .view).view as? LoomView), host = LoomPresentationHost(frame: owner.frame)
             cover.frame = window.root.bounds
             window.root.addSubview(cover)
             window.root.addSubview(host)
             owner.setPresentationHosts([(try XCTUnwrap(owner.element(id: "part")), host)])
             draw(3)
-            XCTAssertEqual(use(), policy == .view ? self.inner : ["cover hover", "cover menu", "cover tap"])
+            XCTAssertEqual(use(), policy == .view ? inner.filter { $0 != "page hover" } : ["cover hover", "cover menu", "cover tap"])
             for each in [host, cover, owner] { each.removeFromSuperview() }
             draw()
         }

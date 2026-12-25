@@ -1,8 +1,11 @@
 import CLoomHost
 import Foundation
+import LoomCore
 
 enum Desktop {
     static var retitle: (String) -> Void = { loom_host_title($0) }
+    static var shield: (Bool) -> Void = { loom_host_shield($0) }
+    static var signal: () -> Void = { loom_host_signal() }
     static var running: (@escaping () -> Bool) -> Bool = { $0() }
     static var steps: [Options.Step] = []
     static var element: String?
@@ -22,6 +25,7 @@ enum Desktop {
     }
     static var tick: (() -> Double)?
     static var pause: ((Double) -> Void)?
+    static var picturePatience = 5.0
     static var problem: Error?
 
     static func now(at hostTime: Double) -> Double {
@@ -60,7 +64,8 @@ enum Desktop {
                                          { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) }, { index in
                 deliverReplies()
                 guard Int(index) < Desktop.steps.count else {
-                    if Int(index) == Desktop.steps.count, index > 0 { return true }
+                    let extra = Int(index) - Desktop.steps.count
+                    if extra < 16, Desktop.stage?.awaitsPictures() == true || extra == 0 && index > 0 { return true }
                     saveTree()
                     cutPicture()
                     return false
@@ -123,6 +128,13 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
         return
     }
     var p = CGPoint(x: Double(x), y: Double(y))
+    if kind == 5 {
+        Desktop.leavePopovers(at: p)
+        for open in [Desktop.screen].compactMap({ $0 }) + (Desktop.stage?.embeddedScreens ?? []) where open.showsMenu {
+            open.down(p, button: 0, clicks: 1, modifiers: 0)
+        }
+        return
+    }
     if let look = PointerLock.active {
         guard let spot = look.route(kind, p, button: button) else { return }
         p = spot
@@ -241,12 +253,19 @@ func listen() {
     loom_host_on_lift { Desktop.stage?.endScroll(.ended) == true || Desktop.liftScroll() || Desktop.screen?.lift() == true }
     loom_host_on_scroll_start(cancelHostScroll)
     loom_host_on_scroll_cancel(cancelHostScroll)
-    loom_host_on_pinch { kind, x, y, magnification in
-        guard let phase = Screen.Pinch(rawValue: kind) else { return }
-        if let look = PointerLock.active { return look.pinch(by: Double(magnification), phase) }
-        let p = CGPoint(x: Double(x), y: Double(y))
-        if Desktop.stage?.offersPinch(p, by: Double(magnification), phase) != true { Desktop.screen?.pinch(p, by: Double(magnification), phase) }
+    loom_host_on_pinch { kind, x, y, magnification in pinched(.magnify, kind, x, y, magnification) }
+    loom_host_on_turn { kind, x, y, degrees in pinched(.rotate, kind, x, y, degrees) }
+}
+
+private func pinched(_ gesture: LoomEventKind, _ kind: UInt32, _ x: Float, _ y: Float, _ amount: Float) {
+    guard let phase = Screen.Pinch(rawValue: kind) else { return }
+    if let look = PointerLock.active {
+        if gesture == .rotate { look.twist(by: Double(amount), phase) } else { look.pinch(by: Double(amount), phase) }
+        return
     }
+    let p = CGPoint(x: Double(x), y: Double(y))
+    guard Desktop.stage?.offersPinch(gesture, p, by: Double(amount), phase) != true else { return }
+    if gesture == .rotate { Desktop.screen?.twist(p, by: Double(amount), phase) } else { Desktop.screen?.pinch(p, by: Double(amount), phase) }
 }
 
 #if LOOM_CAPTURE

@@ -20,7 +20,7 @@ extension Screen: LoomSurfaceControls {
         guard let target = sequence(first: element, next: { $0.parent }).first(where: Screen.opensMenu),
               let action = target.style.onMenu else { return false }
         let point = window(element).apply(local ?? CGPoint(x: element.frame.width / 2, y: element.frame.height / 2))
-        showMenu(target, action, window(target).inverse?.apply(point) ?? .zero, point)
+        showMenu(target, action, inside(point, of: target) ?? .zero, point)
         return true
     }
 

@@ -10,7 +10,11 @@ extension LoomModalMorphContext {
 }
 
 public extension LoomModalMorph {
-    static func controlImage(_ host: LoomHost, rect: CGRect? = nil) -> LoomPixelImage? { nil }
+    static func controlImage(_ host: LoomHost, rect: CGRect? = nil) -> LoomPixelImage? {
+        guard let view = host.hostView, view.window != nil, case let shown = rect ?? view.bounds, ModalMorphCapture.hasArea(shown.size) else { return nil }
+        return view.picture(in: shown)
+    }
+
     static func controlShape(_ host: LoomHost, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: LoomPlatformCorners) { (host.hostView?.cornerRadius ?? 0, host.hostView?.maskedCorners ?? .all) }
 }
 
@@ -28,17 +32,14 @@ public extension LoomView {
 
     func reload(context: LoomUIContext, document: Document, bindLazyRowResources: ((LoomView) -> Void)? = nil) {
         guard runtime.document != document else {
-            update(context: context, document: document)
-            bindLazyRowResources?(self)
-            return
+            return update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
         }
         let field = focusedFieldId, selection = field == nil ? nil : surface.fieldSelection
         for scroll in scrolling.moves.compactMap(\.scroll) { scroll.scrollOffset.y = restingScrollOffset(of: scroll) }
         let state = LoomReloadState(runtime)
         if field != nil { fieldFocused(nil) }
-        update(context: context, document: document)
-        bindLazyRowResources?(self)
-        updateNow()
+        update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
+        updateIfPending()
         state.hold(in: self, updateImmediately: true)
         state.restore(in: self)
         if let field, focusField(id: field) { surface.fieldSelection = selection }
@@ -56,7 +57,6 @@ public extension LoomView {
     static var busyLoadingText: String { get { LoomBusyTexts.loading } set { LoomBusyTexts.loading = newValue } }
     static var busyDoneText: String { get { LoomBusyTexts.done } set { LoomBusyTexts.done = newValue } }
     static var isReplacingAppearance: Bool { LoomAppearance.isChanging }
-    static func protectOpeningPress(in window: LoomHostWindow?) { LoomOpeningPress.current(in: window)?.protect() }
     func announceLayoutChange(focusingFirst: Bool = false) { postLayoutChange() }
     func adoptBacking(of window: LoomViewWindow?) {}
 
@@ -91,11 +91,30 @@ public extension LoomView {
 
     func shake(id: String, silent: Bool = false) {
         updateIfPending()
-        if let input = element(id: id).flatMap({ slots?.control(of: $0) }) as? LoomNativeTextInput { return input.shake(silent: silent) }
+        if let root = runtime.root {
+            switch LoomShakeMotion.plan(id: id, in: root, silent: silent) {
+            case let .input(element, isSilent):
+                if let input = slots?.control(of: element) as? LoomNativeTextInput {
+                    return isSilent ? input.shake(silent: true) : input.shake()
+                }
+            case let .element(element, beep):
+                if let input = slots?.control(of: element) as? LoomNativeTextInput {
+                    return beep ? input.shake() : input.shake(silent: true)
+                }
+            default:
+                break
+            }
+        }
         surface.wantShake(id, silent: silent)
     }
 
-    func shakeWhole(id: String) { shake(id: id) }
+    func shakeWhole(id: String) {
+        updateIfPending()
+        LoomModalMorph.beep()
+        guard let root = runtime.root, case let .whole(container, _) = LoomShakeMotion.wholePlan(id: id, in: root) else { return }
+        surface.wantShakeWhole(id, silent: true)
+        for host in slots?.hosts(within: container) ?? [] { host.shake(beep: false) }
+    }
 
     func pulseFocus(id: String, since: TimeInterval) {
         updateIfPending()

@@ -82,7 +82,7 @@ extension LoomView {
 
     func showsPresented(_ view: LoomHostView) -> Bool {
         guard let host = view.superview as? LoomPresentationHost, host.owner === self else { return false }
-        return host.window?.isVisible == true && !host.isHiddenOrHasHiddenAncestor
+        return host.window != nil && windowIsVisible(ignoringOcclusion: LoomFrameClock.assumeVisible) && !host.isHiddenOrHasHiddenAncestor
     }
 
     func house(_ view: LoomHostView, of element: Element) -> Bool {
@@ -97,22 +97,6 @@ extension LoomView {
             takeSubview(view)
         }
         return true
-    }
-}
-
-public protocol InteractionContentViewProtocol: AnyObject {
-    func contentInteractionView(for stableId: AnyHashable, animateIn: Bool) -> LoomHostView?
-    func contentInteractionAnchor(for stableId: AnyHashable, animateIn: Bool) -> InteractionContentAnchor?
-    func interactionControllerDidFinishAnimation(interactive: Bool, for stableId: AnyHashable)
-    func addAccesoryOnCopiedView(for stableId: AnyHashable, view: LoomHostView)
-}
-
-public extension InteractionContentViewProtocol {
-    func contentInteractionView(for stableId: AnyHashable, animateIn: Bool) -> LoomHostView? { nil }
-    func addAccesoryOnCopiedView(for stableId: AnyHashable, view: LoomHostView) {}
-
-    func contentInteractionAnchor(for stableId: AnyHashable, animateIn: Bool) -> InteractionContentAnchor? {
-        contentInteractionView(for: stableId, animateIn: animateIn).map(InteractionContentAnchor.init(view:))
     }
 }
 #endif

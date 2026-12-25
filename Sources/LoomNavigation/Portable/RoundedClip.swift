@@ -2,6 +2,20 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
+package struct LoomClipLag {
+    private let offset: CGPoint
+    private let growth: CGSize
+
+    package init(from left: CGRect, to rect: CGRect) {
+        offset = CGPoint(x: left.minX - rect.minX, y: left.minY - rect.minY)
+        growth = CGSize(width: left.width - rect.width, height: left.height - rect.height)
+    }
+
+    package func shown(_ rect: CGRect, _ part: CGFloat) -> CGRect {
+        CGRect(x: rect.minX + offset.x * part, y: rect.minY + offset.y * part, width: max(0, rect.width + growth.width * part), height: max(0, rect.height + growth.height * part))
+    }
+}
+
 public struct LoomRoundedClip: Equatable {
     public var rect: CGRect
     public var corners: LoomCornerGeometry
@@ -35,6 +49,8 @@ public struct LoomRoundedClip: Equatable {
                                          bottomLeading: self.corners.bottomLeading * factor, bottomTrailing: self.corners.bottomTrailing * factor)
         return LoomRoundedClip(rect, corners: corners, isContinuous: isContinuous)
     }
+
+    package func moved(to rect: CGRect) -> LoomRoundedClip { LoomRoundedClip(rect, corners: corners.fitted(to: rect.size), isContinuous: isContinuous) }
 
     public func turned(by turn: LoomViewTurn, around center: CGPoint) -> LoomRoundedClip? {
         guard turn.degrees.remainder(dividingBy: 90) == 0 else { return nil }

@@ -18,12 +18,10 @@ public protocol LoomInkBackend: LoomPictureBackend {
 
 public final class LoomContextInk {
     private let document: Document
-    private let runtime: LoomRuntime
+    let runtime: LoomRuntime
     private let measurer = LoomLabelMeasurer()
     private lazy var layout = LayoutEngine(measurer: measurer)
     private var labels: [String: LoomCoreTextBackend.Label] = [:]
-
-    public convenience init(document: Document) { self.init(document: document, trust: .app) }
 
     public init(document: Document, trust: LoomTrust) {
         self.document = document
@@ -31,31 +29,13 @@ public final class LoomContextInk {
         layout.fractionalFrames = true
     }
 
-    public func prepare(state: [String: Value], size: CGSize, theme: LoomTheme) { prepare(state: state, size: size, theme: theme, fonts: [:]) }
-
-    public func prepare(state: [String: Value], size: CGSize, theme: LoomTheme, images: [String: LoomPixelImage], labels: [String: LoomCoreTextBackend.Label] = [:]) {
-        guard !images.isEmpty else { return prepare(state: state, size: size, theme: theme, fonts: [:], labels: labels) }
-        var resolved = theme
-        resolved.contextImages = images
-        resolved.images = { images[$0] ?? theme.images?($0) }
-        prepare(state: state, size: size, theme: resolved, fonts: [:], labels: labels)
-    }
-
     public func prepare(state: [String: Value], size: CGSize, theme: LoomTheme, fonts: [String: LoomFont], labels: [String: LoomCoreTextBackend.Label] = [:]) {
-        for (name, value) in state { runtime.set(name, value) }
-        _ = runtime.flush()
-        var resolved = theme
-        if !fonts.isEmpty { resolved.nativeFonts.merge(fonts) { _, override in override } }
+        let resolved = resolve(state: state, theme: theme, fonts: fonts)
         measurer.theme = resolved
         self.labels = labels
         runtime.invalidateAllLayout()
         layout.layout(runtime.root, in: size)
     }
-
-    public typealias Geometry = LoomInkGeometry
-
-    public var size: CGSize { runtime.root.frame.size }
-    public func geometry(of id: String) -> Geometry? { Geometry(of: id, in: runtime.root) }
 
     private var inkBackend: LoomInkBackend? { LoomPictureBackends.current as? LoomInkBackend }
 

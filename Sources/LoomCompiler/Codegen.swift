@@ -280,10 +280,6 @@ public enum LoomCompiler {
         }
         return (document, map)
     }
-
-    public static func compileToData(_ source: String) throws -> [UInt8] {
-        [UInt8](try compile(source).encoded())
-    }
 }
 
 final class CompileWork {

@@ -1,4 +1,7 @@
-use super::video::to_new_file;
+use super::{
+    still::{LoomMovieFormat, upright},
+    video::to_new_file,
+};
 use safer_ffi::prelude::*;
 use std::{
     collections::{HashMap, VecDeque},
@@ -41,19 +44,6 @@ const LARGEST_QUEUE: usize = 128 << 20;
 const SOUND_RATE: u32 = 48_000;
 const SOUND_BITS: u32 = 96_000;
 
-#[derive_ReprC]
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct LoomMovieFormat {
-    width: u32,
-    height: u32,
-    turn: u32,
-    sound_rate: u32,
-    bit_rate: u32,
-    bt601: bool,
-    full_range: bool,
-}
-
 struct Waiting {
     request: MediaStreamSourceSampleRequest,
     deferral: MediaStreamSourceSampleRequestDeferral,
@@ -92,17 +82,8 @@ fn with_open<T>(id: u32, work: impl FnOnce(&mut Movie) -> T) -> Option<T> {
 }
 
 impl LoomMovieFormat {
-    fn is_valid(self) -> bool {
-        let edge = |side: u32| (2..=4096).contains(&side) && side.is_multiple_of(2);
-        edge(self.width) && edge(self.height) && self.turn < 4 && self.sound_rate <= 192_000
-    }
-
     fn shown(self) -> (u32, u32) {
         if self.turn.is_multiple_of(2) { (self.width, self.height) } else { (self.height, self.width) }
-    }
-
-    fn byte_count(self) -> usize {
-        self.width as usize * self.height as usize / 2 * 3
     }
 
     fn bit_rate(self) -> u32 {
@@ -230,17 +211,6 @@ fn sample(bytes: &[u8], time: i64, duration: i64) -> Result<MediaStreamSample> {
     Ok(sample)
 }
 
-fn upright<const N: usize>(pixels: &[[u8; N]], width: usize, turn: u32) -> Vec<u8> {
-    let height = pixels.len() / width;
-    let column = |x: usize| (0..height).map(move |y| pixels[y * width + x]);
-    match turn {
-        1 => (0..width).flat_map(|x| column(x).rev()).flatten().collect(),
-        2 => pixels.iter().rev().flatten().copied().collect(),
-        3 => (0..width).rev().flat_map(column).flatten().collect(),
-        _ => pixels.as_flattened().to_vec(),
-    }
-}
-
 fn nv12(planes: &[u8], format: LoomMovieFormat) -> Vec<u8> {
     let (width, height) = (format.width as usize, format.height as usize);
     let (luma, chroma) = planes.split_at(width * height);
@@ -249,34 +219,6 @@ fn nv12(planes: &[u8], format: LoomMovieFormat) -> Vec<u8> {
     let mut picture = upright(luma.as_chunks::<1>().0, width, format.turn);
     picture.extend(upright(&pairs, width / 2, format.turn));
     picture
-}
-
-fn rgba(planes: &[u8], format: LoomMovieFormat) -> Vec<u8> {
-    let (width, height) = (format.width as usize, format.height as usize);
-    let (luma, chroma) = planes.split_at(width * height);
-    let (blue, red) = chroma.split_at(chroma.len() / 2);
-    let (base, luma_scale, chroma_scale) = if format.full_range { (0., 1., 1.) } else { (16., 255. / 219., 255. / 224.) };
-    let (red_part, blue_part) = if format.bt601 { (0.299, 0.114) } else { (0.2126, 0.0722) };
-    let green_part = 1. - red_part - blue_part;
-    let (from_red, from_blue) = ((2. - 2. * red_part) * chroma_scale, (2. - 2. * blue_part) * chroma_scale);
-    let fixed = |value: f32| (value * 65_536.) as i32;
-    let (scale, r_v, b_u) = (fixed(luma_scale), fixed(from_red), fixed(from_blue));
-    let (g_v, g_u) = (fixed(from_red * red_part / green_part), fixed(from_blue * blue_part / green_part));
-    let base = fixed(base * luma_scale) - 32_768;
-    let whole = |value: i32| (value >> 16).clamp(0, 255) as u8;
-    let mut pixels = Vec::with_capacity(width * height);
-    for (y, row) in luma.chunks_exact(width).enumerate() {
-        let start = y / 2 * (width / 2);
-        let chroma = blue[start..start + width / 2].iter().zip(&red[start..start + width / 2]);
-        for (pair, (u, v)) in row.as_chunks::<2>().0.iter().zip(chroma) {
-            let (u, v) = (i32::from(*u) - 128, i32::from(*v) - 128);
-            pixels.extend(pair.map(|luma| {
-                let light = i32::from(luma) * scale - base;
-                [whole(light + r_v * v), whole(light - g_u * u - g_v * v), whole(light + b_u * u), 255]
-            }));
-        }
-    }
-    upright(&pixels, width, format.turn)
 }
 
 fn add_picture(id: u32, (picture, start): (Vec<u8>, i64), end: i64) -> bool {
@@ -290,15 +232,6 @@ fn add_picture(id: u32, (picture, start): (Vec<u8>, i64), end: i64) -> bool {
 
 fn result(done: bool) -> u32 {
     if done { WRITTEN } else { FAILED }
-}
-
-#[ffi_export]
-pub fn loom_movie_pixels(planes: c_slice::Ref<'_, u8>, format: LoomMovieFormat, mut output: c_slice::Mut<'_, u8>) -> bool {
-    let is_whole = format.is_valid() && planes.len() == format.byte_count() && output.len() == planes.len() / 3 * 8;
-    if is_whole {
-        output.copy_from_slice(&rgba(&planes, format));
-    }
-    is_whole
 }
 
 #[ffi_export]

@@ -1,6 +1,6 @@
 import Foundation
+import LoomCore
 import LoomSIMD
-import LoomUI
 
 struct RasterSampler3D {
     typealias Quad = (color: RasterQuad3D, alpha: F4)

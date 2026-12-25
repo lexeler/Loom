@@ -1,7 +1,7 @@
 import Foundation
 import LoomGeometry
 
-public struct LoomGlyphAtlasSpec: Equatable {
+public struct LoomGlyphAtlasSpec: Hashable {
     static let maxGlyphs = 256
     static let fields: Set<String> = ["glyphs", "size", "weight", "design", "features", "font", "digits", "outline", "wrap", "filter"]
 

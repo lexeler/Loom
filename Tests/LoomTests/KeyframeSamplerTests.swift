@@ -51,6 +51,31 @@ final class KeyframeSamplerTests: XCTestCase {
         assertEqual(moments.map { twice.value(at: $0) }, eased.map { $0 * 2 })
     }
 
+    func testATrackRestsUntilItsValueChanges() {
+        func rests(_ values: [Double], _ times: [Double]? = nil, at moments: [Double]) -> [Double?] {
+            moments.map(LoomKeyframeTrack(values, in: keyframes(times: times)).rest)
+        }
+        XCTAssertEqual(rests([0, 40, 40], [0, 0.35, 1], at: [0, 0.2, 0.35, 0.9, 1]), [nil, nil, 1, 1, 1])
+        XCTAssertEqual(rests([5, 5, 5, 9, 9], [0.1, 0.2, 0.5, 0.6, 0.8], at: [0, 0.1, 0.3, 0.5, 0.55, 0.7]), [0.5, 0.5, 0.5, nil, nil, 1])
+        XCTAssertEqual(rests([0, 0, 1, 1], [0, 0.5, 0.5, 1], at: [0.2, 0.5]), [0.5, 1])
+        XCTAssertEqual(rests([3, 3, 3], at: [0, 0.5, 1]), [1, 1, 1])
+        XCTAssertEqual(rests([3], at: [0, 0.5]), [1, 1])
+        XCTAssertEqual(rests([], at: [0.5]), [nil])
+        XCTAssertEqual(rests([.nan, .nan], at: [0.5]), [nil])
+    }
+
+    func testAClockWaitsForAMomentOfTheCycle() {
+        func wait(_ repeatCount: Float, autoreverse: Bool = false, for progress: Double, at now: Double) -> Double? {
+            LoomKeyframeClock(keyframes(duration: 2, repeatCount: repeatCount, autoreverse: autoreverse), start: 10).wait(for: progress, at: now)
+        }
+        XCTAssertEqual(wait(.infinity, for: 1, at: 11), 1)
+        XCTAssertEqual(wait(.infinity, for: 1, at: 13.5), 0.5)
+        XCTAssertEqual(wait(.infinity, for: 0.75, at: 12.5), 1)
+        XCTAssertEqual(wait(0, for: 0.5, at: 9), 2)
+        XCTAssertEqual(wait(2, for: 1, at: 13), 1)
+        XCTAssertNil(wait(.infinity, autoreverse: true, for: 1, at: 11))
+    }
+
     func testKeysAtTheSameTimeJumpToTheLastOfThem() {
         let start = LoomKeyframeTrack([1, 2, 3, 4], in: keyframes(times: [0, 0, 0, 1]))
         assertEqual([0, 0.5].map { start.value(at: $0) }, [3, 3.5])
