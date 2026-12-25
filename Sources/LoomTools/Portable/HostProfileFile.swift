@@ -82,12 +82,6 @@ public struct LoomHostProfileFile: Codable {
         return profile
     }
 
-    static func preludeFile(in directory: URL) -> URL? {
-        let root = directory.standardizedFileURL
-        guard let file = try? LoomPortableJSON.decode(Self.self, file: root.appendingPathComponent(fileName)) else { return nil }
-        return try? file.prelude.map { try resolve($0, in: root) }
-    }
-
     static func isTopicName(_ topic: String) -> Bool {
         !topic.isEmpty && topic.count <= 64 && topic.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
     }
@@ -141,7 +135,7 @@ public struct LoomHostProfileFile: Codable {
         try encoder.encode(file).write(to: directory.appendingPathComponent(fileName), options: options)
     }
 
-    private static func resolve(_ path: String, in root: URL) throws -> URL {
+    package static func resolve(_ path: String, in root: URL) throws -> URL {
         let isDrivePath = path.count >= 2 && path[path.index(after: path.startIndex)] == ":"
         guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("\\"), !isDrivePath else {
             throw LoomToolError("\(path) is outside the profile")

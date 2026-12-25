@@ -106,6 +106,8 @@ zed::register_extension!(Loom);
 
 ## How the server works
 
+The server is a target of its own, `LoomLanguageServer`, that only the command line programs link. `loomc` and `LoomCommandLine` add the `lsp` command.
+
 `LoomDocumentNames` finds where a name is declared. The Mac editor's `sourceLocation` does this inside one document that parses, and `loomc graph` finds uses by name only. An editor also needs imported modules, the scope of a name, and text that is broken because someone is typing.
 
 - One thread reads messages, one answers them in order. Errors are looked for only while no message waits, so completion waits for one running check at most. A request that is cancelled while it waits is answered with "Cancelled".

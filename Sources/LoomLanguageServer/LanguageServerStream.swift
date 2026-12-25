@@ -116,7 +116,7 @@ final class LoomServerQueue {
 }
 
 extension LoomLanguageServer {
-    public func run(input: FileHandle, output: FileHandle) -> Int32 {
+    func run(input: FileHandle, output: FileHandle) -> Int32 {
         #if !os(Windows)
         signal(SIGPIPE, SIG_IGN)
         #endif

@@ -1,5 +1,6 @@
 import Foundation
-@testable import LoomTools
+@testable import LoomLanguageServer
+import LoomTools
 import XCTest
 
 final class LanguageServerProgramTests: XCTestCase {

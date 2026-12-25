@@ -3,6 +3,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 import LoomFuzz
+import LoomLanguageServer
 import LoomTools
 
 public struct LoomCommandLine {
@@ -112,7 +113,7 @@ public struct LoomCommandLine {
     private mutating func run() -> Never {
         LoomHostProfile.current = host.profile
         LoomCompilation.useInProcessCompiler()
-        if args.count > 1, args[1] == "lsp" { exit(LoomPortableCommandLine.serve(Array(args.dropFirst(2)), host: host.profile, command: host.command)) }
+        if args.count > 1, args[1] == "lsp" { exit(LoomLanguageServer.serve(Array(args.dropFirst(2)), host: host.profile, command: host.command)) }
         let developerCLI = ProcessInfo.processInfo.environment["LOOM_DEVELOPER_CLI"] == "1"
         let developerCommand = args.count > 1 && LoomDeveloperCommand.commands.contains(args[1]) &&
             (args[1] != "docs" || args.contains("--json") || docsWords.first == "cli")

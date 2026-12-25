@@ -55,6 +55,7 @@ A host that ships compiled documents separately from its app, such as a screen-u
 | `LoomNavigation` | `LoomNavigationController`, a generic stack of screens over `LoomNavigationStage`. |
 | `LoomTools` | The editor, the Demo gallery, developer commands and the `loom_*` agent tools. |
 | `LoomCommandLine`, `loomc` | The command line ([tools/cli.md](tools/cli.md)). |
+| `LoomLanguageServer` | The language server behind `loomc lsp` ([tools/lsp.md](tools/lsp.md)). Only the command line programs link it, so an app doesn't carry it. |
 | `Loom2D`, `LoomDeformables` | 2D rigid bodies and deformable bodies for `Physics { }` ([physics.md](physics.md), [loom2d.md](loom2d.md)). |
 | `Loom3D`, `Loom3DPhysics`, `LoomGLTF`, `LoomModelPayload` | Metal 3D scenes, 3D rigid bodies, glTF import and the model payload ([loom3d.md](loom3d.md), [loom3d-physics.md](loom3d-physics.md), [3d-models.md](3d-models.md)). |
 | `LoomSpelling` | Checks words and suggests corrections with Hunspell dictionaries or through a `LoomSpellingService`, such as the spell checker of Windows in LoomDesktop; no dependencies |

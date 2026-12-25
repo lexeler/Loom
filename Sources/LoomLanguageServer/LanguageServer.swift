@@ -1,9 +1,10 @@
 import Foundation
 import LoomCompiler
 @_spi(LoomTools) import LoomCore
+import LoomTools
 @_spi(LoomTools) import LoomUI
 
-public final class LoomLanguageServer {
+package final class LoomLanguageServer {
     private struct OpenDocument {
         let uri: String
         let file: URL?
@@ -66,7 +67,7 @@ public final class LoomLanguageServer {
         profile.tooling.stringsPath.map { LoomPortableCheck.loadStrings(root.appendingPathComponent($0)) }
     } ?? [:]
 
-    public init(profile: LoomHostProfile = .current, libraries: [LoomLibrary] = [], trust: LoomTrust = .app, root: URL? = nil, preludeFile: URL? = nil) {
+    package init(profile: LoomHostProfile = .current, libraries: [LoomLibrary] = [], trust: LoomTrust = .app, root: URL? = nil, preludeFile: URL? = nil) {
         self.profile = profile
         self.libraries = LoomPortableCheck.buildRegistry(profile: profile, libraries: libraries)
         self.trust = trust

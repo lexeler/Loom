@@ -1,37 +1,38 @@
 import Foundation
+import LoomCompiler
 
-package struct LoomDocumentNames {
-    package enum Kind: Equatable {
+struct LoomDocumentNames {
+    enum Kind: Equatable {
         case component, function, state, constant, type, enumeration, resource, handler, parameter, local, importedName
     }
 
-    package struct Declaration: Equatable {
-        package let name: String
-        package let kind: Kind
-        package let range: Range<Int>
-        package let extent: Range<Int>
-        package let depth: Int
+    struct Declaration: Equatable {
+        let name: String
+        let kind: Kind
+        let range: Range<Int>
+        let extent: Range<Int>
+        let depth: Int
         fileprivate let scope: Range<Int>
     }
 
-    package struct Import: Equatable {
-        package let path: String
-        package let alias: String?
-        package let pathRange: Range<Int>
+    struct Import: Equatable {
+        let path: String
+        let alias: String?
+        let pathRange: Range<Int>
     }
 
-    package struct Reference: Equatable {
-        package let name: String
-        package let range: Range<Int>
-        package let owner: String?
+    struct Reference: Equatable {
+        let name: String
+        let range: Range<Int>
+        let owner: String?
     }
 
-    package private(set) var declarations: [Declaration] = []
-    package private(set) var imports: [Import] = []
-    package private(set) var references: [Reference] = []
+    private(set) var declarations: [Declaration] = []
+    private(set) var imports: [Import] = []
+    private(set) var references: [Reference] = []
     private var indices: [String: [Int]] = [:]
 
-    package init(_ source: String) {
+    init(_ source: String) {
         var scan = Scan(source)
         scan.run()
         declarations = scan.declarations.sorted { $0.range.lowerBound < $1.range.lowerBound }
@@ -40,19 +41,19 @@ package struct LoomDocumentNames {
         for index in declarations.indices { indices[declarations[index].name, default: []].append(index) }
     }
 
-    package func exported(_ name: String) -> Declaration? {
+    func exported(_ name: String) -> Declaration? {
         declarations.first { $0.depth == 0 && $0.name == name && $0.kind != .handler && $0.kind != .importedName }
     }
 
-    package func reference(at offset: Int) -> Reference? {
+    func reference(at offset: Int) -> Reference? {
         references.first { $0.range.lowerBound <= offset && offset <= $0.range.upperBound }
     }
 
-    package func importPath(at offset: Int) -> Import? {
+    func importPath(at offset: Int) -> Import? {
         imports.first { $0.pathRange.lowerBound <= offset && offset <= $0.pathRange.upperBound }
     }
 
-    package func declaration(of reference: Reference) -> Declaration? {
+    func declaration(of reference: Reference) -> Declaration? {
         guard reference.owner == nil else { return nil }
         let place = reference.range.lowerBound
         var best: Declaration?
