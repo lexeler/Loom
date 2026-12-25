@@ -53,7 +53,7 @@ extension Painter {
         guard !externalGlassPresses.isEmpty else { return }
         externalGlassPressTime = GlassClock.now()
         externalGlassPresses = externalGlassPresses.filter { _, press in
-            guard let element = press.element, element.style.id == press.id, canPressGlass(element, in: root) else { return false }
+            guard let element = press.element, element.style.id == press.id, element === tabs?.group || canPressGlass(element, in: root) else { return false }
             if !reducesMotion, press.isMoving(at: externalGlassPressTime) {
                 again(Self.glassFrame)
                 return true

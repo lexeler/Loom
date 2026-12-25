@@ -35,6 +35,24 @@ final class HostProgramTests: XCTestCase {
         XCTAssertEqual(arrived, 3)
     }
 
+    func testWorkThatGoesBackAndForthEndsWithinOneWait() {
+        let pause = Desktop.pause
+        defer { Desktop.pause = pause }
+        Desktop.followMainQueue()
+        var turns = 0
+        func turn() {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.03) {
+                DispatchQueue.main.async {
+                    turns += 1
+                    if turns < 5 { turn() }
+                }
+            }
+        }
+        turn()
+        Desktop.pause?(1)
+        XCTAssertEqual(turns, 5)
+    }
+
     func testARunLoopTimerRingsTheHostWithoutOtherWork() {
         let ring = RunLoopAlarm.ring, capturing = GlassHost.capturing, rung = DispatchSemaphore(value: 0)
         RunLoopAlarm.ring = { rung.signal() }
