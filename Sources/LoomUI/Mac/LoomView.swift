@@ -4093,14 +4093,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let e = tracking.element
             if !tracking.dragged, let l = e.renderObject as? ChartLayer {
                 let pt = l.convert(convert(event.locationInWindow, from: nil), from: content)
-                switch l.click(at: pt) {
-                case let .zoom(x, index):
-                    runtime.performChartZoom(e, x: x, index: index)
-                case .zoomOut:
-                    runtime.performChartZoomOut(e)
-                case .internalHandled, .none:
-                    break
-                }
+                runtime.performChartClick(l.click(at: pt), on: e)
             }
             return
         }
@@ -6407,20 +6400,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func applyChartRange(_ e: Element, _ range: ClosedRange<Double>, dragging: Bool = false) {
-        let chart = ChartSiblings.find(from: e).chart, showsPie = (e.renderObject as? ChartPreviewLayer)?.isPieZoomed == true
-        let choice = ChartChoice.range(in: e, chart: chart?.owner, showsPie: showsPie)
-        if choice.movesSiblings { chart?.applyInteractiveRange(range, dragging: dragging && !showsPie) }
-        if choice.isReported { runtime.writeChartRange(e, range) }
+        ChartCard(around: e).choose(range, in: e, on: e.renderObject as? ChartPreviewLayer, dragging: dragging, runtime: runtime)
     }
 
     func applyChartVisible(_ e: Element, _ ids: [String]) {
-        let choice = ChartChoice.series(in: e)
-        if choice.isReported { runtime.writeChartVisible(e, ids) }
-        if choice.movesSiblings {
-            let siblings = ChartSiblings.find(from: e)
-            siblings.chart?.applyInteractiveVisible(ids)
-            siblings.preview?.applyInteractiveVisible(ids)
-        }
+        ChartCard(around: e).choose(ids, in: e, runtime: runtime)
     }
 
     private func updateChartHover(_ p: CGPoint?) {

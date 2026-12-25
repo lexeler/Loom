@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 import LoomCoreAnimationCA
 
-final class ChartLayer: LoomLayer {
+final class ChartLayer: LoomLayer, ChartDisplaying {
     private final class HeaderLayer: CALayer {
         var layoutTitle: (() -> Void)?
 
@@ -244,47 +244,23 @@ final class ChartLayer: LoomLayer {
         }
     }
 
-    enum ClickAction: Equatable {
-        case none
-        case zoomOut
-        case zoom(x: Double, index: Int)
-        case internalHandled
-    }
-
-    func click(at point: CGPoint) -> ClickAction {
-        let action = ChartPointerState.click(at: point, zoomOutButton: zoomOutButtonFrame, options: options, showsPie: pieZoom != nil,
+    func click(at point: CGPoint) -> ChartClick {
+        let click = ChartPointerState.click(at: point, zoomOutButton: zoomOutButtonFrame, options: options, showsPie: pieZoom != nil,
                                              tooltipFrame: tooltipLayer.flatMap { $0.isHidden ? nil : $0.frame },
                                              data: data, type: effectiveType) { refreshHover in
             if refreshHover { hover(at: point) }
             return hoveredIndex
         }
-        switch action {
-        case .closePie:
-            animateTransition()
-            clearHover()
-            state.closePie()
-            if let e = owner {
-                ChartSiblings.find(from: e).preview?.endPieZoom()
-            }
-            syncTargets(animate: options.animated && !ChartLayer.reduceMotion())
-            renderNow()
-            return .internalHandled
-        case .zoomOut:
-            return .zoomOut
-        case let .openPie(zoom):
-            animateTransition()
-            state.openPie(zoom)
-            if let e = owner {
-                ChartSiblings.find(from: e).preview?.beginPieZoom(data: zoom.data, range: zoom.range)
-            }
-            syncTargets(animate: options.animated && !ChartLayer.reduceMotion())
-            renderNow()
-            return .internalHandled
-        case let .zoom(x, index):
-            return .zoom(x: x, index: index)
-        case .none:
-            return .none
-        }
+        if let owner { ChartCard(around: owner).show(click, on: self) }
+        return click
+    }
+
+    func showPie(_ zoom: ChartPieZoom?) {
+        animateTransition()
+        if zoom == nil { clearHover() }
+        state.showPie(zoom)
+        syncTargets(animate: options.animated && !ChartLayer.reduceMotion())
+        renderNow()
     }
 
     func plotRect() -> CGRect {
@@ -679,17 +655,7 @@ final class ChartLayer: LoomLayer {
     }
 
     private func renderOverlayAndTooltip(plotRect pr: CGRect, viewport displayed: ChartPlotViewport? = nil) {
-        let overlay = ChartHoverOverlay(
-            data: data,
-            type: effectiveType,
-            dualAxis: options.dualAxis,
-            visibleMask: visibleMask,
-            hoveredIndex: hoveredIndex,
-            hoveredSlice: hoveredPieSlice,
-            slices: cachedPieSlices,
-            plotRect: pr,
-            viewport: displayed ?? viewport
-        )
+        let overlay = state.overlay(plotRect: pr, viewport: displayed)
 
         if let crosshairFrame = overlay.crosshair {
             let hoverLineLayer = self.hoverLineLayer ?? makeHoverLine(plotRect: pr)

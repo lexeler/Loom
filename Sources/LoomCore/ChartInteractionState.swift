@@ -75,13 +75,11 @@ public struct ChartInteractionState {
         visibleMask = ChartInteractiveModel.applyInteractiveVisible(series, overrideIDs: &pickedSeries, series: data.series)
     }
 
-    public mutating func openPie(_ zoom: ChartPieZoom) {
+    public mutating func showPie(_ zoom: ChartPieZoom?) {
         motion.clearRange()
         pieZoom = zoom
         pointer.clear()
     }
-
-    public mutating func closePie() { pieZoom = nil }
 
     public mutating func hover(at point: CGPoint?, plotRect: CGRect, presentedRange: ClosedRange<Double>?) -> ChartPointerState.HoverUpdate {
         let shown = range

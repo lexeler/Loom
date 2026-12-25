@@ -65,9 +65,10 @@ extension Painter {
     }
 
     private func chart(_ e: Element, _ state: ChartState, hovered: Element?, _ c: Canvas, _ bounds: CGRect) {
-        let options = state.options
+        let options = state.options, pointer = hovered === e ? chartPointer : nil
         state.zoomOut = .zero
         state.tooltip = nil
+        if options.loading || !options.error.isEmpty { state.hover(at: pointer, in: .zero) }
         if !options.error.isEmpty {
             let text = type.line(options.error, Face(family: Palette.system, size: 13, weight: 400), palette.ink(nil, "secondary"), width: Double(max(1, bounds.width - 32)))
             return put(text, c, centered: bounds)
@@ -76,24 +77,19 @@ extension Painter {
         state.reducesMotion = reducesMotion
         state.scale = max(1, scale)
         let plot = state.frame(bounds.size, at: time), area = plot.area
-        let target = state.hover(at: hovered === e ? chartPointer : nil, in: plot)
+        let overlay = state.follow(pointer, in: area)
         if state.isMoving { again(1.0 / 60) }
         c.clipping(area.insetBy(dx: -16, dy: -1), Radii()) { c in
             var c = c
             c.t = Affine.translation(Double(area.minX), Double(area.minY)).then(c.t)
-            let highlighting = target != nil && (plot.plane.type == .bars || plot.plane.type == .stackedBars)
-            for shape in plot.shapes(hovered: target) { self.paint(shape, plot.plane, state.outlines, c, highlighting: highlighting) }
+            let highlighting = overlay.tooltip != nil && (plot.plane.type == .bars || plot.plane.type == .stackedBars)
+            for shape in plot.shapes(hovered: overlay.tooltip?.index) { self.paint(shape, plot.plane, state.outlines, c, highlighting: highlighting) }
             if plot.plane.type == .pie { self.pie(plot, state, c) }
         }
         if plot.plane.type != .pie { axes(plot, state, c) }
         if options.header { header(plot, state, c, bounds) }
-        guard let target else { return }
-        if plot.plane.type == .pie {
-            tooltip(plot, state, target, at: area.width / 4, c, bounds)
-        } else if let overlay = plot.overlay(state, at: target) {
-            marks(overlay, state, area, c)
-            tooltip(plot, state, target, at: area.minX + overlay.x, c, bounds)
-        }
+        marks(overlay, state, area, c)
+        if let target = overlay.tooltip { tooltip(plot, state, target, c, bounds) }
     }
 
     private func pie(_ plot: ChartPlot, _ state: ChartState, _ c: Canvas) {
@@ -150,8 +146,8 @@ extension Painter {
         state.zoomOut = button
     }
 
-    private func marks(_ overlay: ChartPlotOverlay, _ state: ChartState, _ area: CGRect, _ c: Canvas) {
-        if let line = overlay.crosshairFrame { c.fill(line.offsetBy(dx: area.minX, dy: area.minY), tint(\.baseLine)) }
+    private func marks(_ overlay: ChartHoverOverlay, _ state: ChartState, _ area: CGRect, _ c: Canvas) {
+        if let line = overlay.crosshair { c.fill(line.offsetBy(dx: area.minX, dy: area.minY), tint(\.baseLine)) }
         let stroke = ChartPlotOverlay.bulletLineWidth
         for bullet in overlay.bullets {
             let frame = bullet.frame.offsetBy(dx: area.minX, dy: area.minY).insetBy(dx: -stroke / 2, dy: -stroke / 2)
@@ -159,12 +155,10 @@ extension Painter {
         }
     }
 
-    private func tooltip(_ plot: ChartPlot, _ state: ChartState, _ index: Int, at anchor: CGFloat, _ c: Canvas, _ bounds: CGRect) {
-        let options = state.options, glass = options.style.isGlass, kind = plot.plane.type, series = state.data.series
-        let content = kind == .pie
-            ? ChartTooltip(data: state.data, options: options, zoomed: state.isZoomed, pieSeries: plot.slices[index].seriesIndex, sum: plot.slices[index].sum)
-            : ChartTooltip(data: state.data, type: kind, options: options, visible: state.mask, zoomed: state.isZoomed, index: index)
-        guard let content else { return }
+    private func tooltip(_ plot: ChartPlot, _ state: ChartState, _ target: ChartTooltipTarget, _ c: Canvas, _ bounds: CGRect) {
+        let options = state.options, glass = options.style.isGlass, series = state.data.series
+        guard let content = ChartHoverOverlay.tooltipText(data: state.data, type: plot.plane.type, options: options, visibleMask: state.mask,
+                                                          zoomed: state.isZoomed, index: target.index, pieSum: target.pieSum) else { return }
         func write(_ text: String, _ bold: Bool, _ ink: Ink) -> TextBlock { label(text, 12, bold ? "bold" : "regular", ink, tabular: bold && glass) }
         func ink(_ role: ChartTooltipDrawing.Ink) -> Ink {
             switch role {
@@ -176,8 +170,7 @@ extension Painter {
         }
         let drawing = ChartTooltipDrawing(content, glass: glass) { $0.isEmpty ? 0 : write($0, $1, ink(.text)).size.width }
         let layout = drawing.layout
-        let x = ChartTooltipLayout.originX(anchor: anchor, width: layout.size.width, containerWidth: bounds.width)
-        let box = CGRect(origin: CGPoint(x: x.rounded(.down), y: plot.area.minY + 5), size: layout.size)
+        let box = target.frame(size: layout.size, plotRect: plot.area, containerWidth: bounds.width, scale: state.scale)
         state.tooltip = box
         let radius = Double(layout.cornerRadius)
         c.shadow(box, radius: radius, dx: 0, dy: 2, blur: 8, tint(\.tooltipShadow))

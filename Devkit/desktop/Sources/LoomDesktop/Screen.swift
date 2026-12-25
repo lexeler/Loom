@@ -2329,13 +2329,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func showSeries(_ ids: [String], in e: Element) {
-        let choice = ChartChoice.series(in: e)
-        if choice.movesSiblings {
-            let near = ChartState.neighbours(e)
-            near.chart.map(ChartState.of)?.select(ids)
-            near.preview.map(ChartPreview.of)?.state.applyInteractiveVisible(ids)
-        }
-        if choice.isReported { runtime.writeChartVisible(e, ids) }
+        ChartCard(around: e).choose(ids, in: e, runtime: runtime)
     }
 
     private func slideChart(_ e: Element, _ p: CGPoint) {
@@ -2345,32 +2339,15 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func choose(_ range: ClosedRange<Double>, in e: Element, dragging: Bool = false) {
-        let chart = ChartState.neighbours(e).chart
-        let choice = ChartChoice.range(in: e, chart: chart, showsPie: ChartPreview.of(e).state.isPieZoomed)
-        if choice.movesSiblings { chart.map(ChartState.of)?.select(range, dragging: dragging) }
-        if choice.isReported { runtime.writeChartRange(e, range) }
+        ChartCard(around: e).choose(range, in: e, on: ChartPreview.of(e), dragging: dragging, runtime: runtime)
         loom_host_redraw()
     }
 
     private func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
-        let state = ChartState.of(e), preview = ChartState.neighbours(e).preview.map(ChartPreview.of)
-        switch state.click(at: p, in: e.frame.size) {
-        case .none:
-            return false
-        case .closePie:
-            state.leave()
-            state.show(nil)
-            preview?.show(nil)
-        case .zoomOut:
-            runtime.performChartZoomOut(e)
-        case let .openPie(zoom):
-            state.leave()
-            state.show(zoom)
-            preview?.show(zoom)
-        case let .zoom(x, index):
-            runtime.performChartZoom(e, x: x, index: index)
-        }
-        return true
+        let state = ChartState.of(e), click = state.click(at: p, in: e.frame.size)
+        ChartCard(around: e).show(click, on: state)
+        runtime.performChartClick(click, on: e)
+        return click != .none
     }
 
     func change(_ e: Element, _ value: Value) {
