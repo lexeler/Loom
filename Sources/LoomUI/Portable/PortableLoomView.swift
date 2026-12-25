@@ -1406,6 +1406,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             closeWindowOverlays()
         }
         syncHostedLayers()
+        followsWindowVisibility()
         followsKeyWindow()
         observeControlFocus()
         observeVisibleRect()

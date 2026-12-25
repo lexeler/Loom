@@ -160,6 +160,12 @@ extension LoomView {
         return sequence(first: element) { $0.layoutParent }.contains { $0.style.id == id }
     }
 
+    func followsWindowVisibility() {
+        let name = LoomViewWindow.didChangeVisibilityNotification
+        guard let window else { windowObservations.stop(name); return }
+        windowObservations.watch(name, of: window) { [weak self] in self?.syncHostedPlayback() }
+    }
+
     func followsKeyWindow() {
         for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification] {
             guard pausesWhenInactive, let window else { windowObservations.stop(name); continue }

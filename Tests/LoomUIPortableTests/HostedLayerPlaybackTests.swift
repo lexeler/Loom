@@ -26,8 +26,28 @@ final class HostedLayerPlaybackTests: XCTestCase {
 
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
 
-    private func view(_ source: String, layers: @escaping LoomHostedLayerFactory) throws -> LoomView {
-        LoomView(document: try LoomCompiler.compile(source), frame: window.root.bounds, layers: layers, trust: .app)
+    private func view(_ source: String, in shown: LoomViewWindow? = nil, layers: @escaping LoomHostedLayerFactory) throws -> LoomView {
+        LoomView(document: try LoomCompiler.compile(source), frame: (shown ?? window).root.bounds, layers: layers, trust: .app)
+    }
+
+    func testAPlayerStartsWhenItsWindowIsShownLaterWithoutAScroll() throws {
+        let player = Player()
+        let later = LoomViewWindow(size: CGSize(width: 200, height: 200))
+        later.isVisible = false
+        let view = try view("""
+        ScrollView {
+            VStack(spacing: 0) { Media("tile").frame(width: 20, height: 20) }
+        }.fillHeight()
+        """, in: later) { _ in player }
+        later.root.addSubview(view)
+        view.updateNow()
+        XCTAssertFalse(player.isPlayable)
+        later.isVisible = true
+        XCTAssertTrue(player.isPlayable)
+        later.isVisible = false
+        XCTAssertFalse(player.isPlayable)
+        later.isVisible = true
+        XCTAssertTrue(player.isPlayable)
     }
 
     func testOnePixelOfTheNamedRowStartsItsPreviewEvenWithoutKeyFocus() throws {

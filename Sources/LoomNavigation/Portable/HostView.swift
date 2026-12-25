@@ -511,6 +511,7 @@ public extension LoomWindowSystem {
 
 open class LoomViewWindow: NSObject, LoomHostWindow {
     private static var numbers = 0
+    public static let didChangeVisibilityNotification = Notification.Name("LoomViewWindowDidChangeVisibility")
     public static let didBecomeKeyNotification = Notification.Name("LoomViewWindowDidBecomeKey")
     public static let didResignKeyNotification = Notification.Name("LoomViewWindowDidResignKey")
     public static let didChangeFocusNotification = Notification.Name("LoomViewWindowDidChangeFocus")
@@ -531,7 +532,9 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public let windowNumber: Int
     public var origin = CGPoint.zero
     public var backingScaleFactor: CGFloat = 1 { didSet { if backingScaleFactor != oldValue { root.backingChanged() } } }
-    public var isVisible = true
+    public var isVisible = true {
+        didSet { if isVisible != oldValue { NotificationCenter.default.post(name: Self.didChangeVisibilityNotification, object: self) } }
+    }
     public var inLiveResize = false { didSet { if inLiveResize != oldValue { root.liveResizeChanged(inLiveResize) } } }
     public private(set) var focusTarget: LoomFocusTarget?
     public var onFocusChange: ((LoomFocusTarget?) -> Void)?
