@@ -383,6 +383,27 @@ mod tests {
     }
 
     #[test]
+    fn one_window_is_scaled_and_the_other_is_not() {
+        use super::super::place as scales;
+        two(|cx, first, second| {
+            scales::loom_host_scale_window(1, 1.25);
+            scales::loom_host_scale_window(1, f32::NAN);
+            for (id, window) in [(0, first), (1, second)] {
+                cx.update_window(window, |_, window, cx| scales::scale(id, window, cx)).unwrap();
+            }
+            draw(cx, first);
+            draw(cx, second);
+            let widths = GOT.take().into_iter().filter(|got| matches!(got, Got::Frame(..))).collect::<Vec<_>>();
+            assert!(widths.contains(&Got::Frame(0, 480.)) && widths.contains(&Got::Frame(1, 240.)), "{widths:?}");
+            for (window, id, x) in [(first, 0, 100.), (second, 1, 80.)] {
+                VisualTestContext::from_window(window, cx).simulate_mouse_move(point(px(100.), px(10.)), None, Default::default());
+                assert!(GOT.take().contains(&Got::Move(id, x)), "window {id}");
+            }
+            scales::loom_host_scale_window(1, 1.);
+        });
+    }
+
+    #[test]
     fn events_and_frames_belong_to_their_window() {
         two(|cx, first, second| {
             moves(cx, first, 7.);

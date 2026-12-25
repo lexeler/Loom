@@ -817,6 +817,7 @@ pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
 
 pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>) -> Screen {
     panes::opened(pane, window);
+    place::scale(pane, window, cx);
     surface::opened();
     surface::set_visible(window.is_visible());
     if let Some(id) = IDENTITY.with_borrow(Option::clone) {
@@ -1014,6 +1015,7 @@ pub fn loom_host_run(
                         for handle in panes::windows() {
                             let _ = handle.update(cx, |_, window, cx| {
                                 panes::enter(window);
+                                place::scale(panes::current(), window, cx);
                                 if switched {
                                     if !super::screen_reader::is_running() {
                                         access::withdraw(window, cx);

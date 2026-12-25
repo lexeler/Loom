@@ -372,6 +372,7 @@ typedef struct { uint32_t state; float x, y, width, height; } LoomWindowPlace;
 void loom_host_on_place(void (*_Nonnull changed)(LoomWindowPlace place));
 void loom_host_place_window(uint32_t id, LoomWindowPlace place);
 void loom_host_limit_window(uint32_t id, float width, float height);
+void loom_host_scale_window(uint32_t id, float scale);
 void loom_host_cover_title_bar(uint32_t id, float x, float y);
 void loom_host_move_window(uint32_t clicks);
 void loom_host_full_screen(uint32_t wanted);

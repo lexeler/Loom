@@ -39,6 +39,7 @@ pub struct Kept {
 thread_local! {
     static CHANGED: Cell<Option<extern "C" fn(LoomWindowPlace)>> = const { Cell::new(None) };
     static STARTS: RefCell<HashMap<u32, Start>> = RefCell::default();
+    static SCALES: RefCell<HashMap<u32, f32>> = RefCell::default();
     static LAST: Cell<Option<LoomWindowPlace>> = const { Cell::new(None) };
     static TURNING: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
 }
@@ -117,6 +118,11 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
     (bounds, start.minimum, display)
 }
 
+pub fn scale(id: u32, window: &mut Window, cx: &mut App) {
+    let wanted = SCALES.with_borrow(|scales| scales.get(&id).copied()).unwrap_or(1.);
+    window.set_content_scale(wanted, cx);
+}
+
 pub fn report(window: &Window) {
     if TURNING.get().is_some_and(|(wanted, _)| wanted == window.is_fullscreen()) {
         TURNING.set(None);
@@ -154,6 +160,14 @@ pub fn loom_host_place_window(id: u32, place: LoomWindowPlace) {
 pub fn loom_host_limit_window(id: u32, width: f32, height: f32) {
     if !panes::is_open(id) && width.is_finite() && height.is_finite() {
         STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().minimum = Some(extent(width, height)));
+    }
+}
+
+#[ffi_export]
+pub fn loom_host_scale_window(id: u32, scale: f32) {
+    if scale.is_finite() && scale > 0. {
+        SCALES.with_borrow_mut(|scales| scales.insert(id, scale));
+        window::loom_host_signal();
     }
 }
 

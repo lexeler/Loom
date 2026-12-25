@@ -33,6 +33,15 @@ extension Desktop {
     }
 }
 
+extension Desktop {
+    /// The main window shows its content at the percent of `LoomWindowScale` while `body` runs.
+    static func followingTheAppScale<T>(_ body: () throws -> T) rethrows -> T {
+        LoomWindowScale.shared.show = { Desktop.main.percent = $0 }
+        defer { LoomWindowScale.shared.show = nil }
+        return try body()
+    }
+}
+
 extension DesktopStage {
     func show() {
         Desktop.stage = self
@@ -73,7 +82,7 @@ public final class LoomHostProgram {
         let stage = try DesktopStage(window, title: title)
         stage.show()
         if let buttons { Desktop.main.coverTitleBar(buttons: buttons) }
-        return try Desktop.run(stage.screen, options)
+        return try Desktop.followingTheAppScale { try Desktop.run(stage.screen, options) }
     }
 }
 #endif

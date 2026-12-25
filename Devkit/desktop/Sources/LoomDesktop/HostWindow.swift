@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomGeometry
 
 final class HostWindow: LoomRenderWindow {
     let id: UInt32
@@ -20,6 +21,9 @@ final class HostWindow: LoomRenderWindow {
     var back: (() -> Bool)?
     var stage: DesktopStage?
     var size = CGSize.zero
+    var percent = LoomWindowScalePlan.defaultPercent {
+        didSet { loom_host_scale_window(id, Float(interfaceScale)) }
+    }
     var place: WindowPlace?
     var placeChanged: ((WindowPlace) -> Void)?
 
@@ -31,6 +35,9 @@ final class HostWindow: LoomRenderWindow {
     var isFullScreen: Bool? { place.map { $0.state == .fullScreen } }
     func retitle(_ title: String) { Desktop.retitle(title) }
     func dragFiles(_ paths: [String], from screen: Screen) -> Bool { Desktop.dragFiles(paths, from: screen) }
+
+    var interfaceScale: CGFloat { LoomInterfaceScale(percent: percent, backing: 1).factor }
+    func grid(density: CGFloat) -> LoomInterfaceScale { LoomInterfaceScale(percent: percent, backing: density / interfaceScale) }
 
     var flights: Flights? { screen?.flights }
     var shown: [Screen] { ([screen, leaving?.window] + (leaving?.documents ?? []) + layers.flatMap { [$0.screen] + $0.documents }).compactMap { $0 } }
