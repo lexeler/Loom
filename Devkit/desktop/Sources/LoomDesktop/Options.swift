@@ -21,7 +21,7 @@ struct Options {
     #if LOOM_CAPTURE && (os(Linux) || os(Windows))
     static let testUsage = """
 
-           LoomDesktop --test screen.loom|name.test.loom|folder [--filter substring] [--scenario name] [--prelude prelude.loom]
+           LoomDesktop --test screen.loom|name.test.loom|folder [--filter substring] [--scenario name] [--prelude prelude.loom] [--strings file.strings]
            LoomDesktop screen.loom --inspect [--element id] [--question why] [--scenario name] [--prelude prelude.loom] [--width n] [--tokens n]
            LoomDesktop screen.loom --query "kind=text and truncated" [--scenario name] [--prelude prelude.loom] [--width n] [--tokens n]
            LoomDesktop screen.loom --validate [--scenario name] [--prelude prelude.loom] [--width n] [--inset n]
@@ -380,7 +380,7 @@ struct Options {
             return
         }
         if tests != nil {
-            if let otherOption = seenOptions.first(where: { !["--test", "--filter", "--prelude", "--scenario"].contains($0) }) {
+            if let otherOption = seenOptions.first(where: { !["--test", "--filter", "--prelude", "--scenario", "--strings"].contains($0) }) {
                 throw Failure("--test cannot be combined with \(otherOption)")
             }
             guard screen == nil else { throw Failure("--test takes one path") }

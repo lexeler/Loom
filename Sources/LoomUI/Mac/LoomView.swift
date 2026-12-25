@@ -2089,6 +2089,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                             rootFrame: contentResized ? contentFrame : nil, crossfades: crossfades)
             renderer.holdsRowPlacement = false
             heldPositionMoved = false
+            if !removed.isEmpty { runtime.parkDetachedLazyRows(removed) }
         } else if settled {
             settleMotionMarks(result.changed)
             if textsPlaced, let moved { settleMotionMarks(moved) }
@@ -6096,8 +6097,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return !preservesPointerFocus(point)
     }
 
+    func uncoveredControl(_ kind: NodeKind, at p: CGPoint) -> Element? {
+        var cover = LoomNativeCover(in: runtime.document) { [renderer] in renderer.raised[ObjectIdentifier($0)] != nil }
+        return hit(runtime.root, p) { !cover.hides($0) && $0.kind == kind }?.0
+    }
+
     private func colorPicker(at p: CGPoint) -> ColorPickerLayer? {
-        guard renderer.colorPickersCount > 0, let e = hit(runtime.root, p, { $0.kind == .colorPicker })?.0 else { return nil }
+        guard renderer.colorPickersCount > 0, let e = uncoveredControl(.colorPicker, at: p) else { return nil }
         return e.renderObject as? ColorPickerLayer
     }
 

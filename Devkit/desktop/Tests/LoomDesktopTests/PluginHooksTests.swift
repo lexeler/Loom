@@ -313,17 +313,19 @@ final class PluginHooksTests: XCTestCase {
         XCTAssertEqual(probe.log, ["down tab", "wheel -20"])
     }
 
-    func testAnOpenMenuKeepsTheWheelFromAPlugin() throws {
+    func testAnOpenMenuKeepsTheWheelAndThePointerFromAPlugin() throws {
         let probe = Probe()
         probe.eats = ["wheel"]
         let view = try show(Self.list, probe), rows = [Value.record(["id": .int(0), "title": .string("One")])]
         XCTAssertTrue(try XCTUnwrap(view.surface as? Screen).showMenu(rows, covering: CGRect(x: 10, y: 10, width: 100, height: 20)) { _ in })
         scroll(100, 250, 0, -20, true)
+        mouse(0, 100, 250, 0, 1, 0)
         XCTAssertEqual(probe.log, [])
         try XCTUnwrap(stage.screen.hostMenu).finish(nil)
         draw()
         scroll(100, 250, 0, -20, true)
-        XCTAssertEqual(probe.log, ["wheel -20"])
+        mouse(0, 100, 250, 0, 1, 0)
+        XCTAssertEqual(probe.log, ["wheel -20", "moved 80,230"])
     }
 
     func testAPluginWrittenLikeThePointerPluginOfTheAppGetsItsHooks() throws {

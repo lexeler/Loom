@@ -61,6 +61,17 @@ final class UnicodeBuiltinsTests: XCTestCase {
         XCTAssertEqual(try run("emojiWithSkinTone(v, fromCodepoints([127997]))", inputs), cases.map { .string($0.3) })
     }
 
+    func testEmojiHelpersTreatEveryScalarByItsProperties() {
+        for code in 0 ... UInt32(0x10FFFF) {
+            guard let scalar = Unicode.Scalar(code) else { continue }
+            let properties = scalar.properties, text = "a" + String(Character(scalar)) + "b"
+            let drops = scalar == "\u{FE0F}" || properties.isEmojiModifier, takesSelector = properties.isEmoji && !properties.isEmojiPresentation
+            guard LoomUnicode.withoutSkinTone(text).utf8.elementsEqual(drops ? "ab".utf8 : text.utf8),
+                  LoomUnicode.normalizedEmoji(text).utf8.elementsEqual(takesSelector ? Self.scalars([0x61, code, 0xFE0F, 0x62]).utf8 : text.utf8),
+                  LoomUnicode.fromCodepoints(.list([.int(Int(code))])).asString.map({ $0.utf8.elementsEqual(String(Character(scalar)).utf8) }) == true else { return XCTFail(String(code, radix: 16)) }
+        }
+    }
+
     func testSkinToneResultOverTheStringLimitIsNilBeforeItIsBuilt() throws {
         let joiners = String(repeating: "\u{200D}", count: 64)
         XCTAssertNil(LoomUnicode.withSkinTone(joiners, String(repeating: "a", count: VM.stringLimit)))

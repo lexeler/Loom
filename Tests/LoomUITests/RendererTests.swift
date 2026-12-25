@@ -693,6 +693,53 @@ final class DrawnTextBoxTests: XCTestCase {
         XCTAssertNotNil(box.children.first?.renderObject as? TextLayer)
     }
 
+    func testSolidBackgroundGridTextCellUsesSingleFlatLayerWithNativeBackgroundAndRecolors() throws {
+        LoomCaches.purge()
+        let source = """
+        state items = [
+            ["id": 0, "title": "😀", "premium": true],
+            ["id": 1, "title": "😀", "premium": false],
+            ["id": 2, "title": "😀", "premium": true]
+        ]
+        ScrollView {
+            LazyGrid(columns: 4, spacing: 4, cellHeight: 44) {
+                for it in items key it.id {
+                    ZStack { Text(it.title).font(size: 28) }.fillWidth().fillHeight().background(it.premium ? "accent@0.1" : "clear").cornerRadius(10).transition("pop").id("c\\(it.id)")
+                }
+            }
+        }
+        """
+        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), theme: .light, frame: NSRect(x: 0, y: 0, width: 220, height: 120))
+        view.updateNow()
+        let solidElement = try XCTUnwrap(view.element(id: "c0"))
+        let bareElement = try XCTUnwrap(view.element(id: "c1"))
+        let solidElement2 = try XCTUnwrap(view.element(id: "c2"))
+        let solid = try XCTUnwrap(solidElement.renderObject as? FlatLayer)
+        let bare = try XCTUnwrap(bareElement.renderObject as? FlatLayer)
+        let solid2 = try XCTUnwrap(solidElement2.renderObject as? FlatLayer)
+        XCTAssertTrue(solid.bareTextCell)
+        XCTAssertTrue(solid.nativeBackground)
+        XCTAssertEqual(solid.cornerRadius, 10)
+        XCTAssertNotNil(solid.backgroundColor)
+        XCTAssertNil(solidElement.children.first?.renderObject)
+        XCTAssertTrue(bare.bareTextCell)
+        XCTAssertFalse(bare.nativeBackground)
+        XCTAssertNil(bare.backgroundColor)
+        XCTAssertTrue(solid.shownContents === solid2.shownContents)
+        XCTAssertNotNil(bare.shownContents)
+
+        let lightBg = try XCTUnwrap(solid.backgroundColor)
+        var dark = LoomTheme.dark
+        dark.colors["accent"] = CGColor(srgbRed: 0.9, green: 0.2, blue: 0.3, alpha: 1)
+        view.update(context: LoomUIContext(theme: dark, localize: { $0 }))
+        view.updateNow()
+        let darkBg = try XCTUnwrap(solid.backgroundColor)
+        XCTAssertNotEqual(lightBg, darkBg)
+
+        LoomCaches.purge()
+        XCTAssertEqual(BareFlatTextKey.cache.count, 0)
+    }
+
     func testShadowFollowsCornersSetWithLabelledArguments() throws {
         let source = """
         VStack(spacing: 4) {

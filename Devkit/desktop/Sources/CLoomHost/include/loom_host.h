@@ -267,6 +267,10 @@ bool loom_image_push(uint32_t id, uint32_t width, uint32_t height, LoomImageByte
 static inline bool loom_image_show(uint32_t id, uint32_t width, uint32_t height, const uint8_t *_Nonnull rgba, size_t length) {
     return loom_image_push(id, width, height, (LoomImageBytes){rgba, length});
 }
+bool loom_image_push_rows(uint32_t id, uint32_t width, uint32_t height, uint32_t stride, LoomImageBytes bgra);
+static inline bool loom_image_show_rows(uint32_t id, uint32_t width, uint32_t height, uint32_t stride, const uint8_t *_Nonnull bgra, size_t length) {
+    return loom_image_push_rows(id, width, height, stride, (LoomImageBytes){bgra, length});
+}
 void loom_image_close(uint32_t id);
 uint32_t loom_image_keep(uint32_t id);
 uint32_t loom_image_stamp(uint32_t id);
@@ -653,27 +657,6 @@ static inline void loom_web_respond_bytes(uint32_t id, uint64_t ticket, int32_t 
 }
 void loom_web_close(uint32_t id);
 void loom_web_clear_cache(const char *_Nonnull folder);
-typedef struct { uint32_t width, height, rate, rate_base, key_interval, bit_rate; } LoomH264Format;
-typedef struct { uint32_t input_rate, input_channels, rate, channels, bit_rate, priming; } LoomAacFormat;
-typedef struct { size_t length; int64_t time; bool key; } LoomEncodedPacket;
-typedef struct { const float *_Nonnull data; size_t length; } LoomSoundSamples;
-uint32_t loom_h264_open(LoomH264Format format);
-uint32_t loom_aac_open(LoomAacFormat format);
-bool loom_h264_write(uint32_t id, LoomClipboardBytes planes, int64_t time);
-bool loom_aac_write(uint32_t id, LoomSoundSamples samples);
-bool loom_encoder_finish(uint32_t id);
-LoomEncodedPacket loom_encoder_next(uint32_t id);
-bool loom_encoder_read(uint32_t id, LoomClipboardBuffer bytes);
-void loom_encoder_close(uint32_t id);
-static inline bool loom_h264_planes(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t time) {
-    return length > 0 && loom_h264_write(id, (LoomClipboardBytes){data, length}, time);
-}
-static inline bool loom_aac_samples(uint32_t id, const float *_Nonnull data, size_t length) {
-    return length > 0 && loom_aac_write(id, (LoomSoundSamples){data, length});
-}
-static inline bool loom_encoder_copy(uint32_t id, uint8_t *_Nonnull data, size_t length) {
-    return length > 0 && loom_encoder_read(id, (LoomClipboardBuffer){data, length});
-}
 typedef struct { float x, y, width, height; } LoomTextPlace;
 typedef struct { double angle; bool read; } LoomTextPage;
 void loom_text_languages(void (*_Nonnull found)(const char *_Nonnull language));
