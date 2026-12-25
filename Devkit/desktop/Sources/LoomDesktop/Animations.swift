@@ -1126,7 +1126,7 @@ final class Animations {
 
     func curves(_ s: ElementStyle) -> (move: LoomCurve?, dress: LoomCurve?) {
         guard !still, !tracking, s.animation > 0 || update != nil else { return (nil, nil) }
-        let curve = LoomCurve.matched(styleCurve: s.animation > 0 ? s.animationCurve : nil, styleDuration: s.animation, limit: limits.duration, updateCurve: update?.curve, updateDuration: update?.curve.duration ?? 0)
+        let curve = limits.limited(LoomCurve.matched(styleCurve: s.animation > 0 ? s.animationCurve : nil, styleDuration: s.animation, limit: limits.duration, updateCurve: update?.curve, updateDuration: update?.curve.duration ?? 0))
         return (curve, s.animation > 0 || update?.onlyMoves == false ? curve : nil)
     }
 

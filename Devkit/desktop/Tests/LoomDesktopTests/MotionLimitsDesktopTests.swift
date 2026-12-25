@@ -80,4 +80,22 @@ final class MotionLimitsDesktopTests: XCTestCase {
         XCTAssertTrue(timing.isOver(at: 1))
         XCTAssertEqual(timing.progress(at: 0.5), 0.5, accuracy: 1e-9)
     }
+
+    func testASpringOfAnUntrustedDocumentStopsAtTenSeconds() {
+        let long = LoomCurve.spring(response: 1, bounce: 0.95)
+        let pace = Pace(LoomMotionLimits.untrusted.limited(long), from: 0)
+        XCTAssertFalse(pace.isOver(at: 9.9))
+        XCTAssertTrue(pace.isOver(at: 10))
+        XCTAssertEqual(pace.progress(at: 11), 1)
+        XCTAssertFalse(Pace(long, from: 0).isOver(at: 10), "a trusted document plays it to the end")
+    }
+
+    func testTheScreenSetsTheLimitsOfItsTrust() throws {
+        let size = CGSize(width: 100, height: 100)
+        for (trust, limits) in [(LoomTrust.untrusted, LoomMotionLimits.untrusted), (.user, .trusted), (.app, .trusted)] {
+            let screen = try Screen(document: LoomCompiler.compile("Text(\"a\")", trust: trust), title: "", size: size, state: [:], trust: trust)
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertEqual(screen.painter.animations.limits, limits, "\(trust)")
+        }
+    }
 }

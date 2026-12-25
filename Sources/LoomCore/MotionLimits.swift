@@ -32,4 +32,15 @@ public struct LoomMotionLimits: Equatable {
         limited.repeatCount = LoomKeyframeMirrorSampling.clampedRepeats(frames.repeatCount, maximum: repeats)
         return limited
     }
+
+    /// A curve as it may play. A spring settles in about 22 times its response (a response of 3600 s would play for
+    /// hours), so a spring that would play longer than the limit is cut at it: it runs on its own physics for `duration`
+    /// seconds and ends there. Curves that end sooner are returned as they are.
+    public func limited(_ curve: LoomCurve) -> LoomCurve {
+        guard case let .spring(mass, stiffness, damping, 0) = curve.kind, curve.playingDuration > duration else { return curve }
+        var cut = curve
+        cut.kind = .spring(mass: mass, stiffness: stiffness, damping: damping, springDuration: duration)
+        cut.duration = duration
+        return cut
+    }
 }
