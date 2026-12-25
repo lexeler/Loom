@@ -215,7 +215,7 @@ A text whose shadow shows a state, such as being covered, fades the shadow with 
 
     Image("bell").keyframes(rotation: [0, -15, 15, -10, 0], times: [0, 0.2, 0.5, 0.8, 1], duration: 0.5, restart: shakes).id("bell")
 
-- All tracks of one call share one timeline; `times` are 0…1 key times (evenly spaced without them), `rotation` is in degrees, `x`/`y` translate. When it ends the view shows its own values again, so end on them.
+- All tracks of one call share one timeline; `times` are 0…1 key times (evenly spaced without them), `rotation` is in degrees, `x`/`y` translate. When it ends the view shows its own values again, so end on them ([A timeline that ends](#a-timeline-that-ends)).
 - Tracks: `opacity`, `scale`, `scaleX`, `scaleY`, `rotation`, `x`, `y`, `matrix`, `maskRect`, `params` (numbers for a hosted control), `width`, `height`, `cornerRadius`, `blur`, `shadowOpacity`, `background`, `foreground` (`color`); stroke tracks `strokeStart`, `strokeEnd`, `lineDashPhase`, `lineWidth`; `path` for a path mask or a `Path`;
   `gradientColors`, `gradientStops`, `startAngle` on a gradient; `reveal: [from, to]` shows a `Text` glyph by glyph.
   `text` steps a `Text` through strings (below).
@@ -253,6 +253,35 @@ A text whose shadow shows a state, such as being covered, fades the shadow with 
   A key at `k` (second `k × duration` of its own track) plays at `t + d × curve⁻¹((k × duration − a) / (b − a))`, linear between keys, and the tracks end at `t + d`.
   Change the record (a new `since`, `from`, `duration`) to cut every descendant short at once; without a timeline above them the descendants keep their own `since`.
 - `copies: [...]` (smear copies) and `fall: [...]` (an engine-sampled fall) are on the specialised page under Sampled glyph smears.
+
+### A timeline that ends
+
+A view that fades out with keyframes alone is visible again when they end, also when a timer removes it at that moment, because the two don't run on one clock:
+
+<!-- fragment -->
+```loom
+state old = "Draft"
+VStack {
+    if old != nil {
+        Text(old).keyframes(opacity: [1, 0], duration: 0.2).onAppear { after(0.2) { old = nil } }
+    }
+}
+```
+
+Give the view the value the keyframes end at. They play as before, and nothing shows after them:
+
+```loom
+state old = "Draft"
+VStack {
+    if old != nil {
+        Text(old).opacity(0).keyframes(opacity: [1, 0], duration: 0.2).onAppear { after(0.2) { old = nil } }
+    }
+}
+```
+
+If the keyframes run only at times, use their condition: `.opacity(leaving ? 0 : 1).keyframes(opacity: leaving ? [1, 0] : [], duration: 0.2)`.
+
+`loomc check` warns about `opacity`, `scale`, `x`, `y`, `rotation` and `blur` tracks that end more than a little away from the view's own value (a rotation by full turns ends where it began). It reports only what it can prove. There is no warning for a last frame or an own value that is computed, for `repeat: true`, `scrub`, `offset` or `settle`, for a view that is or may be hidden, for one inside a view that fades, and for one that shows nothing, such as an empty view whose keyframes a host plays on its own layer.
 
 ### speed, timeOffset, beginTime
 
