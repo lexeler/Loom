@@ -592,7 +592,7 @@ final class TextRasterizer {
         if box.key.host == nil, align == .start || align == .end {
             let sideInset = align == .start ? inset.leading : inset.trailing
             if size.width >= ceil(sideInset + box.size.width + o.width) + 1, size.width - inset.horizontal >= box.size.width - 0.5 {
-                let resolved = ink.map { $0() } ?? box.ink()
+                let resolved = ink.map { $0() } ?? box.planInk()
                 let edgePad = (box.key.smooth ? 1.5 : 0.5) / max(1, scale)
                 if align == .start {
                     let leftSafe = resolved.map { inset.leading + $0.minX >= edgePad } ?? (inset.leading >= o.width)
@@ -626,6 +626,7 @@ final class TextRasterizer {
     }
 
     func store(_ key: Key, _ image: CGImage, box: TextBox) {
+        guard !box.key.secret else { return }
         box.rasterized = true
         if let host = box.key.host as? RegisteredHostTextIdentity {
             if image.bytesPerRow * image.height <= 256 * 1024 {
@@ -647,7 +648,7 @@ final class TextRasterizer {
     struct Place {
         let origin: CGPoint
         let width: CGFloat?
-        let color: CGColor
+        var color: CGColor
         let scale: CGFloat
         let inset: Insets
         let align: Align
@@ -665,7 +666,7 @@ final class TextRasterizer {
         }
 
         func plan(_ box: TextBox) -> Plan? {
-            guard !TextLayer.storable(box), box.key.host == nil, box.spoilers.isEmpty, box.images.isEmpty else { return nil }
+            guard !TextLayer.storable(box), !TextLayer.drawsLive(box, color: color, space: space), box.key.host == nil, box.spoilers.isEmpty, box.images.isEmpty else { return nil }
             let size = CGSize(width: width ?? box.size.width + inset.horizontal, height: box.size.height + inset.vertical)
             return TextRasterizer.plan(box, color: color, size: Renderer.snap(CGRect(origin: origin, size: size), scale: scale).size, scale: scale, inset: inset, align: align, space: space)
         }
@@ -706,7 +707,7 @@ final class TextRasterizer {
         let key = TextRasterizer.key(box, color, size, scale, inset, align, space, mode: 3)
         if let cached = cache.get(key, owner: box.rasterOwner) { return cached }
         let image = TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: inset, align: align, space: space)
-        cache.set(key, image, owner: box.rasterOwner)
+        if !box.key.secret { cache.set(key, image, owner: box.rasterOwner) }
         return image
     }
 
@@ -720,7 +721,7 @@ final class TextRasterizer {
     static func draw(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, selection: (range: NSRange, color: CGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) -> CGImage? {
         let o = box.outset
         guard let (pw, ph) = bitmapSize(size, scale: scale, outset: o) else { return nil }
-        return LoomBitmap.draw(width: pw, height: ph, space: space) { ctx in
+        return LoomBitmap.draw(width: pw, height: ph, space: space, shareStride: true) { ctx in
             ctx.translateBy(x: 0, y: CGFloat(ph))
             ctx.scaleBy(x: scale, y: -scale)
             ctx.translateBy(x: o.width, y: o.height)
@@ -788,7 +789,7 @@ final class TextRasterizer {
         guard let c = crop(box, size: size, scale: scale, inset: inset, align: align, pw: pw, ph: ph) else {
             return draw(box, color: color, size: size, scale: scale, inset: inset, align: align, space: space)
         }
-        return LoomBitmap.draw(width: pw - 2 * c.x, height: ph - 2 * c.y, space: space) { ctx in
+        return LoomBitmap.draw(width: pw - 2 * c.x, height: ph - 2 * c.y, space: space, shareStride: true) { ctx in
             ctx.translateBy(x: CGFloat(-c.x), y: CGFloat(ph - c.y))
             ctx.scaleBy(x: scale, y: -scale)
             ctx.translateBy(x: o.width, y: o.height)
@@ -811,7 +812,7 @@ final class TextRasterizer {
             let pad = box.smoothFonts(at: scale) ? TextBox.inkPad + 1 : TextBox.inkPad
             my = InkPixelSpan(from: (ink.minY + at.y + o.height) * scale, to: (ink.maxY + at.y + o.height) * scale, pad: pad).margin(in: ph) ?? 0
         }
-        return LoomBitmap.draw(width: pw, height: ph - 2 * my, space: plan.key.space) { ctx in
+        return LoomBitmap.draw(width: pw, height: ph - 2 * my, space: plan.key.space, shareStride: true) { ctx in
             ctx.translateBy(x: 0, y: CGFloat(ph - my))
             ctx.scaleBy(x: scale, y: -scale)
             ctx.translateBy(x: 0, y: o.height)
@@ -922,17 +923,36 @@ final class TextRasterizer {
             }
         }
         let shared = first.count
-        let count = shared + live.count
-        let draw: (Int) -> Drawing? = { [first, live] k in
-            k < shared ? jobs[first[k]].draw() : live[k - shared].raster.draw().map(Drawing.image)
+        var uniqueLive: [LiveTextLayer.Key: Int] = [:]
+        uniqueLive.reserveCapacity(live.count)
+        var firstLive: [Int] = []
+        var liveSlot: [Int] = []
+        for (i, l) in live.enumerated() {
+            if l.raster.box.key.host == nil, let key = l.layer.key {
+                if let k = uniqueLive[key] {
+                    liveSlot.append(k)
+                } else {
+                    uniqueLive[key] = firstLive.count
+                    liveSlot.append(firstLive.count)
+                    firstLive.append(i)
+                }
+            } else {
+                liveSlot.append(firstLive.count)
+                firstLive.append(i)
+            }
+        }
+        let sharedLive = firstLive.count
+        let count = shared + sharedLive
+        let draw: (Int) -> Drawing? = { [first, live, firstLive] k in
+            k < shared ? jobs[first[k]].draw() : live[firstLive[k - shared]].raster.draw().map(Drawing.image)
         }
         let drawings = LoomParallel.mapOffMain(count, queue: queue, draw)
         for (k, i) in first.enumerated() {
             keep(drawings[k], jobs[i].plan.key, box: jobs[i].box)
         }
         for (i, j) in jobs.enumerated() { j.completion(drawings[slot[i]]) }
-        for (k, l) in live.enumerated() {
-            guard case .image(let image) = drawings[shared + k] else {
+        for (i, l) in live.enumerated() {
+            guard case .image(let image) = drawings[shared + liveSlot[i]] else {
                 l.layer.finishContents(nil, version: l.version)
                 continue
             }
@@ -999,14 +1019,28 @@ final class TextRasterizer {
         var taken: [Job] = []
         swap(&taken, &batch)
         let jobs = taken
+        var unique: [Key: Int] = [:]
+        unique.reserveCapacity(jobs.count)
+        var first: [Int] = []
+        var slot: [Int] = []
+        for (i, j) in jobs.enumerated() {
+            if !j.banded, let k = unique[j.plan.key] {
+                slot.append(k)
+            } else {
+                if !j.banded { unique[j.plan.key] = first.count }
+                slot.append(first.count)
+                first.append(i)
+            }
+        }
+        let shared = first.count
         queue.async {
-            let drawings = LoomParallel.map(jobs.count) { jobs[$0].draw() }
+            let drawings = LoomParallel.map(shared) { jobs[first[$0]].draw() }
             DispatchQueue.main.async {
-                for (j, drawing) in zip(jobs, drawings) {
-                    self.keep(drawing, j.plan.key, box: j.box)
+                for (k, i) in first.enumerated() {
+                    self.keep(drawings[k], jobs[i].plan.key, box: jobs[i].box)
                 }
                 LoomFrameCommit.deliver(refreshingShaders: true) {
-                    for (j, drawing) in zip(jobs, drawings) { j.completion(drawing) }
+                    for (i, j) in jobs.enumerated() { j.completion(drawings[slot[i]]) }
                 }
             }
         }
@@ -1190,7 +1224,7 @@ final class TextLayer: LoomLayer {
     private func boxInk(_ box: TextBox) -> CGRect? {
         let id = box.serial
         if cachedInkBox == id { return cachedInk }
-        let r = box.ink()
+        let r = box.planInk()
         cachedInkBox = id
         cachedInk = r
         return r
@@ -2441,7 +2475,7 @@ final class TextLayer: LoomLayer {
 }
 
 final class LiveTextLayer: LoomMotionLayer {
-    struct Key: Equatable {
+    struct Key: Hashable {
         let box: UInt64
         let ink: Int
         let color: CGColor
@@ -2449,6 +2483,14 @@ final class LiveTextLayer: LoomMotionLayer {
         let scale: CGFloat
         let offset: CGPoint
         let space: CGColorSpace
+
+        func hash(into h: inout Hasher) {
+            h.combine(box)
+            h.combine(size.width)
+            h.combine(size.height)
+            h.combine(offset.x)
+            h.combine(offset.y)
+        }
 
         static func == (l: Key, r: Key) -> Bool {
             l.box == r.box && l.ink == r.ink && l.size == r.size && l.scale == r.scale && l.offset == r.offset
@@ -2608,6 +2650,15 @@ final class ImageLayer: LoomLayer {
         request?.setViewportPriority(visible) == true
     }
 
+    var isReady: Bool {
+        guard let key = postponed?.key, let source else { return false }
+        return ImageLayer.isReady(key, in: source)
+    }
+
+    private static func isReady(_ k: LoomSourceImageKey, in source: LoomImageSource) -> Bool {
+        source.hasReadyImage(k.name, size: CGSize(width: k.width, height: k.height), scale: k.scale, options: k.options ?? LoomImageOptions())
+    }
+
     struct RenderKey: Hashable {
         let name: String
         let width: CGFloat
@@ -2664,6 +2715,7 @@ final class ImageLayer: LoomLayer {
     private var request: LoomImageRequest?
     private var generation = 0
     private var deliveredNow = false
+    private var notedName: String?
     private(set) var offersShown = true
     var released: Bool { picture.released }
     var swapFade: Double { picture.swapFade }
@@ -2827,6 +2879,10 @@ final class ImageLayer: LoomLayer {
         deliveredNow = false
         let deliver: (CGImage?, Bool) -> Void = { [weak self] image, animated in
             guard let self = self, self.generation == g, let animated = self.picture.accept(hasImage: image != nil, animated: animated) else { return }
+            if image != nil, self.notedName != name {
+                self.notedName = name
+                self.imageRenderer?.noteShown(imageNamed: name)
+            }
             let loading = LoomImageLoad.loading === self
             if loading {
                 self.deliveredNow = true
@@ -2864,7 +2920,7 @@ final class ImageLayer: LoomLayer {
                 picture.borrow(previous.key, for: k)
                 sourceTint = tint
             } else {
-                guard renderer.distantImagesResize, renderer.handedOffImage(for: k, source: source) == nil else { return false }
+                guard renderer.distantImagesResize || renderer.fliesPastImages(named: k.name) && !ImageLayer.isReady(k, in: source), renderer.handedOffImage(for: k, source: source) == nil else { return false }
             }
         }
         if picture.wait(for: k) { renderer.postpone(self) }
@@ -3945,12 +4001,11 @@ final class ScrollLayer: LoomLayer {
         if indicator.frame != knob { indicator.frame = knob }
     }
 
-    static let scrollerHitWidth: CGFloat = 12
-    static let knobWidth: CGFloat = 3
-    static let expandedKnobWidth: CGFloat = 7
-    static let knobInset: CGFloat = 2
-    static let minimumKnob: CGFloat = 24
-    static let squeezedKnob: CGFloat = 8
+    static let scrollerHitWidth = LoomScroller.reach
+    static let knobWidth = LoomScroller.width
+    static let expandedKnobWidth = LoomScroller.hoverWidth
+    static let knobInset = LoomScroller.inset
+    static let squeezedKnob = LoomScroller.squeezed
 
     private(set) var indicatorExpanded = false
 
@@ -3990,17 +4045,17 @@ final class ScrollLayer: LoomLayer {
                 style?.bottom.map { max(scrollerInsets.bottom, chromeInsets.bottom) + $0 } ?? scrollerInsets.bottom)
     }
 
+    func scroller(contentSize: CGSize) -> LoomScroller {
+        let insets = trackInsets, h = bounds.height
+        return LoomScroller(start: insets.top, track: max(LoomScroller.shortest, h - insets.top - insets.bottom), visible: h, content: contentSize.height)
+    }
+
     func knobRect(offset: CGFloat, contentSize: CGSize, rounded: Bool = true) -> CGRect {
         let s = rounded ? max(1, contentsScale) : 1024
-        let h = bounds.height
-        guard contentSize.height > h else { return .zero }
-        let maxY = contentSize.height - h
-        let insets = trackInsets
-        let track = max(ScrollLayer.minimumKnob, h - insets.top - insets.bottom)
-        let over = offset < 0 ? -offset : max(0, offset - maxY)
-        let full = max(ScrollLayer.minimumKnob, track * h / contentSize.height)
-        let ih = (max(ScrollLayer.squeezedKnob, full - over) * s).rounded() / s
-        let y = ((insets.top + (track - ih) * min(1, max(0, offset / maxY))) * s).rounded() / s
+        guard contentSize.height > bounds.height else { return .zero }
+        let scroller = scroller(contentSize: contentSize)
+        let ih = (scroller.length(at: offset) * s).rounded() / s
+        let y = (scroller.position(at: offset, length: ih) * s).rounded() / s
         let style = LoomScrollIndicator.style
         let w = indicatorExpanded ? style?.hoverWidth ?? max(ScrollLayer.expandedKnobWidth, style?.width ?? 0) : style?.width ?? ScrollLayer.knobWidth
         return CGRect(x: bounds.width - (style?.inset ?? ScrollLayer.knobInset) - w, y: y, width: w, height: ih)
@@ -4256,7 +4311,7 @@ final class ScrollLayer: LoomLayer {
         if glided { glideChanged?() }
     }
 
-    var indicatorScrollable: Bool { !horizontal && showsIndicator && lastContentSize.height > bounds.height + 1 }
+    var indicatorScrollable: Bool { !horizontal && showsIndicator && scroller(contentSize: lastContentSize).isNeeded }
 
     static var indicatorClock: () -> CFTimeInterval = CACurrentMediaTime
     static var scheduleIndicatorWork: (CFTimeInterval, @escaping () -> Void) -> Void = { delay, work in
@@ -4329,8 +4384,8 @@ final class ScrollLayer: LoomLayer {
         indicatorFading = true
     }
 
-    static let indicatorHold: CFTimeInterval = 1.0
-    static let indicatorFade: CFTimeInterval = 0.3
+    static let indicatorHold: CFTimeInterval = LoomScroller.hold
+    static let indicatorFade: CFTimeInterval = LoomScroller.fade
 }
 
 public enum LoomScrollIndicator {

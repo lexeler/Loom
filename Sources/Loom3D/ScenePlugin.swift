@@ -6,28 +6,10 @@ import Loom3DPhysics
 import LoomModelPayload
 import LoomGame
 
-public enum Loom3D {
+public extension Loom3D {
     private static var installed = false
 
-    public static var modelLoader: ((_ name: String, _ completion: @escaping (Data?) -> Void) -> Void)?
-
-    public static func registerModelPayload(name: String, data: Data) {
-        ModelLibrary.registerPayload(name: name, data: data)
-    }
-
-    public static func registerModel(name: String, payload: ModelPreviewPayload) {
-        ModelLibrary.register(name: name, payload: payload)
-    }
-
-    public static func unregisterModel(name: String) {
-        ModelLibrary.unregister(name: name)
-    }
-
-    public static func clearModelCache() {
-        ModelLibrary.clearCache()
-    }
-
-    public static func install() {
+    static func install() {
         guard !installed else { return }
         installed = true
         LoomPlugins.register { view, document in
@@ -49,9 +31,9 @@ public enum Loom3D {
         }
     }
 
-    public static var headless = false
+    static var headless = false
 
-    public static var forceNoMetal: Bool {
+    static var forceNoMetal: Bool {
         get { Metal3D.disabled }
         set { Metal3D.disabled = newValue }
     }
@@ -149,9 +131,13 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var physics: ScenePhysics?
     var physicsAwake = false
     let game = Scene3DGame()
-    private var requestedModels: Set<String> = []
-    private var loadedModels: [String: Model3DAsset] = [:]
-    private var loadedModelBytes = 0
+    private lazy var requestedModels = ModelRequests3D { [weak self] in
+        guard let self else { return }
+        for scene in [self] + self.extras where scene.scene.refreshPendingModels() {
+            scene.needsDraw = true
+            scene.schedule()
+        }
+    }
     public var physicsStats: ScenePhysicsStats? { physics?.stats }
     public internal(set) var stats = LoomSceneStats()
     public var onFrame: ((LoomSceneStats) -> Void)?
@@ -199,29 +185,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     private func resolveModel(named name: String, trust: LoomTrust) -> Model3DAsset? {
         if let lead = group { return lead.resolveModel(named: name, trust: trust) }
         if let source = view?.models { return ModelLibrary.asset(named: name, from: source, trust: trust) }
-        guard trust == .app else { return nil }
-        if let asset = loadedModels[name] ?? ModelLibrary.asset(named: name, trust: trust) {
-            return asset
-        }
-        guard let loader = Loom3D.modelLoader, requestedModels.count < 64,
-              requestedModels.insert(name).inserted else { return nil }
-        loader(name) { [weak self] data in
-            DispatchQueue.main.async {
-                guard let self, let data, self.loadedModels[name] == nil else { return }
-                var limits = ModelLibrary.limits(for: trust)
-                let remaining = limits.maxPayloadBytes - self.loadedModelBytes
-                limits.maxPayloadBytes = remaining
-                guard let asset = try? Model3DAsset(id: name, data: data, limits: limits),
-                      asset.byteCost <= remaining else { return }
-                self.loadedModels[name] = asset
-                self.loadedModelBytes += asset.byteCost
-                for scene in [self] + self.extras where scene.scene.refreshPendingModels() {
-                    scene.needsDraw = true
-                    scene.schedule()
-                }
-            }
-        }
-        return nil
+        return requestedModels.asset(named: name, trust: trust)
     }
 
     public static func hostsSeveralScenes(_ document: Document) -> Bool { LoomSceneDocument.hostsSeveralScenes(document) }

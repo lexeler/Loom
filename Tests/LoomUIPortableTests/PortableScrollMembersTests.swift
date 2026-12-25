@@ -299,6 +299,25 @@ final class PortableMenuPanelTests: XCTestCase {
         XCTAssertGreaterThan(try alpha(dropped, inset + 50, inset + 62), try alpha(dropped, inset + 50, inset - 2))
     }
 
+    func testALargerShadowHasTheSameEdges() throws {
+        for (radius, drop, above, beside) in [(4.0, 0.0, [61, 36, 17, 6, 2, 0, 0, 0], [61, 36, 17, 6, 2, 0, 0, 0]), (8, 3, [44, 33, 24, 16, 10, 6, 3, 1], [62, 50, 39, 28, 19, 13, 8, 4])] {
+            func alphas(_ size: CGSize) throws -> [[UInt8]] {
+                let shadow = LoomMenuShadowLayer(radius: radius, opacity: 0.5, drop: drop)
+                shadow.update(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 12)
+                let image = try XCTUnwrap(shadow.picture), pixels = try bytes(image)
+                return (0 ..< image.height).map { y in (0 ..< image.width).map { pixels[y * image.bytesPerRow + $0 * 4 + 3] } }
+            }
+            let small = try alphas(CGSize(width: 100, height: 100)), large = try alphas(CGSize(width: 200, height: 121)), half = small.count / 2
+            XCTAssertEqual(large.prefix(half).map { Array($0.prefix(half)) }, small.prefix(half).map { Array($0.prefix(half)) })
+            XCTAssertEqual(large.suffix(half).map { Array($0.suffix(half)) }, small.suffix(half).map { Array($0.suffix(half)) })
+            XCTAssertEqual(Set(large.map { $0[half ..< $0.count - half] }.map(Set.init).map(\.count)), [1])
+            XCTAssertEqual(Set(large[half ..< large.count - half]).count, 1)
+            let edge = small.count * 2 / 9 - 1
+            XCTAssertEqual((0 ..< 8).map { Int(large[edge - $0 * 4][large[0].count / 2]) }, above)
+            XCTAssertEqual((0 ..< 8).map { Int(large[large.count / 2][edge - $0 * 4]) }, beside)
+        }
+    }
+
     func testTheNextPanelOfTheSameLookTakesTheLastShadow() throws {
         func picture(_ width: CGFloat = 80, _ height: CGFloat = 50, at x: CGFloat = 0, corner: CGFloat = 12, radius: CGFloat = 4, opacity: Float = 0.5, drop: CGFloat = 0) throws -> LoomPixelImage {
             let shadow = LoomMenuShadowLayer(radius: radius, opacity: opacity, drop: drop)

@@ -46,6 +46,14 @@ final class KeptTimer {
 }
 
 extension Screen {
+    #if !LOOM_PORTABLE
+    var shownSize: CGSize { size }
+    #endif
+
+    func sendMediaEvents() {
+        for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
+    }
+
     var keepsTimers: Bool { (openedSession?.runtime.trust ?? trust) == .app && document.meta["keepsTimers"]?.isTruthy == true }
 
     var isAttached: Bool {

@@ -47,6 +47,10 @@ public enum LoomPressFeedback {
         return pressed && !allowed ? .switchedOff : .animated
     }
 
+    public static func releasesAfterActivation(_ e: Element, allowed: Bool, scalesHost: Bool) -> Bool {
+        allowed && scalesHost && e.style.pressScale != 1
+    }
+
     public static func answer<Layer: AnyObject>(to e: Element, pressed: Bool, recolored: Bool, hasDefaultFeedback: @autoclosure () -> Bool,
                                                 allowsScaling: Bool, host: @autoclosure () -> Layer?) -> LoomPressAnswer<Layer> {
         guard LoomGlassTouchPlan.target(e) == nil else { return .none }

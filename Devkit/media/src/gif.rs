@@ -16,6 +16,39 @@ const PREVIOUS: u8 = 3;
 const MAX_CODES: usize = 4096;
 const MAX_CODE_BITS: usize = 12;
 const STEP: usize = 16;
+const REF_FLAG: u64 = 1 << 63;
+const CLEAR_ENTRY: u64 = u64::MAX;
+const EOI_ENTRY: u64 = u64::MAX - 1;
+const LEN_STEP: u64 = 1 << 56;
+
+struct Lzw {
+    table: Vec<u64>,
+    clear: usize,
+}
+
+impl Lzw {
+    fn new() -> Self {
+        Self {
+            table: Vec::new(),
+            clear: 0,
+        }
+    }
+
+    fn prepare(&mut self, clear: usize) -> &mut [u64; MAX_CODES] {
+        if self.table.is_empty() {
+            self.table.resize(MAX_CODES, 0);
+        }
+        if self.clear != clear {
+            for (c, slot) in self.table[..clear].iter_mut().enumerate() {
+                *slot = u64::from(c as u8) | (1u64 << 56);
+            }
+            self.table[clear] = CLEAR_ENTRY;
+            self.table[clear + 1] = EOI_ENTRY;
+            self.clear = clear;
+        }
+        self.table.as_mut_slice().try_into().unwrap()
+    }
+}
 
 struct Patch {
     left: usize,
@@ -162,108 +195,227 @@ impl Patch {
         line * self.width..(line + 1) * self.width
     }
 
-    fn draw(&self, colors: &[u32; 256], indexes: &[u8], canvas: &mut [Word], across: usize) {
+    fn draw(
+        &self,
+        colors: &[u32; 256],
+        indexes: &[u8],
+        canvas: &mut [Word],
+        across: usize,
+    ) -> Option<Range<usize>> {
         let opaque = !colors.contains(&0);
+        let skip = self.transparent.map(|index| u64::from_ne_bytes([index; 8]));
+        let mut first_dirty = usize::MAX;
+        let mut last_dirty = 0usize;
         for (row, pixels) in self.rows(canvas, across).enumerate() {
             let stored = self.stored(row);
             let end = stored.end.min(indexes.len());
             let indexes = &indexes[stored.start.min(end)..end];
+            let len = pixels.len().min(indexes.len());
+            if len == 0 {
+                continue;
+            }
+            let pixels = &mut pixels[..len];
+            let indexes = &indexes[..len];
             if opaque {
-                for (pixel, &index) in pixels.iter_mut().zip(indexes) {
+                let (dst_chunks, dst_rest) = pixels.as_chunks_mut::<4>();
+                let (idx_chunks, idx_rest) = indexes.as_chunks::<4>();
+                for (dst, &[i0, i1, i2, i3]) in dst_chunks.iter_mut().zip(idx_chunks) {
+                    dst[0] = colors[usize::from(i0)].to_ne_bytes();
+                    dst[1] = colors[usize::from(i1)].to_ne_bytes();
+                    dst[2] = colors[usize::from(i2)].to_ne_bytes();
+                    dst[3] = colors[usize::from(i3)].to_ne_bytes();
+                }
+                for (pixel, &index) in dst_rest.iter_mut().zip(idx_rest) {
                     *pixel = colors[usize::from(index)].to_ne_bytes();
                 }
+                let y = self.top + row;
+                first_dirty = first_dirty.min(y);
+                last_dirty = y;
             } else {
-                for (pixel, &index) in pixels.iter_mut().zip(indexes) {
+                let mut dirty = false;
+                let (dst_chunks, dst_rest) = pixels.as_chunks_mut::<8>();
+                let (idx_chunks, idx_rest) = indexes.as_chunks::<8>();
+                for (dst, idx) in dst_chunks.iter_mut().zip(idx_chunks) {
+                    if let Some(skip) = skip
+                        && u64::from_ne_bytes(*idx) == skip
+                    {
+                        continue;
+                    }
+                    for (pixel, &index) in dst.iter_mut().zip(idx) {
+                        let color = colors[usize::from(index)];
+                        if color != 0 {
+                            *pixel = color.to_ne_bytes();
+                            dirty = true;
+                        }
+                    }
+                }
+                for (pixel, &index) in dst_rest.iter_mut().zip(idx_rest) {
                     let color = colors[usize::from(index)];
-                    *pixel = if color == 0 {
-                        *pixel
-                    } else {
-                        color.to_ne_bytes()
-                    };
+                    if color != 0 {
+                        *pixel = color.to_ne_bytes();
+                        dirty = true;
+                    }
+                }
+                if dirty {
+                    let y = self.top + row;
+                    first_dirty = first_dirty.min(y);
+                    last_dirty = y;
                 }
             }
         }
+        (first_dirty != usize::MAX).then_some(first_dirty..last_dirty + 1)
     }
 }
 
-fn unpack(
-    packed: &[u8],
-    code_bits: usize,
-    area: usize,
-    strings: &mut [(u32, u32)],
-    out: &mut Vec<u8>,
-) -> usize {
+fn unpack(packed: &[u8], code_bits: usize, area: usize, out: &mut Vec<u8>, lzw: &mut Lzw) -> usize {
     let needed = area + MAX_CODES + STEP;
     if out.len() < needed {
         out.resize(needed, 0);
     }
     let out = &mut out[..needed];
     let clear = 1 << code_bits;
-    let (mut bits, mut next, mut last) = (code_bits + 1, clear + 2, None);
-    let mut mask = (1_usize << bits) - 1;
-    let (mut buf, mut avail, mut pos) = (0_u64, 0_usize, 0_usize);
-    let mut at = 0_usize;
+    let table = lzw.prepare(clear);
+    let total_bits = packed.len() * 8;
+    let mut bits = code_bits + 1;
+    let mut mask = (1 << bits) - 1;
+    let mut limit_code = 1 << bits;
+    let mut next = clear + 2;
+    let mut has_last = false;
+    let mut last_at = 0usize;
+    let mut last_len = 0usize;
+    let mut last_entry = 0u64;
+    let mut at = 0usize;
+    let mut bit = 0usize;
+    let mut buf = 0u64;
+    let mut have = 0usize;
     while at < area {
-        if avail < bits {
-            if let Some(chunk) = packed.get(pos..).and_then(<[u8]>::first_chunk::<8>) {
-                let take = (64 - avail) >> 3;
-                let unused = 64 - (take << 3);
-                buf |= (u64::from_le_bytes(*chunk) << unused >> unused) << avail;
-                pos += take;
-                avail += take << 3;
+        if have < bits {
+            let byte = bit >> 3;
+            if byte + 8 <= packed.len() {
+                let shift = bit & 7;
+                let word: [u8; 8] = packed[byte..byte + 8].try_into().unwrap();
+                buf = u64::from_le_bytes(word) >> shift;
+                have = 64 - shift;
             } else {
-                while avail <= 56 && pos < packed.len() {
-                    buf |= u64::from(packed[pos]) << avail;
-                    pos += 1;
-                    avail += 8;
-                }
-                if avail < bits {
+                let rem_bits = total_bits.saturating_sub(bit);
+                if rem_bits < bits {
                     break;
                 }
+                let rest = &packed[byte..];
+                let mut word = [0u8; 8];
+                word[..rest.len()].copy_from_slice(rest);
+                buf = u64::from_le_bytes(word) >> (bit & 7);
+                have = rem_bits;
             }
         }
         let code = (buf as usize) & mask;
         buf >>= bits;
-        avail -= bits;
-        if code == clear {
-            (bits, next, last) = (code_bits + 1, clear + 2, None);
-            mask = (1_usize << bits) - 1;
+        have -= bits;
+        bit += bits;
+        if code < next {
+            let entry = table[code];
+            if entry < REF_FLAG {
+                let len = (entry >> 56) as usize;
+                out[at..at + 8].copy_from_slice(&entry.to_le_bytes());
+                let first_byte = entry as u8;
+                if has_last && next < MAX_CODES {
+                    table[next] = if last_len < 7 {
+                        (last_entry + LEN_STEP) | (u64::from(first_byte) << (last_len * 8))
+                    } else {
+                        REF_FLAG
+                            | u64::from(last_at as u32)
+                            | (((last_len + 1) as u64) << 32)
+                            | (u64::from(last_entry as u8) << 48)
+                    };
+                    next += 1;
+                    if next == limit_code && bits < MAX_CODE_BITS {
+                        bits += 1;
+                        mask = (1 << bits) - 1;
+                        limit_code = 1 << bits;
+                    }
+                }
+                has_last = true;
+                last_at = at;
+                last_len = len;
+                last_entry = entry;
+                at += len;
+                continue;
+            }
+            if entry == CLEAR_ENTRY {
+                bits = code_bits + 1;
+                mask = (1 << bits) - 1;
+                limit_code = 1 << bits;
+                next = clear + 2;
+                has_last = false;
+                continue;
+            }
+            if entry == EOI_ENTRY {
+                break;
+            }
+            let start = entry as u32 as usize;
+            let len = ((entry >> 32) & 0xffff) as usize;
+            let first_byte = ((entry >> 48) & 0xff) as u8;
+            let (done, rest) = out.split_at_mut(at);
+            if len <= 16 && start + 16 <= at {
+                let chunk: [u8; 16] = done[start..start + 16].try_into().unwrap();
+                rest[..16].copy_from_slice(&chunk);
+            } else {
+                rest[..len].copy_from_slice(&done[start..start + len]);
+            }
+            if has_last && next < MAX_CODES {
+                table[next] = if last_len < 7 {
+                    (last_entry + LEN_STEP) | (u64::from(first_byte) << (last_len * 8))
+                } else {
+                    REF_FLAG
+                        | u64::from(last_at as u32)
+                        | (((last_len + 1) as u64) << 32)
+                        | (u64::from(last_entry as u8) << 48)
+                };
+                next += 1;
+                if next == limit_code && bits < MAX_CODE_BITS {
+                    bits += 1;
+                    mask = (1 << bits) - 1;
+                    limit_code = 1 << bits;
+                }
+            }
+            has_last = true;
+            last_at = at;
+            last_len = len;
+            last_entry = u64::from(first_byte);
+            at += len;
             continue;
         }
-        if let Some((start, length)) = last
-            && next < MAX_CODES
-        {
-            strings[next] = (start as u32, (length + 1) as u32);
-            next += 1;
-            if next >> bits != 0 && bits < MAX_CODE_BITS {
-                bits += 1;
-                mask = (1_usize << bits) - 1;
-            }
-        }
-        let (start, length) = if code < clear {
-            out[at] = code as u8;
-            (at, 1)
-        } else if code > clear + 1 && code < next {
-            let (s, l) = strings[code];
-            (s as usize, l as usize)
-        } else {
-            break;
-        };
-        if start < at {
-            if length <= STEP {
-                let chunk: [u8; STEP] = out[start..start + STEP].try_into().unwrap();
-                out[at..at + STEP].copy_from_slice(&chunk);
+        if code == next && has_last && next < MAX_CODES {
+            let len = last_len + 1;
+            let first_byte = last_entry as u8;
+            let cur_entry = if last_len < 7 {
+                let combined = (last_entry + LEN_STEP) | (u64::from(first_byte) << (last_len * 8));
+                out[at..at + 8].copy_from_slice(&combined.to_le_bytes());
+                table[next] = combined;
+                combined
             } else {
-                let copy_len = length.min(at - start);
-                let (prev, cur) = out.split_at_mut(at);
-                cur[..copy_len].copy_from_slice(&prev[start..start + copy_len]);
+                let (done, rest) = out.split_at_mut(at);
+                rest[..last_len].copy_from_slice(&done[last_at..last_at + last_len]);
+                rest[last_len] = first_byte;
+                table[next] = REF_FLAG
+                    | u64::from(last_at as u32)
+                    | ((len as u64) << 32)
+                    | (u64::from(first_byte) << 48);
+                u64::from(first_byte)
+            };
+            next += 1;
+            if next == limit_code && bits < MAX_CODE_BITS {
+                bits += 1;
+                mask = (1 << bits) - 1;
+                limit_code = 1 << bits;
             }
-            if start + length > at {
-                out[at + length - 1] = out[at];
-            }
+            last_at = at;
+            last_len = len;
+            last_entry = cur_entry;
+            at += len;
+            continue;
         }
-        last = Some((at, length));
-        at += length;
+        break;
     }
     at.min(area)
 }
@@ -277,8 +429,7 @@ struct Film {
     covered: Vec<Word>,
     packed: Vec<u8>,
     indexes: Vec<u8>,
-    strings: Vec<(u32, u32)>,
-    spare: Vec<u8>,
+    lzw: Lzw,
 }
 
 impl Film {
@@ -313,8 +464,7 @@ impl Film {
             covered: Vec::new(),
             packed: Vec::new(),
             indexes: Vec::new(),
-            strings: vec![(0, 0); MAX_CODES],
-            spare: Vec::new(),
+            lzw: Lzw::new(),
         };
         let last = film.patches.len().checked_sub(1)?;
         if last != 0 && !film.patches[last].whole && !film.is_complete(last) {
@@ -342,14 +492,14 @@ impl Film {
         while let Some(length) = blocks.split_off_first() {
             let length = blocks.len().min((*length).into());
             self.packed
-                .extend(blocks.split_off(..length).unwrap_or_default());
+                .extend_from_slice(blocks.split_off(..length).unwrap_or_default());
         }
         unpack(
             &self.packed,
             patch.code_bits,
             patch.width * patch.height,
-            &mut self.strings,
             &mut self.indexes,
+            &mut self.lzw,
         )
     }
 
@@ -384,29 +534,29 @@ impl Film {
                 .rows(&mut self.canvas, across)
                 .for_each(|row| self.covered.extend_from_slice(row));
         }
-        patch.draw(
+        let dirty = patch.draw(
             &patch.colors(&self.data),
             &self.indexes[..count],
             &mut self.canvas,
             across,
         );
         self.drawn += 1;
-        let rows = patch.area(self.size.height as usize);
-        disposed.map_or(rows.clone(), |old| {
-            old.start.min(rows.start)..old.end.max(rows.end)
-        })
+        match (disposed, dirty) {
+            (Some(old), Some(new)) => old.start.min(new.start)..old.end.max(new.end),
+            (Some(old), None) => old,
+            (None, Some(new)) => new,
+            (None, None) => 0..0,
+        }
     }
 
     fn keep(&mut self, rows: Range<usize>, frames: &mut Frames) -> Option<()> {
         let across = self.size.width as usize;
         let first = (rows.start * across).saturating_sub(2);
         let band = first..(rows.end * across + 2).min(self.canvas.len());
-        let partial = !rows.is_empty() && rows.len() <= self.size.height as usize / 4;
+        let partial = !rows.is_empty() && rows.len() <= self.size.height as usize / 2;
         let shown = self.canvas.as_flattened();
         if !partial || !frames.can_push_band(band.len()) || !frames.push_band(shown, band) {
-            self.spare.clear();
-            self.spare.extend_from_slice(shown);
-            self.spare = frames.push_premultiplied(std::mem::take(&mut self.spare))?;
+            frames.push_premultiplied_slice(shown, self.drawn < self.patches.len())?;
         }
         Some(())
     }
@@ -916,5 +1066,160 @@ mod tests {
         assert!(pixels[1] != composed[1].1 && pixels[1].ends_with(&composed[0].1[..4]));
         data.copy_within(packed..packed + 1, frames[0] + 12);
         assert!(decode(&data).is_none());
+    }
+
+    #[test]
+    fn changing_code_bits_and_boundary_lzw_lengths_match_reference() {
+        let mut pattern = Vec::new();
+        for run in 1..=20usize {
+            let color = (run % 2) as u8;
+            pattern.extend(std::iter::repeat_n(color, run));
+        }
+        let width = 37usize;
+        let height = 29usize;
+        let mut wide = Vec::with_capacity(width * height);
+        while wide.len() < width * height {
+            wide.extend_from_slice(&pattern);
+        }
+        wide.truncate(width * height);
+
+        let palette = |count: usize, seed: usize| -> Vec<u8> {
+            (0..count * 3)
+                .map(|i| ((i * 29 + seed * 17) % 256) as u8)
+                .collect()
+        };
+        let frames = vec![
+            Frame {
+                width: width as u16,
+                height: height as u16,
+                palette: Some(palette(2, 1)),
+                buffer: wide.iter().map(|&b| b % 2).collect::<Vec<_>>().into(),
+                ..Frame::default()
+            },
+            Frame {
+                width: width as u16,
+                height: height as u16,
+                palette: Some(palette(256, 2)),
+                buffer: (0..width * height)
+                    .map(|i| ((i / 7 + (i % 13)) % 256) as u8)
+                    .collect::<Vec<_>>()
+                    .into(),
+                ..Frame::default()
+            },
+            Frame {
+                width: width as u16,
+                height: height as u16,
+                palette: Some(palette(4, 3)),
+                buffer: wide
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &b)| (b + (i / 11) as u8) % 4)
+                    .collect::<Vec<_>>()
+                    .into(),
+                ..Frame::default()
+            },
+            Frame {
+                width: width as u16,
+                height: height as u16,
+                palette: Some(palette(16, 4)),
+                buffer: (0..width * height)
+                    .map(|i| ((i / 6) % 16) as u8)
+                    .collect::<Vec<_>>()
+                    .into(),
+                ..Frame::default()
+            },
+        ];
+        let sample = Sample {
+            across: width,
+            down: height,
+            shared: palette(2, 0),
+            frames,
+        };
+        let file = sample.file();
+        let expected = sample.composed();
+        assert_plays(&decode(&file).unwrap(), &expected);
+        let uncached = decode(&file).unwrap();
+        if let Source::Gif(gif) = &uncached.source {
+            gif.0.lock().unwrap().kept = None;
+        }
+        assert_plays(&uncached, &expected);
+    }
+
+    #[test]
+    fn transparent_deltas_all_transparent_frames_and_odd_widths_match_reference() {
+        for (w, h) in [(13usize, 17usize), (15, 24), (31, 40)] {
+            let shared: Vec<u8> = (0..16 * 3).map(|i| ((i * 41 + 9) % 256) as u8).collect();
+            let base: Vec<u8> = (0..w * h).map(|i| (i % 15) as u8).collect();
+            let all_transparent = vec![15u8; w * h];
+            let mut single_edge_pixels = vec![15u8; w * h];
+            single_edge_pixels[w - 1] = 3;
+            single_edge_pixels[(h - 1) * w + w - 1] = 7;
+            let mut middle_band = vec![15u8; w * h];
+            for x in 0..w {
+                middle_band[(h / 2) * w + x] = ((x + 2) % 15) as u8;
+            }
+            let sample = Sample {
+                across: w,
+                down: h,
+                shared,
+                frames: vec![
+                    Frame {
+                        width: w as u16,
+                        height: h as u16,
+                        dispose: DisposalMethod::Keep,
+                        buffer: base.into(),
+                        ..Frame::default()
+                    },
+                    Frame {
+                        width: w as u16,
+                        height: h as u16,
+                        transparent: Some(15),
+                        dispose: DisposalMethod::Keep,
+                        buffer: all_transparent.clone().into(),
+                        ..Frame::default()
+                    },
+                    Frame {
+                        width: w as u16,
+                        height: h as u16,
+                        transparent: Some(15),
+                        interlaced: true,
+                        dispose: DisposalMethod::Previous,
+                        buffer: middle_band.clone().into(),
+                        ..Frame::default()
+                    },
+                    Frame {
+                        width: w as u16,
+                        height: h as u16,
+                        transparent: Some(15),
+                        dispose: DisposalMethod::Background,
+                        buffer: single_edge_pixels.into(),
+                        ..Frame::default()
+                    },
+                    Frame {
+                        width: w as u16,
+                        height: h as u16,
+                        transparent: Some(15),
+                        dispose: DisposalMethod::Keep,
+                        buffer: all_transparent.into(),
+                        ..Frame::default()
+                    },
+                    Frame {
+                        width: w as u16,
+                        height: h as u16,
+                        transparent: Some(15),
+                        dispose: DisposalMethod::Keep,
+                        buffer: middle_band.into(),
+                        ..Frame::default()
+                    },
+                ],
+            };
+            let file = sample.file();
+            let expected = sample.composed();
+            assert_plays(&decode(&file).unwrap(), &expected);
+        }
+        let one = film(1, 13);
+        let data = one.file();
+        let expected = one.composed();
+        assert_plays(&decode(&data[..data.len() - 1]).unwrap(), &expected);
     }
 }

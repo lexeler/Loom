@@ -56,6 +56,32 @@ final class SceneDriverModelTests: XCTestCase {
         return Array(driver.pixels.dropFirst((32 * 64 + 32) * 4).prefix(4))
     }
 
+    func testAModelOfTheLoaderIsAskedForOnceAndDrawnWhenItArrives() throws {
+        var asked: [String] = [], answer: ((Data?) -> Void)?, arrivals = 0
+        Loom3D.modelLoader = { asked.append($0); answer = $1 }
+        defer { Loom3D.modelLoader = nil }
+        XCTAssertEqual(try pixel(.user), blue)
+        XCTAssertEqual(try pixel(.app, Models(nil)), blue)
+        XCTAssertEqual(asked, [])
+
+        let driver = SceneDriver3D(trust: .app), arrived = expectation(description: "the model arrives")
+        driver.modelsArrived = { arrivals += 1; arrived.fulfill() }
+        let container = try attach(driver)
+        func middle() -> [UInt8] { Array(driver.pixels.dropFirst((32 * 64 + 32) * 4).prefix(4)) }
+        XCTAssertTrue(driver.draw(width: 64, height: 64))
+        driver.sync(container)
+        XCTAssertEqual(middle(), blue)
+        XCTAssertEqual(asked, ["driver-model.glb"])
+        try XCTUnwrap(answer)(triangle().encoded())
+        wait(for: [arrived], timeout: 5)
+        XCTAssertTrue(driver.draw(width: 64, height: 64))
+        XCTAssertEqual(middle(), red)
+        driver.sync(container)
+        XCTAssertFalse(driver.draw(width: 64, height: 64))
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertEqual(arrivals, 1)
+    }
+
     func testOnlyAppScenesWithoutAnExplicitSourceSeeGlobalModels() throws {
         ModelLibrary.register(name: "driver-model.glb", payload: triangle())
         defer { ModelLibrary.unregister(name: "driver-model.glb") }

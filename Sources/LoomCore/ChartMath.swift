@@ -106,12 +106,13 @@ public enum ChartMath {
                 let useBounds = hi - lo >= size * 4 && activeIndices.allSatisfy {
                     series[$0].blockMaxs.count > (hi - 1) / size
                 }
+                var sums = [Double]()
+                sums.reserveCapacity(size)
                 var i = lo
                 while i < hi {
-                    let end: Int
+                    let block = i / size
+                    let end = Swift.min(hi, (block + 1) * size)
                     if useBounds {
-                        let block = i / size
-                        end = Swift.min(hi, (block + 1) * size)
                         var bound = 0.0
                         for si in activeIndices {
                             let peak = series[si].blockMaxs[block]
@@ -122,18 +123,12 @@ public enum ChartMath {
                             i = end
                             continue
                         }
-                    } else {
-                        end = hi
                     }
-                    while i < end {
-                        var sum = 0.0
-                        for si in activeIndices {
-                            let v = series[si].values[i]
-                            if v > 0 { sum += v * w[si] }
-                        }
-                        if sum > maxSum { maxSum = sum }
-                        i += 1
-                    }
+                    sums.removeAll(keepingCapacity: true)
+                    sums.append(contentsOf: repeatElement(0, count: end - i))
+                    for si in activeIndices { addPositive(series[si].values[i..<end], weight: w[si], to: &sums) }
+                    for sum in sums { maxSum = sum > maxSum ? sum : maxSum }
+                    i = end
                 }
             }
             return (rangeFromZero(to: maxSum), nil)
@@ -206,47 +201,9 @@ public enum ChartMath {
             return
         }
 
-        let scale = Double(columns) / span
-        indices.append(lo)
-        var column = -2
-        var minIndex = lo
-        var maxIndex = lo
-        var minimum = y[lo]
-        var maximum = minimum
-
-        func appendExtrema() {
-            let first = min(minIndex, maxIndex)
-            let last = max(minIndex, maxIndex)
-            if indices.last != first { indices.append(first) }
-            if last != first { indices.append(last) }
-        }
-
-        for i in lo..<hi {
-            let next = pixelColumn(x[i], lowerX: lowerX, scale: scale, columns: columns)
-            let value = y[i]
-            if next != column {
-                if column != -2 {
-                    appendExtrema()
-                    if preserveColumnEndpoints {
-                        if indices.last != i - 1 { indices.append(i - 1) }
-                        indices.append(i)
-                    }
-                }
-                column = next
-                minIndex = i
-                maxIndex = i
-                minimum = value
-                maximum = value
-            } else if value < minimum {
-                minIndex = i
-                minimum = value
-            } else if value > maximum {
-                maxIndex = i
-                maximum = value
-            }
-        }
-        appendExtrema()
-        if indices.last != hi - 1 { indices.append(hi - 1) }
+        var runs: [Range<Int>] = []
+        pixelColumnRuns(x: x, window: lo..<hi, lowerX: lowerX, upperX: upperX, columns: columns, into: &runs)
+        pixelColumnSamples(y: y, runs: runs, preserveColumnEndpoints: preserveColumnEndpoints, into: &indices)
     }
 
     package static func pixelColumnRuns(
@@ -260,12 +217,16 @@ public enum ChartMath {
         let scale = Double(columns) / span
         var start = lo
         var column = pixelColumn(x[lo], lowerX: lowerX, scale: scale, columns: columns)
+        var (left, right) = pixelColumnEdges(column, columns: columns)
         for i in (lo + 1)..<hi {
+            let offset = (x[i] - lowerX) * scale
+            if offset >= left, offset < right { continue }
             let next = pixelColumn(x[i], lowerX: lowerX, scale: scale, columns: columns)
             if next != column {
                 runs.append(start..<i)
                 start = i
                 column = next
+                (left, right) = pixelColumnEdges(column, columns: columns)
             }
         }
         runs.append(start..<hi)
@@ -278,6 +239,10 @@ public enum ChartMath {
         guard let first = runs.first?.lowerBound, let last = runs.last?.upperBound, last <= y.count else { return }
         indices.append(first)
         for run in runs {
+            guard run.count > 1 else {
+                appendExtrema(run.lowerBound, run.lowerBound, into: &indices)
+                continue
+            }
             if preserveColumnEndpoints, indices.last != run.lowerBound { indices.append(run.lowerBound) }
             var minIndex = run.lowerBound
             var maxIndex = run.lowerBound
@@ -303,6 +268,10 @@ public enum ChartMath {
         let offset = (x - lowerX) * scale
         guard !offset.isNaN else { return -1 }
         return offset < 0 ? -1 : (offset >= Double(columns) ? columns : Int(offset))
+    }
+
+    @inline(__always) private static func pixelColumnEdges(_ column: Int, columns: Int) -> (left: Double, right: Double) {
+        column < 0 ? (-.infinity, 0) : (Double(column), column < columns ? Double(column + 1) : .infinity)
     }
 
     @inline(__always) private static func appendExtrema(_ a: Int, _ b: Int, into indices: inout [Int]) {
@@ -422,7 +391,7 @@ public enum ChartMath {
                 return BarSlot(index: i, x: x[i], width: interval.map { Swift.max(1e-9, $0) } ?? stepInterval)
             }
         }
-        let totals = weightedTotals(series: series, weights: weights, window: lo..<hi)
+        var totals = StackTotals(series, weights, end: hi)
         var slots: [BarSlot] = []
         slots.reserveCapacity(buckets)
         let stride = Double(count) / Double(buckets)
@@ -430,34 +399,11 @@ public enum ChartMath {
             let bLo = lo + Int(Double(b) * stride)
             let bHi = b == buckets - 1 ? hi : lo + Int(Double(b + 1) * stride)
             guard bLo < bHi else { continue }
-            var bestIndex = bLo
-            var bestTotal = -1.0
-            for i in bLo..<bHi {
-                let total = totals[i - lo]
-                if total > bestTotal {
-                    bestTotal = total
-                    bestIndex = i
-                }
-            }
             let right = x[bHi - 1]
             let left = bLo > 0 ? x[bLo - 1] : (x[bLo] - stepInterval)
-            slots.append(BarSlot(index: bestIndex, x: right, width: Swift.max(1e-9, right - left)))
+            slots.append(BarSlot(index: totals.firstPeak(in: bLo..<bHi), x: right, width: Swift.max(1e-9, right - left)))
         }
         return slots
-    }
-
-    private static func weightedTotals(series: [ChartSeries], weights: [Double], window: Range<Int>) -> [Double] {
-        var totals = [Double](repeating: 0, count: window.count)
-        for s in series.indices {
-            let weight = s < weights.count ? weights[s] : 1
-            guard weight > 0.001 else { continue }
-            add(series[s].values[window], weight: weight, to: &totals)
-        }
-        return totals
-    }
-
-    private static func add(_ values: ArraySlice<Double>, weight: Double, to totals: inout [Double]) {
-        for (i, value) in zip(0..<totals.count, values) { totals[i] += Swift.max(0, value) * weight }
     }
 
     public static func decimateStacked(
@@ -475,49 +421,132 @@ public enum ChartMath {
         let indices = stackedSampleIndices(series: series, weights: weights, window: lo..<hi, budget: buckets, normalized: normalized)
         let sampleCount = indices.count
         let xs = indices.map { x[$0] }
-        func rise(_ s: Int) -> [Double]? {
+        let isWhole = sampleCount == hi - lo
+        var samples = [Double](repeating: 0, count: isWhole ? 0 : sampleCount)
+        func add(_ s: Int, scale: [Double]?, to sums: inout [Double]) {
             let weight = s < weights.count ? weights[s] : 1
-            guard weight > 0.001 else { return nil }
-            let values = series[s].values
-            return indices.map { Swift.max(0, values[$0]) * weight }
+            guard weight > 0.001 else { return }
+            if !isWhole { pick(indices, from: series[s].values, into: &samples) }
+            let values = isWhole ? series[s].values[lo..<hi] : samples[...]
+            if let scale { addPositive(values, weight: weight, scale: scale, to: &sums) } else { addPositive(values, weight: weight, to: &sums) }
         }
-        let rises = series.indices.map(rise)
-        var scale = [Double](repeating: 0, count: normalized ? sampleCount : 0)
+        var scale: [Double]?
         if normalized {
-            for rise in rises {
-                guard let rise else { continue }
-                for col in 0..<sampleCount { scale[col] += rise[col] }
-            }
-            for col in 0..<sampleCount { scale[col] = scale[col] > 0 ? 100 / scale[col] : 0 }
+            var totals = [Double](repeating: 0, count: sampleCount)
+            for s in series.indices { add(s, scale: nil, to: &totals) }
+            scale = totals.map { $0 > 0 ? 100 / $0 : 0 }
         }
 
         var heights = [Double](repeating: 0, count: sampleCount)
-        let bands = rises.map { rise -> [Double] in
-            guard let rise else { return heights }
-            if normalized {
-                for col in 0..<sampleCount { heights[col] += rise[col] * scale[col] }
-            } else {
-                for col in 0..<sampleCount { heights[col] += rise[col] }
-            }
+        let bands = series.indices.map { s -> [Double] in
+            add(s, scale: scale, to: &heights)
             return heights
         }
         return (xs, bands)
     }
 
-    private struct StackExtrema {
-        var low = Double.infinity
-        var high = -Double.infinity
-        var firstLow = 0
-        var firstHigh = 0
+    @inline(never)
+    private static func pick(_ indices: [Int], from values: [Double], into samples: inout [Double]) {
+        for (column, index) in indices.enumerated() { samples[column] = values[index] }
+    }
 
-        mutating func include(_ height: Double, at index: Int) {
-            if height < low {
-                low = height
-                firstLow = index
+    @inline(never)
+    private static func addPositive(_ values: ArraySlice<Double>, weight: Double, to sums: inout [Double]) {
+        var column = 0
+        for value in values {
+            sums[column] += Swift.max(0, value) * weight
+            column &+= 1
+        }
+    }
+
+    @inline(never)
+    private static func addPositive(_ values: ArraySlice<Double>, weight: Double, scale: [Double], to sums: inout [Double]) {
+        var column = 0
+        for value in values {
+            sums[column] += Swift.max(0, value) * weight * scale[column]
+            column &+= 1
+        }
+    }
+
+    @inline(never)
+    private static func shares(of heights: [Double], in totals: [Double]) -> [Double] {
+        var shares = heights
+        for column in 0..<shares.count {
+            let total = totals[column], share = shares[column] / total
+            shares[column] = total > 0 ? share : 0
+        }
+        return shares
+    }
+
+    private struct StackTotals {
+        private static let length = 512
+        let layers: [(values: [Double], weight: Double)]
+        private let end: Int
+        private var start = 0
+        private var sums: [Double] = []
+        private var boundaries: [Double] = []
+
+        init(_ series: [ChartSeries], _ weights: [Double], end: Int) {
+            layers = series.indices.compactMap { index in
+                let weight = index < weights.count ? weights[index] : 1
+                return weight > 0.001 ? (series[index].values, weight) : nil
             }
-            if height > high {
-                high = height
-                firstHigh = index
+            self.end = end
+        }
+
+        private mutating func cover(_ range: Range<Int>) {
+            guard range.lowerBound < start || range.upperBound > start + sums.count else { return }
+            start = range.lowerBound
+            boundaries.removeAll(keepingCapacity: true)
+            sums = [Double](repeating: 0, count: Swift.max(range.count, Swift.min(Self.length, end - start)))
+            for layer in layers { addPositive(layer.values[start..<(start + sums.count)], weight: layer.weight, to: &sums) }
+        }
+
+        mutating func firstPeak(in range: Range<Int>) -> Int {
+            cover(range)
+            var peak = -1.0
+            var index = range.lowerBound
+            for i in range {
+                let sum = sums[i - start]
+                let isHigher = sum > peak
+                peak = isHigher ? sum : peak
+                index = isHigher ? i : index
+            }
+            return index
+        }
+
+        mutating func extrema(in range: Range<Int>, normalized: Bool) -> (low: Int, high: Int)? {
+            cover(range)
+            let bottom = range.lowerBound - start
+            var row = bottom..<(bottom + range.count)
+            var spread = ChartSpread(sums, in: row)
+            let usesBoundaries = normalized || spread.high == spread.low
+            if usesBoundaries {
+                stack(normalized: normalized)
+                row = shifted(row, by: layers.count - 1)
+                spread = ChartSpread(boundaries, in: row)
+                for layer in 0..<(layers.count - 1) {
+                    let other = shifted(bottom..<(bottom + range.count), by: layer)
+                    let boundary = ChartSpread(boundaries, in: other)
+                    if boundary.high - boundary.low > spread.high - spread.low { (spread, row) = (boundary, other) }
+                }
+            }
+            guard spread.high > spread.low else { return nil }
+            let heights = usesBoundaries ? boundaries : sums, offset = range.lowerBound - row.lowerBound
+            return (spread.first(spread.low, in: heights, from: row.lowerBound) + offset, spread.first(spread.high, in: heights, from: row.lowerBound) + offset)
+        }
+
+        private func shifted(_ row: Range<Int>, by layer: Int) -> Range<Int> {
+            (row.lowerBound + layer * sums.count)..<(row.upperBound + layer * sums.count)
+        }
+
+        private mutating func stack(normalized: Bool) {
+            guard boundaries.isEmpty else { return }
+            boundaries.reserveCapacity(layers.count * sums.count)
+            var heights = [Double](repeating: 0, count: sums.count)
+            for layer in layers {
+                addPositive(layer.values[start..<(start + sums.count)], weight: layer.weight, to: &heights)
+                boundaries.append(contentsOf: normalized ? shares(of: heights, in: sums) : heights)
             }
         }
     }
@@ -526,55 +555,18 @@ public enum ChartMath {
         series: [ChartSeries], weights: [Double], window: Range<Int>, budget: Int, normalized: Bool
     ) -> [Int] {
         guard window.count > budget else { return Array(window) }
-        let active = series.indices.compactMap { index -> (values: [Double], weight: Double)? in
-            let weight = index < weights.count ? weights[index] : 1
-            return weight > 0.001 ? (series[index].values, weight) : nil
-        }
+        var totals = StackTotals(series, weights, end: window.upperBound)
         let pairs = (budget - 2) / 2
         let interior = window.count - 2 - budget % 2
         let width = interior / pairs
         let remainder = interior % pairs
         var indices = [window.lowerBound]
         indices.reserveCapacity(budget)
-        var heights = [Double](repeating: 0, count: active.count)
-        var extrema = [StackExtrema](repeating: StackExtrema(), count: active.count)
-        let totals = normalized ? [] : weightedTotals(series: series, weights: weights, window: window)
         var start = window.lowerBound + 1
         for pair in 0..<pairs {
             let end = start + width + (pair < remainder ? 1 : 0)
-            if end - start == 2 || active.isEmpty {
-                indices.append(start)
-                indices.append(end - 1)
-                start = end
-                continue
-            }
-            if !normalized {
-                var top = StackExtrema()
-                for i in start..<end { top.include(totals[i - window.lowerBound], at: i) }
-                if top.high > top.low {
-                    appendExtrema(top.firstLow, top.firstHigh, into: &indices)
-                    start = end
-                    continue
-                }
-            }
-            for s in active.indices { extrema[s] = StackExtrema() }
-            for i in start..<end {
-                var total = 0.0
-                for s in 0..<heights.count {
-                    total += Swift.max(0, active[s].values[i]) * active[s].weight
-                    heights[s] = total
-                }
-                let isShare = normalized && total > 0
-                for s in 0..<heights.count { extrema[s].include(isShare ? heights[s] / total : normalized ? 0 : heights[s], at: i) }
-            }
-            var envelope = extrema[active.count - 1]
-            if normalized || envelope.high == envelope.low {
-                for boundary in extrema where boundary.high - boundary.low > envelope.high - envelope.low {
-                    envelope = boundary
-                }
-            }
-            if envelope.high > envelope.low {
-                appendExtrema(envelope.firstLow, envelope.firstHigh, into: &indices)
+            if end - start > 2, !totals.layers.isEmpty, let extrema = totals.extrema(in: start..<end, normalized: normalized) {
+                appendExtrema(extrema.low, extrema.high, into: &indices)
             } else {
                 indices.append(start)
                 indices.append(end - 1)

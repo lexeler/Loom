@@ -6,6 +6,7 @@ final class CounterBox {
         let text: String
         let font: FontSpec
         let count: String?
+        var secret = false
     }
 
     typealias Segment = LoomCounterText.Segment
@@ -46,21 +47,24 @@ final class CounterBox {
 
 extension TextSystem {
     func counterBox(_ e: Element) -> CounterBox {
-        let s = e.style
+        let s = e.style, isSecret = !s.secretText.isEmpty
+        let text = isSecret ? secretText(for: s.secretText, format: s.secretFormat) ?? "" : s.text
         var font = e.effectiveFont
         if LoomCounterRuntimePlan.shouldForceDigits(monospaced: font.monospaced) { font.digits = true }
-        let key = CounterBox.Key(text: s.text, font: font, count: s.counterCount)
+        let key = CounterBox.Key(text: text, font: font, count: s.counterCount, secret: isSecret)
         if let c = e.textLayout as? CounterBox, c.key == key { return c }
         func textKey(_ t: String) -> TextKey {
-            TextKey(text: t, font: font, lineLimit: 1, align: .start, strike: false, underline: false)
+            var key = TextKey(text: t, font: font, lineLimit: 1, align: .start, strike: false, underline: false)
+            key.secret = isSecret
+            return key
         }
-        let segments = CounterBox.segments(s.text, count: s.counterCount ?? s.text)
-        if let previous = e.textLayout as? CounterBox, previous.key.font == font, let c = CounterBox.digitSwap(previous, key: key, segments: segments, box: { box(for: textKey($0)) }) {
+        let segments = CounterBox.segments(text, count: s.counterCount ?? text)
+        if let previous = e.textLayout as? CounterBox, previous.key.font == font, previous.key.secret == isSecret, let c = CounterBox.digitSwap(previous, key: key, segments: segments, box: { box(for: textKey($0)) }) {
             e.textLayout = c
             return c
         }
         var boxes = segments.map { box(for: textKey($0.text)) }
-        let whole = box(for: textKey(s.text))
+        let whole = box(for: textKey(text))
         var offsets: [CGFloat] = []
         var advances: [CGFloat] = []
         if let line = whole.lines.first {

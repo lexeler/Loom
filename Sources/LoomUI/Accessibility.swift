@@ -97,15 +97,10 @@ extension LoomView {
         }
     }
 
-    private func performChartStep(_ step: LoomChartStep, on e: Element) -> Bool {
+    private func performChartStep(_ step: ChartAccessibility.Step, on e: Element) -> Bool {
         switch step {
-        case let .page(offset):
-            guard let next = (e.renderObject as? ChartPreviewLayer)?.selectAdjacentPage(offset) else { return false }
-            applyChartRange(e, next)
-        case let .period(period):
-            guard let layer = e.renderObject as? ChartPreviewLayer else { return false }
-            let next = period.range(from: layer.range, minRange: layer.options.minRange)
-            layer.setInteractiveRange(next)
+        case .page, .period:
+            guard let next = (e.renderObject as? ChartPreviewLayer)?.take(step) else { return false }
             applyChartRange(e, next)
         case let .series(index):
             guard let ids = (e.renderObject as? ChartLegendLayer)?.toggle(index: index) else { return false }

@@ -2,7 +2,7 @@ use super::{blur::reduce_to, panes, stage::{self, corners, rect}, window};
 use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
-use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_starts, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_refusal, loom_media_rest, loom_media_scales, loom_media_take_frame, loom_media_take_still, loom_media_width};
+use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_starts, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_refusal, loom_media_rest, loom_media_scales, loom_media_take_frame, loom_media_take_png_path, loom_media_take_still, loom_media_width};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
@@ -283,6 +283,11 @@ fn file_stamp(path: &str) -> FileStamp {
 fn larger(path: &str, stamp: FileStamp, (width, height): (u32, u32), side: u32, softens: bool) -> Option<Decoded> {
     if file_stamp(path) != stamp {
         return None;
+    }
+    if let Some((w, h, bytes)) = loom_media_take_png_path(path, Some((width, height)), side) {
+        let pixels = Pixmap::from_rgba(w, h, bytes)?;
+        let reduced = if softens && w.max(h) > super::blur::SOURCE_SIDE { soft::reduced(&pixels.image, (w, h)) } else { None };
+        return (file_stamp(path) == stamp).then_some(Decoded { pixels, reduced });
     }
     let media = loom_media_open_path(path.as_bytes().into());
     let is_same = (loom_media_width(media), loom_media_height(media)) == (width, height);
@@ -1722,6 +1727,23 @@ pub mod tests {
     pub fn is_reading(id: u32) -> bool {
         read_asked();
         STORE.with_borrow(|s| s.items[id as usize - 1].wanted.is_some())
+    }
+
+    #[test]
+    fn a_larger_png_thumbnail_matches_a_full_decode() {
+        let photo = Photo::new("strip-thumb", 1201, 1003);
+        let path = photo.0.to_string_lossy();
+        let stamp = file_stamp(&path);
+        for (side, softens) in [(301, false), (601, true), (u32::MAX, false)] {
+            let handle = loom_media_open_path(path.as_bytes().into());
+            let old = decoded(handle, 0., side, softens).unwrap();
+            loom_media_close(handle);
+            let new = larger(&path, stamp, (1201, 1003), side, softens).unwrap();
+            assert_eq!((new.pixels.width, new.pixels.height), (old.pixels.width, old.pixels.height));
+            assert_eq!(new.pixels.bytes(), old.pixels.bytes());
+            assert_eq!(new.reduced.as_ref().map(Pixmap::bytes), old.reduced.as_ref().map(Pixmap::bytes));
+        }
+        assert!(larger(&path, stamp, (1200, 1003), 301, false).is_none());
     }
 
     #[test]

@@ -90,6 +90,7 @@ struct SoundTrack {
             reserve(decoder.frameLength)
             for packet in packets where try collect({ try decoder.decode(bytes, packet, into: &$0) }) { break }
         case .mp3(let header, let channels):
+            reserve(header.granules * 576)
             var decoder = MP3Decoder(header, channels: channels)
             for packet in packets where try collect({ decoder.decode(bytes, packet, into: &$0) }) { break }
         case .vorbis(var decoder):

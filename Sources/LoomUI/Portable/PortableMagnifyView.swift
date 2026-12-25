@@ -176,7 +176,7 @@ private final class LoomFrameGlide: LoomHostMotionPlayer {
     let to: CGRect
     private let done: () -> Void
     private let start = LoomHostMotion.now()
-    private let eased = LoomRunCurves.progress(.timed(.named("easeInEaseOut"), duration: 0.25, delay: 0))
+    private let eased = LoomCurve.timed(.named("easeInEaseOut"), duration: LoomFrameGlide.duration, delay: 0)
 
     init(_ view: LoomHostView, to: CGRect, done: @escaping () -> Void) {
         (self.view, from, self.to, self.done) = (view, view.frame, to, done)
@@ -184,8 +184,8 @@ private final class LoomFrameGlide: LoomHostMotionPlayer {
 
     func advance(to time: TimeInterval) -> Bool {
         guard let view else { return false }
-        let part = max(0, min(1, (LoomHostMotion.now() - start) / Self.duration))
-        let k = CGFloat(eased(part)?.fraction ?? part)
+        let elapsed = LoomHostMotion.now() - start, part = elapsed / Self.duration
+        let k = CGFloat(eased.progress(at: elapsed))
         let origin = CGPoint(x: from.minX + (to.minX - from.minX) * k, y: from.minY + (to.minY - from.minY) * k)
         let size = CGSize(width: from.width + (to.width - from.width) * k, height: from.height + (to.height - from.height) * k)
         view.frame = part < 1 ? CGRect(origin: origin, size: size) : to

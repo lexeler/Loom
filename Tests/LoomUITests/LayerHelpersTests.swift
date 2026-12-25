@@ -213,6 +213,27 @@ final class LayerHelpersTests: XCTestCase {
         XCTAssertEqual(layer.animationKeys(), ["contents"])
     }
 
+    func testAnAppliedAnimationStartsWhereItIsToldOrWhereTheLayerIsShown() throws {
+        let layer = CALayer(), curve = LoomCurve.timed(.named("easeOut"), duration: 0.2, delay: 0)
+        layer.position = CGPoint(x: 7, y: 9)
+        layer.apply(curve, keyPath: "position", from: CGPoint(x: 1, y: 2), to: CGPoint.zero, additive: true)
+        layer.apply(curve, keyPath: "position", to: CGPoint(x: 30, y: 9), key: "on", removeOnCompletion: false)
+        let told = try XCTUnwrap(layer.animation(forKey: "position") as? CABasicAnimation), on = try XCTUnwrap(layer.animation(forKey: "on") as? CABasicAnimation)
+        XCTAssertEqual([told.fromValue as? CGPoint, on.fromValue as? CGPoint, on.toValue as? CGPoint], [CGPoint(x: 1, y: 2), CGPoint(x: 7, y: 9), CGPoint(x: 30, y: 9)])
+        XCTAssertEqual([told.isAdditive, told.isRemovedOnCompletion, on.isAdditive, on.isRemovedOnCompletion], [true, true, false, false])
+        XCTAssertEqual([told.duration, on.duration], [0.2, 0.2])
+    }
+
+    func testSpringsSettleWhenCoreAnimationSaysSo() {
+        for (mass, stiffness) in [(1.0, 1.0), (1, 100), (3, 1000), (2, 50), (10, 631.65)] {
+            for ratio in [0.01, 0.3, 0.7, 0.95, 0.9999, 1, 1.5, 4] {
+                let spring = CASpringAnimation(keyPath: "opacity"), damping = ratio * 2 * sqrt(stiffness * mass)
+                (spring.mass, spring.stiffness, spring.damping) = (CGFloat(mass), CGFloat(stiffness), CGFloat(damping))
+                XCTAssertEqual(LoomCurve.settlingDuration(mass: mass, stiffness: stiffness, damping: damping) / spring.settlingDuration, 1, accuracy: 1e-6, "\(mass) \(stiffness) \(ratio)")
+            }
+        }
+    }
+
     func testPaintedCellRestoresTheSnapshotWithoutImplicitActions() {
         let source = LoomLayer()
         source.position = CGPoint(x: 13, y: -5)

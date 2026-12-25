@@ -20,6 +20,7 @@ final class Renderer {
             themeWallpaperColors = nil
             resolvedWallpaper = nil
             gradientColors = nil
+            gradientColorCache.removeAll(keepingCapacity: true)
             themeGeneration &+= 1
         }
     }
@@ -28,6 +29,7 @@ final class Renderer {
     var resolvedWallpaper: (mode: LoomWallpaperMode?, phase: Int)?
     let screenWallpapers = NSHashTable<Element>.weakObjects()
     var gradientColors: (items: [Value], colors: [CGColor])?
+    var gradientColorCache: [[Value]: [CGColor]] = [:]
     var materialTint: (value: Value, generation: Int, color: CGColor)?
     private(set) var themeGeneration = 0
     private let boundLayers = LoomThemeBindings<LoomLayer>()
@@ -277,6 +279,8 @@ final class Renderer {
     static let imageResizePause = 0.25
     private let postponedImages = LoomPostponedImages<ImageLayer>(pause: Renderer.imageResizePause)
     private(set) var postponesImages = false
+    static let shownImageLimit = 4096
+    private var shownImages = Set<String>()
 
     var imageResizeClock: () -> CFTimeInterval = CACurrentMediaTime
 
@@ -286,9 +290,37 @@ final class Renderer {
         postponedImages.add(image)
     }
 
+    private var imageCourse: (scroll: ScrollLayer, path: LoomScrollCourse, now: TimeInterval)? {
+        guard let motion = (hostView as? LoomView)?.layerScroll, let (e, path) = motion.course, let scroll = e.renderObject as? ScrollLayer else { return nil }
+        return (scroll, path, motion.glideTime)
+    }
+
+    func fliesPastImages(named name: String) -> Bool {
+        guard !shownImages.contains(name), let (scroll, path, now) = imageCourse else { return false }
+        return path.speed(at: now) * LoomPostponedImages<ImageLayer>.glance >= scroll.bounds.height
+    }
+
+    func noteShown(imageNamed name: String) {
+        if shownImages.count >= Self.shownImageLimit { shownImages.removeAll(keepingCapacity: true) }
+        shownImages.insert(name)
+    }
+
     func loadPostponedImages() {
         guard !postponedImages.isEmpty else { return }
-        let wait = postponedImages.load(margin: createMargin, clock: imageResizeClock, isNear: { nearsViewport($0, margin: $1) }, load: { loadPostponed($0) })
+        let passes = imageCourse.map { scroll, path, now in
+            { (image: ImageLayer) -> Bool in
+                var cell: CALayer = image
+                while let outer = cell.superlayer, outer !== scroll.content {
+                    if cell.zPosition == 1 { return false }
+                    cell = outer
+                }
+                guard cell.superlayer != nil, cell.zPosition != 1 else { return false }
+                let frame = cell.frame
+                return path.stay(from: frame.minY, to: frame.maxY, in: scroll.bounds.height, at: now) < LoomPostponedImages<ImageLayer>.glance
+            }
+        }
+        let touched = (hostView as? LoomView)?.layerScroll?.touchedScroll != nil
+        let wait = postponedImages.load(margin: createMargin, clock: imageResizeClock, passes: passes, touched: touched, isNear: { nearsViewport($0, margin: $1) }, load: { loadPostponed($0) })
         if let wait { schedulePostponedImages(after: wait) }
     }
 
@@ -1821,6 +1853,7 @@ final class Renderer {
             TextRasterizer.shared.endSync()
             TextRasterizer.shared.flushBatch()
             for e in moved where e.kind == .spacer && e.renderObject == nil {
+                if e.hitFlags & LoomView.hitPosed != 0 { LoomView.noteEscape(e) }
                 e.dirty = Dirty(rawValue: 0)
                 e.touched = false
             }
@@ -2743,6 +2776,7 @@ final class Renderer {
                 e.renderObject = nil
                 childForced = true
             }
+            if extended, e.kind == .spacer { LoomView.notePose(e, Renderer.localTransform(e, e.style, pose: true) != nil) }
             if e.kind == .media {
                 let id = ObjectIdentifier(e)
                 controls[id] = e
@@ -2813,7 +2847,8 @@ final class Renderer {
 
     private func skipsRevisit(_ e: Element, forced: Bool, revisit: Bool, cull: Bool) -> Bool {
         revisit && !forced && !cull && e.walkStatic && !e.touched && e.dirty.rawValue == 0 && Renderer.skipsUnchangedRevisits
-            && !rowLevel && composer == nil && activePresentation == nil && lifted == nil && !walkingLifted && !walkingPin && !pinning && !pagers
+            && (!rowLevel || (pendingShift == 0 && animation == 0 && !compensateShifts && !holdsRowPlacement))
+            && composer == nil && activePresentation == nil && lifted == nil && !walkingLifted && !walkingPin && !pinning && !pagers
             && !routesRaised && !hostsLeaveTheirTree
     }
 
@@ -3357,17 +3392,22 @@ final class Renderer {
         var bits: ThemeBits = []
         switch e.kind {
         case .divider:
-            l.backgroundColor = theme.color(s.foreground ?? s.background, default: "separator")
+            let bg = theme.color(s.foreground ?? s.background, default: "separator")
+            if l.backgroundColor != bg { l.backgroundColor = bg }
             if !((s.foreground ?? s.background)?.isLiteral ?? false) { bits.insert(.base) }
         case .colorPicker:
             break
         case .circle:
-            l.backgroundColor = theme.colorOrNil(s.background ?? s.foreground)
-            l.cornerRadius = min(l.bounds.width, l.bounds.height) / 2
+            let bg = theme.colorOrNil(s.background ?? s.foreground)
+            if l.backgroundColor != bg { l.backgroundColor = bg }
+            let radius = min(l.bounds.width, l.bounds.height) / 2
+            if l.modelCornerRadius != radius { l.cornerRadius = radius }
             if let r = s.background ?? s.foreground, !r.isLiteral { bits.insert(.base) }
         case .rect:
-            l.backgroundColor = theme.colorOrNil(s.background ?? s.foreground)
-            l.cornerRadius = min(s.cornerRadius, min(l.bounds.width, l.bounds.height) / 2)
+            let bg = theme.colorOrNil(s.background ?? s.foreground)
+            if l.backgroundColor != bg { l.backgroundColor = bg }
+            let radius = min(s.cornerRadius, min(l.bounds.width, l.bounds.height) / 2)
+            if l.modelCornerRadius != radius { l.cornerRadius = radius }
             repaintDrawnBox(l, s)
             if let r = s.background ?? s.foreground, !r.isLiteral { bits.insert(.base) }
         case .textField where hostsNative(.textField):
@@ -3393,7 +3433,7 @@ final class Renderer {
         case .toggle:
             break
         case _ where !e.roundsLayer:
-            l.backgroundColor = nil
+            if l.backgroundColor != nil { l.backgroundColor = nil }
         default:
             let bg = s.hoverColor != nil || s.pressColor != nil || e.defaultHoverFeedback ? stateBackground(e, pressed: pressTarget === e, hovered: hoverBackground === e) : theme.colorOrNil(s.background) ?? l.groupBackground
             if (l.shader.map { $0.background } ?? l.backgroundColor) != bg { l.backgroundColor = bg }
@@ -3439,11 +3479,12 @@ final class Renderer {
             if e.textStamp != e.styleStamp { textSystem?.refreshPaintOnly(e) }
         }
         prepareState(l, e)
-        l.configure(e, theme: theme)
+        let readsTheme = Renderer.configureReadsTheme(l)
+        if readsTheme { l.configure(e, theme: theme) }
         if !hasVerticalSlider, e.kind == .slider, s.vertical { hasVerticalSlider = true }
         applyShader(l, e, s)
         mountBlendingGlassTier(l)
-        if Renderer.configureReadsTheme(l) && (e.kind != .image || !isSourceImage(e)) { bits.insert(.configure) }
+        if readsTheme && (e.kind != .image || !isSourceImage(e)) { bits.insert(.configure) }
         if l.hasEffectSublayers || s.shadowStyle != .null { bits.insert(.effects) }
         if e.kind == .svg { bits.insert(.vector) }
         if s.hasSurface || e.kind == .segments || e.kind == .scene3D || e.kind == .particles || l.surface != nil || l.customTiming { bits.insert(.surface) }

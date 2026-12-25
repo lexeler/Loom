@@ -62,7 +62,11 @@ final class HostTextShaper: LoomTextShaper {
     func withoutRemembering<T>(_ body: () -> T) -> T {
         let before = remembers
         remembers = false
-        defer { remembers = before }
+        defer {
+            remembers = before
+            loom_text_begin()
+            _ = loom_text_breaks("")
+        }
         return body()
     }
 

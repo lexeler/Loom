@@ -126,7 +126,7 @@ final class Look {
         isFrameOnly = !surface.isSeen && !hasStateColor && !draws && !groups && !clips && !scrolls
         rounded = s.cornerRadius != 0 || s.corners != .null
         repeats = path == nil && s.gradient.fields?["space"] == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && s.mask.asString != "content" && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
-            && (backdrop == .null || GlassLook.isBaked(backdrop)) && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport")
+            && (backdrop == .null || GlassLook.isBaked(backdrop)) && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport") && s.secretText.isEmpty
     }
 
     static func opacity(_ e: Element) -> Double { Double(e.style.opacity) * (e.kind == .segments && e.style.disabled ? 0.45 : 1) }
@@ -175,5 +175,13 @@ final class Look {
         let made = Text(e, type, width: width, ink: ink)
         (text, textChanges) = (made, made.content.marks.contains { $0.image != nil || $0.spoiler })
         return made
+    }
+
+    func forgetText() { text = nil }
+
+    func forgetUndrawnText(generation: Int, turn: Int) -> Bool {
+        let isOld = palette != generation || text == nil
+        if isOld { (text, roll, pathText) = (nil, nil, nil) }
+        return changes?.forgetUndrawnText(turn: isOld ? .max : turn) == true
     }
 }

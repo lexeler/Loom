@@ -155,7 +155,7 @@ extension NSView {
 }
 
 extension NSWindow {
-    var isCoveredBySheetOrMenu: Bool { !sheets.isEmpty || LoomMenuPresenter.isShown }
+    var hasOwnSheetOrMenu: Bool { !sheets.isEmpty }
 }
 
 enum LoomSwipeInput {
