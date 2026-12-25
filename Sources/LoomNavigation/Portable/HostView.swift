@@ -81,6 +81,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public var masksToBounds = true { didSet { LoomHostMotion.requestFrame() } }
     public var cornerRadius: CGFloat = 0 { didSet { LoomHostMotion.requestFrame() } }
     public var viewport: CGRect? { didSet { if viewport != oldValue { LoomHostMotion.requestFrame() } } }
+    public var roundedClips: [LoomRoundedClip] = [] { didSet { if roundedClips != oldValue { LoomHostMotion.requestFrame() } } }
     public var maskedCorners = CACornerMask.all { didSet { LoomHostMotion.requestFrame() } }
     open var backgroundColor: LoomColor = .clear { didSet { LoomHostMotion.requestFrame() } }
     private let motion = LoomHostMotion.timeline.makeLayer()
@@ -362,7 +363,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         let appears = !isHidden && superview.isHiddenOrHasHiddenAncestor
         superview.subviews.removeAll { $0 === self }
         self.superview = nil
-        viewport = nil
+        (viewport, roundedClips) = (nil, [])
         move(to: nil)
         if appears { report(false) }
         stopSliding()

@@ -69,7 +69,6 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
         let active: [Int]
     }
 
-    private var points: [CGPoint] = []
     private var sampleIndices: [Int] = []
     private var columnRuns: [Range<Int>] = []
     private var barPlot: BarPlot?
@@ -97,20 +96,23 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
         case .line, .area, .step:
             let step = input.type == .step
             let stroke = input.preview || window.count > min(columns, Self.maximumOutlinedSamples)
-            let sharedColumns = data.series.count > 1 && window.count > columns
-                && input.weights.lazy.filter { $0 > 0.005 }.dropFirst().first != nil
-            if sharedColumns {
+            if window.count > columns {
                 ChartMath.pixelColumnRuns(x: data.x, window: window, lowerX: lo, upperX: hi, columns: columns, into: &columnRuns)
             }
             for (index, series) in data.series.enumerated() where input.weights[index] > 0.005 {
-                let range = index == 1 ? input.right ?? input.left : input.left
-                if sharedColumns, !columnRuns.isEmpty, series.values.count >= window.upperBound {
-                    ChartMath.pixelColumnSamples(y: series.values, runs: columnRuns, preserveColumnEndpoints: step, into: &sampleIndices)
+                let map = map(index == 1 ? input.right ?? input.left : input.left), interval = step ? data.stepInterval : nil
+                let points: [CGPoint]
+                if window.count <= columns, series.values.count >= window.upperBound {
+                    points = map.points(window, x: data.x, y: series.values, stepInterval: interval)
                 } else {
-                    ChartMath.pixelColumnSamples(x: data.x, y: series.values, window: window, lowerX: lo, upperX: hi, columns: columns,
-                                                 preserveColumnEndpoints: step, into: &sampleIndices)
+                    if !columnRuns.isEmpty, series.values.count >= window.upperBound {
+                        ChartMath.pixelColumnSamples(y: series.values, runs: columnRuns, preserveColumnEndpoints: step, into: &sampleIndices)
+                    } else {
+                        ChartMath.pixelColumnSamples(x: data.x, y: series.values, window: window, lowerX: lo, upperX: hi, columns: columns,
+                                                     preserveColumnEndpoints: step, into: &sampleIndices)
+                    }
+                    points = map.points(sampleIndices, x: data.x, y: series.values, stepInterval: interval)
                 }
-                map(range).add(sampleIndices, x: data.x, y: series.values, stepInterval: step ? data.stepInterval : nil, to: &points)
                 guard let first = points.first, let last = points.last, points.count > 1 else { continue }
                 let line = Builder.polyline(points, closed: false)
                 let path = stroke ? line : Builder.outline(line, step: step)
@@ -128,10 +130,13 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
             let range = normalized ? 0.0...100.0 : input.left
             if xs.count >= 2 {
                 let map = map(range), columns = xs.map(map.x)
+                var base = (index: -1, line: [Double](repeating: map.y(0), count: columns.count))
                 for index in bands.indices where input.weights[index] > 0.005 {
-                    map.fill(columns, from: index > 0 ? bands[index - 1] : nil, to: bands[index], into: &points)
-                    let path = Builder.polyline(points, closed: true)
+                    if base.index != index - 1 { base.line = map.line(bands[index - 1]) }
+                    let line = map.line(bands[index])
+                    let path = Builder.polyline(ChartPlotMap.band(columns, from: base.line, to: line), closed: true)
                     paths.append(ChartPlotPath(seriesIndex: index, path: path))
+                    base = (index, line)
                 }
             }
 
@@ -203,33 +208,46 @@ struct ChartPlotMap {
     @inline(__always)
     func y(_ y: Double) -> Double { height - (y - bottom) * yScale }
 
-    func add(_ samples: [Int], x xs: [Double], y ys: [Double], stepInterval: Double?, to points: inout [CGPoint]) {
-        guard let first = samples.first else { return points.removeAll(keepingCapacity: true) }
+    @inline(never)
+    func points(_ samples: some Collection<Int>, x xs: [Double], y ys: [Double], stepInterval: Double?) -> [CGPoint] {
+        guard let first = samples.first else { return [] }
+        var place = 0
         guard let stepInterval else {
-            points.resize(to: samples.count, filler: .zero)
-            for (i, sample) in samples.enumerated() { points[i] = CGPoint(x: x(xs[sample]), y: y(ys[sample])) }
-            return
+            var points = [CGPoint](repeating: .zero, count: samples.count)
+            for sample in samples {
+                points[place] = CGPoint(x: x(xs[sample]), y: y(ys[sample]))
+                place &+= 1
+            }
+            return points
         }
-        points.resize(to: samples.count * 2, filler: .zero)
+        var points = [CGPoint](repeating: .zero, count: samples.count * 2)
         var previous = x(xs[first] - stepInterval)
-        for (i, sample) in samples.enumerated() {
+        for sample in samples {
             let x = x(xs[sample]), y = y(ys[sample])
-            points[2 * i] = CGPoint(x: previous, y: y)
-            points[2 * i + 1] = CGPoint(x: x, y: y)
+            points[place] = CGPoint(x: previous, y: y)
+            points[place &+ 1] = CGPoint(x: x, y: y)
             previous = x
+            place &+= 2
         }
+        return points
     }
 
-    func fill(_ columns: [Double], from low: [Double]?, to high: [Double], into points: inout [CGPoint]) {
+    @inline(never)
+    func line(_ heights: [Double]) -> [Double] {
+        var line = [Double](repeating: 0, count: heights.count)
+        for i in 0..<heights.count { line[i] = y(heights[i]) }
+        return line
+    }
+
+    @inline(never)
+    static func band(_ columns: [Double], from base: [Double], to line: [Double]) -> [CGPoint] {
         let count = columns.count
-        points.resize(to: count * 2, filler: .zero)
-        for i in 0..<count { points[i] = CGPoint(x: columns[i], y: y(high[i])) }
-        guard let low else {
-            let base = y(0)
-            for i in 0..<count { points[2 * count - 1 - i] = CGPoint(x: columns[i], y: base) }
-            return
+        var points = [CGPoint](repeating: .zero, count: count * 2)
+        for i in 0..<count {
+            points[i] = CGPoint(x: columns[i], y: line[i])
+            points[2 &* count &- 1 &- i] = CGPoint(x: columns[i], y: base[i])
         }
-        for i in 0..<count { points[2 * count - 1 - i] = CGPoint(x: columns[i], y: y(low[i])) }
+        return points
     }
 
     func barRects(_ input: ChartPlotInput, slots: [ChartMath.BarSlot], active: [Int]) -> [[CGRect]] {
@@ -260,11 +278,5 @@ struct ChartPlotMap {
             }
             return rects
         }
-    }
-}
-
-extension Array {
-    mutating func resize(to count: Int, filler: Element) {
-        if self.count > count { removeLast(self.count - count) } else { append(contentsOf: repeatElement(filler, count: count - self.count)) }
     }
 }

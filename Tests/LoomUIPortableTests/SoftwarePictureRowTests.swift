@@ -147,35 +147,97 @@ final class SoftwarePictureRowTests: XCTestCase {
         }
     }
 
-    func testSmallAndReflectedEllipsesMatchTheSampleGrid() throws {
-        let transforms = [
+    private func holds(_ shape: LoomShapeCoverage.Shape, _ point: CGPoint) -> Bool {
+        switch shape {
+        case let .rect(rect):
+            return point.x >= rect.minX && point.x < rect.maxX && point.y >= rect.minY && point.y < rect.maxY
+        case let .ellipse(rect):
+            let x = (point.x - rect.midX) / (rect.width / 2), y = (point.y - rect.midY) / (rect.height / 2)
+            return x * x + y * y <= 1
+        case let .roundedRect(rect, radius):
+            let x = max(0, abs(point.x - rect.midX) - rect.width / 2 + radius), y = max(0, abs(point.y - rect.midY) - rect.height / 2 + radius)
+            return x * x + y * y <= radius * radius && point.x >= rect.minX && point.x <= rect.maxX && point.y >= rect.minY && point.y <= rect.maxY
+        case let .path(area): return area.contains(point)
+        }
+    }
+
+    private func placed(_ x: CGFloat, _ y: CGFloat, _ place: CGAffineTransform) -> CGPoint {
+        CGPoint(x: place.a * x + place.c * y + place.tx, y: place.b * x + place.d * y + place.ty)
+    }
+
+    private func sampled(_ shape: LoomShapeCoverage.Shape, _ inverse: CGAffineTransform, x: Int, y: Int) -> Float {
+        if (0 ..< 4).allSatisfy({ holds(shape, placed(CGFloat(x + $0 % 2), CGFloat(y + $0 / 2), inverse)) }) { return 1 }
+        var hits = 0
+        for sample in 0..<64 {
+            let dx = (CGFloat(sample % 8) + 0.5) / 8, dy = (CGFloat(sample / 8) + 0.5) / 8
+            if holds(shape, placed(CGFloat(x) + dx, CGFloat(y) + dy, inverse)) { hits += 1 }
+        }
+        return Float(hits) / 64
+    }
+
+    func testTurnedAndReflectedShapesMatchTheSampleGrid() throws {
+        let upright = [
             CGAffineTransform.identity,
             CGAffineTransform(a: -1.5, b: 0, c: 0, d: 0.75, tx: 10.25, ty: 0.5),
-            CGAffineTransform(a: 0.5, b: 0, c: 0, d: -2, tx: 0.25, ty: 8.75),
-            CGAffineTransform(a: 1, b: 0.25, c: -0.5, d: 1, tx: 1.5, ty: 0)
+            CGAffineTransform(a: 0.5, b: 0, c: 0, d: -2, tx: 0.25, ty: 8.75)
+        ]
+        let turned = [
+            CGAffineTransform(a: 1, b: 0.25, c: -0.5, d: 1, tx: 1.5, ty: 0),
+            CGAffineTransform(a: 0.7, b: 0.7, c: -0.7, d: 0.7, tx: 5, ty: -1),
+            CGAffineTransform(a: 0, b: 1.25, c: -0.8, d: 0.1, tx: 8, ty: 1),
+            CGAffineTransform(a: 1, b: 0, c: 0.6, d: 1, tx: 0, ty: 0),
+            CGAffineTransform(a: 1, b: -0.4, c: 0, d: 1, tx: 0, ty: 3)
         ]
         let rects = [
             CGRect(x: 0.2, y: 0.3, width: 0.6, height: 0.4),
             CGRect(x: -1.25, y: 1.3, width: 9.75, height: 0.25),
-            CGRect(x: 0.75, y: -0.5, width: 7.5, height: 6.25)
+            CGRect(x: 0.75, y: -0.5, width: 7.5, height: 6.25),
+            CGRect(x: 0.5, y: 0.0625, width: 5, height: 2.375)
         ]
-        for transform in transforms {
+        let shapes = try rects.flatMap { rect in
+            let star = try XCTUnwrap(LoomPathArea("M0 0H24V24L14 8C12 4 10 6 9 9L0 24ZM3 3V8H6V3ZM11 16V22H14V16Z", box: CGSize(width: 24, height: 24), in: rect)), corner = min(rect.width, rect.height) / 3
+            let all: [LoomShapeCoverage.Shape] = [.ellipse(rect), .roundedRect(rect, corner), .path(star)]
+            return upright.flatMap { transform in all.map { ($0, transform) } } + turned.flatMap { transform in (all + [.rect(rect)]).map { ($0, transform) } }
+        }
+        func check(_ coverage: LoomShapeCoverage?, _ name: String, _ expected: (_ x: Int, _ y: Int) -> Float) throws {
+            let coverage = try XCTUnwrap(coverage), columns = coverage.columns(in: 12)
+            let rows = coverage.rows(in: 10)
+            var row = coverage.row(over: columns)
+            for y in Array(rows) + rows.prefix(1) {
+                coverage.fill(&row, columns: columns, y: y)
+                XCTAssertEqual(row.values, columns.map { expected($0, y) }, "\(name) \(y)")
+            }
+        }
+        for (shape, transform) in shapes {
             let inverse = transform.inverted()
-            for rect in rects {
-                let shape = LoomShapeCoverage.Shape.ellipse(rect)
-                let coverage = try XCTUnwrap(LoomShapeCoverage(shape, transform: transform))
-                let columns = coverage.columns(in: 12)
-                var row = coverage.row(over: columns)
-                for y in coverage.rows(in: 10) {
-                    coverage.fill(&row, columns: columns, y: y)
-                    for (index, x) in columns.enumerated() {
-                        var hits = 0
-                        for sample in 0..<64 {
-                            let dx = (CGFloat(sample % 8) + 0.5) / 8, dy = (CGFloat(sample / 8) + 0.5) / 8
-                            if shape.contains(CGPoint(x: CGFloat(x) + dx, y: CGFloat(y) + dy).applying(inverse)) { hits += 1 }
-                        }
-                        XCTAssertEqual(row.values[index], Float(hits) / 64, "\(rect) \(transform) \(x) \(y)")
+            try check(LoomShapeCoverage(shape, transform: transform), "\(shape) \(transform)") { sampled(shape, inverse, x: $0, y: $1) }
+        }
+        for transform in upright + turned {
+            let inverse = transform.inverted(), rect = rects[2]
+            try check(LoomShapeCoverage.ring(rect, width: 1.5, transform: transform), "ring \(transform)") {
+                sampled(.ellipse(rect.insetBy(dx: -0.75, dy: -0.75)), inverse, x: $0, y: $1) - sampled(.ellipse(rect.insetBy(dx: 0.75, dy: 0.75)), inverse, x: $0, y: $1)
+            }
+        }
+    }
+
+    func testATurnedPictureReadsBetweenItsPixels() throws {
+        let grid = noise(9, 7, seed: 13), rect = CGRect(x: 1, y: 2, width: 18, height: 10.5), blends: [Double] = [0, 0.0625, 0.125, 0.25, 0.5, 0.75, 0.875, 0.9375, 1]
+        let place = CGAffineTransform(a: 0.8, b: 0.3, c: -0.25, d: 0.9, tx: 1.1, ty: -0.7)
+        for quality in [LoomPictureDrawing.Quality.none, .high] {
+            let sampler = try XCTUnwrap(LoomPixelSampler(grid, in: rect, quality: quality, place: place, visible: CGRect(x: 0, y: 0, width: 24, height: 16)))
+            for y in 0 ..< 16 {
+                for x in 0 ..< 24 {
+                    let point = placed(CGFloat(x) + 0.5, CGFloat(y) + 0.5, place)
+                    let u = Double((point.x - rect.minX) / rect.width * 9), v = Double((rect.maxY - point.y) / rect.height * 7)
+                    var expected = grid.pixel(Int(u.rounded(.down)), Int(v.rounded(.down)))
+                    if quality == .high {
+                        let left = (u - 0.5).rounded(.down), top = (v - 0.5).rounded(.down), column = Int(left), row = Int(top)
+                        let fx = Float(blends[Int(((u - 0.5 - left) * 8).rounded())]), fy = Float(blends[Int(((v - 0.5 - top) * 8).rounded())])
+                        let upper = grid.pixel(column, row) * (1 - fx) + grid.pixel(column + 1, row) * fx
+                        let lower = grid.pixel(column, row + 1) * (1 - fx) + grid.pixel(column + 1, row + 1) * fx
+                        expected = upper * (1 - fy) + lower * fy
                     }
+                    XCTAssertEqual(sampler.color(x: x, y: y), expected, "\(quality) \(x) \(y)")
                 }
             }
         }

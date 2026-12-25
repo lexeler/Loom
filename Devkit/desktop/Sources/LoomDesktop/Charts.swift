@@ -437,3 +437,26 @@ extension Typesetter {
         return ChartLegendState.measureChart(options: e.style.chartOptions, maxWidth: width, textWidth: measure)
     }
 }
+
+extension Screen {
+    func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
+        let state = ChartState.of(e), preview = ChartState.neighbours(e).preview.map(ChartPreview.of)
+        switch state.click(at: p, in: e.frame.size) {
+        case .none:
+            return false
+        case .closePie:
+            state.leave()
+            state.show(nil)
+            preview?.show(nil)
+        case .zoomOut:
+            runtime.performChartZoomOut(e)
+        case let .openPie(zoom):
+            state.leave()
+            state.show(zoom)
+            preview?.show(zoom)
+        case let .zoom(x, index):
+            runtime.performChartZoom(e, x: x, index: index)
+        }
+        return true
+    }
+}

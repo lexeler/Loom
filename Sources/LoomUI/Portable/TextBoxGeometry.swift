@@ -70,17 +70,21 @@ extension TextBox {
     }
 
     func highlightSpans(_ range: NSRange, in line: LoomShapedLine) -> [ClosedRange<CGFloat>] {
-        if !inkRanges.isEmpty, line.mixesDirections {
+        let mixed = line.mixesDirections
+        if !inkRanges.isEmpty, mixed {
             let spans = line.runSpans(range, skipsTokens: truncationSource != nil, in: line.directionRuns(splitAt: inkBorders))
             if !spans.isEmpty { return spans }
         }
-        guard let start = runEdge(at: range.location, in: line), let end = runEdge(at: NSMaxRange(range), in: line),
-              !line.mixesDirections else { return visualSpans(range, in: line) }
+        guard !mixed, let start = runEdge(at: range.location, in: line), let end = runEdge(at: NSMaxRange(range), in: line) else {
+            return visualSpans(range, in: line)
+        }
         return [min(start, end)...max(start, end)]
     }
 
     func runEdge(at index: Int, in line: LoomShapedLine) -> CGFloat? {
-        guard index >= 0, index < string.length, let edge = (inkBorders.contains(index) ? line.edge(insideRunAt: index) : nil) ?? line.runEdge(at: index),
+        guard index >= 0, index < string.length else { return nil }
+        let atBorder = inkRanges.dropFirst().contains { $0.range.location == index }
+        guard let edge = (atBorder ? line.edge(insideRunAt: index) : nil) ?? line.runEdge(at: index),
               string.rangeOfComposedCharacterSequence(at: index).location == index else { return nil }
         return edge
     }

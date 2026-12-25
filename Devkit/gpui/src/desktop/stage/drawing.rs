@@ -179,6 +179,7 @@ struct Held {
     faded: Option<(u8, Arc<RenderImage>)>,
     retired: Vec<Arc<RenderImage>>,
     painted: bool,
+    faded_age: u8,
 }
 
 #[derive(Default)]
@@ -199,6 +200,7 @@ impl Drawings {
         if opacity == 255 {
             return Some(held.whole.clone());
         }
+        held.faded_age = 0;
         if let Some((known, image)) = &held.faded
             && *known == opacity
         {
@@ -216,6 +218,12 @@ impl Drawings {
         self.open = None;
         for held in self.held.values_mut() {
             held.retired.drain(..).for_each(&mut retire);
+            if held.faded.is_some() {
+                held.faded_age += 1;
+                if held.faded_age > 2 && let Some((_, faded)) = held.faded.take() {
+                    retire(faded);
+                }
+            }
         }
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.whole);
@@ -307,7 +315,7 @@ pub fn loom_drawing_stroke(color: u32, stroke: LoomStroke) {
 pub fn loom_drawing_end(key: u64, tint: u32) -> bool {
     stage(|s| {
         let Some(whole) = s.drawings.open.take().and_then(|open| open.finish(tint)) else { return false };
-        s.drawings.held.insert(key, Held { whole, faded: None, retired: Vec::new(), painted: true });
+        s.drawings.held.insert(key, Held { whole, faded: None, retired: Vec::new(), painted: true, faded_age: 0 });
         true
     })
 }
@@ -570,6 +578,43 @@ mod tests {
         });
         near(at(5, 5), [0, 128, 0, 128], 1);
         near(at(15, 5), [0, 64, 0, 64], 1);
+    }
+
+    #[test]
+    fn an_opaque_picture_releases_its_faded_copy_after_a_gap() {
+        reset();
+        begin(rect(0., 0., 100., 100.), 1.);
+        assert!(loom_drawing_begin(4, 4));
+        area(0., 0., 4., 4.);
+        loom_drawing_fill(RED, false);
+        assert!(loom_drawing_end(7, 0));
+        stage(|s| {
+            let drawings = &mut s.drawings;
+            let whole = drawings.image(7, 255).unwrap();
+            let faded = drawings.image(7, 128).unwrap();
+            let mut retired = Vec::new();
+            for opacity in [255, 255, 128, 255] {
+                let image = drawings.image(7, opacity).unwrap();
+                assert!(Arc::ptr_eq(&image, if opacity == 255 { &whole } else { &faded }));
+                drawings.sweep(|image| retired.push(image));
+                assert!(retired.is_empty());
+            }
+            assert!(Arc::ptr_eq(&drawings.image(7, 255).unwrap(), &whole));
+            drawings.sweep(|image| retired.push(image));
+            assert_eq!(retired.len(), 1);
+            assert!(Arc::ptr_eq(&retired[0], &faded));
+            assert!(Arc::ptr_eq(&drawings.image(7, 255).unwrap(), &whole));
+            let next = drawings.image(7, 128).unwrap();
+            assert!(!Arc::ptr_eq(&next, &faded));
+            assert_eq!(next.as_bytes(0), faded.as_bytes(0));
+            drawings.sweep(|image| retired.push(image));
+            assert_eq!(retired.len(), 1);
+            drawings.sweep(|image| retired.push(image));
+            assert_eq!(retired.len(), 3);
+            assert!(Arc::ptr_eq(&retired[1], &whole));
+            assert!(Arc::ptr_eq(&retired[2], &next));
+        });
+        reset();
     }
 
     #[test]

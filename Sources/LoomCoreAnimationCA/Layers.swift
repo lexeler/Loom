@@ -310,18 +310,22 @@ public final class LoomVariableBlur {
 public final class LoomBackdropDisplacement {
     public static let mapName = "loom.displacementMap"
     public let layer: CALayer
-    private let filter: NSObject
     private var amount: CGFloat?
     private var blur: CGFloat?
 
     public init?(delegate: CALayerDelegate) {
-        guard let cls = LoomVariableBlur.backdropClass, let filter = LoomVariableBlur.filter("displacementMap") else { return nil }
-        self.filter = filter
+        guard let cls = LoomVariableBlur.backdropClass, LoomBackdropDisplacement.filter(amount: 0) != nil else { return nil }
         layer = cls.init()
         layer.anchorPoint = .zero
         layer.delegate = delegate
-        filter.setValue(LoomBackdropDisplacement.mapName, forKey: "inputSourceSublayerName")
+    }
+
+    private static func filter(amount: CGFloat) -> NSObject? {
+        guard let filter = LoomVariableBlur.filter("displacementMap") else { return nil }
+        filter.setValue(mapName, forKey: "inputSourceSublayerName")
         filter.setValue(NSValue(point: CGPoint(x: 0.5, y: 0.5)), forKey: "inputOffset")
+        filter.setValue(amount, forKey: "inputAmount")
+        return filter
     }
 
     public func update(on host: CALayer, amount: CGFloat, blur: CGFloat, scale: CGFloat) {
@@ -338,8 +342,7 @@ public final class LoomBackdropDisplacement {
             }
             if self.amount != amount {
                 self.amount = amount
-                filter.setValue(amount, forKey: "inputAmount")
-                host.filters = [filter]
+                host.filters = LoomBackdropDisplacement.filter(amount: amount).map { [$0] }
             }
         }
     }

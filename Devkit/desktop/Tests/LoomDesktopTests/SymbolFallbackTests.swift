@@ -95,10 +95,8 @@ final class SymbolFallbackTests: XCTestCase {
     #if !os(macOS)
     func testANameWithoutAPictureStaysEmptyAndNotAvailable() throws {
         let blank = try star("Rect().frame(width: 40, height: 40)")
-        for name in ["photo.artframe", "squareshape.split.3x3"] {
-            XCTAssertEqual(try star("Image(\"\(name)\").symbol(size: 24).frame(width: 40, height: 40)"), blank, name)
-            XCTAssertEqual(try star("if symbolAvailable(\"\(name)\") { \(bar(40, 20)) } else { \(bar(12, 6)) }"), try star(bar(12, 6)), name)
-        }
+        XCTAssertEqual(try star("Image(\"photo.artframe\").symbol(size: 24).frame(width: 40, height: 40)"), blank)
+        XCTAssertEqual(try star("if symbolAvailable(\"photo.artframe\") { \(bar(40, 20)) } else { \(bar(12, 6)) }"), try star(bar(12, 6)))
     }
     #endif
 

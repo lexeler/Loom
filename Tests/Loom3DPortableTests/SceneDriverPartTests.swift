@@ -6,7 +6,9 @@ import LoomSIMD
 import XCTest
 
 final class SceneDriverPartTests: XCTestCase {
-    private func asset(quads: Int, scattered: Bool) throws -> Model3DAsset {
+    private enum Slide { case none, baked, morph }
+
+    private func asset(quads: Int, scattered: Bool, slide: Slide = .none) throws -> Model3DAsset {
         func mesh(_ card: Bool) -> ModelPreviewPayload.Mesh {
             var positions: [Float] = [], offsets: [Float] = [], weights: [Float] = []
             var joints: [UInt16] = [], indices: [UInt32] = []
@@ -30,8 +32,11 @@ final class SceneDriverPartTests: XCTestCase {
                     indices.append(UInt32(scattered ? corner * quads + row : 4 * row + corner))
                 }
             }
+            let move = positions.indices.map { $0 % 3 == 0 ? Float(0.5) : 0 }
+            if slide == .baked { positions = zip(positions, move).map { $0 + $1 } }
             return .init(positions: positions, normals: [], texcoords: [], indices: indices, material: card ? 1 : 0,
-                         jointIndices: joints, jointWeights: weights, name: card ? "top" : "base", cards: offsets)
+                         jointIndices: joints, jointWeights: weights, name: card ? "top" : "base", cards: offsets,
+                         morphTargets: slide == .morph ? [.init(positions: move)] : [], morphWeights: slide == .morph ? [0] : [])
         }
         let materials = [F4(1, 0, 0, 1), F4(0, 1, 0, 1)].map {
             ModelPreviewPayload.Material(color: $0, metalness: 0, roughness: 1, texture: -1, lighting: .constant, isDoubleSided: true)
@@ -40,7 +45,9 @@ final class SceneDriverPartTests: XCTestCase {
             .init(name: "root", parentIndex: -1), .init(name: "entry.a", parentIndex: 0),
             .init(name: "entry.c", parentIndex: 0), .init(name: "entry.c.top", parentIndex: 2)
         ])
-        return try Model3DAsset(id: "parts", payload: .init(meshes: [mesh(false), mesh(true)], materials: materials, textures: [], skeleton: skeleton))
+        let tracks = (0..<2).map { ModelPreviewPayload.MorphTrack(meshIndex: $0, times: [0, 1], weights: [0, 1]) }
+        return try Model3DAsset(id: "parts", payload: .init(meshes: [mesh(false), mesh(true)], materials: materials, textures: [], skeleton: skeleton,
+                                                            morphClips: slide == .morph ? [.init(name: "slide", duration: 1, tracks: tracks)] : []))
     }
 
     private func draw(_ asset: Model3DAsset, _ modifiers: String) throws -> SceneDriver3D {
@@ -91,6 +98,17 @@ final class SceneDriverPartTests: XCTestCase {
             let child = try draw(model, #".part("entry.c.top")"#).pixels
             XCTAssertFalse(child == reference)
             XCTAssertTrue(try draw(model, #".part("entry.c").meshes(hide: ["base"])"#).pixels == child)
+        }
+    }
+
+    func testAPartFollowsTheMorphsOfItsModel() throws {
+        let still = try draw(asset(quads: 1, scattered: false), "").pixels
+        let moved = try draw(asset(quads: 1, scattered: false, slide: .baked), "").pixels
+        XCTAssertFalse(moved == still)
+        for scattered in [false, true] {
+            let model = try asset(quads: 256, scattered: scattered, slide: .morph)
+            XCTAssertTrue(try draw(model, #".part("entry.c").play("slide", loop: false).time(0).speed(0)"#).pixels == still)
+            XCTAssertTrue(try draw(model, #".part("entry.c").play("slide", loop: false).time(1).speed(0)"#).pixels == moved)
         }
     }
 }

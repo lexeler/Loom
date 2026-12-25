@@ -258,11 +258,11 @@ final class PortablePresentationHostTests: XCTestCase {
         }.fillWidth().fillHeight()
         """
         let view = try view(source), container = try element("container", view), content = try native("content"), host = overlay(CGRect(x: 0, y: 200, width: 100, height: 60))
-        let clipped = view.viewport(of: try element("content", view), inStrips: true)
+        let clipped = content.viewport
         XCTAssertEqual(clipped, CGRect(x: 0, y: 0, width: 50, height: 30))
         XCTAssertEqual(content.alphaValue, 0.5, accuracy: 0.001)
         view.setPresentationHosts([(container, host)])
-        XCTAssertNil(view.viewport(of: try element("content", view), inStrips: true))
+        XCTAssertNil(content.viewport)
         XCTAssertEqual(view.hostedPath(of: try element("content", view)).map(\.style.id), ["content", "container"])
         XCTAssertEqual(content.frame, CGRect(x: 0, y: 0, width: 200, height: 60))
         XCTAssertEqual(content.alphaValue, 1, accuracy: 0.001)

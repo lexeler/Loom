@@ -71,6 +71,16 @@ final class GPUSkinnedMesh: ModelUpload3D {
     }
 }
 
+private final class GPUMorph: ModelUpload3D {
+    let vertices: MTLBuffer
+
+    init?(_ mesh: MorphedMesh3D, device: MTLDevice) {
+        guard !mesh.vertices.isEmpty,
+              let buffer = device.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<ModelVertex3D>.stride, options: .storageModeShared) else { return nil }
+        vertices = buffer
+    }
+}
+
 final class ParticleHeightTexture3D {
     let field = ParticleHeights3D()
     private(set) var texture: MTLTexture?
@@ -663,6 +673,13 @@ final class Metal3D {
         guard let g = GPUSkinnedMesh(s, device: device) else { return nil }
         s.upload = g
         return g
+    }
+
+    func gpu(_ m: MorphedMesh3D) -> MTLBuffer? {
+        if let g = m.upload as? GPUMorph { return g.vertices }
+        guard let g = GPUMorph(m, device: device) else { return nil }
+        m.upload = g
+        return g.vertices
     }
 
     func gpu(_ t: ModelTexture3D) -> MTLTexture? {
@@ -2189,6 +2206,7 @@ private struct ModelBatch {
     let normalMap: ModelTexture3D?
     let finishMap: ModelTexture3D?
     let material: ModelMaterial3D
+    var morph: MorphedMesh3D?
     var indexStart = 0
     var indexCount = -1
     var doubleSided: Bool { material.isDoubleSided }
@@ -2196,8 +2214,11 @@ private struct ModelBatch {
     var start = 0
     var count = 0
 
-    init(_ asset: Model3DAsset, _ submesh: ModelSubmesh3D, _ material: ModelMaterial3D, indexStart: Int = 0, indexCount: Int = -1) {
-        (self.submesh, self.material, self.indexStart, self.indexCount) = (submesh, material, indexStart, indexCount)
+    init(_ asset: Model3DAsset, _ index: Int, player: AnimationPlayer3D?, indexStart: Int = 0, indexCount: Int = -1) {
+        submesh = asset.submeshes[index]
+        morph = player?.morphed(submesh: index)
+        material = asset.material(at: submesh.materialIndex)
+        (self.indexStart, self.indexCount) = (indexStart, indexCount)
         (texture, glow) = (asset.texture(at: material.textureIndex), asset.texture(at: Int(material.emission.texture)))
         (normalMap, finishMap) = (material.normalScale == 0 ? nil : asset.texture(at: material.normalIndex), asset.texture(at: material.finishIndex))
     }
@@ -2620,7 +2641,8 @@ final class SceneRenderer {
                 triangles += t
                 totalModelInstances += pieces
                 totalBones += jointCount
-                let id = part.map { ObjectIdentifier($0) } ?? ObjectIdentifier(asset)
+                let morphs = n.animPlayer.flatMap { $0.isMorphed ? $0 : nil }
+                let id = morphs.map { ObjectIdentifier($0) } ?? part.map { ObjectIdentifier($0) } ?? ObjectIdentifier(asset)
                 let draw: Int
                 if let index = modelAssetDrawIndex[id] {
                     draw = index
@@ -2630,15 +2652,10 @@ final class SceneRenderer {
                     let start = modelBatches.count
                     if let part {
                         for piece in part.pieces where piece.submesh < asset.submeshes.count {
-                            let sub = asset.submeshes[piece.submesh]
-                            let mat = asset.material(at: sub.materialIndex)
-                            modelBatches.append(ModelBatch(asset, sub, mat, indexStart: piece.indexStart, indexCount: piece.indexCount))
+                            modelBatches.append(ModelBatch(asset, piece.submesh, player: morphs, indexStart: piece.indexStart, indexCount: piece.indexCount))
                         }
                     } else {
-                        for sub in asset.submeshes {
-                            let mat = asset.material(at: sub.materialIndex)
-                            modelBatches.append(ModelBatch(asset, sub, mat))
-                        }
+                        for index in asset.submeshes.indices { modelBatches.append(ModelBatch(asset, index, player: morphs)) }
                     }
                     modelAssetDraws.append(ModelAssetDraw(batches: start..<modelBatches.count))
                 }
@@ -2824,7 +2841,7 @@ final class SceneRenderer {
                             enc.setFragmentSamplerState(metal.modelSampler(b.material.wrap), index: 1)
                         }
                         enc.setCullMode(b.doubleSided || b.submesh.hasCards ? .none : .back)
-                        enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
+                        enc.setVertexBuffer(b.morph.flatMap { metal.gpu($0) } ?? g.vertices, offset: 0, index: 0)
                         enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + b.start * SceneRenderer.instanceStride, index: 1)
                         enc.drawIndexedPrimitives(type: .triangle, indexCount: b.indexCount >= 0 ? b.indexCount : g.indexCount, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: b.indexStart * 4, instanceCount: b.count)
                         calls += 1
@@ -2938,7 +2955,7 @@ final class SceneRenderer {
                         enc.setRenderPipelineState(cuts ? cut : mMain)
                     }
                     enc.setFragmentBytes(&surface, length: MemoryLayout<ModelSurface3D>.stride, index: 4)
-                    enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
+                    enc.setVertexBuffer(b.morph.flatMap { metal.gpu($0) } ?? g.vertices, offset: 0, index: 0)
                     enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + start * SceneRenderer.instanceStride, index: 1)
                     enc.setFragmentTexture(b.texture.flatMap { metal.gpu($0) } ?? fallbackTex, index: 1)
                     enc.setFragmentTexture(b.glow.flatMap { metal.gpu($0) } ?? fallbackTex, index: 4)

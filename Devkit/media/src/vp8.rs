@@ -82,18 +82,32 @@ impl ImageDecoder for Webp<'_> {
 
 type Chunk<'a> = (&'a [u8; 4], &'a [u8]);
 
-pub(super) fn chunks(data: &[u8]) -> Option<impl Iterator<Item = Chunk<'_>> + Clone> {
-    let (head, _) = data.split_first_chunk::<12>()?;
-    let size = u32::from_le_bytes(*head[4..].first_chunk()?) as usize;
-    let mut rest = data.get(12..size.checked_add(8)?)?;
-    Some(std::iter::from_fn(move || {
+fn subchunks(mut rest: &[u8]) -> impl Iterator<Item = Chunk<'_>> + Clone {
+    std::iter::from_fn(move || {
         let (name, after) = rest.split_first_chunk()?;
         let (size, after) = after.split_first_chunk()?;
         let size = u32::from_le_bytes(*size) as usize;
         let chunk = after.get(..size)?;
         rest = after.get(size.next_multiple_of(2)..).unwrap_or_default();
         Some((name, chunk))
-    }))
+    })
+}
+
+pub(super) fn chunks(data: &[u8]) -> Option<impl Iterator<Item = Chunk<'_>> + Clone> {
+    let (head, _) = data.split_first_chunk::<12>()?;
+    let size = u32::from_le_bytes(*head[4..].first_chunk()?) as usize;
+    let rest = data.get(12..size.checked_add(8)?)?;
+    Some(subchunks(rest))
+}
+
+pub(super) fn decode_anmf(body: &[u8], size: [usize; 2], out: &mut Vec<u8>) -> Option<()> {
+    let mut chunks = subchunks(body);
+    let (b"VP8L", first) = chunks.next()? else {
+        return None;
+    };
+    let pixels = size[0].checked_mul(size[1])?;
+    out.resize(pixels.checked_mul(4)?, 0);
+    lossless::picture(first, size, out)
 }
 
 fn alpha(chunk: &[u8], [width, height]: [usize; 2]) -> Option<Vec<u8>> {

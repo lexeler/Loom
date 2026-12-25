@@ -6,6 +6,7 @@ mod gif;
 mod heif;
 mod jpeg;
 mod large_png;
+mod png_thumb;
 mod process;
 mod resample;
 mod sound;
@@ -509,6 +510,18 @@ pub fn loom_media_scales(id: u64) -> bool {
 
 pub fn loom_media_frame_index(id: u64, seconds: f64) -> Option<usize> {
     get(id)?.index(seconds)
+}
+
+pub fn loom_media_take_png_path(path: &str, expected: Option<(u32, u32)>, side: u32) -> Option<(u32, u32, Vec<u8>)> {
+    if side == u32::MAX { return None; }
+    let mut file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() < 8 || meta.len() > MAX_INPUT as u64 { return None; }
+    let mut signature = [0; 8];
+    file.read_exact(&mut signature).ok()?;
+    if signature != *b"\x89PNG\r\n\x1a\n" { return None; }
+    let data = read_bounded_with_hint(Cursor::new(signature).chain(file), MAX_INPUT, meta.len() as usize)?;
+    png_thumb::take(&data, expected, side)
 }
 
 pub fn loom_media_take_still(id: u64, side: u32) -> Option<(u32, u32, Vec<u8>)> {
