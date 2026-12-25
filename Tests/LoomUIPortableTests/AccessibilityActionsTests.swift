@@ -69,7 +69,7 @@ final class AccessibilityActionsTests: XCTestCase {
 
     func testAChartPreviewStepsByPeriodsOrPages() throws {
         let host = try host("ChartPreview(type: .line, series: []).disabled(!on)"), view = try host.element()
-        let periods: [LoomChartStep] = [.period(.shorter), .period(.longer), .period(.whole)]
+        let periods: [ChartAccessibility.Step] = [.period(.shorter), .period(.longer), .period(.whole)]
         XCTAssertEqual(host.chartSteps(for: view).map(\.step), periods)
         host.shown = .chartPreview(0...0.5, zoomed: false)
         XCTAssertEqual(host.chartSteps(for: view).map(\.step), periods)

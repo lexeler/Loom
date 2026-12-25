@@ -45,12 +45,6 @@ enum LoomSwipeAction {
     }
 }
 
-enum LoomChartStep: Equatable {
-    case page(Int)
-    case period(ChartAccessibility.Period)
-    case series(Int)
-}
-
 extension Element {
     var takesSliderSteps: Bool { kind == .slider && !style.disabled && isInteractive }
 }
@@ -73,17 +67,16 @@ extension LoomAccessibilityHost {
         return text == key ? fallback : text
     }
 
-    func chartSteps(for e: Element) -> [(name: String, step: LoomChartStep)] {
+    func chartSteps(for e: Element) -> [(name: String, step: ChartAccessibility.Step)] {
         guard !e.style.disabled else { return [] }
         switch e.kind {
         case .chartPreview:
-            if case .chartPreview(_, zoomed: true) = shownControl(e) {
-                return [(localizedAction("VoiceOver.Common.Previous", "Previous"), .page(-1)), (localizedAction("VoiceOver.Common.Next", "Next"), .page(1))]
-            }
-            return ChartAccessibility.Period.allCases.map { ($0.name, .period($0)) }
+            var zoomed = false
+            if case let .chartPreview(_, shown) = shownControl(e) { zoomed = shown }
+            return ChartAccessibility.previewSteps(zoomed: zoomed) { runtime.environment?.localized($0) }
         case .chartLegend:
             guard case let .chartLegend(series, _) = shownControl(e) else { return [] }
-            return series.enumerated().map { ($0.element.name, .series($0.offset)) }
+            return ChartAccessibility.seriesSteps(series)
         default:
             return []
         }

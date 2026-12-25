@@ -27,6 +27,24 @@ public struct ChartAccessibility: Equatable {
         }
     }
 
+    public enum Step: Equatable {
+        case page(Int)
+        case period(Period)
+        case series(Int)
+    }
+
+    public static func previewSteps(zoomed: Bool, localized: (String) -> String?) -> [(name: String, step: Step)] {
+        guard zoomed else { return Period.allCases.map { ($0.name, .period($0)) } }
+        return [("Previous", -1), ("Next", 1)].map { fallback, offset in
+            let key = "VoiceOver.Common.\(fallback)", text = localized(key) ?? key
+            return (text == key ? fallback : text, .page(offset))
+        }
+    }
+
+    public static func seriesSteps(_ series: [ChartSeries]) -> [(name: String, step: Step)] {
+        series.enumerated().map { ($0.element.name, .series($0.offset)) }
+    }
+
     public let label: String
     public let value: String
 

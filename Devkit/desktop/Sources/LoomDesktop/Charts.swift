@@ -196,11 +196,8 @@ final class ChartState {
     private let cache = ChartDataCache(includeValues: true)
     private var givenRange = Value.null
     private var givenSeries = Value.null
-    private var drag: ChartPreviewInteraction.Drag?
     private var needsAim = true
-    private var smallKey: ChartPreviewPlotKey<Bool>?
     private var drawn: (key: ChartPlot.Key, plot: ChartPlot)?
-    private var small: (plane: ChartPlane, shapes: [ChartShape])?
     private(set) var outlines = ChartOutlines()
     private var labels = ChartXLabels()
     private var jumps = false
@@ -233,9 +230,7 @@ final class ChartState {
         if change.changedData {
             _ = interaction.clearHover()
             outlines = ChartOutlines()
-            drag = nil
             drawn = nil
-            smallKey = nil
         }
         (givenRange, givenSeries) = (s.chartRange, s.chartVisible)
         interaction.configure(change, data: data, type: type, options: options, range: givenRange, visible: givenSeries)
@@ -263,7 +258,6 @@ final class ChartState {
         }
         needsAim = true
         drawn = nil
-        smallKey = nil
     }
 
     private func picture() -> ChartState {
@@ -329,35 +323,48 @@ final class ChartState {
             return interaction.pointer.index
         }
     }
+}
+
+final class ChartPreview {
+    var state = ChartPreviewState()
+    var scale: CGFloat = 2
+    private(set) var outlines = ChartOutlines()
+    private let cache = ChartDataCache(includeValues: true)
+    private var given: (range: Value, visible: Value) = (.null, .null)
+    private var key: ChartPreviewPlotKey<Bool>?
+    private var small: (plane: ChartPlane, shapes: [ChartShape])?
+
+    static func of(_ e: Element) -> ChartPreview {
+        let preview = e.renderObject as? ChartPreview ?? ChartPreview()
+        e.renderObject = preview
+        preview.sync(e)
+        return preview
+    }
+
+    static func area(_ size: CGSize) -> CGRect { ChartPreviewLayout.previewRect(in: CGRect(origin: .zero, size: size)) }
+
+    private func sync(_ e: Element) {
+        let s = e.style
+        let data = cache.resolve(x: s.axisX, series: s.series), type = ChartType.parse(s.chartType), options = ChartOptions.parse(s.chartOptions)
+        guard data != state.data || type != state.chartType || options != state.options || s.chartRange != given.range || s.chartVisible != given.visible else { return }
+        given = (s.chartRange, s.chartVisible)
+        guard state.configure(data: data, type: type, options: options, range: given.range, visible: given.visible) else { return }
+        outlines = ChartOutlines()
+        key = nil
+    }
+
+    func show(_ zoom: ChartPieZoom?) {
+        if let zoom { state.beginPieZoom(data: zoom.data, range: zoom.range) } else { state.endPieZoom() }
+        key = nil
+    }
 
     func miniature(_ size: CGSize) -> (plane: ChartPlane, shapes: [ChartShape])? {
-        switch ChartPreviewPlotStep(replacing: &smallKey, data: zoom?.data ?? data, type: type, options: options, visibleMask: mask, isPieZoomed: zoom != nil,
-                                    size: size, scale: scale, space: false, themeIdentity: 0) {
+        switch state.plotStep(replacing: &key, size: size, scale: scale, space: false, themeIdentity: 0) {
         case .keep: break
         case .clear: small = nil
         case let .draw(input): small = (ChartPlane(input), ChartShapes().makePaths(input))
         }
         return small
-    }
-
-    static func preview(_ size: CGSize) -> CGRect { ChartPreviewLayout.previewRect(in: CGRect(origin: .zero, size: size)) }
-
-    func cursor(at p: CGPoint, in size: CGSize) -> String {
-        let area = Self.preview(size)
-        guard area.contains(p) else { return "" }
-        return ChartPreviewInteraction.hit(at: p.x, in: area, range: range, paged: zoom != nil || options.paged).cursor
-    }
-
-    func press(at p: CGPoint, in size: CGSize, clicks: Int) -> ClosedRange<Double>? {
-        drag = nil
-        guard let start = ChartPreviewInteraction.begin(at: p.x, in: Self.preview(size), range: range, clicks: clicks, paged: zoom != nil || options.paged, pageCount: zoom?.data.count) else { return nil }
-        drag = start.drag
-        return start.range
-    }
-
-    func drag(to p: CGPoint, in size: CGSize) -> ClosedRange<Double>? {
-        guard let drag else { return nil }
-        return ChartPreviewInteraction.continueDrag(drag, to: p.x, in: Self.preview(size), range: range, minRange: options.minRange, pageCount: zoom?.data.count)
     }
 }
 

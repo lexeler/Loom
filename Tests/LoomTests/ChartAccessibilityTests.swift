@@ -56,6 +56,22 @@ final class ChartAccessibilityTests: XCTestCase {
         assert(steps(.longer, from: 0...1), 0...1)
     }
 
+    func testAPreviewOffersPeriodsAndAPieZoomOffersPages() {
+        let periods = ChartAccessibility.previewSteps(zoomed: false) { _ in nil }
+        XCTAssertEqual(periods.map(\.step), [.period(.shorter), .period(.longer), .period(.whole)])
+        XCTAssertEqual(periods.map(\.name), ["Shorter Period", "Longer Period", "Reset Range"])
+        let pages = ChartAccessibility.previewSteps(zoomed: true) { _ in nil }
+        XCTAssertEqual(pages.map(\.step), [.page(-1), .page(1)])
+        XCTAssertEqual(pages.map(\.name), ["Previous", "Next"])
+        XCTAssertEqual(ChartAccessibility.previewSteps(zoomed: true) { $0 == "VoiceOver.Common.Next" ? "Weiter" : $0 }.map(\.name), ["Previous", "Weiter"])
+    }
+
+    func testALegendOffersEachSeries() {
+        let series = ["Joined", "Left"].map { ChartSeries(id: $0.lowercased(), name: $0, color: nil, darkColor: nil, values: []) }
+        XCTAssertEqual(ChartAccessibility.seriesSteps(series).map(\.name), ["Joined", "Left"])
+        XCTAssertEqual(ChartAccessibility.seriesSteps(series).map(\.step), [.series(0), .series(1)])
+    }
+
     func testEveryPeriodHasItsOwnName() {
         XCTAssertEqual(ChartAccessibility.Period.allCases.map(\.name), ["Shorter Period", "Longer Period", "Reset Range"])
     }

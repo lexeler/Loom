@@ -43,7 +43,8 @@ final class ChartOutlineTests: XCTestCase {
     }
 
     private func outlines(_ stage: PaintStage) throws -> [ChartOutline] {
-        try ["chart", "preview"].flatMap { try ChartState.of(find($0, stage)).outlines.known.sorted { $0.key < $1.key }.map(\.value) }
+        try [ChartState.of(find("chart", stage)).outlines, ChartPreview.of(find("preview", stage)).outlines]
+            .flatMap { $0.known.sorted { $0.key < $1.key }.map(\.value) }
     }
 
     @discardableResult

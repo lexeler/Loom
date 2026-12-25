@@ -29,6 +29,12 @@ final class ChartTextMemoTests: XCTestCase {
         }
     }
 
+    func testAWidthKeyKeepsTheSizeInTenthsAndTheWeight() {
+        let key = ChartTextWidthKey(text: "A", size: 12.25, weightRaw: ChartFontWeightCode.bold.rawValue)
+        XCTAssertEqual(key.sizeTenths, 123)
+        XCTAssertEqual(key.weightRaw, 3)
+    }
+
     func testAnUnusableFontSizeHasAKey() {
         for size in [.nan, .infinity, -.infinity, .greatestFiniteMagnitude] as [CGFloat] {
             XCTAssertEqual(ChartTextWidthKey(text: "A", size: size, weightRaw: 0).sizeTenths, 0)

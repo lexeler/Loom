@@ -1142,7 +1142,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if firstText == nil, takesText(e) { firstText = (e, local) }
             if firstTextOrInteractive == nil, takesText(e) || Self.interactive(e) { firstTextOrInteractive = (e, local) }
             if name.isEmpty { name = e.style.cursor }
-            if name.isEmpty, e.kind == .chartPreview, !e.style.disabled { name = ChartState.of(e).cursor(at: local, in: e.frame.size) }
+            if name.isEmpty, e.kind == .chartPreview, !e.style.disabled { name = ChartPreview.of(e).state.cursor(at: local, in: ChartPreview.area(e.frame.size)) ?? "" }
             return false
         }
         if let (e, local) = field, clears(e, at: local) || token(e, at: local) != nil { return 0 }
@@ -1961,7 +1961,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if e.kind == .chartPreview {
             drag = e
-            if let range = ChartState.of(e).press(at: local, in: e.frame.size, clicks: clicks) { choose(range, in: e) }
+            if let range = ChartPreview.of(e).state.beginDrag(at: local.x, in: ChartPreview.area(e.frame.size), clicks: clicks) { choose(range, in: e) }
             return
         }
         travel = LoomPressTravel(from: p)
@@ -2306,27 +2306,28 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let choice = ChartChoice.series(in: e)
         if choice.movesSiblings {
             let near = ChartState.neighbours(e)
-            for other in [near.chart, near.preview] { other.map(ChartState.of)?.select(ids) }
+            near.chart.map(ChartState.of)?.select(ids)
+            near.preview.map(ChartPreview.of)?.state.applyInteractiveVisible(ids)
         }
         if choice.isReported { runtime.writeChartVisible(e, ids) }
     }
 
     private func slideChart(_ e: Element, _ p: CGPoint) {
-        guard !e.style.disabled, let local = window(e).inverse?.apply(p), let range = ChartState.of(e).drag(to: local, in: e.frame.size) else { return }
+        guard !e.style.disabled, let local = window(e).inverse?.apply(p),
+              let range = ChartPreview.of(e).state.continueDrag(to: local.x, in: ChartPreview.area(e.frame.size)) else { return }
         choose(range, in: e, dragging: true)
     }
 
     private func choose(_ range: ClosedRange<Double>, in e: Element, dragging: Bool = false) {
-        let state = ChartState.of(e), chart = ChartState.neighbours(e).chart
-        let choice = ChartChoice.range(in: e, chart: chart, showsPie: state.zoom != nil)
-        state.select(range)
+        let chart = ChartState.neighbours(e).chart
+        let choice = ChartChoice.range(in: e, chart: chart, showsPie: ChartPreview.of(e).state.isPieZoomed)
         if choice.movesSiblings { chart.map(ChartState.of)?.select(range, dragging: dragging) }
         if choice.isReported { runtime.writeChartRange(e, range) }
         loom_host_redraw()
     }
 
     private func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
-        let state = ChartState.of(e), preview = ChartState.neighbours(e).preview.map(ChartState.of)
+        let state = ChartState.of(e), preview = ChartState.neighbours(e).preview.map(ChartPreview.of)
         switch state.click(at: p, in: e.frame.size) {
         case .none:
             return false
@@ -4254,7 +4255,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             } else {
                 let step = charts[index - names.count - swipes.count].step
                 if case let .series(series) = step { return legendTarget(e).toggle(index: series).map { showSeries($0, in: e) } ?? () }
-                if let range = ChartState.of(e).range(after: step) { choose(range, in: e) }
+                if let range = ChartPreview.of(e).state.take(step) { choose(range, in: e) }
             }
         case .reveal: break
         }
