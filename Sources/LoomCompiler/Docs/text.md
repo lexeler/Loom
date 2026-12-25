@@ -150,7 +150,7 @@ An emoji id with a colon that no inline media takes and the theme resolves as an
 
 ### text.frames and text.containerSize
 
-Use `text.frames(spans, 13, width, 2)` for line decorations. Each record contains the rounded `width`, the baseline `y` from the top of the paragraph, line `height` and the `rtl` flag used for natural alignment. The final width includes truncation.
+Use `text.frames(spans, 13, width, 2)` for line decorations. Each record contains the rounded `width`, the baseline `y` from the top of the paragraph, line `height` and the `rtl` flag used for natural alignment: whether the line's first run, counted from the left, is right to left, or any run of it when it is the last line the limit allows. The final width includes truncation.
 
 Use `text.containerSize(title, 13, maxWidth)` for the native text container's used size, including its line padding. Omit the width or pass a nonpositive value for unconstrained measurement. Both functions return nil above 16,384 UTF-16 units. The engine caches measurements of short strings and span lists and invalidates them on host font changes.
 

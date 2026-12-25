@@ -1831,6 +1831,17 @@ public final class TextSystem: TextMeasurer {
         box(for: TextSystem.key(spans: spans, style: style, lineLimit: lineLimit), width: maxWidth).map { ($0.size, $0.lines.count) }
     }
 
+    func drawnWidth(_ spans: Value, style: Style) -> CGFloat? {
+        guard let box = box(for: TextSystem.key(spans: spans, style: style, lineLimit: nil), width: .greatestFiniteMagnitude) else { return nil }
+        return box.lines.reduce(0) { widest, line in
+            let start = line.characterRange.location
+            var end = start
+            box.string.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: start, length: 0))
+            let extent = line.glyphExtent(of: NSRange(location: start, length: end - start))
+            return max(widest, extent.map { $0.maxX - $0.minX } ?? 0)
+        }
+    }
+
     func box(for k: TextKey, width: CGFloat) -> TextBox? {
         let w = TextSystem.width(width)
         if let b = cached(k, width: w) { hits += 1; return b }

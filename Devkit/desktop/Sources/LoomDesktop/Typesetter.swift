@@ -46,6 +46,7 @@ final class TextLayout {
     let bounds: [Range<Int>]
     let cuts: [Range<Int>?]
     let rightToLeft: [Bool]
+    let directions: [LineDirection]
     let fillsWidth: Bool
     let runsRightToLeft: Bool
     let ellipsisAt: Int?
@@ -148,6 +149,7 @@ final class TextLayout {
         rightToLeft = key.editing ? LoomTextDirection.lines(string, starts: bounds.map(\.lowerBound)) : key.natural ? flowed.map(\.flowsRightToLeft) : []
         fillsWidth = key.editing
         runsRightToLeft = flowed.contains(where: \.flowsRightToLeft)
+        directions = runsRightToLeft ? flowed.map { LineDirection(starts: $0.startsRightToLeft, contains: $0.flowsRightToLeft) } : []
         self.size = size
         lineMetrics = flowed.map(\.metrics)
         baselines = origins.map { Double($0.y) }
@@ -282,6 +284,8 @@ final class TextBlock {
     }
 
     func isRightToLeft(_ line: Int) -> Bool { rightToLeft.indices.contains(line) && rightToLeft[line] }
+
+    func direction(_ line: Int) -> LineDirection { layout.directions.indices.contains(line) ? layout.directions[line] : LineDirection() }
 
     enum Region { case text, link, spoiler }
 
@@ -709,7 +713,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let base = palette.face(lineFont ?? s.font)
         let made = block(Key(spans: content.spans, quotes: content.quotes, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
                              truncation: Truncation(s.truncation), base: base, natural: s.naturalTextAlignment))
-        return LaidText(block: made, spans: content.spans, base: base)
+        return LaidText(block: made, spans: content.spans, base: base) { Double(self.split(content.spans).breaker.drawnWidth) }
     }
 
     func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
@@ -718,6 +722,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func loomShapedSpanSize(_ spans: Value, font: Value, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
         Self.size(TextQueries(self).laid([spans, font], width: .double(Double(maxWidth)), lineLimit: lineLimit.map { .int($0) } ?? .null), maxWidth: maxWidth)
+    }
+
+    func loomDrawnWidth(_ spans: Value, style: Style) -> CGFloat? {
+        guard let laid = laid(spans, style: style, maxWidth: .greatestFiniteMagnitude, lineLimit: nil), (laid.block as? TextBlock)?.quotes.isEmpty == true else { return nil }
+        return CGFloat(laid.drawnWidth())
     }
 
     private static func size(_ laid: LaidText?, maxWidth: CGFloat) -> (size: CGSize, lines: Int) {

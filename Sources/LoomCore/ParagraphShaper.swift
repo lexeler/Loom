@@ -68,7 +68,7 @@ struct LoomParagraphShaper {
 
         let line = isLast ? lastLine(in: slot) : breaker.line(at: cursor, count: count, offset: nil)
         let range = isLast ? sourceRange(of: line) : NSRange(location: cursor, length: count)
-        let isRightToLeft = isLast ? line.containsRightToLeft : line.startsRightToLeft
+        let isRightToLeft = LoomTextDirection.isRightToLeftLine(result.lines.count, lineLimit: options.lineLimit, starts: line.startsRightToLeft, contains: line.containsRightToLeft)
         let frame = CGRect(x: slot.leading, y: slot.baseline, width: ceil(line.metrics.inkWidth), height: height)
         let shaped = Shape.Line(line: line, range: range, frame: frame,
                                 flush: flush(isRightToLeft: isRightToLeft), isLastAllowedLine: isLast,

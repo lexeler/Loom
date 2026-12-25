@@ -134,6 +134,12 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(line.pen(flush: 1, width: 10), 0)
     }
 
+    func testTheDrawnWidthCountsTrailingSpacesButNoLineBreaks() {
+        for (text, width) in [("", 0), ("ab", 20), ("ab  ", 40), ("  ", 20), ("ab  \nabc", 40), ("abc\nab  ", 40), ("ab\r\n\n", 20), ("\u{05D0}\u{05D1}  ", 40)] as [(String, CGFloat)] {
+            XCTAssertEqual(content(text).breaker().drawnWidth, width, text.debugDescription)
+        }
+    }
+
     func testCaretsAndHitsFollowRightToLeftRuns() {
         let line = content("ab שלו").breaker().rest(at: 0)
         XCTAssertFalse(line.startsRightToLeft)
@@ -222,6 +228,7 @@ final class ParagraphTests: XCTestCase {
                     XCTAssertEqual(line.metrics, drawn.metrics, note)
                     XCTAssertEqual(line.cut, drawn.cut, note)
                     XCTAssertEqual(line.flowsRightToLeft, drawn.containsRightToLeft, note)
+                    XCTAssertEqual(line.startsRightToLeft, drawn.glyphs.first?.isRightToLeft ?? false, note)
                 }
                 XCTAssertEqual(measurer.length, breaker.length)
                 for width in [5, 35, 72, 1000] as [CGFloat] {

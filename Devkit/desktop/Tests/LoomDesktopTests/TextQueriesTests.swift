@@ -24,7 +24,7 @@ final class TextQueriesTests: XCTestCase {
         let height = 18.0, ascent = 12.5, descent = 3.5
         func start(_ line: Int) -> Int { ranges[line].lowerBound }
         func end(_ line: Int) -> Int { ranges[line].upperBound }
-        func isRightToLeft(_ line: Int) -> Bool { backwards }
+        func direction(_ line: Int) -> LineDirection { LineDirection(starts: backwards, contains: backwards) }
         func x(_ line: Int, _ byte: Int) -> Double { Double(min(byte, ranges[line].upperBound) - ranges[line].lowerBound) * 10 }
         func glyph(_ line: Int, _ byte: Int) -> GlyphEdges {
             let range = ranges[line]
@@ -153,6 +153,21 @@ final class TextQueriesTests: XCTestCase {
         XCTAssertEqual(column(list, "caretEnd"), [0.0, 20.0, 40.0])
         XCTAssertEqual(column(queries(grid).frames(["שלו", 13]), "rtl"), [true])
         XCTAssertEqual(column(queries(Grid(ranges: [0..<3])).frames(["abc", 13]), "rtl"), [false])
+    }
+
+    func testAFrameHasTheDirectionOfItsFirstRunAndTheLastAllowedLineOfAnyRun() throws {
+        prepareDesktopText()
+        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)))
+        func directions(_ text: String, _ limit: Value = .null, width: Value = 400) -> [Value] { column(queries.frames([.string(text), 13, width, limit]), "rtl") }
+        let mixed = "Hello \u{0645}\u{0631}\u{062D}\u{0628}\u{0627}", arabic = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}"
+        XCTAssertEqual(directions(mixed), [false])
+        XCTAssertEqual(directions(mixed, 2), [false])
+        XCTAssertEqual(directions(mixed, 1), [true])
+        XCTAssertEqual(directions("\(mixed)\n\(mixed)", 3), [false, false])
+        XCTAssertEqual(directions("\(mixed)\n\(mixed)", 2), [false, true])
+        XCTAssertEqual(directions("\(arabic)\nHello\n12 \(arabic)"), [true, false, true])
+        XCTAssertEqual(directions("Hello wonderful world \(arabic) \(arabic)", 1, width: 60), [false])
+        XCTAssertEqual(directions("\(arabic) \(arabic) \(arabic)", 1, width: 60), [true])
     }
 
     func testLinesAndFramesDescribeEachLine() {
@@ -293,6 +308,38 @@ final class TextQueriesTests: XCTestCase {
             alone.handle("measure", arguments)
             XCTAssertEqual(alone.value(of: "size"), hosted.runtime.value(of: "size"))
             XCTAssertGreaterThan(alone.value(of: "size")?.asList?.last?.asInt ?? 0, 0)
+        }
+    }
+
+    func testTheDrawingSizeIncludesTrailingSpaces() throws {
+        prepareDesktopText()
+        let document = try LoomCompiler.compile("""
+        import text
+        func edge(value, font) = max(map(text.clusters(value, font), c => c.x + c.width))
+        VStack {
+            for value, i in ["title", "title  ", "  ", "title  \\nab", "ab\\ntitle  "] key i {
+                for font, j in [13, ["name": "Menlo", "size": 12]] key j {
+                    let drawn = text.drawingSize(value, font)
+                    let size = text.size(value, font)
+                    Text(join([str(drawn[0]), str(edge(value, font)), str(size[0]), str(drawn[1]), str(size[1])], " ")).id("\\(i).\\(j)")
+                }
+            }
+        }
+        """, libraries: .standard)
+        let size = CGSize(width: 400, height: 400), screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        var shown: [String: [Double]] = [:]
+        screen.runtime.root.forEachDescendant { if !$0.style.id.isEmpty { shown[$0.style.id] = $0.style.text.split(separator: " ").compactMap { Double($0) } } }
+        XCTAssertEqual(shown.count, 10)
+        for font in 0..<2 {
+            let plain = try XCTUnwrap(shown["0.\(font)"])
+            for text in 0..<5 {
+                let note = "\(text).\(font)", values = try XCTUnwrap(shown[note])
+                XCTAssertEqual(values[0], values[1], accuracy: 0.01, note)
+                XCTAssertEqual(values[2], text == 2 ? 0 : plain[0], accuracy: 0.01, note)
+                XCTAssertEqual(values[3], values[4], note)
+                if text > 0 { XCTAssertGreaterThan(values[0], values[2] + 4, note) }
+            }
         }
     }
 

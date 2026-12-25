@@ -47,6 +47,28 @@ final class StringsTests: XCTestCase {
         XCTAssertNil(environment.formatted("Missing_other", [.int(1)]))
     }
 
+    func testAKeyWithItsOwnSentenceIsNotReplacedByAPluralForm() throws {
+        let environment = try Environment(nil)
+        environment.strings = [
+            "Features": "%1$d %2$@ models", "Features_other": "%d unique models",
+            "Boosts": "Give boosts?", "Boosts_one": "%d boost", "Boosts_other": "%d boosts",
+            "Votes": "Votes: %d", "Votes_countable": "%d votes",
+        ]
+        let source = """
+        VStack {
+            Text(l10n("Features", 4, "primary"))
+            Text(l10n("Features_other", 4))
+            Text(l10n("Boosts", 1))
+            Text(l10nPlural("Boosts", 1))
+            Text(l10nPlural("Boosts", 2))
+            Text(l10n("Votes", 3))
+        }
+        """
+        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), environment: environment)
+        _ = runtime.flush()
+        XCTAssertEqual(runtime.root.children.map(\.style.text), ["4 primary models", "4 unique models", "Give boosts?", "1 boost", "2 boosts", "Votes: 3"])
+    }
+
     func testLocalizedStringsWithWindowsLineEndings() throws {
         let lines = [#""First" = "One\nTwo";"#, #""Last" = "東京";"#]
         let expected = ["First": "One\nTwo", "Last": "東京"]

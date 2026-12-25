@@ -9,10 +9,13 @@ public protocol LoomSpanTextLayout: AnyObject {
     var loomMeasuredTexts: LoomMeasuredTexts? { get }
     func loomSpanTextSize(_ spans: Value, style: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)?
     func loomShapedSpanSize(_ spans: Value, font: Value, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)?
+    func loomDrawnWidth(_ spans: Value, style: Style) -> CGFloat?
 }
 
 public extension LoomSpanTextLayout {
     var loomMeasuredTexts: LoomMeasuredTexts? { nil }
+
+    func loomDrawnWidth(_ spans: Value, style: Style) -> CGFloat? { nil }
 
     func loomShapedSpanSize(_ spans: Value, font: Value, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? { nil }
 }
@@ -110,7 +113,7 @@ public enum LoomTextMeasure {
         let w = Double(result.size.width)
         let h = Double(result.size.height)
         guard w.isFinite, h.isFinite, w >= 0, h >= 0, result.lines >= 0 else { return nil }
-        if name == "text.drawingSize" { return .list([.double(w), .double(h)]) }
+        if name == "text.drawingSize" { return .list([.double(layout.loomDrawnWidth(spans, style: style).map(Double.init) ?? w), .double(h)]) }
         return .list([.double(name == "text.measure" ? w.rounded(.up) : w), .double(h), .int(result.lines)])
     }
 
@@ -373,7 +376,7 @@ public enum LoomTextMeasure {
         let baseline = height - spacing * 2 + LoomTextBaseline.lift(shaped.font, lineHeight: height, spacing: spacing)
         let result: Value = .list(shaped.lines.enumerated().map { index, line in
             let y = CGFloat(index) * (height + spacing) + baseline
-            let rtl = limit == index + 1 ? line.containsRightToLeft : line.startsRightToLeft
+            let rtl = LoomTextDirection.isRightToLeftLine(index, lineLimit: limit, starts: line.startsRightToLeft, contains: line.containsRightToLeft)
             return .record(["y": .double(y), "width": .double(ceil(lineWidth(line))), "height": .double(height), "rtl": .bool(rtl)])
         })
         lock.lock()

@@ -26,6 +26,13 @@ final class TextDirectionTests: XCTestCase {
         XCTAssertEqual(try rightToLeft("12 more"), false)
     }
 
+    func testOnlyTheLastAllowedLineCountsRunsAfterItsFirst() {
+        for (limit, expected) in [(nil, [false, false]), (1, [true, false]), (2, [false, true]), (3, [false, false])] as [(Int?, [Bool])] {
+            XCTAssertEqual((0..<2).map { LoomTextDirection.isRightToLeftLine($0, lineLimit: limit, starts: false, contains: true) }, expected)
+        }
+        XCTAssertTrue(LoomTextDirection.isRightToLeftLine(0, lineLimit: nil, starts: true, contains: true))
+    }
+
     func testEditingParagraphsUseTheOriginalUTF8OffsetsAcrossHardBreaks() {
         for separator in ["\n", "\r\n", "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"] {
             let first = "A🧭", hebrew = "שלום", neutral = "...", last = "English"
