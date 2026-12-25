@@ -1,5 +1,10 @@
 import LoomCore
 
+struct TimelinePlace {
+    let node: Int32
+    let source: (loc: Location, file: String?)?
+}
+
 private indirect enum KnownPart {
     case value(Value), list([KnownPart]), record([(String, KnownPart)]), either([KnownPart]), unknown
 
@@ -61,17 +66,18 @@ extension Codegen {
     mutating func noteTimeline(_ modifiers: ArraySlice<Modifier>, on node: Int32, scope: Scope) {
         guard let timeline = modifiers.last(where: { $0.name == "keyframes" }) else { return }
         let file = scope.module == 0 ? nil : modules?.sources[scope.module]
-        guard timeline.loc.offset < LoomCompiler.preludeBase || file != nil else { return }
-        timelines.append((node, timeline.loc, file))
+        let isInPrelude = timeline.loc.offset >= LoomCompiler.preludeBase && file == nil
+        timelines.append(TimelinePlace(node: node, source: isInPrelude ? nil : (timeline.loc, file)))
     }
 
     mutating func warnAboutTimelineEnds(_ root: Int32) {
         var found: [(node: Int32, warning: CompileError)] = []
-        for (index, loc, file) in timelines {
-            guard let message = timelineEndProblem(nodes[Int(index)]) else { continue }
-            var warning = error(message, loc)
-            warning.file = file
-            found.append((index, warning))
+        let latest = Dictionary(timelines.indices.map { (timelines[$0].node, $0) }, uniquingKeysWith: { $1 })
+        for (index, timeline) in timelines.enumerated() where latest[timeline.node] == index {
+            guard let source = timeline.source, let message = timelineEndProblem(nodes[Int(timeline.node)]) else { continue }
+            var warning = error(message, source.loc)
+            warning.file = source.file
+            found.append((timeline.node, warning))
         }
         guard !found.isEmpty else { return }
         let shown = steadilyShownNodes(from: root)

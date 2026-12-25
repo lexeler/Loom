@@ -256,7 +256,7 @@ A text whose shadow shows a state, such as being covered, fades the shadow with 
 
 ### A timeline that ends
 
-A view that fades out with keyframes alone is visible again when they end, also when a timer removes it at that moment, because the two don't run on one clock:
+A view that fades out with keyframes alone is visible again when they end. A timer that removes it at that moment may come too late, so the view can show for a moment:
 
 <!-- fragment -->
 ```loom

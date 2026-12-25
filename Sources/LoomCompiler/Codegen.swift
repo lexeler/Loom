@@ -544,7 +544,7 @@ struct Codegen {
     var lintedPadding: Set<Int> = []
     var lintedTransparent: Set<String> = []
     var checksTimelines = false
-    var timelines: [(node: Int32, loc: Location, file: String?)] = []
+    var timelines: [TimelinePlace] = []
     var opaquePreludeScreens: Set<String> = []
     var jointSources: [PropValue: [(ExprAST, Scope)]] = [:]
     var in3D = false

@@ -78,6 +78,29 @@ final class TimelineEndLintTests: XCTestCase {
         XCTAssertEqual(try warnings("component Ghost(t) { Text(t).keyframes(opacity: [1, 0], duration: 0.2) }\nVStack { Ghost(t: \"a\"); Ghost(t: \"b\") }").map(\.line), [1])
     }
 
+    func testKeyframesOfTheCallReplaceThoseOfTheComponent() throws {
+        func page(_ inner: String, _ outer: String) -> String { "component Pulse(t) { Text(t).keyframes(\(inner), duration: 0.2) }\nVStack {\n    Pulse(t: \"a\").keyframes(\(outer), duration: 0.2)\n}" }
+        XCTAssertEqual(try warnings(page("scale: [1, 1.2, 1]", "opacity: [1, 0]")).map(\.line), [3])
+        XCTAssertEqual(try warnings(page("opacity: [1, 0]", "scale: [1, 1.2]")).map(\.line), [3])
+        XCTAssertEqual(try warnings(page("opacity: [1, 0]", "scale: [1, 1.2, 1]")).count, 0)
+    }
+
+    func testKeyframesOfThePreludeOverThoseOfTheDocumentStayQuiet() throws {
+        let prelude = "component Holder() { content }\ncomponent Fade() { Holder { content }.keyframes(opacity: [1, 0], duration: 0.2) }\ncomponent Plain() { Holder { content }.padding(4) }"
+        let source = "VStack { Fade { Text(\"a\").keyframes(scale: [1, 1.2, 1], duration: 0.2) } }"
+        XCTAssertEqual(try warnings(source, prelude: prelude).count, 0)
+        XCTAssertEqual(try warnings(source.replacingOccurrences(of: "1.2, 1]", with: "1.2]"), prelude: prelude).count, 0)
+        XCTAssertEqual(try warnings(source.replacingOccurrences(of: "1.2, 1]", with: "1.2]").replacingOccurrences(of: "Fade", with: "Plain"), prelude: prelude).count, 1)
+    }
+
+    func testEveryUseOfARepeatedComponentIsChecked() throws {
+        let card = "component Card() { VStack { Text(\"a\"); Text(\"b\"); Text(\"c\") }.keyframes(opacity: [1, 0], duration: 0.2) }\n"
+        XCTAssertEqual(try warnings(card + "VStack { Card().opacity(0); Card() }").map(\.line), [1])
+        XCTAssertEqual(try warnings(card + "VStack { Card().keyframes(scale: [1, 1.2, 1], duration: 0.2); Card() }").map(\.line), [1])
+        XCTAssertEqual(try warnings(card + "VStack {\n    Card().opacity(0)\n    Card().keyframes(scale: [1, 1.2], duration: 0.2)\n}").map(\.line), [4])
+        XCTAssertEqual(try warnings(card + "VStack { Card().opacity(0); Card().opacity(0) }").count, 0)
+    }
+
     func testTimelinesThatEndWhereTheViewRestsStayQuiet() throws {
         let good = [
             ".opacity(0).keyframes(opacity: [1, 0], duration: 0.2)",

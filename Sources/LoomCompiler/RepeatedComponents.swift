@@ -12,6 +12,7 @@ struct BuiltComponent {
     let roots: [Int32]
     let calls: Range<Int>
     let sites: Range<Int>
+    let timelines: Range<Int>
     let expansions: Int
     let depth: Int
     let replacements: Int
@@ -89,7 +90,7 @@ extension Codegen {
             if built.hasViewNames { noteViewNames(ofCopied: component, scope) }
             return copy
         }
-        let start = nodes.count, firstCall = recorder.symbols.calls.count, firstSite = recorder.nodeSites.count
+        let start = nodes.count, firstCall = recorder.symbols.calls.count, firstSite = recorder.nodeSites.count, firstTimeline = timelines.count
         let expansionsBefore = expansions, unique = uniqueCount, hadPanels = panel3D, viewNames = branches.viewNameCount
         let out = try views(component.body, scope)
         noteSize(nodes.count - start, of: place)
@@ -100,6 +101,7 @@ extension Codegen {
             roots: out,
             calls: firstCall..<recorder.symbols.calls.count,
             sites: firstSite..<recorder.nodeSites.count,
+            timelines: firstTimeline..<timelines.count,
             expansions: expansions - expansionsBefore,
             depth: expansionDepth,
             replacements: repeats.replacements,
@@ -158,6 +160,10 @@ extension Codegen {
         for index in built.sites {
             let (node, site) = recorder.nodeSites[index]
             if places[Int(node - start)] != unused { recorder.nodeSites.append((places[Int(node - start)], site)) }
+        }
+        for index in built.timelines {
+            let timeline = timelines[index], node = places[Int(timeline.node - start)]
+            if node != unused { timelines.append(TimelinePlace(node: node, source: timeline.source)) }
         }
         expansions += built.expansions
         return built.roots.map { places[Int($0 - start)] }
