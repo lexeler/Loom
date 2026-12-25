@@ -1095,7 +1095,7 @@ final class PhysicsSimulationTests: XCTestCase {
         let map = try XCTUnwrap(host.physics.tilemap(of: try XCTUnwrap(host.element(withId: "map")))), chunk = try XCTUnwrap(map.chunks.first)
         XCTAssertEqual([map.chunkWidth, map.chunkHeight], [32, 32])
         let atlases = map.atlases.map { $0.pixels() }, whole = LoomPixelRect(x: 0, y: 0, width: 32, height: 32)
-        let native = try XCTUnwrap(map.pixels(of: chunk, whole, width: 32, height: 32, atlases: atlases))
+        let native = try XCTUnwrap(map.pixels(of: chunk, whole, width: 32, height: 32, sheets: { atlases.indices.contains($0) ? atlases[$0] : nil }))
         let r: [UInt8] = [255, 0, 0, 255], g: [UInt8] = [0, 255, 0, 255], b: [UInt8] = [0, 0, 255, 255], w: [UInt8] = [255, 255, 255, 255]
         let faces = [[r, g, b, w], [g, r, w, b], [b, w, r, g], [w, b, g, r], [r, b, g, w], [b, r, w, g], [g, w, r, b], [w, g, b, r]]
         for (tile, face) in faces.enumerated() {
@@ -1106,10 +1106,10 @@ final class PhysicsSimulationTests: XCTestCase {
         XCTAssertEqual(try texel(native, 16, 0), [0, 0, 0, 0])
         XCTAssertEqual(try texel(native, 0, 2), [0, 0, 0, 0])
         for (part, width, height) in [(whole, 96, 64), (whole, 47, 71), (LoomPixelRect(x: 0, y: 0, width: 16, height: 2), 9, 1), (LoomPixelRect(x: 3, y: 0, width: 10, height: 2), 33, 7), (LoomPixelRect(x: 5, y: 1, width: 1, height: 1), 4, 4)] {
-            XCTAssertEqual(map.pixels(of: chunk, part, width: width, height: height, atlases: atlases)?.bytes, native.scaled(part, width: width, height: height)?.bytes, "\(part) \(width) \(height)")
+            XCTAssertEqual(map.pixels(of: chunk, part, width: width, height: height, sheets: { atlases.indices.contains($0) ? atlases[$0] : nil })?.bytes, native.scaled(part, width: width, height: height)?.bytes, "\(part) \(width) \(height)")
         }
-        XCTAssertNil(map.pixels(of: chunk, LoomPixelRect(x: 0, y: 8, width: 32, height: 8), width: 32, height: 8, atlases: atlases))
-        XCTAssertNil(map.pixels(of: chunk, whole, width: 32, height: 32, atlases: [nil]))
+        XCTAssertNil(map.pixels(of: chunk, LoomPixelRect(x: 0, y: 8, width: 32, height: 8), width: 32, height: 8, sheets: { atlases.indices.contains($0) ? atlases[$0] : nil }))
+        XCTAssertNil(map.pixels(of: chunk, whole, width: 32, height: 32, sheets: { _ in nil }))
     }
 
     func testALargePictureIsDrawnInTexelsAndThenEnlarged() throws {
@@ -1137,15 +1137,15 @@ final class PhysicsSimulationTests: XCTestCase {
             tiles.changed()
             let picture = LoomTilemapPicture(tiles, visible: CGRect(x: 0, y: 0, width: 200, height: 200), arts: [:]), chunk = picture.chunks[next(picture.chunks.count)]
             let whole = LoomPixelRect(x: 0, y: 0, width: picture.chunkWidth, height: picture.chunkHeight), x = next(whole.width), y = next(whole.height)
-            let native = picture.pixels(of: chunk, whole, width: whole.width, height: whole.height, atlases: atlases)?.bytes ?? [UInt8](repeating: 0, count: whole.width * whole.height * 4)
+            let native = picture.pixels(of: chunk, whole, width: whole.width, height: whole.height, sheets: { atlases.indices.contains($0) ? atlases[$0] : nil })?.bytes ?? [UInt8](repeating: 0, count: whole.width * whole.height * 4)
             for part in [whole, LoomPixelRect(x: x, y: y, width: next(whole.width - x) + 1, height: next(whole.height - y) + 1)] {
                 for (width, height) in [(part.width, part.height), (2 * part.width, 3 * part.height), (next(90) + 1, next(90) + 1), (1, 2 * part.height + 1), (2 * part.width + 1, 1)] {
                     let nearest = (0..<width * height).flatMap { pixel -> ArraySlice<UInt8> in
                         let column = part.x + (2 * (pixel % width) + 1) * part.width / (2 * width), row = part.y + (2 * (pixel / width) + 1) * part.height / (2 * height)
                         return native[(row * whole.width + column) * 4..<(row * whole.width + column + 1) * 4]
                     }
-                    let shown = nearest.contains { $0 != 0 }, drawn = picture.drawn(chunk, part, width: width, height: height, atlases: atlases)
-                    XCTAssertEqual(picture.pixels(of: chunk, part, width: width, height: height, atlases: atlases)?.bytes, shown ? nearest : nil, "\(round) \(part) \(width) \(height)")
+                    let shown = nearest.contains { $0 != 0 }, drawn = picture.drawn(chunk, part, width: width, height: height, sheets: { atlases.indices.contains($0) ? atlases[$0] : nil })
+                    XCTAssertEqual(picture.pixels(of: chunk, part, width: width, height: height, sheets: { atlases.indices.contains($0) ? atlases[$0] : nil })?.bytes, shown ? nearest : nil, "\(round) \(part) \(width) \(height)")
                     XCTAssertLessThan((drawn?.bytes.count ?? 0) / 4, 2 * part.width * part.height, "\(round) \(part) \(width) \(height)")
                 }
             }
