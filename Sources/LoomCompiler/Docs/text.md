@@ -57,7 +57,7 @@ Tags that aren't four ASCII letters or digits are ignored, and a list with no va
 
 ### firstLineIndent
 
-`firstLineIndent(points)` reserves space before the first line.
+`firstLineIndent(points)` reserves space before the first line: on the left, in a right-to-left interface on the right. With `textAlign(.natural)` it stays on the left.
 
 ### Text box height
 
