@@ -100,7 +100,7 @@ extension Painter {
     }
 }
 
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import LoomUI
 
 final class LabelShaper: LoomTextShaper {
@@ -125,7 +125,7 @@ final class LabelShaper: LoomTextShaper {
 
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
         guard let shaper = current else { return estimate.clusters(of: text, style: style) }
-        return shaper.clusters(of: text, style: shaper.style(palette.face(FontSpec(style.font)), italic: style.font.face.isItalic, kern: Double(style.kern)))
+        return shaper.clusters(of: text, style: shaper.style(palette.face(FontSpec(style.font)), italic: style.font.isItalic, kern: Double(style.kern)))
     }
 
     func lineBreaks(in text: String) -> [Int]? { shaper.lineBreaks(in: text) }
@@ -133,7 +133,7 @@ final class LabelShaper: LoomTextShaper {
     func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? {
         let face = palette.face(FontSpec(font))
         guard Thread.isMainThread, (0.5...8).contains(scale), face.size == Double(font.pointSize) else { return nil }
-        return shaper.mask(of: text, face, italic: font.face.isItalic, scale: Float(scale), x: Float(x))
+        return shaper.mask(of: text, face, italic: font.isItalic, scale: Float(scale), x: Float(x))
     }
 }
 
@@ -150,7 +150,7 @@ extension HostedText {
         fills = (layout.backgroundFills + layout.fills + layout.lineFills.flatMap { $0 }).compactMap { fill in Ink(fill.color).map { (fill.rect, $0) } }
         pieces = layout.pieces.map { piece in
             var span = Span(text: piece.text, face: palette.face(FontSpec(piece.style.font)), kern: Double(piece.style.kern))
-            if piece.style.font.face.isItalic { span.flags |= 1 }
+            if piece.style.font.isItalic { span.flags |= 1 }
             if piece.style.underline { span.flags |= 2 }
             if piece.style.strikethrough { span.flags |= 4 }
             return Piece(span: span, ink: piece.style.color.flatMap(Ink.init), x: Double(piece.frame.minX), baseline: Double(piece.baseline))

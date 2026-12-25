@@ -50,7 +50,7 @@ public extension LoomSelectionShape {
 
     static func blockImage(_ rects: [CGRect], color: LoomColor, scale: CGFloat, space: LoomColorSpace, outerRadius: CGFloat, innerRadius: CGFloat, flipped: Bool) -> (origin: CGPoint, image: LoomPixelImage)? {
         let frame = rects.reduce(CGRect.null) { $0.union($1) }
-        guard !frame.isEmpty, scale > 0, outerRadius.isFinite, innerRadius.isFinite, let parts = color.components, parts.count == 4 else { return nil }
+        guard !frame.isEmpty, scale > 0, outerRadius.isFinite, innerRadius.isFinite, let parts = LoomTheme.srgbComponents(color)?.map({ CGFloat($0) }) else { return nil }
         let width = Int((frame.width * scale).rounded(.up)), height = Int((frame.height * scale).rounded(.up))
         guard width > 0, height > 0, max(width, height) <= 8192 else { return nil }
         var coverage = [CGFloat](repeating: 0, count: width * height)

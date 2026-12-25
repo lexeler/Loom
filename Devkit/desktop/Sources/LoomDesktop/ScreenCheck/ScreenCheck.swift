@@ -3,7 +3,7 @@ import CLoomHost
 import Foundation
 import LoomCompiler
 import LoomCore
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @_spi(LoomDesktop) import LoomTools
 #endif
 
@@ -54,7 +54,7 @@ enum ScreenCheck {
             if opened == nil {
                 let prelude = try Prelude.cached(options.prelude)
                 var registry = prelude.libraries
-                #if os(Linux) || os(Windows)
+                #if LOOM_PORTABLE
                 registry = try LoomPortableCheck.fixtureRegistry(for: file, base: registry)
                 #endif
                 let document = try Screen.compile(file, prelude: prelude, registry: registry)

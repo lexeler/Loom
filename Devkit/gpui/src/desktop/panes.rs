@@ -219,6 +219,14 @@ pub fn share_requests() {
     KEPT.with_borrow_mut(|kept| kept.values_mut().for_each(|kept| window::share(&mut kept.window)));
 }
 
+#[ffi_export]
+pub fn loom_host_asks() -> bool {
+    let current = CURRENT.get();
+    OPEN.with_borrow(|open| {
+        open.iter().any(|pane| if pane.id == current { window::asks() } else { KEPT.with_borrow(|kept| kept.get(&pane.id).is_some_and(|kept| kept.window.waits())) })
+    })
+}
+
 pub fn settle_others(cx: &mut App) {
     let waiting = KEPT.with_borrow(|kept| kept.iter().filter(|(_, kept)| kept.window.waits()).map(|(id, _)| *id).collect::<Vec<_>>());
     for id in waiting {
@@ -576,6 +584,24 @@ mod tests {
             assert_eq!(current(), 1);
             cx.update_window(second, |_, window, cx| window.run_next_frame_callbacks(cx)).unwrap();
             assert!(GOT.take().contains(&Got::Frame(1, 300.)));
+        });
+    }
+
+    #[test]
+    fn a_request_made_outside_an_event_is_noticed_in_any_open_window() {
+        two(|cx, first, _| {
+            cx.run_until_parked();
+            cx.update_window(first, |_, window, cx| window::settle(window, cx)).unwrap();
+            assert!(!loom_host_asks());
+            for id in [0, 1] {
+                let old = loom_host_select_window(id);
+                window::loom_host_redraw();
+                loom_host_select_window(old);
+                assert!(loom_host_asks());
+                cx.update_window(first, |_, window, cx| window::settle(window, cx)).unwrap();
+                cx.run_until_parked();
+            }
+            assert!(!loom_host_asks());
         });
     }
 

@@ -187,7 +187,7 @@ final class ImageShotTests: XCTestCase {
         XCTAssertNotEqual(try drawn("image: \"theme:red:white\", colorRange: 0.9"), try drawn("image: \"theme:red:white\""))
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     func testSpriteParticlesUseTheirDeclaredSizeAndRotateBitmapTextures() throws {
         func bitmap(_ spin: Int) throws -> Data {
             try shot("Particles(engine: \"spritekit\", image: \"plate\", size: 40, spin: \(spin), velocity: 0, lifetime: 100, count: 1).frame(width: 60, height: 60)", steps: ["--wait", "1"])

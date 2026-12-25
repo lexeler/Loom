@@ -1,6 +1,6 @@
 import Foundation
 import LoomCore
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import LoomUI
 #endif
 
@@ -42,7 +42,7 @@ final class Tooltips {
 
     func current(in root: Element) -> (text: String, at: CGPoint)? {
         guard shown, let point else { return nil }
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         if let tooltip = target as? LoomHostTooltips { return Optional(tooltip.text()).flatMap { $0.isEmpty ? nil : ($0, point) } }
         #endif
         guard let element = target as? Element, sequence(first: element, next: \.parent).allSatisfy({ !$0.style.hidden }), element.parent != nil || element === root, !element.style.tooltip.isEmpty else { return nil }

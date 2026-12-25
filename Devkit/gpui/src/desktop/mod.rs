@@ -3,7 +3,6 @@ mod access;
 mod address;
 #[cfg(target_os = "linux")]
 mod activation;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod audio;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod camera;

@@ -8,8 +8,8 @@ final class GlassPanelTests: XCTestCase {
         GlassPanel(.record(["material": .string("glass")].merging(fields) { $1 }), try Palette(file: nil, name: theme), corner: corner)
     }
 
-    private func shot(_ modifiers: String) throws -> Data {
-        GlassSetting.requested = .flat
+    private func shot(_ modifiers: String, glass: GlassBackend = .flat) throws -> Data {
+        GlassSetting.requested = glass
         defer { GlassSetting.requested = nil }
         let source = "ZStack { ZStack {}.frame(width: 80, height: 50)\(modifiers) }.fillWidth().fillHeight().background(\"#3388ff\")"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 90), state: [:])
@@ -36,6 +36,17 @@ final class GlassPanelTests: XCTestCase {
         XCTAssertEqual(try panel(["tint": red, "tintAlpha": .double(0.5), "customTint": .bool(true)]).fill, Ink(1, 0, 0, 0.97))
         XCTAssertEqual(try panel(["tint": .list([.double(2), .double(.nan), .double(0)])]).fill, Ink(1, 0, 0, 0.97))
         XCTAssertEqual(try panel(["tintAlpha": .double(9)], theme: "Night").fill, try Palette(file: nil, name: "Night").ink(.token("card"), "card").opaque(0.94))
+    }
+
+    func testAForcedBlurIsNoLensAndAnOpaqueTintCoversIt() throws {
+        let forced: [String: Value] = ["material": "glass", "forceBlur": true]
+        XCTAssertFalse(GlassLook.isGlass(.record(LoomRecord(forced))))
+        XCTAssertEqual(try panel(forced).frost.blur, 30)
+        XCTAssertEqual(try panel(forced.merging(["tint": "#ff0000"]) { $1 }).frost.tint.a, 0)
+        let red = ".glass(radius: 0, tint: \"#ff0000\", customTint: true, forceBlur: true, shadow: false, border: false)"
+        XCTAssertEqual(try shot(red), try shot(".background(\"#ff0000\")"))
+        XCTAssertEqual(try shot(red, glass: .gpui), try shot(".background(\"#ff0000\")", glass: .gpui))
+        XCTAssertNotEqual(try shot(".glass(radius: 0, forceBlur: true)", glass: .gpui), try shot(".glass(radius: 0)", glass: .gpui))
     }
 
     func testNullLeavesTheShadowAndTheBorderOn() throws {

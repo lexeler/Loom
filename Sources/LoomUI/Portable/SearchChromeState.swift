@@ -85,3 +85,27 @@ struct LoomSearchChromeState {
         return value
     }
 }
+
+final class LoomSearchImages: LoomImageSource {
+    private var images: [String: LoomPixelImage] = [:]
+    private var revision = 0
+    private(set) var search = ""
+    private(set) var clear = ""
+    private(set) var placeholder = ""
+
+    func update(search: LoomPixelImage, clear: LoomPixelImage, placeholder: LoomPixelImage?) {
+        revision += 1
+        self.search = "loom.search.icon.\(revision)"
+        self.clear = "loom.search.clear.\(revision)"
+        self.placeholder = placeholder == nil ? "" : "loom.search.placeholder.\(revision)"
+        images = [self.search: search, self.clear: clear]
+        images[self.placeholder] = placeholder
+    }
+
+    func handles(_ name: String) -> Bool { name.hasPrefix("loom.search.") }
+
+    func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
+        update(images[name], false)
+        return nil
+    }
+}

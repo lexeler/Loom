@@ -3569,7 +3569,17 @@ pub mod tests {
     }
 
     pub fn bundled() -> Rc<WindowTextSystem> {
-        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        bundled_on(gpui_platform::current_text_system())
+    }
+
+    pub fn install_bundled() {
+        let platform = gpui_platform::current_text_system();
+        STATE.with_borrow_mut(|s| s.platform = Some(platform.clone()));
+        install(bundled_on(platform));
+    }
+
+    fn bundled_on(platform: Arc<dyn PlatformTextSystem>) -> Rc<WindowTextSystem> {
+        let mut cx = TestAppContext::builder().with_text_system(platform).build();
         cx.update(super::super::window::load_fonts);
         cx.add_empty_window().update(|window, _| window.text_system().clone())
     }

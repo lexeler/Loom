@@ -96,13 +96,13 @@ final class EditMenuPlaceTests: XCTestCase {
         let (stage, field, screen) = try searchField(at: CGPoint(x: 60, y: 60))
         defer { withExtendedLifetime(field) {} }
         screen.painter.field?.edit.select(0..<5)
-        for kind: UInt32 in 1...2 { mouse(kind, 95, 75, 1, 1, 0) }
+        for kind: UInt32 in 1...2 { mouse(kind, 80, 75, 1, 1, 0) }
         try press("down")
         XCTAssertEqual(screen.openMenu?.selected, .cut)
         try press("escape")
         XCTAssertFalse(stage.screen.showsMenu)
         XCTAssertEqual(screen.painter.field?.edit.selected, "hello")
-        for kind: UInt32 in 1...2 { mouse(kind, 95, 75, 1, 1, 0) }
+        for kind: UInt32 in 1...2 { mouse(kind, 80, 75, 1, 1, 0) }
         try press("down")
         try press("enter")
         XCTAssertFalse(stage.screen.showsMenu)
@@ -114,7 +114,7 @@ final class EditMenuPlaceTests: XCTestCase {
         under.frame = CGRect(x: 0, y: 60, width: 420, height: 200)
         shown.stage.window.root.addSubview(under)
         draw()
-        for kind: UInt32 in 1...2 { mouse(kind, 95, 35, 1, 1, 0) }
+        for kind: UInt32 in 1...2 { mouse(kind, 80, 35, 1, 1, 0) }
         XCTAssertNotNil(shown.screen.openMenu)
         return shown
     }
@@ -222,13 +222,13 @@ final class EditMenuPlaceTests: XCTestCase {
         let editor = LoomTypesetEditor(attributes: [.font: LoomFont.systemFont(ofSize: 15)])
         editor.attach(to: under)
         draw()
-        for kind: UInt32 in 1...2 { mouse(kind, 95, 35, 1, 1, 0) }
+        for kind: UInt32 in 1...2 { mouse(kind, 80, 35, 1, 1, 0) }
         let all = try middle(.selectAll, of: screen)
         XCTAssertTrue(under.frame.contains(all))
         for kind: UInt32 in 1...2 { mouse(kind, Float(all.x), Float(all.y), 0, 1, 0) }
         XCTAssertEqual(screen.painter.field?.edit.selected, "hello")
         XCTAssertFalse(stage.isTyping)
-        for kind: UInt32 in 1...2 { mouse(kind, 95, 35, 1, 1, 0) }
+        for kind: UInt32 in 1...2 { mouse(kind, 80, 35, 1, 1, 0) }
         for kind: UInt32 in 1...2 { mouse(kind, 400, 250, 0, 1, 0) }
         XCTAssertNil(screen.openMenu)
         XCTAssertNotNil(screen.painter.field)
@@ -287,7 +287,7 @@ final class EditMenuPlaceTests: XCTestCase {
             for name in ["enter", "escape", "down", "a"] {
                 var (stage, field, screen): (DesktopStage, LoomSearchField?, Screen?) = try searchField(at: CGPoint(x: 60, y: 60))
                 weak var owner = screen
-                for kind: UInt32 in 1...2 { mouse(kind, 95, 75, 1, 1, 0) }
+                for kind: UInt32 in 1...2 { mouse(kind, 80, 75, 1, 1, 0) }
                 try press("down")
                 XCTAssertTrue(stage.screen.showsMenu)
                 var asked = 0
@@ -358,7 +358,7 @@ final class EditMenuPlaceTests: XCTestCase {
             heard += 1
             return .invoked
         }
-        for kind: UInt32 in 1...2 { mouse(kind, 95, 75, 1, 1, 0) }
+        for kind: UInt32 in 1...2 { mouse(kind, 80, 75, 1, 1, 0) }
         try press("escape")
         XCTAssertNil(screen.openMenu)
         XCTAssertEqual(heard, 0)

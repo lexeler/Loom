@@ -330,7 +330,7 @@ extension Desktop {
 
     private static func giveKeyboard(to document: Screen) { document.hasKeyboard = { [weak document] in reader === document } }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     static func replace(_ old: Screen, with next: Screen) throws {
         func index() -> Int? { layers.firstIndex { $0.document === old } }
         if old.wearsOpenerTheme, let index = index() {
