@@ -114,6 +114,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
         .testTarget(name: "LinuxPortalTests", dependencies: linux + sounds + ["LinuxPortal"], linkerSettings: hostLink),
     ]
     package.targets.first { $0.name == "LoomDesktop" }?.dependencies.append("LinuxPortal")
+    package.products.append(.library(name: "LinuxPortal", targets: ["LinuxPortal"]))
     #endif
 }
 #if !os(macOS)
