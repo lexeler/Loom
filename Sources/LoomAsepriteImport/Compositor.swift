@@ -67,7 +67,7 @@ extension LoomAsepriteDocument {
             if let cel = item.cel, let source {
                 guard depth != 8 || !palette.isEmpty else { throw LoomAsepriteError("aseprite indexed sprite is missing its palette chunk") }
                 draw(source, placedAs: cel, colors: layer.isBackground ? colors.background : colors.clear, mode: mode, into: &canvas)
-            } else if layer.opacity == 255, mode == .normal {
+            } else if !tree.needsPicture[item.layer] {
                 try compose(tree.children[item.layer], of: tree, cels: cels, colors: colors, into: &canvas)
             } else {
                 var picture = [UInt32](repeating: 0, count: canvas.count), blender = Blender(opacity: Float(layer.opacity) / 255, mode: mode)
@@ -86,7 +86,7 @@ extension LoomAsepriteDocument {
                 var group = tree.group[cel.layer]
                 while let layer = group, !isCounted[layer] {
                     isCounted[layer] = true
-                    if layers[layer].opacity != 255 || layers[layer].blendMode != 0 { drawn += width * height }
+                    if tree.needsPicture[layer] { drawn += width * height }
                     group = tree.group[layer]
                 }
             }
@@ -164,6 +164,7 @@ private struct LayerTree {
     private(set) var top: [Int] = []
     private(set) var children: [[Int]]
     private(set) var group: [Int?]
+    private(set) var needsPicture: [Bool] = []
 
     init(_ document: LoomAsepriteDocument) {
         let layers = document.layers
@@ -180,6 +181,11 @@ private struct LayerTree {
                 top.append(index)
             }
             parents.append(index)
+        }
+        needsPicture = [Bool](repeating: false, count: layers.count)
+        for index in layers.indices.reversed() where layers[index].kind == .group {
+            needsPicture[index] = layers[index].opacity != 255 || layers[index].blendMode != 0
+                || children[index].contains { layers[$0].kind == .group ? needsPicture[$0] : layers[$0].blendMode != 0 }
         }
     }
 

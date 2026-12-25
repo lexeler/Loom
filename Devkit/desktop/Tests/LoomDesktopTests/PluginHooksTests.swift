@@ -291,6 +291,33 @@ final class PluginHooksTests: XCTestCase {
         XCTAssertEqual(probe.log.count, 4)
     }
 
+    func testAMonitorThatTakesTheInputOfAFocusedViewComesBeforeAPlugin() throws {
+        let probe = Probe()
+        probe.eats = ["key", "wheel"]
+        let view = try show(Self.list, probe)
+        window.makeFirstResponder(view)
+        settle()
+        XCTAssertTrue(window.focusTarget === view)
+        var takes = true, heard = 0
+        let monitor = LoomPortableInput.shared.monitor([.keyDown, .keyUp, .scroll]) { _ in
+            heard += 1
+            return takes
+        }
+        defer { monitor.cancel() }
+        func send() throws {
+            try press("left")
+            keyUp("left")
+            scroll(100, 100, 0, -3, false)
+        }
+        try send()
+        XCTAssertEqual(heard, 3)
+        XCTAssertEqual(probe.log, [])
+        takes = false
+        try send()
+        XCTAssertEqual(heard, 6)
+        XCTAssertEqual(probe.log, ["down left", "up left", "wheel -3"])
+    }
+
     private final class Page: LoomHostView, PaintedPane {
         var picture: UInt32?
         let cursor: UInt32 = 0

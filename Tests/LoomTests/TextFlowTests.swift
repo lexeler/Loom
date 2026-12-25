@@ -11,6 +11,7 @@ final class TextFlowTests: XCTestCase {
         var shaped: [String] = []
         var breaks: [Int]?
         var finalAdvance: CGFloat = 10
+        var advances: [CGFloat] = []
 
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
             shaped.append(text)
@@ -20,7 +21,7 @@ final class TextFlowTests: XCTestCase {
                 let length = character.utf16.count
                 defer { location += length }
                 let isRightToLeft = character.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
-                let advance = location + length == end ? finalAdvance : 10
+                let advance = location < advances.count ? advances[location] : location + length == end ? finalAdvance : 10
                 return LoomGlyphCluster(range: NSRange(location: location, length: length), advance: advance, rightToLeft: isRightToLeft)
             }
         }
@@ -107,13 +108,43 @@ final class TextFlowTests: XCTestCase {
         XCTAssertEqual(widths("one two-three", 100), 80..<130)
         XCTAssertNil(widths("one two three", 45))
         XCTAssertNil(widths("one\ttwo three", 100))
-        for text in ["one two three four five six", "one  two\n\nthree - four-five", "日本語、テキスト one 日本", "שלום one two עולם", "a bc def ghij klmno pq r"] {
+        XCTAssertEqual(widths("a b b\u{A0}", 80), 60..<CGFloat.infinity)
+        XCTAssertEqual(widths("a b b \u{A0} ", 80), 70..<CGFloat.infinity)
+        XCTAssertEqual(widths("a b b ", 80), 50..<CGFloat.infinity)
+        shaper.advances = [10, 10, -12, 8, 6]
+        shaper.breaks = [2, 5]
+        XCTAssertEqual(lines(breaker("a bcd"), 21).map(\.length), [2, 3])
+        XCTAssertEqual(lines(breaker("a bcd"), 14).map(\.length), [2, 3])
+        XCTAssertNil(widths("a bcd", 21))
+        shaper.advances = []
+        for (text, breaks) in [("one two three four five six", nil), ("one  two\n\nthree - four-five", nil), ("日本語、テキスト one 日本", nil), ("שלום one two עולם", nil),
+                               ("a bc def ghij klmno pq r", nil), ("one two :) a bc  ! def ... gh", [4, 11, 13, 19, 27, 29]), ("( a ) bc / d", [6, 11, 12])] {
+            shaper.breaks = breaks
             let breaker = breaker(text), all = (0...300).map { CGFloat($0) }.map { ($0, lines(breaker, $0)) }
             for (width, kept) in all {
                 guard let range = breaker.widths(keeping: kept, at: width) else { continue }
-                for (other, lines) in all { XCTAssertEqual(range.contains(other), lines == kept, "\(text) \(width) \(other)") }
+                for (other, lines) in all where range.contains(other) || breaks == nil {
+                    XCTAssertEqual(range.contains(other), lines == kept, "\(text) \(width) \(other)")
+                }
+                if range.upperBound < .infinity { XCTAssertNotEqual(lines(breaker, range.upperBound), kept, "\(text) \(width)") }
             }
         }
+    }
+
+    func testALineEndsAfterTheBlankThatDoesNotFit() {
+        shaper.breaks = [4, 11, 12]
+        for text in ["one two :) x", "one two\t:) x"] {
+            let breaker = breaker(text), isTab = text.contains("\t")
+            XCTAssertEqual(breaker.suggestedCount(at: 0, width: 70), 8)
+            XCTAssertEqual(breaker.suggestedCount(at: 0, width: isTab ? 90 : 80), 4)
+            XCTAssertEqual(breaker.suggestedCount(at: 4, width: 30), 4)
+            XCTAssertEqual(breaker.suggestedCount(at: 8, width: 20), 3)
+        }
+        shaper.breaks = [4, 13, 14]
+        XCTAssertEqual(breaker("one two \u{A0} :) x").suggestedCount(at: 0, width: 70), 10)
+        shaper.breaks = [4, 11, 12]
+        XCTAssertEqual(breaker("one two\u{A0}:) x").suggestedCount(at: 0, width: 70), 4)
+        XCTAssertEqual(breaker("one two\u{202F}:) x").suggestedCount(at: 0, width: 70), 4)
     }
 
     func testTheLastLineShortensLikeCoreText() {
