@@ -23,8 +23,8 @@ final class TiledMapTests: XCTestCase {
 
     override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
-    private func world(_ layers: String, _ arguments: String = "", _ steps: [String] = []) throws -> Data {
-        let map = #"<map version="1.10" orientation="orthogonal" width="4" height="3" tilewidth="2" tileheight="2"><tileset firstgid="1" source="sets/set.tsx"/>\#(layers)</map>"#
+    private func world(_ layers: String, _ arguments: String = "", _ steps: [String] = [], _ attributes: String = "") throws -> Data {
+        let map = #"<map version="1.10" orientation="orthogonal" width="4" height="3" tilewidth="2" tileheight="2" \#(attributes)><tileset firstgid="1" source="sets/set.tsx"/>\#(layers)</map>"#
         try Data(map.utf8).write(to: folder.appendingPathComponent("maps/level.tmx"))
         return try shot("Physics(gravity: [0, 0], bounds: false\(arguments)) { Tilemap(\"level\", scale: 5) }.frame(width: 80, height: 60)", steps, declaring: "tilemap level(tiled: \"maps/level.tmx\")\n")
     }
@@ -98,6 +98,29 @@ final class TiledMapTests: XCTestCase {
         XCTAssertEqual(try world(map, "", ["--wait", "0.21", "--wait", "0.2"]), first)
         XCTAssertEqual(try world(map, ", paused: true", ["--wait", "0.21"]), first)
         XCTAssertEqual(try world(map, ", timeScale: 0.5", ["--wait", "0.21"]), first)
+    }
+
+    func testATileOfASecondLastsASecond() throws {
+        try Data(Self.set.replacingOccurrences(of: "duration=\"200\"", with: "duration=\"1000\"").utf8).write(to: folder.appendingPathComponent("maps/sets/set.tsx"))
+        let map = layer("3,0,0,0,0,0,0,0,0,0,0,0"), first = try shot(rect("#0000ff", 0, 0, 10, 10)), second = try shot(rect("#ff0000", 0, 0, 10, 10))
+        XCTAssertEqual(try world(map, "", ["--wait", "0.9"]), first)
+        XCTAssertEqual(try world(map, "", ["--wait", "1.1"]), second)
+        XCTAssertEqual(try world(map, "", ["--wait", "1.1", "--wait", "1.1"]), first)
+        XCTAssertEqual(try world(map, ", timeScale: 0.5", ["--wait", "2.2"]), second)
+    }
+
+    func testTheBackgroundOfTheMapAndTheOpacityOfAnObjectShow() throws {
+        let thing = "<objectgroup name='things'><object gid='1' x='4' y='4' opacity='0.5'/></objectgroup>"
+        XCTAssertEqual(try world(thing, "", [], "backgroundcolor='#102030'"), try shot(rect("#102030", 0, 0, 40, 30) + rect("#ff0000", 20, 10, 10, 10, ".opacity(0.5)")))
+    }
+
+    func testASmallPictureRepeatsOverTheWholeView() throws {
+        let sky = "<imagelayer name='sky' repeatx='1' repeaty='1'><image source='sky' width='2' height='1'/></imagelayer>"
+        let white = (0..<80).filter { $0 % 2 == 0 }.map { rect("#ffffff", Double($0), 0, 1, 60) }.joined()
+        let map = #"<map version="1.10" orientation="orthogonal" width="80" height="60" tilewidth="1" tileheight="1">\#(sky)</map>"#
+        try Data(map.utf8).write(to: folder.appendingPathComponent("maps/level.tmx"))
+        let shown = try shot("Physics(gravity: [0, 0], bounds: false) { Tilemap(\"level\") }.frame(width: 80, height: 60)", [], declaring: "tilemap level(tiled: \"maps/level.tmx\")\n")
+        XCTAssertEqual(shown, try shot(rect("#000000", 0, 0, 80, 60) + white))
     }
 
     func testTileObjectsTurnAndStandInTheirLayer() throws {

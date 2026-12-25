@@ -84,12 +84,14 @@ extension LoomGameValues {
             pairs.append(("placed", .list(map.placed.map { group in
                 .record(LoomRecord(pairs: [
                     ("name", .string(group.name)), ("parallax", pair(group.parallax)), ("opacity", .double(Double(group.opacity))), ("tint", .int(Int(group.tint))),
-                    ("tiles", .list(group.tiles.map { t in
-                        .list([.int(Int(t.gid))] + [t.x, t.y, t.width, t.height, t.anchor.x, t.anchor.y, t.rotation].map { .double(Double($0)) })
+                    ("tiles", .list(group.tiles.map { t -> Value in
+                        let numbers = [t.x, t.y, t.width, t.height, t.anchor.x, t.anchor.y, t.rotation] + (t.opacity == 1 ? [] : [t.opacity])
+                        return .list([.int(Int(t.gid))] + numbers.map { .double(Double($0)) })
                     }))
                 ]))
             })))
         }
+        if let color = map.background { pairs.append(("background", .int(Int(color)))) }
         if map.parallaxOrigin != .zero { pairs.append(("origin", pair(map.parallaxOrigin))) }
         if map.drawsLeftwards { pairs.append(("leftwards", .bool(true))) }
         if map.drawsUpwards { pairs.append(("upwards", .bool(true))) }
@@ -112,11 +114,12 @@ extension LoomGameValues {
         map.placed = (record["placed"]?.asList ?? []).prefix(LoomTilemap.maxObjects).compactMap { item in
             guard case let .record(g) = item else { return nil }
             let tiles = (g["tiles"]?.asList ?? []).prefix(LoomTilemap.maxObjects - count).compactMap { value -> LoomPlacedTile? in
-                guard let t = value.asList, t.count == 8, let gid = t[0].asInt, gid > 0, gid <= Int(UInt32.max) else { return nil }
+                guard let t = value.asList, t.count == 8 || t.count == 9, let gid = t[0].asInt, gid > 0, gid <= Int(UInt32.max) else { return nil }
                 let n = t.dropFirst().map { float($0) }
                 guard n[2] > 0, n[3] > 0, n[2] <= 65_536, n[3] <= 65_536 else { return nil }
                 var tile = LoomPlacedTile(gid: UInt32(gid), x: n[0], y: n[1], width: n[2], height: n[3], anchor: SIMD2(n[4], n[5]))
                 tile.rotation = n[6]
+                if n.count == 8 { tile.opacity = max(0, min(1, n[7])) }
                 return tile
             }
             count += tiles.count
@@ -124,6 +127,7 @@ extension LoomGameValues {
             (group.parallax, group.opacity, group.tint) = (pair(g["parallax"], SIMD2(1, 1)), max(0, min(1, float(g["opacity"], 1))), tint(g["tint"]))
             return group
         }
+        map.background = record["background"].map(tint)
         map.parallaxOrigin = pair(record["origin"])
         (map.drawsLeftwards, map.drawsUpwards) = (record["leftwards"]?.isTruthy ?? false, record["upwards"]?.isTruthy ?? false)
         let steps = record["steps"]?.asList ?? [], most = map.layers.count + map.pictures.count + map.placed.count

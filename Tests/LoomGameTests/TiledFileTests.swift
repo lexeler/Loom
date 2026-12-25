@@ -1,3 +1,4 @@
+import Foundation
 import LoomGame
 @testable import LoomTiledImport
 import XCTest
@@ -99,6 +100,32 @@ final class TiledFileTests: XCTestCase {
         XCTAssertEqual(read.placed[0].tiles[1].y, 30)
     }
 
+    func testObjectsWithoutASizeTakeTheSizeOfTheirTile() throws {
+        let sets = #"<tileset firstgid="1" source="sets/set.tsx"/><tileset firstgid="7" name="c" tilewidth="40" tileheight="40" tilecount="1" columns="0"><tile id="0"><image source="a.png" width="20" height="30"/></tile></tileset>"#
+        let read = try parse(map(#"<objectgroup><object gid="2" x="8" y="30"/><object gid="7" x="0" y="40" height="60" opacity="0.5"/><object gid="1" x="0" y="0" width="5" height="6" opacity="7"/></objectgroup>"#, sets: sets))
+        XCTAssertEqual(read.placed[0].tiles.map { [$0.width, $0.height] }, [[5, 6], [16, 16], [20, 60]])
+        XCTAssertEqual(read.placed[0].tiles.map(\.opacity), [1, 1, 0.5])
+        XCTAssertEqual([read.objects[0].y, read.objects[0].width, read.objects[1].height], [14, 16, 60])
+    }
+
+    func testCapsulesBackgroundAndOldImageLayersAreRead() throws {
+        let read = try parse(map(#"<objectgroup><object x="1" y="2" width="8" height="4"><capsule/></object></objectgroup><imagelayer x="5" y="-6"><image source="a.png"/></imagelayer><imagelayer x="5" y="6" offsetx="1"><image source="a.png"/></imagelayer>"#, attributes: ##"backgroundcolor="#80102030""##))
+        XCTAssertEqual(read.objects.map(\.shape), [.capsule])
+        XCTAssertEqual(read.background, 0x1020_3080)
+        XCTAssertEqual(read.pictures.map(\.offset), [SIMD2(5, -6), SIMD2(1, 0)])
+        XCTAssertNil(try parse(map("", attributes: #"backgroundcolor="green""#)).background)
+        let solid = try LoomTiledParser.shapesOf(["capsule": NSNumber(value: true), "width": NSNumber(value: 16), "height": NSNumber(value: 8)], scale: SIMD2(1.0 / 16, 1.0 / 16), preserveConcavity: false)
+        XCTAssertEqual(solid.map(\.points.count), [8])
+        XCTAssertFalse(solid[0].points.contains { $0.x < 0.03 && $0.y < 0.03 })
+    }
+
+    func testPicturesWithTheSameNameKeepTheirFolders() throws {
+        let sets = #"<tileset firstgid="1" source="sets/set.tsx"/><tileset firstgid="7" tilewidth="1" tileheight="1" columns="1"><image source="city/set.png" width="1" height="1"/></tileset>"#
+        let read = try parse(map(#"<imagelayer><image source="./art/set.png"/></imagelayer><imagelayer><image source="C:\art\sky.png"/></imagelayer>"#, sets: sets))
+        XCTAssertEqual(read.tilesets.map(\.image), ["art/set.png", "city/set.png"])
+        XCTAssertEqual(read.pictures.map(\.image), ["art/set.png", "sky.png"])
+    }
+
     func testTilesFromSinglePicturesMayLeaveNumbersOut() throws {
         let sets = #"<tileset firstgid="1" name="c" tilewidth="40" tileheight="40" tilecount="2" columns="0"><tile id="0"><image source="a.png" width="20" height="40"/></tile><tile id="62" x="4" y="5" width="6" height="7"><image source="b/c.png" width="40" height="10"/></tile></tileset>"#
         let read = try parse(map(layer(#"<data encoding="csv">1,63,0,0,0,0</data>"#), sets: sets)), set = read.tilesets[0]
@@ -150,6 +177,7 @@ final class TiledFileTests: XCTestCase {
         XCTAssertThrowsError(try LoomTiled.parse(map(things, sets: "")) { _ in "<template><object><properties>\(notes)</properties></object></template>" }) {
             XCTAssertTrue("\($0)".contains("properties of all objects exceed 8388608 bytes"), "\($0)")
         }
+        XCTAssertEqual(try parse(map("<objectgroup><object><polyline points=\"\(String(repeating: "0,0 ", count: 256))\"/></object></objectgroup>")).objects[0].points.count, 256)
         let points = String(repeating: "0,0 ", count: 257)
         rejects("more than 256 points", map("<objectgroup><object><polyline points=\"\(points)\"/></object></objectgroup>"))
         let frames = String(repeating: #"<frame tileid="0" duration="9"/>"#, count: 257)

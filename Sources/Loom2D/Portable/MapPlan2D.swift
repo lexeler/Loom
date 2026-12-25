@@ -12,6 +12,7 @@ struct P2MapPlan {
         case frames(Int, Shift)
         case picture(Int)
         case placed(Int)
+        case background(UInt32)
     }
 
     struct Sheet: Hashable {
@@ -41,6 +42,7 @@ struct P2MapPlan {
             for (id, info) in tileset.tiles where !info.frames.isEmpty && map.tileset(for: tileset.firstGid + id)?.index == k { animated.insert(tileset.firstGid + id) }
         }
         measure(map)
+        if draw == nil, let color = map.background { parts.append(.background(color)) }
         func isDrawn(_ name: String) -> Bool { draw?.contains(name) ?? true }
         for step in map.drawingOrder {
             switch step {

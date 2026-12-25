@@ -77,6 +77,8 @@ struct LoomTiledParser {
     var pointCount = 0
     var propertyBytes = 0
     var images: Set<String> = []
+    var tilesets: [LoomTileset] = []
+    var folder = ""
     var width = 0
     var height = 0
     var tileWidth = 0
@@ -99,7 +101,6 @@ struct LoomTiledParser {
 
         let tilesetEntries = try Self.array(map, "tilesets") ?? []
         guard tilesetEntries.count <= LoomTilemap.maxTilesets else { throw LoomTilemapError("map has \(tilesetEntries.count) tilesets, limit \(LoomTilemap.maxTilesets)") }
-        var tilesets: [LoomTileset] = []
         for entry in tilesetEntries {
             guard let object = entry as? Object else { throw LoomTilemapError("tileset must be an object") }
             let tileset = try parseTileset(object)
@@ -116,9 +117,11 @@ struct LoomTiledParser {
         result.pictures = pictures
         result.placed = placed
         result.steps = steps == layers.indices.map(LoomMapStep.layer) ? [] : steps
+        result.background = try? Self.colorNumber(map, "backgroundcolor")
         result.parallaxOrigin = SIMD2(try Self.float(map, "parallaxoriginx") ?? 0, try Self.float(map, "parallaxoriginy") ?? 0)
         let order = try Self.string(map, "renderorder") ?? "right-down"
         (result.drawsLeftwards, result.drawsUpwards) = (order.hasPrefix("left"), order.hasSuffix("up"))
+        if resources == nil { Self.shortenNames(of: &result) }
         return result
     }
 
@@ -180,7 +183,7 @@ struct LoomTiledParser {
                 var tiles: [LoomPlacedTile] = []
                 for item in try Self.array(layer, "objects") ?? [] {
                     guard let own = item as? Object else { throw LoomTilemapError("object must be an object") }
-                    let object = try withTemplate(own)
+                    let object = try sized(withTemplate(own))
                     guard objects.count < LoomTilemap.maxObjects else { throw LoomTilemapError("map has more than \(LoomTilemap.maxObjects) objects") }
                     var parsed = try Self.mapObject(object, anchors: objectAnchors)
                     parsed.x += layerOffset.x
@@ -213,6 +216,8 @@ struct LoomTiledParser {
         if load != nil, let source = try Self.string(entry, "source") {
             let path = try Self.joined(source, to: "")
             guard firstGids.updateValue(firstGid, forKey: path) == nil else { throw LoomTilemapError("tileset \(path) is used twice") }
+            folder = path
+            defer { folder = "" }
             return try tileset(file(path, root: "tileset"), firstGid: firstGid, path: nil)
         }
         guard let resources, entry["source"] != nil else {
@@ -241,10 +246,7 @@ struct LoomTiledParser {
         let spacing = try field("spacing", 0...LoomTiled.maxPixelSize) ?? 0
         let imageWidth = try field("imagewidth", 0...LoomTiled.maxImageSize) ?? 0
         let imageHeight = try field("imageheight", 0...LoomTiled.maxImageSize) ?? 0
-        let image = try Self.string(object, "image").map { reference in
-            guard let path else { return Self.lastPathComponent(reference) }
-            return try TiledResources.resolve(reference, relativeTo: path)
-        } ?? ""
+        let image = try Self.string(object, "image").map { try imageName($0, path: path) } ?? ""
         let fittedColumns = imageWidth > 0 ? max(0, (imageWidth - 2 * margin + spacing) / (width + spacing)) : 0
         let fittedRows = imageHeight > 0 ? max(0, (imageHeight - 2 * margin + spacing) / (height + spacing)) : 0
         let columns = try field("columns", 0...LoomTiled.maxImageSize) ?? fittedColumns
@@ -331,7 +333,7 @@ struct LoomTiledParser {
         let origin = SIMD2(Double(try float(object, "x") ?? 0), Double(try float(object, "y") ?? 0))
         var points: [SIMD2<Double>] = []
         let isPoint = try bool(object, "point") ?? false
-        let isEllipse = try bool(object, "ellipse") ?? false
+        let isEllipse = try bool(object, "ellipse") ?? false, isCapsule = try bool(object, "capsule") ?? false
         if let polygon = try array(object, "polygon") {
             guard polygon.count <= LoomTiled.maxShapePoints else { throw LoomTilemapError("collision polygon has more than \(LoomTiled.maxShapePoints) points") }
             points.reserveCapacity(polygon.count)
@@ -353,6 +355,8 @@ struct LoomTiledParser {
                     let angle = 2 * Double.pi * Double(corner) / Double(LoomTiled.maxShapeVertices)
                     return center + center * SIMD2(cos(angle), sin(angle))
                 }
+            } else if isCapsule {
+                points = capsule(width, height)
             } else {
                 points = [.zero, SIMD2(width, 0), SIMD2(width, height), SIMD2(0, height)]
             }
@@ -364,7 +368,7 @@ struct LoomTiledParser {
         func transform(_ p: SIMD2<Double>) -> SIMD2<Double> {
             (origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)) * scale
         }
-        if preserveConcavity || isEllipse { return try TiledCollision.polygons(points, transform: transform) }
+        if preserveConcavity || isEllipse || isCapsule { return try TiledCollision.polygons(points, transform: transform) }
         var normalized = points.map { SIMD2<Float>(transform($0)) }
         if normalized.contains(where: { $0.x < 0 || $0.y < 0 || $0.x > 1 || $0.y > 1 }) {
             let outline = convexHull(normalized, maxVertices: normalized.count)
@@ -372,6 +376,17 @@ struct LoomTiledParser {
         }
         let hull = convexHull(normalized, maxVertices: LoomTiled.maxShapeVertices)
         return hull.count >= 3 ? [LoomTilePolygon(hull)] : []
+    }
+
+    static func capsule(_ width: Double, _ height: Double) -> [SIMD2<Double>] {
+        let radius = min(width, height) / 2
+        let centers = [SIMD2(width - radius, height - radius), SIMD2(radius, height - radius), SIMD2(radius, radius), SIMD2(width - radius, radius)]
+        return centers.enumerated().flatMap { corner, center in
+            [0.125, 0.375].map { part in
+                let angle = (Double(corner) + 2 * part) * Double.pi / 2
+                return center + SIMD2(cos(angle), sin(angle)) * radius
+            }
+        }
     }
 
     static func convexHull(_ input: [SIMD2<Float>], maxVertices: Int) -> [SIMD2<Float>] {

@@ -162,6 +162,7 @@ public struct LoomPlacedTile: Equatable {
     public var x: Float, y: Float, width: Float, height: Float
     public var anchor: SIMD2<Float>
     public var rotation: Float = 0
+    public var opacity: Float = 1
 
     public init(gid: UInt32, x: Float, y: Float, width: Float, height: Float, anchor: SIMD2<Float> = SIMD2(0, 1)) {
         self.gid = gid
@@ -200,7 +201,7 @@ public struct LoomMapObject: Equatable {
     public var points: [SIMD2<Float>] = []
     public var shape = Shape.rectangle
 
-    public enum Shape: String { case rectangle, ellipse, point, polygon, polyline, tile, text }
+    public enum Shape: String { case rectangle, ellipse, capsule, point, polygon, polyline, tile, text }
 
     public init(id: Int = 0, name: String = "", type: String = "", x: Float = 0, y: Float = 0, width: Float = 0, height: Float = 0, properties: [String: String] = [:]) {
         self.id = id
@@ -233,6 +234,7 @@ public struct LoomTilemap: Equatable {
     public var tilesets: [LoomTileset]
     public var layers: [LoomTileLayer]
     public var objects: [LoomMapObject]
+    public var background: UInt32?
     public var pictures: [LoomMapPicture] = []
     public var placed: [LoomPlacedTiles] = []
     public var steps: [LoomMapStep] = []

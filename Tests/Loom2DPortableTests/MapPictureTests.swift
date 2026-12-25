@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import LoomGame
 @testable import Loom2D
 import XCTest
@@ -29,6 +30,7 @@ final class MapPictureTests: XCTestCase {
             case let .chunks(chunks): return "chunks \(chunks.count)"
             case let .tiles(tiles): return "tiles \(tiles.count)"
             case .backdrop: return "backdrop"
+            case .color: return "color"
             }
         }
     }
@@ -36,7 +38,7 @@ final class MapPictureTests: XCTestCase {
     private func colors(_ picture: LoomTilemapPicture, _ sheets: [LoomGamePixels?], part: Int = 0, row: Int = 0) throws -> [Color] {
         guard case let .chunks(chunks) = picture.parts[part] else { throw XCTSkip("no tiles") }
         let whole = LoomPixelRect(x: 0, y: 0, width: picture.chunkWidth, height: picture.chunkHeight)
-        guard let drawn = picture.pixels(of: chunks[0], whole, width: whole.width, height: whole.height, atlases: sheets) else { return [] }
+        guard let drawn = picture.pixels(of: chunks[0], whole, width: whole.width, height: whole.height, sheets: { sheets[$0] }) else { return [] }
         return (0..<8).map { x in Array(drawn.bytes[(row * whole.width + x) * 4..<(row * whole.width + x + 1) * 4]) }
     }
 
@@ -131,7 +133,7 @@ final class MapPictureTests: XCTestCase {
     }
 
     func testABudgetOfPicturesForgetsWhatIsNoLongerShown() {
-        var budget = P2PictureBudget<String>(most: 100)
+        var budget = LoomPictureBudget<String>(most: 100)
         XCTAssertTrue(budget.admits("a", 40) && budget.admits("a", 40) && budget.admits("b", 30))
         XCTAssertFalse(budget.admits("c", 31))
         XCTAssertEqual(budget.bytes, 70)
@@ -142,6 +144,9 @@ final class MapPictureTests: XCTestCase {
         XCTAssertFalse(budget.admits("d", .max))
         XCTAssertTrue(budget.admits("c", 20))
         XCTAssertEqual(budget.finish(), [])
+        XCTAssertTrue(budget.admits("d", 50))
+        budget.forget("d")
+        XCTAssertEqual(budget.bytes, 50)
         XCTAssertTrue(budget.admits("d", 50))
         budget.clear()
         XCTAssertTrue(budget.admits("e", 100))
@@ -211,22 +216,89 @@ final class MapPictureTests: XCTestCase {
     func testABackdropCoversTheViewWithBoundedCopies() {
         var sky = map([[0, 0, 0, 0, 0, 0, 0, 0]])
         var picture = LoomMapPicture(name: "sky", image: "sky", offset: SIMD2(3, 1))
-        func frames(_ visible: CGRect, _ width: Int, _ height: Int) -> [CGRect] {
+        func tiling(_ visible: CGRect, _ width: Int, _ height: Int) -> (columns: Int, rows: Int, frames: [CGRect])? {
             sky.pictures = [picture]
             sky.steps = [.picture(0)]
-            guard case let .backdrop(backdrop)? = self.picture(sky, visible: visible).parts.first else { return [] }
-            return backdrop.frames(width: width, height: height)
+            guard case let .backdrop(backdrop)? = self.picture(sky, visible: visible).parts.first else { return nil }
+            return backdrop.tiling(width: width, height: height)
         }
         let view = CGRect(x: 0, y: 0, width: 20, height: 10)
-        XCTAssertEqual(frames(view, 8, 8), [CGRect(x: 3, y: 1, width: 8, height: 8)])
+        XCTAssertEqual(tiling(view, 8, 8)?.frames, [CGRect(x: 3, y: 1, width: 8, height: 8)])
         picture.repeatsX = true
-        XCTAssertEqual(frames(view, 8, 8).map(\.minX), [-5, 3, 11, 19])
+        XCTAssertEqual(tiling(view, 8, 8)?.frames.map(\.minX), [-5, 3, 11, 19])
         picture.repeatsY = true
-        XCTAssertEqual(frames(view, 8, 8).count, 12)
-        XCTAssertEqual(frames(CGRect(x: 0, y: 0, width: 5_000, height: 5_000), 1, 1), [])
-        XCTAssertEqual(frames(view, 0, 8), [])
+        XCTAssertEqual(tiling(view, 8, 8)?.frames.count, 12)
+        XCTAssertEqual(tiling(view, 0, 8)?.frames, [])
+        for (size, side) in [(CGSize(width: 1920, height: 1080), 32), (CGSize(width: 5_000, height: 5_000), 1), (CGSize(width: 40_000, height: 20), 8)] {
+            guard let many = tiling(CGRect(origin: CGPoint(x: -100, y: 40), size: size), side, side) else { XCTFail("\(size)"); continue }
+            XCTAssertTrue(many.columns * many.rows > 1 && many.frames.count <= 1024 && many.frames.count > 100, "\(size)")
+            let box = many.frames.reduce(CGRect.null) { $0.union($1) }
+            XCTAssertTrue(box.contains(CGRect(origin: CGPoint(x: -100, y: 40), size: size)), "\(size)")
+            XCTAssertEqual(many.frames[0].size, CGSize(width: side * many.columns, height: side * many.rows))
+            XCTAssertEqual((many.frames[0].minX - 3).truncatingRemainder(dividingBy: CGFloat(side)), 0)
+        }
+        XCTAssertNil(tiling(CGRect(x: 0, y: 0, width: 1e7, height: 1e7), 1, 1))
         picture.visible = false
-        XCTAssertEqual(frames(view, 8, 8), [])
+        XCTAssertNil(tiling(view, 8, 8))
+        XCTAssertEqual(sheet([red, blue], side: 1)?.repeated(columns: 2, rows: 2).bytes, (0..<4).flatMap { _ in red + blue })
+    }
+
+    func testTheClockOfAMapSleepsAsLongAsItsTiles() {
+        var clock = LoomSceneryClock()
+        XCTAssertEqual(clock.advance(to: 5, by: 1), 0)
+        clock.waits(1)
+        XCTAssertEqual(clock.advance(to: 6, by: 1), 1)
+        clock.waits(4)
+        XCTAssertEqual(clock.advance(to: 10.1, by: 0.5), 3.05, accuracy: 1e-9)
+        clock.waits(nil)
+        XCTAssertEqual(clock.advance(to: 60, by: 1), 3.3, accuracy: 1e-9)
+    }
+
+    func testTheBackgroundLiesUnderAllLayers() {
+        var colored = map([[1, 0, 0, 0, 0, 0, 0, 0]])
+        colored.background = 0x1020_30FF
+        guard case let .color(color, frame)? = picture(colored).parts.first else { return XCTFail("no color") }
+        XCTAssertEqual(color, 0x1020_30FF)
+        XCTAssertEqual(frame, CGRect(x: 0, y: 0, width: 8, height: 4))
+        XCTAssertEqual(picture(colored).parts.count, 2)
+        XCTAssertEqual(kinds(picture(colored, draw: ["0"])), ["chunks 1"])
+    }
+
+    func testACompiledMapKeepsItsBackgroundAndTheOpacityOfItsObjects() {
+        var kept = map([[1, 0, 0, 0, 0, 0, 0, 0]])
+        kept.background = 0x1020_3080
+        var tile = LoomPlacedTile(gid: 2, x: 10, y: 20, width: 4, height: 6)
+        tile.opacity = 0.25
+        kept.placed = [LoomPlacedTiles(name: "things", tiles: [tile, LoomPlacedTile(gid: 1, x: 0, y: 0, width: 2, height: 2)])]
+        kept.placed[0].opacity = 0.5
+        kept.objects = [LoomMapObject(width: 4, height: 2)]
+        kept.objects[0].shape = .capsule
+        kept.steps = [.layer(0), .placed(0)]
+        XCTAssertEqual(LoomGameValues.tilemap(LoomGameValues.tilemap(kept))?.map, kept)
+        guard case let .tiles(tiles)? = picture(kept).parts.last else { return XCTFail("no tiles") }
+        XCTAssertEqual(tiles.map(\.opacity), [0.125, 0.5])
+    }
+
+    func testOnlyThePicturesInViewAreRead() {
+        var far = map([[UInt32](repeating: 0, count: 64)], width: 64, height: 1)
+        far.tilesets = (0..<4).map { LoomTileset(firstGid: UInt32($0 + 1), image: "\($0)", tileWidth: 2, tileHeight: 2, columns: 1, tileCount: 1) }
+        far.layers[0].gids[0] = 1
+        far.layers[0].gids[20] = 2
+        far.layers[0].gids[50] = 4
+        let shown = picture(far, visible: CGRect(x: 0, y: 0, width: 20, height: 2)), red = sheet([red])
+        var read: [Int] = []
+        for chunk in shown.chunks { _ = shown.pixels(of: chunk, LoomPixelRect(x: 0, y: 0, width: 32, height: 32), width: 32, height: 32) { index in read.append(index); return red } }
+        XCTAssertEqual(read, [0])
+    }
+
+    func testAPieceOfAMapIsAsLargeAsTheScreenNeeds() {
+        var large = map([[1, 0, 0, 0, 0, 0, 0, 0]])
+        (large.tileWidth, large.tileHeight) = (1024, 64)
+        let shown = picture(large, visible: CGRect(x: 0, y: 0, width: 100, height: 100))
+        XCTAssertTrue(shown.chunkSize(at: 1) == (4096, 1024))
+        XCTAssertTrue(shown.chunkSize(at: 0.05) == (1024, 64))
+        XCTAssertTrue(shown.chunkSize(at: .nan) == (4096, 1024))
+        XCTAssertTrue(picture(map([[1, 0, 0, 0, 0, 0, 0, 0]])).chunkSize(at: 2) == (32, 32))
     }
 
     func testBigTilesReachAcrossTheEdgeOfAPicture() throws {
@@ -237,7 +309,7 @@ final class MapPictureTests: XCTestCase {
         XCTAssertEqual(shown.chunks.map(\.index), [0, 1, 2, 3, 4, 5])
         func isRed(_ chunk: Int, _ x: Int, _ y: Int) -> Bool {
             let whole = LoomPixelRect(x: 0, y: 0, width: 32, height: 32)
-            guard let drawn = shown.pixels(of: shown.chunks[chunk], whole, width: 32, height: 32, atlases: sheets) else { return false }
+            guard let drawn = shown.pixels(of: shown.chunks[chunk], whole, width: 32, height: 32, sheets: { sheets[$0] }) else { return false }
             return Array(drawn.bytes[(y * 32 + x) * 4..<(y * 32 + x + 1) * 4]) == red
         }
         XCTAssertTrue(isRed(0, 30, 28) && isRed(1, 0, 28) && isRed(3, 30, 1) && isRed(4, 3, 1))

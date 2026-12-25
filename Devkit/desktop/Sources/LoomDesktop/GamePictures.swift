@@ -9,7 +9,7 @@ final class GamePictures {
         case sprite(atlas: String, part: LoomPixelRect, flipped: Bool, width: Int, height: Int)
         case tiles(map: ObjectIdentifier, layers: Int, chunk: Int, part: LoomPixelRect)
         case tile(atlas: String, part: LoomPixelRect, flips: UInt32, degrees: Double, ink: LoomTileInk, width: Int, height: Int)
-        case backdrop(atlas: String, ink: LoomTileInk, width: Int, height: Int)
+        case backdrop(atlas: String, ink: LoomTileInk, columns: Int, rows: Int, width: Int, height: Int)
     }
 
     private final class Raster {
@@ -61,6 +61,9 @@ final class GamePictures {
     private let images: Images
     private var rasters: [Key: Raster] = [:]
     private var atlases: [String: LoomGamePixels] = [:]
+    private var budget = LoomPictureBudget<String>(most: LoomTilemapPicture.mostSheetBytes)
+    private var ready: Set<String> = []
+    private var complaints: Set<String> = []
     private var clocks: [ObjectIdentifier: (clock: LoomSceneryClock, turn: Int)] = [:]
     private var isDrawn = false
     private var scenery = 0
@@ -78,9 +81,10 @@ final class GamePictures {
         let id = ObjectIdentifier(element), scale = simulation.timeScale(of: element)
         var clock = clocks[id]?.clock ?? LoomSceneryClock()
         guard let map = simulation.tilemap(of: element, time: clock.advance(to: time, by: scale)) else { return nil }
+        let pause = scale > 0 ? map.nextFrame.map { $0 / scale } : nil
+        clock.waits(pause)
         clocks[id] = (clock, turn)
-        guard paint(map, id, canvas, turn: turn, visible: visible) else { return 0 }
-        return scale > 0 ? map.nextFrame.map { $0 / scale } : nil
+        return paint(map, id, canvas, turn: turn, visible: visible) ? pause : 0
     }
 
     func finish(turn: Int) {
@@ -89,8 +93,11 @@ final class GamePictures {
         guard isDrawn else {
             rasters.removeAll()
             atlases.removeAll()
+            ready.removeAll()
+            budget.clear()
             return
         }
+        for key in budget.finish() { atlases[key] = nil }
         guard rasters.values.reduce(0, { $0 + ($1.turn == turn ? 0 : $1.bytes) }) > Self.spareBytes else { return }
         var spare = 0
         for (key, raster) in rasters.filter({ $0.value.turn != turn }).sorted(by: { $0.value.turn > $1.value.turn }) {
@@ -124,11 +131,11 @@ final class GamePictures {
     private func paint(_ map: LoomTilemapPicture, _ id: ObjectIdentifier, _ canvas: Canvas, turn: Int, visible: Area) -> Bool {
         isDrawn = true
         var limit = LoomTilemapPicture.chunkDrawsPerFrame, isDone = true
-        let sheets = map.atlases.map(pixels), loaded = sheets.count { $0 != nil }
+        let loaded = map.atlases.count(where: isReady)
         var pending: [(raster: Raster, chunk: LoomTilemapPicture.Chunk, part: LoomPixelRect, place: Place)] = []
         func update(_ raster: Raster, _ chunk: LoomTilemapPicture.Chunk, _ part: LoomPixelRect, _ place: Place) {
             drawn += 1
-            raster.show(map.pixels(of: chunk, part, width: place.width, height: place.height, atlases: sheets), width: place.width, height: place.height)
+            raster.show(map.pixels(of: chunk, part, width: place.width, height: place.height) { self.sheet(map.atlases[$0]) }, width: place.width, height: place.height)
             raster.tiles = (chunk.change, loaded)
             raster.waitingSince = .max
         }
@@ -169,23 +176,24 @@ final class GamePictures {
         for (part, chunks) in zip(map.parts, chunks) {
             switch part {
             case .chunks: for (raster, rect) in chunks { raster.paint(canvas, rect) }
-            case let .tiles(tiles): for tile in tiles { paint(tile, map.atlases[tile.sheet], sheets[tile.sheet], canvas, turn: turn, visible: visible) }
-            case let .backdrop(backdrop): paint(backdrop, map.atlases[backdrop.sheet], sheets[backdrop.sheet], canvas, turn: turn, visible: visible)
+            case let .tiles(tiles): for tile in tiles { paint(tile, map.atlases[tile.sheet], canvas, turn: turn, visible: visible) }
+            case let .backdrop(backdrop): paint(backdrop, map.atlases[backdrop.sheet], canvas, turn: turn, visible: visible)
+            case let .color(color, frame): canvas.fill(frame, Ink(rgba: color))
             }
         }
         return isDone
     }
 
-    private func paint(_ tile: LoomTilemapPicture.Tile, _ atlas: LoomGameAtlas, _ sheet: LoomGamePixels?, _ canvas: Canvas, turn: Int, visible: Area) {
-        guard let sheet, tile.frame.width > 0 else { return }
+    private func paint(_ tile: LoomTilemapPicture.Tile, _ atlas: LoomGameAtlas, _ canvas: Canvas, turn: Int, visible: Area) {
+        guard tile.frame.width > 0 else { return }
         let scale = canvas.t.area(tile.frame).width * canvas.scale / tile.frame.width
         let (width, height) = tile.pixelSize(scale: scale, limit: scenery < Self.sceneryBytes / 2 ? Self.longestPart : Self.longestPart / 4)
         let box = LoomGamePixels.box(width: width, height: height, degrees: tile.degrees)
         guard let place = place(tile.turnedFrame(width: width, height: height), canvas, visible: visible) else { return }
         let key = Key.tile(atlas: atlas.key, part: tile.part, flips: tile.flips, degrees: tile.degrees, ink: tile.ink, width: width, height: height)
         let raster = rasters[key] ?? Raster()
-        guard admits(raster, box.width * box.height * 4, turn: turn) else { return }
-        if rasters[key] == nil {
+        guard rasters[key] != nil || sheet(atlas) != nil, admits(raster, box.width * box.height * 4, turn: turn) else { return }
+        if rasters[key] == nil, let sheet = sheet(atlas) {
             drawn += 1
             raster.show(sheet.turned(tile.part, width: width, height: height, flips: tile.flips, degrees: tile.degrees)?.inked(tile.ink), width: box.width, height: box.height)
             rasters[key] = raster
@@ -201,13 +209,14 @@ final class GamePictures {
         return true
     }
 
-    private func paint(_ backdrop: LoomTilemapPicture.Backdrop, _ atlas: LoomGameAtlas, _ sheet: LoomGamePixels?, _ canvas: Canvas, turn: Int, visible: Area) {
-        guard let sheet else { return }
-        for frame in backdrop.frames(width: sheet.width, height: sheet.height) {
+    private func paint(_ backdrop: LoomTilemapPicture.Backdrop, _ atlas: LoomGameAtlas, _ canvas: Canvas, turn: Int, visible: Area) {
+        guard let size = size(of: atlas) else { return }
+        guard let tiling = backdrop.tiling(width: size.width, height: size.height) else { return complain("the image layer with \(atlas.image) repeats too often in view and is left out") }
+        for frame in tiling.frames {
             guard let place = place(frame, canvas, visible: visible) else { continue }
-            let key = Key.backdrop(atlas: atlas.key, ink: backdrop.ink, width: place.width, height: place.height), raster = rasters[key] ?? Raster()
-            guard admits(raster, place.width * place.height * 4, turn: turn) else { return }
-            if rasters[key] == nil {
+            let key = Key.backdrop(atlas: atlas.key, ink: backdrop.ink, columns: tiling.columns, rows: tiling.rows, width: place.width, height: place.height), raster = rasters[key] ?? Raster()
+            guard rasters[key] != nil || sheet(atlas) != nil, admits(raster, place.width * place.height * 4, turn: turn) else { return }
+            if rasters[key] == nil, let sheet = sheet(atlas)?.repeated(columns: tiling.columns, rows: tiling.rows) {
                 drawn += 1
                 raster.show(sheet.scaled(LoomPixelRect(x: 0, y: 0, width: sheet.width, height: sheet.height), width: place.width, height: place.height)?.inked(backdrop.ink), width: place.width, height: place.height)
                 rasters[key] = raster
@@ -232,6 +241,33 @@ final class GamePictures {
                  CGRect(x: chunk.frame.minX + CGFloat(left) * x, y: chunk.frame.minY + CGFloat(top) * y, width: CGFloat(right - left) * x, height: CGFloat(bottom - top) * y))
             }
         }
+    }
+
+    private func complain(_ text: String) {
+        if complaints.insert(text).inserted { Log.warn(text) }
+    }
+
+    private func size(of atlas: LoomGameAtlas) -> (width: Int, height: Int)? {
+        if let size = atlas.size { return size }
+        guard case let .bitmap(id, _)? = images.art(atlas.image), loom_image_state(id) == 1 else { return nil }
+        let size = (width: Int(loom_image_width(id)), height: Int(loom_image_height(id)))
+        return size.width > 0 && size.height > 0 ? size : nil
+    }
+
+    private func isReady(_ atlas: LoomGameAtlas) -> Bool {
+        if ready.contains(atlas.key) { return true }
+        guard size(of: atlas) != nil else { return false }
+        ready.insert(atlas.key)
+        return true
+    }
+
+    private func sheet(_ atlas: LoomGameAtlas) -> LoomGamePixels? {
+        guard let size = size(of: atlas) else { return nil }
+        guard budget.admits(atlas.key, size.width * size.height * 4) else {
+            complain("the pictures of a tile map need more than \(LoomTilemapPicture.mostSheetBytes >> 20) MB at once, \(atlas.image) is left out")
+            return nil
+        }
+        return pixels(atlas)
     }
 
     private func pixels(_ atlas: LoomGameAtlas) -> LoomGamePixels? {

@@ -45,7 +45,7 @@ extension LoomTiledParser {
     }
 
     func imageName(_ reference: String, path: String?) throws -> String {
-        guard let path else { return Self.lastPathComponent(reference) }
+        guard let path else { return (try? Self.joined(reference, to: folder)) ?? reference }
         return try TiledResources.resolve(reference, relativeTo: path)
     }
 
@@ -76,7 +76,42 @@ extension LoomTiledParser {
                                   width: try Self.float(object, "width") ?? 0, height: try Self.float(object, "height") ?? 0, anchor: anchor)
         guard tile.width > 0, tile.height > 0 else { return nil }
         tile.rotation = try Self.float(object, "rotation") ?? 0
+        tile.opacity = max(0, min(1, try Self.float(object, "opacity") ?? 1))
         return tile
+    }
+
+    func sized(_ object: Object) throws -> Object {
+        guard let number = object["gid"].flatMap(Self.number), let gid = UInt32(exactly: number), gid & LoomTilemap.gidMask != 0 else { return object }
+        let width = try Self.float(object, "width") ?? 0, height = try Self.float(object, "height") ?? 0, id = gid & LoomTilemap.gidMask
+        guard width == 0 || height == 0, let set = tilesets.filter({ $0.firstGid <= id }).max(by: { $0.firstGid < $1.firstGid }) else { return object }
+        let picture = set.tiles[id - set.firstGid]?.picture
+        var object = object
+        if width == 0 { object["width"] = NSNumber(value: picture?.width ?? set.tileWidth) }
+        if height == 0 { object["height"] = NSNumber(value: picture?.height ?? set.tileHeight) }
+        return object
+    }
+
+    static func shortenNames(of map: inout LoomTilemap) {
+        var paths: [String: Set<String>] = [:]
+        func note(_ path: String) { paths[lastPathComponent(path), default: []].insert(path) }
+        for tileset in map.tilesets {
+            note(tileset.image)
+            for info in tileset.tiles.values { info.picture.map { note($0.image) } }
+        }
+        for picture in map.pictures { note(picture.image) }
+        func short(_ path: String) -> String {
+            let name = lastPathComponent(path)
+            return (paths[name]?.count ?? 0) > 1 ? path : name
+        }
+        for set in map.tilesets.indices {
+            map.tilesets[set].image = short(map.tilesets[set].image)
+            for id in map.tilesets[set].tiles.keys {
+                guard var picture = map.tilesets[set].tiles[id]?.picture else { continue }
+                picture.image = short(picture.image)
+                map.tilesets[set].tiles[id]?.picture = picture
+            }
+        }
+        for index in map.pictures.indices { map.pictures[index].image = short(map.pictures[index].image) }
     }
 
     static func fromTop(_ tiles: [LoomPlacedTile]) -> [LoomPlacedTile] {
@@ -88,6 +123,7 @@ extension LoomTiledParser {
         if try bool(object, "point") == true { return (.point, []) }
         if try bool(object, "ellipse") == true { return (.ellipse, []) }
         if object["text"] != nil { return (.text, []) }
+        if try bool(object, "capsule") == true { return (.capsule, []) }
         for (key, shape) in [("polygon", LoomMapObject.Shape.polygon), ("polyline", .polyline)] {
             guard let list = try array(object, key) else { continue }
             guard list.count <= LoomTilemap.maxObjectPoints else { throw LoomTilemapError("object has more than \(LoomTilemap.maxObjectPoints) points") }

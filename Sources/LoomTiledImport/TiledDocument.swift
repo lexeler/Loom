@@ -100,6 +100,7 @@ enum TiledDocument {
                 layer["objects"] = try child.all("object").map(object)
             case "imagelayer":
                 layer["type"] = "imagelayer"
+                if layer["offsetx"] == nil { (layer["offsetx"], layer["offsety"]) = (layer["x"], layer["y"]) }
                 addImage(child.first("image"), to: &layer)
             case "group":
                 layer["type"] = "group"
@@ -159,7 +160,7 @@ enum TiledDocument {
         var object = fields(node)
         for child in node.children {
             switch child.name {
-            case "ellipse", "point": object[child.name] = NSNumber(value: true)
+            case "ellipse", "capsule", "point": object[child.name] = NSNumber(value: true)
             case "polygon", "polyline": object[child.name] = try points(child.attributes["points"] ?? "")
             case "text": object["text"] = ["text": TiledXML.string(child.text)] as Object
             default: break
@@ -169,7 +170,9 @@ enum TiledDocument {
     }
 
     private static func points(_ text: String) throws -> [Any] {
-        try text.split(separator: " ").map { pair in
+        let pairs = text.split(separator: " ", maxSplits: LoomTilemap.maxObjectPoints)
+        guard pairs.count <= LoomTilemap.maxObjectPoints else { throw LoomTilemapError("object has more than \(LoomTilemap.maxObjectPoints) points") }
+        return try pairs.map { pair in
             let numbers = pair.split(separator: ",", omittingEmptySubsequences: false).map { Double($0) }
             guard numbers.count == 2, let x = numbers[0], let y = numbers[1] else { throw LoomTilemapError("polygon points must be numbers") }
             return ["x": NSNumber(value: x), "y": NSNumber(value: y)] as Object

@@ -27,6 +27,8 @@ final class LoomTilemapLayers: P2GameDrawing {
         var change = 0
         var attached = false
         var lastSeen = 0
+        var width = 0
+        var bytes = 0
     }
 
     let root: LoomPluginLayer
@@ -71,6 +73,7 @@ final class LoomGame2D: LoomGameRules2D {
     var crops: [String: TileCrops] = [:]
     var loading: [String: LoomImageRequest] = [:]
     var sheets: [String: LoomGamePixels] = [:]
+    var sheetBudget = LoomPictureBudget<String>(most: LoomTilemapPicture.mostSheetBytes)
     var frame = 0
 
     override var atlasArea: Int { atlases.values.reduce(0) { $0 + $1.width * $1.height } }
@@ -160,7 +163,8 @@ extension LoomPhysicsPlugin {
         game.loading[key] = nil
         game.atlases[key] = image
         game.crops[key] = nil
-        game.sheets.removeAll()
+        game.sheets[key] = nil
+        game.sheetBudget.forget(key)
         for i in game.sprites.indices where game.sprites[i].atlas == key {
             game.sprites[i].picture?.shownAtlas = false
             drawSprite(i)
