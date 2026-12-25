@@ -10,7 +10,7 @@ pub(super) use below::{mix_below, paint_below};
 pub(in crate::desktop) use below::{Look, Place, Texels};
 pub(super) use flat::{cut_corners, flatten};
 use still::EDGE_CELLS;
-use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, stage};
+use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, Trace, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
     blend::{self, Blend, Tint},
     blur::{self, blur, blur_last},
@@ -109,9 +109,7 @@ const GRID: f32 = 64.;
 
 pub(super) struct Drawn {
     item: usize,
-    style: PathStyleKey,
-    steps: Vec<Step>,
-    dash: Vec<f32>,
+    trace: Rc<Trace>,
 }
 
 #[derive(Clone)]
@@ -284,9 +282,9 @@ impl Layers {
         self.clips.clear();
     }
 
-    pub(super) fn record(&mut self, holds: bool, item: usize, style: PathStyleKey, steps: &[Step], dash: &[Pixels]) {
+    pub(super) fn record(&mut self, holds: bool, item: usize, trace: &Rc<Trace>) {
         if holds || !self.open.is_empty() {
-            self.drawn.push(Drawn { item, style, steps: steps.to_vec(), dash: dash.iter().map(|d| f32::from(*d)).collect() });
+            self.drawn.push(Drawn { item, trace: Rc::clone(trace) });
         }
     }
 
@@ -562,7 +560,7 @@ impl Group {
             *clip == boundless()
                 && match part {
                     Part::Quad(_, radii, Ink::Solid(_), border, _) => even || *border == 0. && sides(radii) == [0.; 4],
-                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(layers.drawn[*index].style, PathStyleKey::Fill(_)),
+                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(layers.drawn[*index].trace.style, PathStyleKey::Fill(_)),
                     Part::Picture(_, _, radii, _, data) => (upright && !layers.made(data) || conics.holds(data)) && sides(radii) == [0.; 4] || even && conics.holds(data),
                     _ => false,
                 }
@@ -593,7 +591,7 @@ impl Group {
                     ink.sign(key);
                 }
                 Part::Path(index, bounds, ink) => {
-                    let drawn = &drawn[*index];
+                    let drawn = &drawn[*index].trace;
                     let (kind, width, miter) = match drawn.style {
                         PathStyleKey::Fill(even_odd) => (u32::from(even_odd), 0, 0),
                         PathStyleKey::Stroke { width, cap, join, miter } => (2 + cap * 4 + join * 16, width, miter),
@@ -757,7 +755,7 @@ impl Group {
                     }
                 }
                 Part::Path(index, bounds, ink) => {
-                    let drawn = &drawn[*index];
+                    let drawn = &drawn[*index].trace;
                     let (Some(path), Some(paint)) = (outline(&drawn.steps), ink.paint(bounds)) else { continue };
                     match drawn.style {
                         PathStyleKey::Fill(even_odd) => map.fill_path(&path, &paint, rule(even_odd), view, mask),
@@ -3702,9 +3700,7 @@ mod tests {
             assert!(s.layers.drawn.windows(2).all(|w| w[0].item < w[1].item));
             let missing_one: Vec<Drawn> = s.layers.drawn.iter().skip(1).map(|d| Drawn {
                 item: d.item,
-                style: d.style,
-                steps: d.steps.clone(),
-                dash: d.dash.clone(),
+                trace: Rc::clone(&d.trace),
             }).collect();
             assert!(Group::gather(&s.frame.items[2..], 2, &s.frame.stops, &missing_one).is_none());
             group.parts.len()
@@ -3737,9 +3733,9 @@ mod tests {
         assert!(loom_shade_end(0., 3., 1., 0x00ff0080));
         STAGE.with_borrow(|s| assert!(s.layers.drawn.is_empty()));
         stage(|s| {
-            let style = PathStyleKey::Fill(false);
+            let trace = Rc::new(Trace { style: PathStyleKey::Fill(false), steps: Vec::new(), dash: Vec::new() });
             for item in [2, 7, 10, 15, 22, 30] {
-                s.layers.drawn.push(Drawn { item, style, steps: Vec::new(), dash: Vec::new() });
+                s.layers.drawn.push(Drawn { item, trace: Rc::clone(&trace) });
             }
             s.layers.shift(10);
             let shifted: Vec<usize> = s.layers.drawn.iter().map(|d| d.item).collect();

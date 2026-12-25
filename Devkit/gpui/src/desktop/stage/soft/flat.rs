@@ -214,10 +214,11 @@ mod tests {
         glass::set_window_effects,
         media::tests::exclusive,
         stage::{
-            STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next,
-            loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_quad, loom_shadow, reset, soft::{loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end},
+            OUTLINED, STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next,
+            loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_quad, loom_shadow, reset, stage, soft::{loom_blur_begin, loom_blur_end, loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end},
         },
     };
+    use std::cell::Cell;
 
     const RED: u32 = 0xff0000ff;
     const BLUE: u32 = 0x0000ffff;
@@ -507,20 +508,91 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_path_sends_its_steps_again_inside_a_group() {
+    fn a_path_in_a_picture_is_traced_only_when_it_changes_and_never_outlined() {
         let _guard = exclusive();
-        start(1.);
+        let faded: fn(&dyn Fn()) = |content| {
+            assert!(loom_fade_begin());
+            content();
+            quad(0., 0., 50., 20., BLUE);
+            assert!(loom_fade_end(0.5));
+        };
+        let masked: fn(&dyn Fn()) = |content| {
+            assert!(loom_group_begin(0., 0., 100., 100., true));
+            quad(0., 0., 100., 100., BLUE);
+            loom_group_next();
+            content();
+            assert!(loom_group_end(0, 1.));
+        };
+        let blurred: fn(&dyn Fn()) = |content| {
+            loom_blur_begin();
+            content();
+            assert!(loom_blur_end(2.));
+        };
+        let states = [(1., 10., RED), (1., 10., RED), (1., 10., BLUE), (2., 10., RED), (1., 10., RED), (1., 30., RED), (1., 10., RED)];
+        for within in [faded, masked, blurred] {
+            let play = |keeps: bool| {
+                reset();
+                let (mut known, mut frames) = (None, Vec::new());
+                for (scale, x, color) in states {
+                    begin(rect(0., 0., 200., 200.), scale);
+                    set_window_effects(false);
+                    let (kept, outlines) = (Cell::new(0), OUTLINED.get());
+                    let is_traced = Cell::new(false);
+                    within(&|| match known {
+                        Some((place, name)) if keeps && place == x && loom_path_again(name, color) => kept.set(name),
+                        _ => {
+                            let points: Vec<_> = (0..64).map(|i| (x + i as f32, 10. + (i % 7) as f32 * 5.)).collect();
+                            shape(&points, color);
+                            is_traced.set(true);
+                            kept.set(loom_path_kept());
+                        }
+                    });
+                    known = Some((x, kept.get()));
+                    assert_eq!(OUTLINED.get(), outlines);
+                    let [draw] = &pictures()[..] else { panic!() };
+                    frames.push((is_traced.get(), draw.bounds, draw.data.size(0), draw.data.as_bytes(0).unwrap().to_vec()));
+                    stage(|s| {
+                        s.layers.sweep(drop);
+                        s.sweep_long_paths();
+                    });
+                }
+                frames
+            };
+            let (kept, new) = (play(true), play(false));
+            assert_eq!(kept.iter().map(|frame| frame.0).collect::<Vec<_>>(), [true, false, false, false, false, true, true]);
+            assert!(new.iter().all(|frame| frame.0));
+            for (kept, new) in kept.iter().zip(&new) {
+                assert!((kept.1, kept.2, &kept.3) == (new.1, new.2, &new.3));
+            }
+            assert!((kept[3].2, &kept[3].3) != (kept[0].2, &kept[0].3) && (kept[5].1, &kept[5].3) != (kept[0].1, &kept[0].3));
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_path_leaves_a_picture_with_its_curves_and_is_forgotten_with_it() {
+        let _guard = exclusive();
+        reset();
         let points: Vec<_> = (0..64).map(|i| (10. + i as f32, 10. + (i % 7) as f32 * 5.)).collect();
+        let outlines = OUTLINED.get();
+        start(1.);
+        loom_blur_begin();
         shape(&points, RED);
         let kept = loom_path_kept();
-        assert_ne!(kept, 0);
+        assert!(!loom_blur_end(-1.));
+        assert_eq!(OUTLINED.get(), outlines);
+        STAGE.with_borrow(|s| {
+            let Shape::Path(outline, _) = &s.frame.items[0].shape else { panic!() };
+            assert!(outline.curves.path().is_some());
+        });
+        assert_eq!(OUTLINED.get(), outlines + 1);
+        stage(|s| s.sweep_long_paths());
+        begin(rect(0., 0., 200., 200.), 1.);
         assert!(loom_path_again(kept, RED));
-        assert!(loom_fade_begin());
+        assert_eq!(OUTLINED.get(), outlines + 1);
+        stage(|s| (s.sweep_long_paths(), s.sweep_long_paths()));
+        assert!(stage(|s| s.long_paths.is_empty() && s.earlier_long_paths.is_empty()));
         assert!(!loom_path_again(kept, RED));
-        shape(&points, RED);
-        quad(0., 0., 20., 20., BLUE);
-        assert!(loom_fade_end(0.5));
-        assert_eq!(pictures().len(), 1);
         reset();
     }
 }
