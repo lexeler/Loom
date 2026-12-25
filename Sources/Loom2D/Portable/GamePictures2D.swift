@@ -242,7 +242,7 @@ public struct LoomTilemapPicture {
             func places(_ origin: CGFloat, _ length: CGFloat, _ low: CGFloat, _ high: CGFloat, _ repeats: Bool) -> (first: CGFloat, count: Int)? {
                 guard repeats else { return (0, origin < high && origin + length > low ? 1 : 0) }
                 let first = ((low - origin) / length).rounded(.down), last = ((high - origin) / length).rounded(.up)
-                guard first.isFinite, last.isFinite, last - first < 1 << 30 else { return nil }
+                guard first.isFinite, last.isFinite, last - first < 1e9 else { return nil }
                 return (first, max(0, Int(last - first)))
             }
             var columns = 1, rows = 1
@@ -251,9 +251,12 @@ public struct LoomTilemapPicture {
                 guard let x = places(origin.x, joined.width, visible.minX, visible.maxX, repeats.x),
                       let y = places(origin.y, joined.height, visible.minY, visible.maxY, repeats.y) else { return nil }
                 if x.count * y.count <= Self.mostRepeats {
-                    let frames = (0..<y.count).flatMap { row in
-                        (0..<x.count).map { column in
-                            CGRect(origin: CGPoint(x: origin.x + (x.first + CGFloat(column)) * joined.width, y: origin.y + (y.first + CGFloat(row)) * joined.height), size: joined)
+                    var frames: [CGRect] = []
+                    for row in 0..<y.count {
+                        let top = origin.y + (y.first + CGFloat(row)) * joined.height
+                        for column in 0..<x.count {
+                            let left = origin.x + (x.first + CGFloat(column)) * joined.width
+                            frames.append(CGRect(x: left, y: top, width: joined.width, height: joined.height))
                         }
                     }
                     return (columns, rows, frames)
