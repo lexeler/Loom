@@ -41,6 +41,7 @@ final class RowRecording {
     var record = LoomStretch()
     var age = 0
     var pictures: [Picture] = []
+    var notes: [Images.Note] = []
     var blocks: [TextBlock] = []
     var wait = 1
     var resumes = 0
@@ -56,7 +57,7 @@ extension Painter {
         if rowsShown < rows.count { rows = rows.filter { $0.value.turn == turn - 1 } }
         rowsShown = 0
         lively.removeAll(keepingCapacity: true)
-        for var element in [hoverColored, hoverContent, selection?.element] {
+        for var element in [hoverColored, hoverContent, selection?.element] + layers.values.map(\.element) {
             while let e = element {
                 lively.insert(ObjectIdentifier(e))
                 element = e.parent
@@ -124,7 +125,7 @@ extension Painter {
     }
 
     func replay(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area) -> Bool {
-        guard row.setting == setting, row.age < RowRecording.longest, row.number &+ 1 == loom_replay_number() else { return false }
+        guard row.setting == setting, row.age < RowRecording.longest, row.number &+ 1 == loom_replay_number(), row.notes.allSatisfy(\.isHeld) else { return false }
         let x = Double(origin.x - row.origin.x), y = Double(origin.y - row.origin.y), dx = x * c.scale, dy = y * c.scale
         guard row.visible.moved(x, y) == visible || !row.isCut && row.visible == visible else { return false }
         guard abs(dx - dx.rounded()) < 0.001, abs(dy - dy.rounded()) < 0.001 else { return false }
@@ -147,13 +148,14 @@ extension Painter {
         row.isUsed = true
         row.wait = 1
         replayed += 1
+        row.notes.forEach(images.keep)
         row.blocks.forEach(type.keep)
         row.changes.forEach { $0.keep(turn: turn) }
         return true
     }
 
     func postpone(_ row: RowRecording) {
-        (row.setting, row.pictures, row.blocks) = (nil, [], [])
+        (row.setting, row.pictures, row.notes, row.blocks) = (nil, [], [], [])
         row.resumes = turn + row.wait
         row.wait = min(32, row.wait * 2)
     }
@@ -162,11 +164,14 @@ extension Painter {
         let before = (spoils, culls)
         (row.setting, row.age, row.pictures) = (nil, 0, [])
         recording = row
+        images.recorded = []
         type.recorded = []
         loom_record_begin()
         paint()
         row.record = loom_record_end()
         recording = nil
+        row.notes = images.recorded ?? []
+        images.recorded = nil
         row.blocks = type.recorded ?? []
         type.recorded = nil
         guard row.record.whole, spoils == before.0 else {

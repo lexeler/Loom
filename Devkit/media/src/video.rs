@@ -21,6 +21,7 @@ const MAX_SKIP: usize = 60;
 const MIN_SHOWN: usize = 16;
 const MAX_REORDERED: usize = 16;
 const DISCARDED: u32 = 4;
+const MOST_STREAMS: &str = "32";
 const IDLE: Duration = Duration::from_secs(2);
 
 struct Input {
@@ -31,7 +32,7 @@ struct Input {
     is_plain_hd: bool,
 }
 
-fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+pub(super) fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     std::iter::from_fn(move || {
         let (kind, rest) = (data.get(4..8)?, data);
         let (head, size) = match u32::from_be_bytes(*data.first_chunk()?) {
@@ -56,16 +57,20 @@ fn inside<'a>(data: &'a [u8], name: &'static [u8]) -> impl Iterator<Item = &'a [
     boxes(data).filter_map(move |(kind, body)| (kind == name).then_some(body))
 }
 
-fn is_plain_hd(data: &[u8]) -> bool {
-    let entry = inside(data, b"moov")
+fn video_entry(data: &[u8]) -> Option<(&[u8], &[u8])> {
+    let media = inside(data, b"moov")
         .flat_map(|body| inside(body, b"trak"))
         .flat_map(|body| inside(body, b"mdia"))
-        .flat_map(|body| inside(body, b"minf"))
+        .find(|body| inside(body, b"hdlr").any(|body| body.get(8..12) == Some(b"vide")))?;
+    let table = inside(media, b"minf")
         .flat_map(|body| inside(body, b"stbl"))
         .flat_map(|body| inside(body, b"stsd"))
-        .flat_map(|body| boxes(body.get(8..).unwrap_or_default()))
-        .find_map(|(kind, body)| matches!(kind, b"avc1" | b"avc3").then_some(body))
-        .unwrap_or_default();
+        .next()?;
+    boxes(table.get(8..)?).next()
+}
+
+fn is_plain_hd(data: &[u8]) -> bool {
+    let entry = video_entry(data).map_or(&[][..], |(_, body)| body);
     let Some(&[a, b, c, d]) = entry.get(24..).and_then(|size| size.first_chunk()) else {
         return false;
     };
@@ -96,6 +101,7 @@ impl Input {
         let mut command = process::command();
         command
             .args(["-max_pixels", &MAX_PIXELS.to_string()])
+            .args(["-max_streams", MOST_STREAMS])
             .args(["-codec_whitelist", self.decoder, "-threads", "1"])
             .args(["-f", self.demuxer, "-c:v", self.decoder]);
         if self.is_plain_hd {
@@ -245,6 +251,25 @@ pub(super) fn decode(data: &[u8], demuxer: &'static str, decoder: &'static str) 
     Input::new(data, demuxer, decoder)?.open()
 }
 
+pub(super) fn film(data: &[u8]) -> Result<Media, String> {
+    let kind = video_entry(data).map_or(&[][..], |(kind, _)| kind);
+    let (codec, decoder) = match kind {
+        b"hvc1" | b"hev1" | b"dvh1" | b"dvhe" => ("HEVC", process::decoder("HEVC", &["hevc"])?),
+        b"av01" => ("AV1", process::decoder("AV1", &["libdav1d", "libaom-av1"])?),
+        _ => ("H.264", "h264"),
+    };
+    decode(data, "mov", decoder).ok_or_else(|| match kind {
+        b"" => "no video track was found in it".into(),
+        _ if codec != "H.264" || matches!(kind, b"avc1" | b"avc3" | b"dva1" | b"dvav") => {
+            format!("its {codec} video wasn't decoded")
+        }
+        other => format!(
+            "its video codec is {}, and only H.264, HEVC and AV1 are read",
+            other.escape_ascii()
+        ),
+    })
+}
+
 struct Player {
     frames: process::Frames,
     next: usize,
@@ -332,7 +357,7 @@ impl Clip {
         while player.next <= index {
             player.pixels = player.frames.next()?;
             player.next += 1;
-            if player.next > index && self.input.decoder != "h264" {
+            if player.next > index && self.input.decoder == "libvpx-vp9" {
                 premultiply(&mut player.pixels);
             }
         }
@@ -761,6 +786,81 @@ mod tests {
         );
         assert_streams_like_whole("sample.mp4", "mov", "h264", &[3, 1, 4, 0]);
         assert_streams_like_whole("sample.webm", "matroska", "libvpx-vp9", &[3, 1, 4, 0]);
+        let order = [0, 0, 1, 29, 30, 31, 60, 59, 89, 58, 2];
+        assert_streams_like_whole("hevc-long.mp4", "mov", "hevc", &order);
+        assert_streams_like_whole("av1-long.mp4", "mov", "libdav1d", &order);
+    }
+
+    fn first(data: &[u8]) -> image::RgbaImage {
+        let media = Media::open(data).unwrap();
+        let mut out = vec![0; media.size.bytes];
+        media.render(0., &mut out).unwrap();
+        image::RgbaImage::from_raw(media.size.width, media.size.height, out).unwrap()
+    }
+
+    #[test]
+    fn hevc_and_av1_films_are_read() {
+        for (name, frames) in [
+            ("hevc.mov", 6),
+            ("hevc-hdr.mp4", 3),
+            ("av1.mp4", 6),
+            ("hevc-long.mp4", 90),
+            ("av1-long.mp4", 90),
+        ] {
+            let data = std::fs::read(format!("fixtures/{name}")).unwrap();
+            let media = Media::open(&data).expect(name);
+            assert_eq!((media.size.width, media.size.height), (96, 64), "{name}");
+            assert_eq!(media.starts.len(), frames, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_turned_film_is_shown_upright() {
+        let upright = first(include_bytes!("../fixtures/hevc.mov"));
+        let turned = first(include_bytes!("../fixtures/hevc-turned.mov"));
+        assert!(turned == image::imageops::rotate90(&upright));
+    }
+
+    #[test]
+    fn a_ten_bit_film_keeps_its_colours() {
+        let shown = first(include_bytes!("../fixtures/hevc-hdr.mp4"));
+        let bars = [[230, 120, 60], [40, 140, 70], [48, 76, 204], [128, 128, 128]];
+        for (bar, color) in (0..).zip(bars) {
+            let pixel = shown.get_pixel(bar * 24 + 12, 32).0;
+            let apart = pixel.iter().zip(color).map(|(&a, b)| a.abs_diff(b)).max();
+            assert!(apart <= Some(4), "{pixel:?} instead of {color:?}");
+        }
+    }
+
+    #[test]
+    fn a_film_in_an_old_quicktime_file_is_read() {
+        let data = include_bytes!("../fixtures/hevc.mov");
+        let mut old = [&[0, 0, 0, 8][..], b"wide", &[0, 0, 0, 12], b"free", &[0; 4]].concat();
+        old.extend_from_slice(&data[old.len()..]);
+        assert_eq!(Media::open(&old).unwrap().starts.len(), 6);
+    }
+
+    #[test]
+    fn a_film_that_is_not_shown_says_why() {
+        let reason = |data: &[u8]| film(data).err().unwrap();
+        let mut other = include_bytes!("../fixtures/hevc.mov").to_vec();
+        let at = other.windows(4).position(|name| name == b"hvc1").unwrap();
+        other[at..at + 4].copy_from_slice(b"mp4v");
+        assert_eq!(
+            reason(&other),
+            "its video codec is mp4v, and only H.264, HEVC and AV1 are read"
+        );
+        assert_eq!(
+            reason(include_bytes!("../fixtures/tone.m4a")),
+            "no video track was found in it"
+        );
+        for (name, codec) in [("hevc.mov", "HEVC"), ("av1.mp4", "AV1")] {
+            let mut data = std::fs::read(format!("fixtures/{name}")).unwrap();
+            let at = data.windows(4).position(|name| name == b"mdat").unwrap() + 4;
+            let size = u32::from_be_bytes(data[at - 8..at - 4].try_into().unwrap()) as usize - 8;
+            data[at..at + size].fill(0);
+            assert_eq!(reason(&data), format!("its {codec} video wasn't decoded"));
+        }
     }
 
     #[test]

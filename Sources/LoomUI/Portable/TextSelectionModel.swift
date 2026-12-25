@@ -5,7 +5,7 @@ enum LoomTextSelectionRules {
     static let none = NSRange(location: NSNotFound, length: 0)
 
     static func holds(_ range: NSRange, length: Int) -> Bool {
-        range.location >= 0 && range.location <= length && range.length >= 0 && range.length <= length - range.location
+        LoomShownTextSelection.holds(range, length: length)
     }
 
     static func extended(_ range: NSRange, to index: Int) -> NSRange {

@@ -56,6 +56,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public private(set) weak var window: LoomViewWindow?
     public static let frameDidChangeNotification = Notification.Name("LoomHostViewFrameDidChange")
     public static let didMoveToWindowNotification = Notification.Name("LoomHostViewDidMoveToWindow")
+    public static let boundsDidChangeNotification = Notification.Name("NSViewBoundsDidChangeNotification")
     public var isEventLess = false
     public var hostIdentifier: String?
     public var autoresizesSubviews = false

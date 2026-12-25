@@ -60,10 +60,14 @@ struct VorbisBuilder {
 
     static let modes = 7
 
-    static func setup(channels: Int = 1, couples: Int = 1) -> [UInt8] {
+    static func setup(channels: Int = 1, couples: Int = 1, isSparse: Bool = false) -> [UInt8] {
         var bits = VorbisBuilder(kind: 5)
         bits.write(6, 8)
-        bits.book(dimensions: 2, lengths: [1, 2, 4, 4, 4, 4])
+        if isSparse {
+            bits.book(dimensions: 2, lengths: [1, 0, 2, 4, 0, 4, 4, 4], values: (1, [0, 3], false))
+        } else {
+            bits.book(dimensions: 2, lengths: [1, 2, 4, 4, 4, 4])
+        }
         bits.book(dimensions: 2, first: 3, counts: [7, 2], values: (1, [0, 3, 6], false))
         bits.book(dimensions: 4, lengths: [1, 0, 1], values: (2, [3, 4, 2, 3, 0, 0, 0, 0, 2, 3, 3, 5], true))
         bits.book(dimensions: 1, lengths: Array(1...12) + [12], values: (1, Array(0..<13), false))

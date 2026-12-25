@@ -106,6 +106,18 @@ final class KeyTests: XCTestCase {
         XCTAssertTrue(screen.editing)
     }
 
+    func testAFieldKeyHandlerSeesTheKeysOfAnEntryFirst() throws {
+        let screen = try openWithPass("""
+        on fieldKey(name, id, send, modifiers) { if name == "up" || name == "tab" { emit("field", id, name) } else { ui.pass() } }
+        KeyEntry(text: "12", selection: [2, 2]).frame(width: 100, height: 40).id("entry").onChange { emit("entry", newValue.name) }
+        """)
+        XCTAssertTrue(screen.focus(on: "entry"))
+        XCTAssertEqual(try press("up", modifiers: 1), ["field entry up"])
+        XCTAssertEqual(try press("tab"), ["field entry tab"])
+        XCTAssertEqual(try press("left"), ["entry left"])
+        XCTAssertTrue(screen.editing)
+    }
+
     func testAShortcutLeavesMarkedTextAlone() throws {
         let screen = try openWithPass("on fieldKey(name) { emit(\"field\", name) }\n\(form)")
         var field: Field?

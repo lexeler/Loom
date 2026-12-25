@@ -30,7 +30,7 @@ public extension LoomView {
 
     var selectedText: String? {
         guard let range = selectedTextRange, let text = surface.textSelection.flatMap({ surface.text(of: $0.element) }) else { return nil }
-        return Range(range, in: text).map { String(text[$0]) }
+        return LoomShownTextSelection.copy(in: text as NSString, utf16: range)
     }
 
     func setTextSelection(_ element: Element?, _ range: NSRange) {

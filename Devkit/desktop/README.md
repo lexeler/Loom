@@ -14,7 +14,7 @@ Without arguments it opens a list of screens. Escape returns to the list unless 
 
 On Windows messages go to the terminal it is started from. A start from Explorer opens no console on Windows 11 24H2 or later, older versions still show an empty one.
 
-Video needs `ffmpeg` with libvpx beside the program or on PATH. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
+Video and HEIC or AVIF photos need `ffmpeg` beside the program or on PATH, with libvpx for WebM and the decoders named in [loom_media](../media/README.md) for HEVC and AV1. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
 
 On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device: the built-in sounds and the document's own. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. A sound on a body of a `Physics` container or on a node of the first `Scene3D` is heard from its place, in 3D by the camera, and a paused world or scene pauses the sound. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
 
@@ -82,13 +82,15 @@ With a private X server, `GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY cargo test --featu
 
 ## Liquid Glass
 
-`.glass(...)`, `glassGroup`, `Segments` and the lenses of `Toggle` and `StepSlider` are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws a panel. There the panel shows a blurred picture of what is below it, with the tones of the system's glass but without its lens, except for a glass with its own path. The flat panel stays for `--glass flat`, for reduced transparency and inside a fading or turned view. `--verbose` prints the choice. The demo is `demo/glass.loom`.
+`.glass(...)`, `glassGroup`, `Segments` and the lenses of `Toggle`, `StepSlider` and a tab group are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws a panel. There the panel shows a blurred picture of what is below it, with the tones of the system's glass but without its lens, except for a glass with its own path. The flat panel stays for `--glass flat`, for reduced transparency and inside a fading or turned view. `--verbose` prints the choice. The demo is `demo/glass.loom`.
 
 On Linux and Windows, `.glass(contentLensing: true)` on a single view refracts its children at the rim and clips them to the glass. GPUI keeps their picture separate from the backdrop. A group, a flat panel or a view with children that cannot be captured keeps its usual drawing order. This includes child drawings with continuous corners, another glass, a backdrop or a blend.
 
 The same fallback applies above 4096 parts, 4096 pixels on either side of the padded picture, 2,097,152 pixels per picture or 4,194,304 per frame. A separate limit of 4,194,304 pixels per frame covers source images and saved layers together. Each image counts at its original size and each saved layer at the size of the padded picture.
 
 Glass is drawn at the size its view has on the screen. Under `scale`, `keyframes(scale:)`, a transition or `pressScale`, the radius, blur, refraction, border and shadow grow by the same factor, and so does the refraction of its children. A `glassGroup` scales as a whole, and a member with a `scale` of its own is drawn apart from the others. `Segments` and the lenses scale too, but in a view that fades they are drawn without glass. The rounded clips of ancestors cut it, and the `clip()` of a `glassGroup` cuts the glass of the group. Under a rotation, a flip or a scale that differs by axis it is the flat panel.
+
+A `meta tabGroup` puts its selected tab under a lens that lifts on a press, follows the drag, enlarges the icons below it and gives them the colors of `tabGroupInk` and `tabGroupSelectedInk`. Without glass, and in a bar that fades or is turned, the marker is flat. In an app `LoomTabGroup` decides too, as on the Mac: `lensEnabled` is asked at every update of the document and at every press, `reduceMotion` moves the marker at once, `now` and `eventTime` are the time outside an event and the time of the press or drag that is handled.
 
 ## Cursors
 
@@ -264,13 +266,15 @@ Copy the folder `zoneinfo` next to your program to give it newer time zone data 
 
 Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. A pinch that no `onMagnify` takes goes to `LoomView.onHostMagnify`, and from there to the views around it. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
 
+A name whose picture arrives later or changes is announced with `LoomImageNames`, as on macOS ([architecture.md](../../docs/architecture.md#images)).
+
 ## View plugins
 
 A `LoomViewPlugin` that an app registers with `LoomPlugins.register` gets the same calls on Linux and Windows as on macOS, from the same protocol: `mouseDown`, `mouseDragged`, `mouseUp`, `windowChanged`, `didRender` and `detach`, and now also `mouseMoved`, `scrollWheel`, `keyDown`, `keyUp`, `didScroll`, `transform`, `hitTransform`, `needs`, `transformOrder`, `ownsPose` and `renderOrder`. Plugins are asked in the order of `renderOrder`, and the first that answers true takes the event.
 
 - **Pointer:** `mouseMoved(view, at:)` comes once for each move of the pointer inside the view, and `nil` once when the pointer leaves the view or the window. A move with a button held is a drag, not a move.
 - **Wheel:** `scrollWheel` is asked before the screen scrolls, for a trackpad and for a mouse wheel, from the topmost view under the pointer. A plugin that takes it stops the scroll.
-- **Keys:** `keyDown` and `keyUp` go to the view that has the keyboard, before `on key`, and not while a text field is being edited. The key has the name and code of macOS, so `LoomPlugins.keyName` gives `"left"`, `"return"` and so on.
+- **Keys:** `keyDown` and `keyUp` go to the view that has the keyboard, before `on key`, and not while text is being edited or a menu is open. The key has the name and code of macOS, so `LoomPlugins.keyName` gives `"left"`, `"return"` and so on.
 - **Scrolling:** `didScroll(view, scroll)` comes once for each change of the offset of a scroll view, also when the document scrolled itself.
 - **Moves:** with `.transforms` in `needs`, `transform(for:)` moves a view, with everything inside it, about its transform anchor, on top of its own turn. With `.hitMapping`, `hitTransform(for:)` maps clicks, hover and the screen reader instead, and without it they follow the drawn move. Moves of several plugins add up in the order of `transformOrder`, and `ownsPose` replaces the turn of the view with the move. A move is read as a flat matrix: depth and perspective are dropped, and one with a value that is not a number is left out.
 - **Order:** a press, a key or the wheel is offered to the plugins first and only then to the view's own handling (`on key`, sliders, swipes, pagers, segments); the plugins are asked one after another in the order of `renderOrder` and the first that answers true ends it. Hover, scrolling, window changes and detaching are told to every plugin in the same order. macOS and Linux and Windows make these calls through the same two functions, `LoomPluginCalls.takes` and `LoomPluginCalls.tells`, and `PluginCallOrderTests` checks the order on both.

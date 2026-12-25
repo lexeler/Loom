@@ -47,12 +47,7 @@ public extension LoomView {
     }
 
     static var glideActive: Bool { LoomTraceClock.glideActive }
-    static func glassPressTransform(size: CGSize, stretch: CGPoint) -> LoomTransform3D {
-        let press = LoomGlassTouchPlan.stretch(size: size, tracking: true, delta: stretch)
-        var transform = LoomTransform3D.identity
-        (transform.m11, transform.m22, transform.m41, transform.m42) = (CGFloat(press.scaleX), CGFloat(press.scaleY), CGFloat(press.tx), CGFloat(press.ty))
-        return transform
-    }
+    static func glassPressTransform(size: CGSize, stretch: CGPoint) -> LoomTransform3D { LoomGlassTouchPlan.stretch(size: size, tracking: true, delta: stretch).transform }
 
     @discardableResult
     func pressGlass(id: String, transform: LoomTransform3D?, motion: LoomGlassPressMotion) -> Bool {

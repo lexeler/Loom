@@ -25,11 +25,22 @@ final class TextMenuSelectionTests: XCTestCase {
     }
 
     func testASelectionOutsideTheTextIsLeftOut() {
-        for selected in [NSRange(location: NSNotFound, length: 0), NSRange(location: 3, length: 0), NSRange(location: 15, length: 9)] {
+        for selected in [NSRange(location: NSNotFound, length: 0), NSRange(location: 3, length: 0), NSRange(location: 15, length: 9), NSRange(location: 3, length: Int.max)] {
             XCTAssertEqual(menu(selected: selected, word: word)?.range, word)
             XCTAssertNil(menu(.linksOrSelection, selected: selected, word: word))
         }
         XCTAssertNil(menu(word: NSRange(location: 15, length: 9))?.range)
+    }
+
+    func testACopyRangeCannotSplitASurrogatePair() {
+        let string: NSString = "a🙂b"
+        func menu(_ range: NSRange) -> LoomTextMenuSelection? {
+            LoomTextMenuSelection(kind: .anywhere, string: string, selected: range, hasLink: false, linkRange: nil, linkHeader: nil,
+                                  selectionOnly: false, nativeSelection: false, word: { nil })
+        }
+        XCTAssertEqual(menu(NSRange(location: 1, length: 2))?.text, "🙂")
+        XCTAssertNil(menu(NSRange(location: 1, length: 1)))
+        XCTAssertNil(menu(NSRange(location: 2, length: 1)))
     }
 
     func testSelectableTextNeedsALinkOrASelection() {

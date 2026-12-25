@@ -66,6 +66,16 @@ final class XMLElement {
     var rawDStart: Int32 = -1
     var rawDEnd: Int32 = -1
 
+    lazy var isForEnglish: Bool = {
+        guard !attrs.others.isEmpty, let languages = attrs.others["systemLanguage"] else { return true }
+        return languages.lowercased().split(separator: ",").contains { String($0).trimmed(newlines: true).split(separator: "-").first == "en" }
+    }()
+
+    lazy var switchChoice: [XMLElement] = {
+        let eligible = children.filter { $0.attrs["requiredExtensions"] == nil && $0.isForEnglish && !SVGBuilder.ignoredSilently.contains($0.name) }
+        return (eligible.first { SVGBuilder.drawable.contains($0.name) } ?? eligible.first).map { [$0] } ?? []
+    }()
+
     init(name: String, attrs: SVGAttributes = SVGAttributes(), rawDStart: Int32 = -1, rawDEnd: Int32 = -1) {
         self.name = name
         self.attrs = attrs
@@ -1272,20 +1282,10 @@ struct SVGBuilder {
 
     static let drawable: Set<String> = ["g", "svg", "a", "switch", "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]
 
-    static func switchChoice(_ e: XMLElement) -> [XMLElement] {
-        let eligible = e.children.filter { $0.attrs["requiredExtensions"] == nil && isForEnglish($0) && !ignoredSilently.contains($0.name) }
-        return (eligible.first { drawable.contains($0.name) } ?? eligible.first).map { [$0] } ?? []
-    }
-
-    static func isForEnglish(_ e: XMLElement) -> Bool {
-        guard !e.attrs.others.isEmpty, let languages = e.attrs.others["systemLanguage"] else { return true }
-        return languages.lowercased().split(separator: ",").contains { String($0).trimmed(newlines: true).split(separator: "-").first == "en" }
-    }
-
     mutating func element(_ e: XMLElement, isRoot: Bool = false, style parentStyle: SVGStyle, pending: CGAffineTransform, extra: CGAffineTransform = .identity) throws {
         try spendVisit()
         if SVGBuilder.ignoredSilently.contains(e.name) { return }
-        guard SVGBuilder.isForEnglish(e) else { return }
+        guard e.isForEnglish else { return }
         if let message = SVGBuilder.unsupported[e.name] { warn(message); return }
         var p = props(e)
         scanUnsafe(e.attrs)
@@ -1332,7 +1332,7 @@ struct SVGBuilder {
         case "g", "svg", "a", "switch":
             if e.name == "a" { warn("links are not followed; <a> draws as a group") }
             let start = c.nodes.count
-            let children = e.name == "switch" ? SVGBuilder.switchChoice(e) : e.children
+            let children = e.name == "switch" ? e.switchChoice : e.children
             if opacity < 1 || clip >= 0 {
                 try spend()
                 let index = c.nodes.count
@@ -1546,6 +1546,7 @@ struct SVGBuilder {
             attrs[.viewBox] = nil
             if target.name == "symbol" { attrs[.style] = (attrs[.style] ?? "") + ";display:inline !important" }
             g.attrs = attrs
+            g.isForEnglish = target.isForEnglish
         } else {
             g.children = [target]
         }
@@ -1849,7 +1850,7 @@ struct SVGBuilder {
         defer { fontSize = savedFontSize }
         for e in list {
             try spendVisit()
-            guard SVGBuilder.isForEnglish(e) else { continue }
+            guard e.isForEnglish else { continue }
             let p = props(e)
             if reference(p[.mask], kind: "mask") != nil { warn("a mask inside a clipPath is ignored") }
             if p[.display]?.trimmed().lowercased() == "none" { continue }

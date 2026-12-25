@@ -8,10 +8,10 @@ use zune_jpeg::{
     zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
 };
 
-const MAX_FILE_EDGE: usize = 16_384;
-const MAX_FILE_PIXELS: usize = 48 << 20;
+pub(super) const MAX_FILE_EDGE: usize = 16_384;
+pub(super) const MAX_FILE_PIXELS: usize = 48 << 20;
 const MAX_COEFFICIENT_BYTES: usize = 160 << 20;
-const PIXELS_PER_BYTE: usize = 256;
+pub(super) const PIXELS_PER_BYTE: usize = 256;
 
 pub(super) fn fits_file(pixels: usize, bytes: usize) -> bool {
     pixels <= MAX_FILE_PIXELS && pixels / PIXELS_PER_BYTE <= bytes

@@ -41,7 +41,11 @@ final class LoomViewScrolling {
     weak var live: Element?
     var liveObservers: [(id: Int, observer: (Element, Bool) -> Void)] = []
 
-    deinit { for move in moves { move.finish(false) } }
+    deinit {
+        guard moves.contains(where: { !$0.completions.isEmpty }) else { return }
+        let moves = moves
+        DispatchQueue.main.async { for move in moves { move.finish(false) } }
+    }
 
     func index(of element: Element) -> Int? {
         moves.firstIndex { $0.scroll === element }
