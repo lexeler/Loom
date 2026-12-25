@@ -29,9 +29,14 @@ public final class LoomGradientLayer: SimpleLayer {
     override var drawsItself: Bool { true }
 
     var look: Look {
-        let stops = runs?.pose.locations ?? locations?.map(\.doubleValue)
-        let end = runs?.pose.endPoint ?? endPoint
-        return Look(type: type, colors: colors ?? [], locations: stops, start: startPoint, end: end, radius: shownCornerRadius, corners: maskedCorners, size: runFrame.size, scale: max(1, contentsScale))
+        var (colors, stops, start, end) = (colors ?? [], locations?.map(\.doubleValue), startPoint, endPoint)
+        if let pose = runs?.pose {
+            if case let .colors(played)? = pose.plain("colors", over: .colors(colors)) { colors = played }
+            if case let .numbers(played)? = pose.plain("locations", over: .numbers(stops ?? [])) { stops = played }
+            if case let .point(played)? = pose.plain("startPoint", over: .point(start)) { start = played }
+            if case let .point(played)? = pose.plain("endPoint", over: .point(end)) { end = played }
+        }
+        return Look(type: type, colors: colors, locations: stops, start: start, end: end, radius: shownCornerRadius, corners: maskedCorners, size: runFrame.size, scale: max(1, contentsScale))
     }
 
     override var drawnContent: (image: LoomPixelImage, frame: CGRect)? {
@@ -39,6 +44,16 @@ public final class LoomGradientLayer: SimpleLayer {
         guard !look.colors.isEmpty else { return nil }
         if drawn?.look != look { drawn = (look, LoomLayerRaster.gradient(look)) }
         return drawn?.image.map { ($0, CGRect(origin: .zero, size: look.size)) }
+    }
+
+    override func modelValue(of property: String) -> LoomRunValue? {
+        switch property {
+        case "colors": return .plain(.colors(colors ?? []))
+        case "locations": return .plain(.numbers(locations?.map(\.doubleValue) ?? []))
+        case "startPoint": return .plain(.point(startPoint))
+        case "endPoint": return .plain(.point(endPoint))
+        default: return super.modelValue(of: property)
+        }
     }
 }
 
@@ -76,8 +91,9 @@ public final class LoomShapeLayer: SimpleLayer {
     var look: Look? {
         guard let shown = shownPath else { return nil }
         let pose = runs?.pose
-        return Look(path: shown, fill: pose?.fill ?? fillColor, stroke: strokeColor, lineWidth: lineWidth, cap: lineCap, join: lineJoin, miterLimit: miterLimit,
-                    rule: fillRule, strokeStart: strokeStart, strokeEnd: pose?.strokeEnd ?? strokeEnd, scale: max(1, contentsScale))
+        return Look(path: shown, fill: pose?.color("fillColor", over: fillColor) ?? fillColor, stroke: pose?.color("strokeColor", over: strokeColor) ?? strokeColor,
+                    lineWidth: pose?.number("lineWidth", over: lineWidth) ?? lineWidth, cap: lineCap, join: lineJoin, miterLimit: pose?.number("miterLimit", over: miterLimit) ?? miterLimit,
+                    rule: fillRule, strokeStart: pose?.number("strokeStart", over: strokeStart, in: 0 ... 1) ?? strokeStart, strokeEnd: pose?.number("strokeEnd", over: strokeEnd, in: 0 ... 1) ?? strokeEnd, scale: max(1, contentsScale))
     }
 
     var roundedCut: LoomShapePath.Rounded? {
@@ -89,6 +105,19 @@ public final class LoomShapeLayer: SimpleLayer {
         guard let look else { return nil }
         if drawn?.look != look { drawn = (look, LoomLayerRaster.shape(look)) }
         return drawn?.content
+    }
+
+    override func modelValue(of property: String) -> LoomRunValue? {
+        switch property {
+        case "path": return path.map { .path($0) }
+        case "fillColor": return .plain(.color(fillColor ?? .clear))
+        case "strokeColor": return .plain(.color(strokeColor ?? .clear))
+        case "lineWidth": return .number(lineWidth)
+        case "miterLimit": return .number(miterLimit)
+        case "strokeStart": return .number(strokeStart)
+        case "strokeEnd": return .number(strokeEnd)
+        default: return super.modelValue(of: property)
+        }
     }
 }
 

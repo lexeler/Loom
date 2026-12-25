@@ -1,6 +1,6 @@
 {
   "rule": "The rules, state and timing of a control are written once for every platform, in LoomCore or LoomUI (docs/architecture.md, One implementation, thin shells). A new file of LoomDesktop needs a line in Tests/Fixtures/one-implementation.json: under shell or drawing with its reason, or under controls when it only draws a control or passes its input on.",
-  "mostLinesOfScreen": 4329,
+  "mostLinesOfScreen": 4293,
   "shell": {
     "Android.swift": "the Android activity",
     "Bench.swift": "--bench",
@@ -16,6 +16,8 @@
     "FileDrag.swift": "file drags of the system",
     "HostKeystroke.swift": "names of keys for --key",
     "HostMemory.swift": "memory for the bench",
+    "HostedAccess.swift": "what the host says about its rows and views to screen readers",
+    "HostingView.swift": "what a document asks the view that holds it",
     "HostPlatform.swift": "installs the platform services",
     "HostProgram.swift": "the program of an app that shows LoomUI windows",
     "HostWindow.swift": "one window of the program",
@@ -91,6 +93,7 @@
     "SceneGlyphs.swift": "text in a 3D scene",
     "ScenePanels.swift": "panels in a 3D scene",
     "ScreenControls.swift": "what tests and tools do in a view of Linux and Windows",
+    "ScreenSecrets.swift": "forgets the laid out texts of a secret",
     "ShaderChain.swift": "shader passes",
     "ShaderCode.swift": "shader programs for GPUI",
     "ShaderEffect.swift": "shader effects",
@@ -138,6 +141,7 @@
     "Field.swift",
     "FieldSpeech.swift",
     "FieldSpelling.swift",
+    "FileDrops.swift",
     "FireTimer.swift",
     "Flights.swift",
     "FoundText.swift",

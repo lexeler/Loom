@@ -52,6 +52,7 @@ final class HostWindow: LoomRenderWindow {
 
     func ended() {
         PointerLock.end(in: self)
+        screen?.letGoOfFiles()
         flights?.end()
         for layer in layers.reversed() {
             layer.leave()

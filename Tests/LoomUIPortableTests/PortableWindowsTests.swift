@@ -88,6 +88,283 @@ final class PortableWindowsTests: XCTestCase {
         XCTAssertEqual(view.backgroundColor.alpha, 0)
     }
 
+    private func timed(_ check: (_ pass: (Double) -> Void) throws -> Void) rethrows {
+        var now = max(LoomHostClock.now, LoomHostMotion.latest)
+        LoomHostMotion.now = { now }
+        defer {
+            window.root.subviews.forEach { $0.removeFromSuperview() }
+            now += 1000
+            LoomHostMotion.advance(to: now)
+            LoomHostMotion.now = { LoomHostClock.now }
+        }
+        try check { seconds in
+            now += seconds
+            LoomHostMotion.advance(to: now)
+        }
+    }
+
+    private func assert(_ frame: CGRect?, _ expected: CGRect, line: UInt = #line) {
+        guard let frame else { return XCTFail("no frame", line: line) }
+        for (got, wanted) in [(frame.minX, expected.minX), (frame.minY, expected.minY), (frame.width, expected.width), (frame.height, expected.height)] { XCTAssertEqual(got, wanted, accuracy: 1e-6, line: line) }
+    }
+
+    private func popover(_ frame: CGRect = CGRect(x: 60, y: 10, width: 100, height: 60)) throws -> (surface: LoomPopoverSurface, view: LoomHostView, shadow: LoomLayerView, button: LoomHostView) {
+        let button = LoomHostView(frame: CGRect(x: 10, y: 70, width: 40, height: 20)), view = LoomHostView(frame: .zero)
+        window.root.addSubview(button)
+        let surface = LoomPopoverSurface(view, in: window.root, frame: frame, corner: 8, background: .white)
+        return (surface, view, try XCTUnwrap(window.root.subviews.lazy.compactMap { $0 as? LoomLayerView }.first), button)
+    }
+
+    private let spring = { (response: Double, seconds: Double) in CGFloat((1 + 2 * Double.pi / response * seconds) * exp(-2 * Double.pi / response * seconds)) }
+
+    func testAPopoverGrowsOutOfItsSource() throws {
+        try timed { pass in
+            let (surface, view, shadow, button) = try popover(), whole = view.frame
+            var ends: [Bool] = []
+            surface.appear(.classic, from: CGRect(x: 10, y: 5, width: 20, height: 10), of: button) { ends.append($0) }
+            for seconds in [0, 0.1, 0.05] {
+                pass(seconds)
+                let left = spring(0.4, seconds == 0 ? 0 : seconds == 0.1 ? 0.1 : 0.15), size = CGSize(width: 100 * (1 - 0.9 * left), height: 60 * (1 - 0.9 * left))
+                let expected = CGRect(x: 110 - 80 * left - size.width / 2, y: 40 + 40 * left - size.height / 2, width: size.width, height: size.height)
+                assert(view.shownFrame, expected)
+                XCTAssertEqual(shadow.hosted.shownFrame.offsetBy(dx: whole.minX, dy: whole.minY).midX, expected.midX, accuracy: 1e-6)
+                XCTAssertEqual(shadow.hosted.shownScale.width, view.shownScale.width, accuracy: 1e-6)
+                XCTAssertEqual(shadow.shownOpacity, view.shownOpacity, accuracy: 1e-6)
+                XCTAssertEqual(view.shownOpacity == 0, seconds == 0)
+                XCTAssertEqual(ends, [])
+            }
+            pass(0.06)
+            XCTAssertEqual(ends, [true])
+            XCTAssertNotEqual(view.shownFrame, whole)
+            pass(1)
+            XCTAssertEqual(view.shownFrame, whole)
+            XCTAssertEqual(view.shownOpacity, 1)
+        }
+    }
+
+    func testAPopoverIsUncoveredFromItsSource() throws {
+        try timed { pass in
+            let (surface, view, shadow, button) = try popover()
+            var ends: [Bool] = []
+            surface.appear(.reveal, from: button.bounds, of: button) { ends.append($0) }
+            for seconds in [0, 0.05] {
+                pass(seconds)
+                let left = spring(0.25, seconds)
+                assert(view.shownMask?.frame, CGRect(x: -50 * left, y: 60 * left, width: 100 - 60 * left, height: 60 - 40 * left))
+                XCTAssertEqual(view.shownMask?.radius, 8)
+                assert(window.root.subviews[2].frame, CGRect(x: 60 - 50 * left, y: 10 + 60 * left, width: 100 - 60 * left, height: 60 - 40 * left))
+                XCTAssertEqual([window.root.subviews[2].backgroundColor, view.backgroundColor], [.white, .clear])
+                XCTAssertEqual(view.shownFrame, view.frame)
+                XCTAssertEqual(view.shownOpacity, 1)
+                XCTAssertEqual(shadow.shownOpacity == 0, seconds == 0)
+            }
+            XCTAssertEqual(ends, [])
+            pass(1)
+            XCTAssertEqual(ends, [true])
+            XCTAssertNil(view.shownMask)
+            XCTAssertEqual([window.root.subviews[2].backgroundColor, view.backgroundColor], [.clear, .white])
+            XCTAssertEqual(window.root.subviews[2].frame, .zero)
+            surface.move(to: CGRect(x: 50, y: 0, width: 120, height: 90), corner: 9)
+            XCTAssertNil(view.layer?.mask)
+        }
+    }
+
+    func testAPopoverSettlesAsLongAsOnTheMac() throws {
+        for (motion, seconds) in [(LoomPopoverSurface.Motion.classic, 0.6), (.reveal, 0.4)] {
+            try timed { pass in
+                let whole = CGRect(x: 0, y: 0, width: 360, height: 400), (surface, view, shadow, button) = try popover(whole)
+                var ends: [Bool] = []
+                surface.appear(motion, from: button.bounds.offsetBy(dx: 400, dy: 400), of: button) { ends.append($0) }
+                pass(seconds - 0.01)
+                let near = motion == .reveal ? try XCTUnwrap(view.shownMask).frame : view.shownFrame
+                XCTAssertNotEqual(near, whole)
+                for gap in [near.minX, near.minY, near.maxX - 360, near.maxY - 400] { XCTAssertEqual(gap, 0, accuracy: 0.7) }
+                XCTAssertEqual(ends, motion == .reveal ? [] : [true])
+                XCTAssertTrue(LoomHostMotion.isRunning)
+                pass(0.011)
+                XCTAssertEqual(ends, [true])
+                XCTAssertNil(view.shownMask)
+                XCTAssertEqual(view.shownFrame, whole)
+                XCTAssertEqual(shadow.hosted.shownFrame, shadow.hosted.frame)
+                XCTAssertFalse(LoomHostMotion.isRunning)
+                surface.remove()
+            }
+        }
+    }
+
+    func testAPopoverTakesANewColourWhileItIsUncovered() throws {
+        let black = LoomColor(red: 0, green: 0, blue: 0, alpha: 1)
+        for own in [LoomColor.clear, LoomColor(red: 1, green: 0, blue: 0, alpha: 1)] {
+            for closes in [false, true] {
+                try timed { pass in
+                    let view = LoomHostView(frame: .zero)
+                    view.backgroundColor = own
+                    let surface = LoomPopoverSurface(view, in: window.root, frame: CGRect(x: 60, y: 10, width: 100, height: 60), corner: 8, background: .white)
+                    surface.appear(.reveal, from: .zero, of: window.root) { _ in }
+                    pass(0.05)
+                    surface.tint(black)
+                    let shown = own == .clear ? black : own
+                    XCTAssertEqual(window.root.subviews.map(\.backgroundColor), [.clear, shown, .clear])
+                    if !closes { pass(1) }
+                    if !closes { XCTAssertEqual(view.backgroundColor, shown) }
+                    surface.remove()
+                    XCTAssertEqual(view.backgroundColor, own)
+                }
+            }
+        }
+    }
+
+    func testAPopoverGivesTheMaskOfItsViewBack() throws {
+        for closes in [false, true] {
+            try timed { pass in
+                let (surface, view, _, button) = try popover(), own = SimpleLayer()
+                view.layer?.mask = own
+                surface.appear(.reveal, from: button.bounds, of: button) { _ in }
+                pass(0.05)
+                XCTAssertNotNil(view.shownMask)
+                if closes { surface.remove() } else { pass(1) }
+                XCTAssertTrue(view.layer?.mask === own)
+                XCTAssertNil(view.shownMask)
+            }
+        }
+    }
+
+    func testAPopoverGrowsOutOfAScrolledOrTurnedSource() throws {
+        for (turned, offset) in [(false, 0.0), (false, 30), (true, 30)] {
+            for motion in [LoomPopoverSurface.Motion.classic, .reveal] {
+                try timed { pass in
+                    let scroll = ScrollView(frame: CGRect(x: 10, y: 20, width: 80, height: 60)), page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 200)), button = LoomHostView(frame: CGRect(x: 5, y: 40, width: 20, height: 10))
+                    window.root.addSubview(scroll)
+                    scroll.documentView = page
+                    page.addSubview(button)
+                    scroll.contentView.scroll(to: CGPoint(x: 0, y: offset))
+                    if turned { scroll.frameCenterRotation = 180 }
+                    let (surface, view, _, _) = try popover(), source = turned ? CGRect(x: 65, y: 60, width: 20, height: 10) : CGRect(x: 15, y: 60 - offset, width: 20, height: 10)
+                    surface.appear(motion, from: button.bounds, of: button) { _ in }
+                    pass(0)
+                    if motion == .reveal { assert(view.shownMask?.frame.offsetBy(dx: 60, dy: 10), source) } else { assert(view.shownFrame, CGRect(x: source.midX - 5, y: source.midY - 3, width: 10, height: 6)) }
+                    surface.remove()
+                }
+            }
+        }
+    }
+
+    func testAWindowClosedWhileAPopoverOpensLeavesNoMotion() throws {
+        for motion in [LoomPopoverSurface.Motion.classic, .reveal, .bottomRight] {
+            for removes in [true, false] {
+                try timed { pass in
+                    let (surface, view, shadow, button) = try popover()
+                    var ends = 0
+                    surface.appear(motion, from: button.bounds, of: button) { _ in ends += 1 }
+                    pass(0.05)
+                    window.close()
+                    if removes { surface.remove() } else { pass(1) }
+                    XCTAssertEqual(ends, 1)
+                    XCTAssertFalse(LoomHostMotion.isRunning)
+                    XCTAssertFalse(view.isAnimatingKeyframes || shadow.hosted.isMoving)
+                    XCTAssertNil(view.shownMask)
+                    XCTAssertEqual(view.superview == nil, removes)
+                    XCTAssertEqual(view.backgroundColor, removes ? .clear : .white)
+                }
+            }
+        }
+    }
+
+    func testAPopoverThatClosesWhileItOpensLeavesNothingBehind() throws {
+        for motion in [LoomPopoverSurface.Motion.classic, .reveal, .bottomRight] {
+            try timed { pass in
+                let (surface, view, shadow, button) = try popover()
+                var ends: [Bool] = [], closed = 0
+                surface.appear(motion, from: button.bounds, of: button) { ends.append($0) }
+                pass(0.05)
+                let shown = view.shownOpacity
+                surface.fade { closed += 1 }
+                XCTAssertEqual(view.shownOpacity, shown, accuracy: 1e-6)
+                pass(0.05)
+                XCTAssertLessThan(view.shownOpacity, shown)
+                XCTAssertLessThan(shadow.shownOpacity, 1)
+                XCTAssertEqual(closed, 0)
+                pass(0.11)
+                XCTAssertEqual(closed, 1)
+                XCTAssertEqual(window.root.subviews.dropFirst().map(\.shownOpacity), [0, 0, 0])
+                surface.remove()
+                XCTAssertEqual(ends.count, 1)
+                XCTAssertEqual(window.root.subviews, [button])
+                XCTAssertFalse(view.isAnimatingKeyframes)
+                XCTAssertFalse(LoomHostMotion.isRunning)
+                XCTAssertNil(view.layer?.mask)
+                XCTAssertEqual(view.shownFrame, .zero)
+                XCTAssertEqual(view.shownOpacity, 1)
+            }
+        }
+    }
+
+    func testAPopoverResizedWhileItOpensEndsInItsNewPlace() throws {
+        let next = CGRect(x: 50, y: 20, width: 120, height: 50)
+        for motion in [LoomPopoverSurface.Motion.classic, .reveal] {
+            try timed { pass in
+                let (surface, view, shadow, button) = try popover()
+                surface.appear(motion, from: button.bounds, of: button) { _ in }
+                pass(0.05)
+                surface.move(to: next, corner: 9)
+                pass(0.05)
+                if motion == .reveal {
+                    let left = spring(0.25, 0.1), shown = CGRect(x: 50 - 40 * left, y: 20 + 50 * left, width: 120 - 80 * left, height: 50 - 30 * left)
+                    assert(view.shownMask?.frame, shown.offsetBy(dx: -50, dy: -20))
+                    assert(window.root.subviews[2].frame, shown)
+                    XCTAssertEqual(view.shownMask?.radius, 9)
+                }
+                pass(1)
+                XCTAssertEqual(view.shownFrame, next)
+                XCTAssertEqual(shadow.frame, next)
+                XCTAssertEqual(shadow.hosted.shownFrame, shadow.hosted.frame)
+                XCTAssertNil(view.shownMask)
+                XCTAssertEqual(window.root.subviews[2].frame, .zero)
+            }
+        }
+    }
+
+    func testAViewRemovedWhileItOpensCanBeShownAgain() throws {
+        for motion in [LoomPopoverSurface.Motion.classic, .reveal] {
+            try timed { pass in
+                let (surface, view, _, button) = try popover()
+                var ends: [Bool] = []
+                surface.appear(motion, from: button.bounds, of: button) { ends.append($0) }
+                pass(0.05)
+                surface.remove()
+                XCTAssertEqual(ends, [false])
+                XCTAssertEqual(view.cornerRadius, 0)
+                let frame = CGRect(x: 0, y: 0, width: 80, height: 50), again = LoomPopoverSurface(view, in: window.root, frame: frame, corner: 6, background: .white)
+                XCTAssertEqual(view.shownFrame, frame)
+                XCTAssertEqual(view.shownOpacity, 1)
+                XCTAssertEqual(view.cornerRadius, 6)
+                XCTAssertNil(view.shownMask)
+                pass(1)
+                XCTAssertEqual(view.shownFrame, frame)
+                XCTAssertEqual(ends, [false])
+                again.remove()
+            }
+        }
+    }
+
+    func testOnlyThePopoverItselfTakesPressesAndASecondOneLiesAbove() throws {
+        try timed { pass in
+            let (surface, view, _, button) = try popover(), second = LoomHostView(frame: .zero)
+            surface.appear(.reveal, from: button.bounds, of: button) { _ in }
+            pass(0.02)
+            XCTAssertTrue(window.root.subviews[2].frame.contains(CGPoint(x: 40, y: 75)))
+            XCTAssertTrue(window.root.hitTest(CGPoint(x: 40, y: 75)) === button)
+            XCTAssertTrue(window.root.hitTest(CGPoint(x: 165, y: 40)) === window.root)
+            let other = LoomPopoverSurface(second, in: window.root, frame: CGRect(x: 100, y: 20, width: 90, height: 40), corner: 8, background: .white)
+            XCTAssertTrue(window.root.subviews[3] === view)
+            XCTAssertEqual(window.root.subviews.count, 7)
+            XCTAssertTrue(window.root.subviews.last === second)
+            XCTAssertTrue(window.root.hitTest(CGPoint(x: 120, y: 30)) === second)
+            other.remove()
+            XCTAssertEqual(window.root.subviews.count, 4)
+        }
+    }
+
     func testAFloatingPictureLeavesWithItsOwner() throws {
         let image = try XCTUnwrap(LoomBitmap.image([0, 0, 0, 0], width: 1, height: 1, bytesPerRow: 4, space: LoomRasterSpace.sRGB))
         var picture: LoomFloatingPicture? = LoomFloatingPicture(image, frame: CGRect(x: 0, y: 0, width: 10, height: 10), in: window)

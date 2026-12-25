@@ -27,11 +27,15 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
 
     func posedFrame(of element: Element) -> CGRect { posed(element.frame, of: element) }
 
-    func posedFrame(of element: Element, in root: Element) -> CGRect {
-        posed(element.frame, of: element, in: root).offsetBy(dx: -root.frame.minX, dy: -root.frame.minY)
+    func posedLayerFrame(of element: Element) -> CGRect { posed(Self.layerFrame(of: element), of: element) }
+
+    func posedLayerFrame(of element: Element, in root: Element) -> CGRect {
+        posed(Self.layerFrame(of: element), of: element, in: root).offsetBy(dx: -root.frame.minX, dy: -root.frame.minY)
     }
 
     func placedFrame(of element: Element) -> CGRect { lifted(element.frame, above: element) }
+
+    private static func layerFrame(of element: Element) -> CGRect { element.insetsLayer ? element.frame.inset(by: element.style.padding) : element.frame }
 
     func posedPoint(_ local: CGPoint, in element: Element) -> CGPoint {
         posed(CGRect(x: element.frame.minX + local.x, y: element.frame.minY + local.y, width: 0, height: 0), of: element).origin

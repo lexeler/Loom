@@ -451,7 +451,7 @@ public enum LoomPortableCheck {
         )
     }
 
-    static func checkTestCommands(_ tests: [LoomFixtureBlock], file: URL) -> [LoomCheckIssue] {
+    package static func checkTestCommands(_ tests: [LoomFixtureBlock], file: URL) -> [LoomCheckIssue] {
         var issues: [LoomCheckIssue] = []
         for test in tests {
             for (index, step) in test.steps.enumerated() {

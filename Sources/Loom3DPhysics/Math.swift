@@ -22,6 +22,11 @@ let p3Huge: Float = 1e18
     return l < 1e-12 ? V3(0, 0, 0) : v / l
 }
 
+@inline(__always) func p3Rotation(_ rotation: Quat) -> Quat {
+    let length = simd_length(rotation.vector)
+    return length > 1e-6 ? Quat(vector: rotation.vector / length) : p3Identity
+}
+
 @inline(__always) func rotate(_ q: Quat, _ v: V3) -> V3 {
     let u = q.imag
     let t = 2 * simd_cross(u, v)

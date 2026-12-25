@@ -13,6 +13,7 @@ public enum LoomCaches {
 
     public static func purge() {
         TextRasterizer.shared.purge()
+        LoomBitmap.purgePools()
         LoomSharedTextBoxes.shared.removeAll()
         LoomGlyphInk.shared.purge()
         ImageLayer.cache.removeAll()

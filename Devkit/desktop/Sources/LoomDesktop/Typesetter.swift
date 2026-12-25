@@ -231,6 +231,7 @@ final class TextLayout {
 final class TextBlock {
     let layout: TextLayout
     let smooth: Bool
+    let secret: Bool
     let id: UInt32
     let widths: [Double]
     let quotes: [QuoteBox]
@@ -239,6 +240,7 @@ final class TextBlock {
     var caretPlaces: [[Int]: LoomCaretPlaces] = [:]
     private(set) var strikes: [(line: Int, rect: CGRect, ink: Ink)] = []
     var stamp = 0 { didSet { layout.stamp = stamp } }
+    private var secretPieces: [Range<Int>: (piece: LoomTextPiece, stamp: Int)] = [:]
 
     var lines: Int { bounds.count }
     var size: CGSize { layout.size }
@@ -260,6 +262,7 @@ final class TextBlock {
     fileprivate init(_ key: Typesetter.Key, titles: [TextBlock?] = [], layout: TextLayout, shaper: HostTextShaper) {
         self.layout = layout
         smooth = key.smooth
+        secret = key.secret
         quotes = layout.boxes.map { QuoteBox(frame: $0.frame, quote: key.quotes[$0.quote].quote, title: titles[$0.quote]) }
         loom_text_begin()
         for span in key.spans {
@@ -320,7 +323,24 @@ final class TextBlock {
         if !rect.isEmpty { strikes.append((line, rect, ink)) }
     }
 
-    deinit { loom_text_free(id) }
+    deinit {
+        loom_text_free(id)
+        for entry in secretPieces.values { loom_text_free(entry.piece.id) }
+    }
+
+    fileprivate func secretPiece(_ range: Range<Int>, at frame: Int, _ make: () -> LoomTextPiece) -> LoomTextPiece {
+        if let known = secretPieces[range]?.piece {
+            secretPieces[range]?.stamp = frame
+            return known
+        }
+        for (range, entry) in secretPieces where entry.stamp + 2 < frame {
+            loom_text_free(entry.piece.id)
+            secretPieces[range] = nil
+        }
+        let made = make()
+        if made.id != 0 { secretPieces[range] = (made, frame) }
+        return made
+    }
 
     func x(_ line: Int, _ byte: Int) -> Double { Double(loom_text_x(id, UInt32(line), UInt32(byte))) }
     func byte(_ line: Int, _ x: Double) -> Int { Int(loom_text_byte(id, UInt32(line), Float(x))) }
@@ -557,6 +577,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     let spoilers = Spoilers()
     var textFieldInset: CGFloat = 8
     var measureChild: ((Element, CGSize) -> CGSize?)?
+    var measureNative: ((Element, CGFloat) -> CGSize?)?
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { block, mark, origin in
         let region: TextBlock.Region = mark.spoiler && mark.shown == 0 ? .spoiler : .link
         return block.rects(mark.start, mark.end, for: region, origin: origin)
@@ -586,6 +607,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     private var splitLength = 0
     static let splitCapacity = 1 << 15
     private(set) var secrets: [String: String] = [:]
+    struct SecretText {
+        weak var element: Element?
+        let name: String
+    }
+    private(set) var secretTexts: [ObjectIdentifier: SecretText] = [:]
     private var frame = 0
     private var waiting: [ObjectIdentifier: (element: Element, images: Set<String>)] = [:]
 
@@ -611,6 +637,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         }
         frame += 1
         guard frame % 8 == 0 else { return }
+        if !secretTexts.isEmpty { secretTexts = secretTexts.filter { $0.value.element != nil } }
         (olderSplits, splits, splitLength) = (splits, [:], 0)
         (olderStarts, starts) = (starts, [:])
         (olderStreamLayouts, streamLayouts) = (streamLayouts, [:])
@@ -706,12 +733,17 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     private func piece(of block: TextBlock, from: Int, to: Int, token: Bool, bytes: () -> Range<UInt32>) -> LoomTextPiece {
+        func make() -> LoomTextPiece {
+            let bytes = bytes()
+            return loom_text_piece(block.id, bytes.lowerBound, bytes.upperBound, token)
+        }
+        if block.secret { return block.secretPiece(from..<to, at: frame, make) }
         let key = PieceKey(id: block.id, from: from, to: to)
         if let known = pieces[key] {
             pieces[key]?.stamp = frame
             return known.piece
         }
-        let bytes = bytes(), piece = loom_text_piece(block.id, bytes.lowerBound, bytes.upperBound, token)
+        let piece = make()
         if piece.id != 0 { pieces[key] = (piece, frame) }
         return piece
     }
@@ -936,7 +968,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func block(_ e: Element, width: CGFloat) -> TextBlock { block(e, text(e), width: width) }
 
     func block(_ e: Element, _ text: ElementText, width: CGFloat) -> TextBlock {
-        let made = text.block(width: width) { block(e, content: text.content, width: width) }
+        let made = text.block(width: width) { block(e, content: text.content, width: width) }, id = ObjectIdentifier(e)
+        if made.secret || secretTexts[id] != nil { secretTexts[id] = SecretText(element: e, name: e.style.secretText) }
         keep(made)
         return made
     }
@@ -1016,6 +1049,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func mediaSize(_ element: Element, offered: CGSize) -> CGSize? { measureChild?(element, offered) }
 
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
+        if let size = measureNative?(element, maxWidth) { return size }
         let s = element.style
         switch element.kind {
         case .segments:

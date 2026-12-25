@@ -488,17 +488,47 @@ public enum LoomText {
         i == bytes.count || bytes[i] < 0x80 || startsUnjoined(bytes[i])
     }
 
-    @available(macOS 26, *)
-    static func literalMatches(of part: String, in text: String) -> [Int]? {
-        literalMatches(part.utf8.span, text.utf8.span, text)
+    private static func standsAlone(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0A, 0x20 ... 0x7E, 0xAB, 0xBB, 0xC0 ... 0x24F, 0x400 ... 0x482, 0x48A ... 0x52F:
+            return true
+        case 0x5D0 ... 0x5EA, 0x60C, 0x620 ... 0x64A, 0x671 ... 0x6D3, 0x2010 ... 0x2027:
+            return true
+        case 0x3001, 0x3002, 0x3008 ... 0x3011, 0x3041 ... 0x3096, 0x30A1 ... 0x30FC, 0x4E00 ... 0x9FFF, 0xAC00 ... 0xD7A3, 0xFF01 ... 0xFF5E:
+            return true
+        case 0x1F300 ... 0x1F3FA, 0x1F400 ... 0x1F64F, 0x1F680 ... 0x1F6FF, 0x1F900 ... 0x1F9FF:
+            return true
+        default:
+            return false
+        }
     }
 
     @available(macOS 26, *)
-    private static func literalMatches(_ needle: Span<UInt8>, _ bytes: Span<UInt8>, _ text: String) -> [Int]? {
+    private static func hasWindowsLines(_ bytes: Span<UInt8>) -> Bool {
+        var previous: UInt8 = 0
+        for i in bytes.indices {
+            if previous == 13, bytes[i] == 10 { return true }
+            previous = bytes[i]
+        }
+        return false
+    }
+
+    @available(macOS 26, *)
+    static func literalMatches(of part: String, in text: String) -> [Int]? {
+        literalMatches(part.utf8.span, text.utf8.span, text) {
+            part.unicodeScalars.first.map(standsAlone) == true && part.unicodeScalars.last.map(standsAlone) == true
+        }
+    }
+
+    @available(macOS 26, *)
+    private static func literalMatches(_ needle: Span<UInt8>, _ bytes: Span<UInt8>, _ text: String, standsAlone: () -> Bool) -> [Int]? {
         let length = needle.count
         let isPrintable: (UInt8) -> Bool = { (32 ... 126).contains($0) }
-        guard length > 0, isPrintable(needle[0]) || startsUnjoined(needle[0]),
-              isPrintable(needle[length - 1]) || length > 1 && startsUnjoined(needle[length - 2]) else { return nil }
+        guard length > 0 else { return nil }
+        let startsApart = isPrintable(needle[0]) || startsUnjoined(needle[0])
+        let endsApart = isPrintable(needle[length - 1]) || length > 1 && startsUnjoined(needle[length - 2])
+        guard startsApart && endsApart || standsAlone() else { return nil }
+        if needle[0] == 10, hasWindowsLines(bytes) { return nil }
         var matches: [Int] = []
         var start = 0
         while let at = find(bytes, needle, from: start) {
@@ -873,7 +903,7 @@ public enum LoomText {
     }
 
     @available(macOS 26, *)
-    private static func simpleUTF8Bounds(_ bytes: Span<UInt8>, from: Int, to: Int?) -> (start: Int, end: Int)? {
+    private static func simpleUTF8Bounds(_ bytes: Span<UInt8>, from: Int, to: Int?) -> (start: Int, end: Int, exactEnd: Bool)? {
         let total = bytes.count
         let targetEnd = to.map { Swift.max(from, $0) }
         var i = 0
@@ -900,18 +930,23 @@ public enum LoomText {
                 return nil
             }
             if endByte >= 0 {
-                return (startByte, endByte)
+                return (startByte, endByte, true)
             }
             i += step
             charIndex += 1
             if startByte < 0, charIndex == from { startByte = i }
             if let targetEnd, endByte < 0, charIndex == targetEnd { endByte = i }
         }
-        if startByte < 0 { return (total, total) }
-        return (startByte, endByte >= 0 ? endByte : total)
+        if startByte < 0 { return (total, total, false) }
+        return (startByte, endByte >= 0 ? endByte : total, endByte >= 0)
     }
 
     static func substring(_ text: String, from: Int, to: Int?) -> String {
+        var hint: (text: String, pos: Int, byte: Int)? = nil
+        return substring(text, from: from, to: to, hint: &hint)
+    }
+
+    static func substring(_ text: String, from: Int, to: Int?, hint: inout (text: String, pos: Int, byte: Int)?) -> String {
         let from = Swift.max(0, from)
         let bytes = text.utf8
         if from == 0, to == 1 {
@@ -951,8 +986,29 @@ public enum LoomText {
             #else
             let span = text.utf8.span
             #endif
+            if let cached = hint, from >= cached.pos, cached.byte <= span.count, identical(cached.text, text) {
+                let base = bytes.index(bytes.startIndex, offsetBy: cached.byte)
+                let start: String.Index
+                if from == cached.pos {
+                    start = base
+                } else {
+                    guard let s = text.index(base, offsetBy: from - cached.pos, limitedBy: text.endIndex) else { return "" }
+                    start = s
+                }
+                guard let to else {
+                    if from > cached.pos { hint = (text, from, bytes.distance(from: bytes.startIndex, to: start)) }
+                    return String(text[start...])
+                }
+                if to <= from { return "" }
+                if let end = text.index(start, offsetBy: to - from, limitedBy: text.endIndex) {
+                    hint = (text, to, bytes.distance(from: bytes.startIndex, to: end))
+                    return String(text[start..<end])
+                }
+                return String(text[start...])
+            }
             if let bounds = simpleUTF8Bounds(span, from: from, to: to) {
                 if bounds.start >= bounds.end { return "" }
+                if let to, bounds.exactEnd { hint = (text, Swift.max(from, to), bounds.end) }
                 if bounds.start == 0, bounds.end == span.count { return text }
                 let start = bytes.index(bytes.startIndex, offsetBy: bounds.start)
                 let end = bytes.index(start, offsetBy: bounds.end - bounds.start)
@@ -968,15 +1024,30 @@ public enum LoomText {
             let end = bytes.index(start, offsetBy: stop - from)
             return String(text[start..<end])
         }
-        guard let start = text.index(text.startIndex, offsetBy: from, limitedBy: text.endIndex) else {
-            return ""
+        let start: String.Index
+        if let cached = hint, from >= cached.pos, cached.byte <= bytes.count, identical(cached.text, text) {
+            let base = bytes.index(bytes.startIndex, offsetBy: cached.byte)
+            if from == cached.pos {
+                start = base
+            } else {
+                guard let s = text.index(base, offsetBy: from - cached.pos, limitedBy: text.endIndex) else { return "" }
+                start = s
+            }
+        } else {
+            guard let s = text.index(text.startIndex, offsetBy: from, limitedBy: text.endIndex) else { return "" }
+            start = s
         }
         guard let to else {
+            if from > 0 { hint = (text, from, bytes.distance(from: bytes.startIndex, to: start)) }
             return String(text[start...])
         }
         let length = Swift.max(from, to) - from
-        let end = text.index(start, offsetBy: length, limitedBy: text.endIndex) ?? text.endIndex
-        return String(text[start..<end])
+        if length == 0 { return "" }
+        if let end = text.index(start, offsetBy: length, limitedBy: text.endIndex) {
+            hint = (text, from + length, bytes.distance(from: bytes.startIndex, to: end))
+            return String(text[start..<end])
+        }
+        return String(text[start...])
     }
 
     static func search(_ text: String.UTF8View, _ part: String.UTF8View) -> Bool {

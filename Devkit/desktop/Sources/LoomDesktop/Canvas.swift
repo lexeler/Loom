@@ -566,7 +566,7 @@ struct Canvas {
         return loom_fade_end(body(canvas) ? Float(alpha) : 0)
     }
 
-    func mixed(_ e: Element, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
+    func mixed(_ e: Element?, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
         guard supportsBlendCapture, loom_fade_begin() else { return false }
         var canvas = self
         (canvas.alpha, canvas.fade, canvas.mixing) = (1, fade * alpha, e)

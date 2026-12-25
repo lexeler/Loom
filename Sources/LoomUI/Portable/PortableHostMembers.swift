@@ -32,7 +32,16 @@ public struct LoomHostAccessibility {
     public var press: (() -> Bool)?
     public var showMenu: (() -> Bool)?
     public weak var parent: LoomHostView?
+    public var isElement = true
+    public var isFocused = false
+    public var isSecure = false
+    public var screenFrame: CGRect?
+    public var children: [Any] = []
+    public var adjust: ((_ up: Bool) -> Bool)?
+    public var reveal: (() -> Bool)?
     public init() {}
+
+    public func isWithheld(readsSensitive: Bool) -> Bool { role == "none" || role == "sensitive" && !readsSensitive }
 }
 
 func inPaintOrder<Item>(_ items: [Item], _ depth: (Item) -> CGFloat) -> [Item] {
@@ -57,10 +66,27 @@ public extension LoomView {
     }
 
     func setAccessibilityParent(_ parent: LoomHostView?) { accessibility.parent = parent }
-    func setAccessibilityValue(_ value: Any?) { accessibility.value = value }
-    func setAccessibilityHelp(_ help: String?) { accessibility.help = help }
-    func setAccessibilitySelected(_ selected: Bool) { accessibility.isSelected = selected }
-    func setAccessibilityEnabled(_ enabled: Bool) { accessibility.isEnabled = enabled }
+    func setAccessibilityValue(_ value: Any?) {
+        let previous = accessibility.value.map { String(describing: $0) }
+        accessibility.value = value
+        if previous != value.map({ String(describing: $0) }) { LoomHostMotion.requestFrame() }
+    }
+    func setAccessibilityHelp(_ help: String?) { describe(\.help, help) }
+    func setAccessibilitySelected(_ selected: Bool) { describe(\.isSelected, selected) }
+    func setAccessibilityEnabled(_ enabled: Bool) { describe(\.isEnabled, enabled) }
+
+    private func describe<Value: Equatable>(_ part: WritableKeyPath<LoomHostAccessibility, Value>, _ value: Value) {
+        guard accessibility[keyPath: part] != value else { return }
+        accessibility[keyPath: part] = value
+        LoomHostMotion.requestFrame()
+    }
+
+    func hostedAccessibilityChildren(of parts: [Any]) -> [Any]? {
+        let list = trust == .app && !usesAppKitAccessibility ? hostedAccessibilityList.flatMap { $0.isEnabled() ? $0 : nil } : nil
+        func defaults() -> [Any] { list.map { $0.rows() + $0.supplementaryViews() } ?? parts }
+        if let hostAccessibilityChildren { return hostAccessibilityChildren(defaults) ?? [] }
+        return list == nil ? nil : defaults()
+    }
     func shownOpacity(of element: Element) -> Double? { surface.shownOpacity(of: element) }
 }
 
@@ -69,7 +95,8 @@ public extension LoomHostView {
         var isDetached = false
         for view in sequence(first: self, next: \.viewAround) {
             let document = view as? LoomView
-            if view !== self, !isDetached, document?.isAccessibilityHidden == true { return true }
+            if view !== self, !isDetached, document?.isAccessibilityHidden == true, document?.hostAccessibilityChildren == nil { return true }
+            if let spoken = document?.accessibility, spoken.isWithheld(readsSensitive: readsSensitive) || spoken.isSecure && view !== self { return true }
             if document?.hostAccessibilityParent != nil { isDetached = true }
             guard let page = view.superview as? LoomView else { continue }
             if let element = page.element(mounting: view) {
@@ -80,7 +107,7 @@ public extension LoomHostView {
     }
 }
 
-private extension LoomHostView {
+@_spi(LoomDesktop) public extension LoomHostView {
     var viewAround: LoomHostView? {
         superview ?? (self as? LoomView)?.documentLayer.flatMap { layer in sequence(first: layer, next: \.superlayer).first { $0.keeper != nil && ($0 is LoomViewLayer || $0.superlayer == nil) }?.keeper }
     }

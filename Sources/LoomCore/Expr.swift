@@ -1085,8 +1085,19 @@ public enum VM {
                             stack.append(.null)
                         } else if nextFn == .contains {
                             stack.append(.bool(LoomText.containsLower(text, needle)))
+                        } else if needle.utf8.count <= stringLimit {
+                            let idx: Int
+                            if let cached = stack.lastIndexOfLower,
+                               LoomText.identical(cached.text, text),
+                               LoomText.identical(cached.needle, needle) {
+                                idx = cached.index
+                            } else {
+                                idx = LoomText.indexOfLower(text, needle)
+                                stack.lastIndexOfLower = (text, needle, idx)
+                            }
+                            stack.append(.int(idx))
                         } else {
-                            stack.append(needle.utf8.count <= stringLimit ? .int(LoomText.indexOfLower(text, needle)) : .null)
+                            stack.append(.null)
                         }
                         pc += 2
                         break

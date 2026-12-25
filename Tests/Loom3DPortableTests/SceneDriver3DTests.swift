@@ -918,6 +918,27 @@ final class SceneDriver3DTests: XCTestCase {
         XCTAssertEqual(try pixel(own) { $0.finishTexture = 2 }, try pixel(own) { _ in })
     }
 
+    func testAModelWithoutASkeletonFollowsItsMorphs() throws {
+        let mesh = ModelPreviewPayload.Mesh(positions: [-1, -1, 0, 0, -1, 0, 0, 1, 0, -1, 1, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], texcoords: [], indices: [0, 1, 2, 0, 2, 3], material: -1,
+                                            morphTargets: [.init(positions: [2, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0, 0])], morphWeights: [0])
+        let track = ModelPreviewPayload.MorphTrack(meshIndex: 0, times: [0, 1], weights: [0, 1])
+        let payload = ModelPreviewPayload(meshes: [mesh], materials: [], textures: [], morphClips: [.init(name: "slide", duration: 1, tracks: [track])])
+        let asset = try Model3DAsset(id: "sign", payload: ModelPreviewPayload.decode(payload.encoded(), limits: .standard))
+        let look = ".material(.unlit(\"#ff0000\"))"
+        let stage = try Stage(scene("Model(\"sign\").play(\"slide\", loop: false)\(look); Model(\"sign\").position([0, 3, 0])\(look)",
+                                    "camera: .ortho(size: 8, position: [0, 0, 10], target: [0, 0, 0]), background: \"#0000ff\""), resolver: { _ in asset })
+        XCTAssertTrue(stage.draw())
+        XCTAssertTrue(stage.driver.wantsClock)
+        XCTAssertEqual(stage.pixel(44, 50), red)
+        XCTAssertEqual(stage.pixel(68, 50), blue)
+        for _ in 0..<30 { stage.driver.advance(0.05) }
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(44, 50), blue)
+        XCTAssertEqual(stage.pixel(68, 50), red)
+        XCTAssertEqual(stage.pixel(44, 12), red)
+        XCTAssertFalse(stage.driver.wantsClock)
+    }
+
     func testATextureRepeatsAndIsFiltered() throws {
         let pixels = Data([255, 0, 0, 255, 0, 255, 0, 255])
         let texture = try XCTUnwrap(RasterTexture3D(ModelTexture3D(ModelPreviewPayload.Texture(width: 2, height: 1, pixels: pixels))))

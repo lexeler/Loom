@@ -3,6 +3,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 import LoomFuzz
+import LoomLanguageServer
 import LoomTools
 
 public struct LoomCommandLine {
@@ -48,6 +49,8 @@ public struct LoomCommandLine {
           \(command) docs [topic|Name|search text|id]  embedded documentation: start, state, lists, overlays, testing, …; one view or modifier; a ranked search in English; one section by id
           \(command) tools                        the agent tools as JSON schemas
           \(command) tool <name> ['<json args>']  runs one agent tool, prints JSON (e.g. \(command) tool loom_render '{"id":"\(host.profile.tooling.exampleScreenID)"}')
+          \(command) lsp [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
+                                             a language server for .loom files over stdin and stdout
           \(command) fuzz [--seconds N] [--seed S] [--targets decoder,compiler,vm,runtime,json,regex,date,modelPayload,audioPayload,gltf,shader,spelling,zstandard] [--out dir]
                                              fuzzes in child processes; saves the input of every crash or hang, exits 1 on any
         options for docs/tool: --repo <checkout root> --overrides <dir> --out <render dir>
@@ -110,6 +113,7 @@ public struct LoomCommandLine {
     private mutating func run() -> Never {
         LoomHostProfile.current = host.profile
         LoomCompilation.useInProcessCompiler()
+        if args.count > 1, args[1] == "lsp" { exit(LoomLanguageServer.serve(Array(args.dropFirst(2)), host: host.profile, command: host.command)) }
         let developerCLI = ProcessInfo.processInfo.environment["LOOM_DEVELOPER_CLI"] == "1"
         let developerCommand = args.count > 1 && LoomDeveloperCommand.commands.contains(args[1]) &&
             (args[1] != "docs" || args.contains("--json") || docsWords.first == "cli")

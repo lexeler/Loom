@@ -142,6 +142,41 @@ final class FocusTraversalTests: XCTestCase {
         XCTAssertEqual(order(session.runtime).map { $0.style.id }, ["search", "close"])
     }
 
+    func testTheRingFollowsTheFramesAHostDraws() throws {
+        let session = try session("ScrollView { VStack(spacing: 0) { Button(\"Close\") {}.frame(width: 40, height: 20) } }")
+        let runtime = session.runtime
+        let button = try XCTUnwrap(order(runtime).first)
+        let moved = { (e: Element) in LoomFocusTraversal.absoluteFrame(e).offsetBy(dx: 10, dy: 30) }
+        let ring = try XCTUnwrap(LoomFocusTraversal.ring(around: button, in: runtime, drawn: moved))
+        XCTAssertEqual(ring.frame, moved(button).insetBy(dx: -3, dy: -3).intersection(moved(runtime.root).insetBy(dx: -3, dy: -3)))
+        let away = { (e: Element) in LoomFocusTraversal.absoluteFrame(e).offsetBy(dx: 0, dy: e === button ? 500 : 0) }
+        XCTAssertNil(LoomFocusTraversal.ring(around: button, in: runtime, drawn: away))
+    }
+
+    func testAHiddenOrRemovedViewHasNoRing() throws {
+        let session = try session("""
+        state own = false
+        state outer = false
+        state shown = true
+        ScrollView { VStack(spacing: 0) { if shown { HStack { Button("Close") {}.hidden(own) }.hidden(outer) } } }
+        """)
+        let runtime = session.runtime
+        let button = try XCTUnwrap(order(runtime).first)
+        func ring() -> CGRect? {
+            _ = session.layout(in: size)
+            return LoomFocusTraversal.ring(around: button, in: runtime)?.frame
+        }
+        XCTAssertNotNil(ring())
+        for name in ["own", "outer"] {
+            runtime.set(name, .bool(true))
+            XCTAssertNil(ring(), name)
+            runtime.set(name, .bool(false))
+            XCTAssertNotNil(ring(), name)
+        }
+        runtime.set("shown", .bool(false))
+        XCTAssertNil(ring())
+    }
+
     func testRevealUsesTheUpdatedInnerOffsetBeforeScrollingTheParent() throws {
         let session = try session("""
         ScrollView {

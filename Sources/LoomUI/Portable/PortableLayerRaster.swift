@@ -152,11 +152,10 @@ enum LoomLayerRaster {
         guard depth < deepest, !layer.isHidden else { return .null }
         let bounds = ownBounds(layer)
         var result = CGRect.null
-        if layer.shownBackground != nil || layer.borderWidth > 0 || layer is LoomGradientLayer { result = bounds }
-        if let shape = layer as? LoomShapeLayer, let path = shape.shownPath {
-            let width = shape.strokeColor == nil ? 0 : shape.lineWidth
-            let grown = reach(width: width, join: shape.lineJoin, miterLimit: shape.miterLimit)
-            result = result.union(path.boundingBoxOfPath.insetBy(dx: -grown, dy: -grown))
+        if layer.shownBackground != nil || layer.shownBorderWidth > 0 || layer is LoomGradientLayer { result = bounds }
+        if let look = (layer as? LoomShapeLayer)?.look {
+            let grown = reach(width: look.stroke == nil ? 0 : look.lineWidth, join: look.join, miterLimit: look.miterLimit)
+            result = result.union(look.path.boundingBoxOfPath.insetBy(dx: -grown, dy: -grown))
         }
         if let frame = layer.pictureFrame { result = result.union(frame) }
         if let host = (layer as? LoomLayerHostRootLayer)?.host { result = result.union(CGRect(origin: .zero, size: host.view.frame.size)) }
@@ -206,13 +205,6 @@ enum LoomLayerRaster {
             render(item.layer, into: &canvas, place, opacity: item.opacity, depth: 0)
         }
         return canvas.image()
-    }
-
-    static func isMoving(_ layer: SimpleLayer, depth: Int = 0) -> Bool {
-        guard depth < deepest else { return false }
-        if layer.hasStageMotion { return true }
-        if let mask = layer.mask, isMoving(mask, depth: depth + 1) { return true }
-        return layer.sublayers?.contains { isMoving($0, depth: depth + 1) } == true
     }
 
     static func snapshot(_ layer: SimpleLayer) -> LoomLayerStill? {
@@ -282,8 +274,9 @@ enum LoomLayerRaster {
                 for child in layer.paintedSublayers { render(child, into: &canvas, placement(child).concatenating(transform), opacity: 1, depth: depth + 1) }
             }
         }
-        if layer.borderWidth > 0, let color = layer.borderColor {
-            let ink = premultiplied(color), width = layer.borderWidth
+        let width = layer.shownBorderWidth
+        if width > 0, let color = layer.shownBorderColor {
+            let ink = premultiplied(color)
             let inner = Round(bounds.insetBy(dx: width, dy: width), radius: max(0, radius - width), corners: layer.maskedCorners, transform)
             paint(&canvas, bounds, transform) { _, point in ink * (round.coverage(point) * (1 - inner.coverage(point).x)) }
         }
@@ -651,11 +644,12 @@ public extension SimpleLayer {
     var needsFlattening: Bool { runs?.pose.transition != nil || (mask != nil && stencil == nil && maskCorners == nil) }
 
     var paintedBorder: (image: LoomPixelImage, frame: CGRect)? {
-        guard borderWidth > 0, let color = borderColor else {
+        let width = shownBorderWidth
+        guard width > 0, let color = shownBorderColor else {
             ring = nil
             return nil
         }
-        let look = LoomBorderLook(size: runFrame.size, width: borderWidth, radius: shownCornerRadius, corners: maskedCorners, color: color, scale: Self.screenScale)
+        let look = LoomBorderLook(size: runFrame.size, width: width, radius: shownCornerRadius, corners: maskedCorners, color: color, scale: Self.screenScale)
         if ring?.look != look { ring = LoomLayerRaster.border(look).map { (look, $0) } }
         return ring.map { ($0.image, CGRect(origin: .zero, size: look.size)) }
     }
@@ -663,10 +657,9 @@ public extension SimpleLayer {
     func flattened(scale: CGFloat, visible: CGRect) -> (image: LoomPixelImage, frame: CGRect)? {
         let area = LoomLayerRaster.area(self, scale: scale, visible: visible)
         guard !area.isNull else { return nil }
-        let moving = LoomLayerRaster.isMoving(self)
-        if !moving, let flat, flat.scale == scale, flat.area == area { return flat.content }
+        if let flat, flat.scale == scale, flat.area == area { return flat.content }
         let content = LoomLayerRaster.flattened(self, area: area, scale: scale)
-        flat = moving || LoomLayerRaster.holdsDocument(self) ? nil : LoomFlatLayer(scale: scale, area: area, content: content)
+        flat = LoomLayerRaster.holdsDocument(self) ? nil : LoomFlatLayer(scale: scale, area: area, content: content)
         return content
     }
 }

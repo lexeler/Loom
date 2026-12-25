@@ -14,11 +14,11 @@ struct GLTFTextureCoordinates: Equatable {
 
     init?(info: JObject, material: Int, texture: String = "baseColorTexture") throws {
         let what = "material \(material) \(texture)"
-        guard let extensions = J.object(info["extensions"] ?? JObject()) else { throw GLTFError.malformed("\(what) extensions is invalid") }
+        guard let extensions = J.object(info["extensions"] ?? .object([:])) else { throw GLTFError.malformed("\(what) extensions is invalid") }
         let raw = extensions["KHR_texture_transform"]
         guard raw != nil || info["texCoord"] != nil else { return nil }
         let context = "\(what) KHR_texture_transform"
-        guard let ext = J.object(raw ?? JObject()) else { throw GLTFError.malformed("\(context) is invalid") }
+        guard let ext = J.object(raw ?? .object([:])) else { throw GLTFError.malformed("\(context) is invalid") }
         let fallback = try J.optionalIndex(info, "texCoord", below: Int.max, what: what) ?? 0
         let set = try J.optionalIndex(ext, "texCoord", below: Int.max, what: context) ?? fallback
         attribute = "TEXCOORD_\(set)"
@@ -30,7 +30,7 @@ struct GLTFTextureCoordinates: Equatable {
         }
         offset = try pair("offset", default: 0)
         let scale = try pair("scale", default: 1)
-        guard let angle = J.number(ext["rotation"] ?? 0) else { throw GLTFError.malformed("\(context) rotation is invalid") }
+        guard let angle = J.number(ext["rotation"] ?? .number(0)) else { throw GLTFError.malformed("\(context) rotation is invalid") }
         let c = cos(angle), s = sin(angle)
         uAxis = SIMD2(c, s) * scale.x
         vAxis = SIMD2(-s, c) * scale.y

@@ -27,3 +27,14 @@ final class ChildScreens {
         LoomChildDocumentPolicy.writeChanges(from: known?.state ?? .null, to: state) { screen.runtime.set($0, $1) }
     }
 }
+
+extension Screen {
+    func beginAhead(of window: Screen, at time: Double) {
+        guard !isDrawn(with: window), beganNumber != window.frameNumber else { return }
+        beganNumber = window.frameNumber
+        stepSlides(at: time)
+        _ = startSlides(at: time)
+        if !slides.isEmpty { painter.asksFrame(1.0 / 60) }
+        painter.beginAhead(in: shownSize, at: time)
+    }
+}

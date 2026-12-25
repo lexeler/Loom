@@ -366,7 +366,13 @@ pub fn loom_gpui_v2_resize(id: u64, w: u32, h: u32, scale: f32) -> bool {
 #[ffi_export]
 pub fn loom_gpui_v2_destroy(id: u64) {
     guard(|| {
-        SURFACES.with_borrow_mut(|surfaces| surfaces.remove(&id));
+        let empty = SURFACES.with_borrow_mut(|surfaces| {
+            surfaces.remove(&id);
+            surfaces.is_empty()
+        });
+        if empty {
+            crate::glass::reset();
+        }
         Ok(())
     })
 }

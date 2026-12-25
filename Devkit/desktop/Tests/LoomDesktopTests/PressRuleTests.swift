@@ -57,7 +57,7 @@ final class PressRuleTests: XCTestCase {
         let screen = try open("Rect().frame(width: 200, height: 200).onTap { emit(\"tap\") }.onDoubleTap { emit(\"double\") }")
         let far = CGPoint(x: 120, y: 100)
         XCTAssertEqual(press(screen, start, far), [])
-        XCTAssertNil(screen.travel)
+        XCTAssertNil(screen.pointerPress)
         #if os(macOS)
         screen.down(start, button: 0, clicks: 2, modifiers: 2)
         screen.up(start, button: 0, clicks: 2, modifiers: 2)
@@ -65,9 +65,9 @@ final class PressRuleTests: XCTestCase {
         #endif
         screen.down(start, button: 0, clicks: 1, modifiers: 0)
         screen.move(far, held: true)
-        XCTAssertEqual(screen.travel?.isDrag, true)
+        XCTAssertEqual(screen.pointerPress?.isDrag, true)
         screen.move(far, held: false)
-        XCTAssertNil(screen.travel)
+        XCTAssertNil(screen.pointerPress)
     }
 
     func testADraggedToggleStillTurns() throws {
@@ -104,6 +104,26 @@ final class PressRuleTests: XCTestCase {
                 screen.frame(size, scale: 1, time: time + 2)
             }
         }
+    }
+
+    func testAHeldViewStaysPressedUntilTheButtonIsReleased() throws {
+        let screen = try open("VStack { Rect().frame(width: 100, height: 100).onTap { emit(\"tap\") }.onLongPress { emit(\"hold\") } }")
+        screen.down(start, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertNotNil(screen.painter.pressLook)
+        XCTAssertNil(screen.heldElement)
+        screen.up(start, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNil(screen.painter.pressLook)
+        XCTAssertEqual(events, ["hold"])
+        screen.down(start, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 2)
+        screen.move(CGPoint(x: 199, y: 199), held: true)
+        XCTAssertNil(screen.painter.pressLook)
+        screen.move(start, held: true)
+        XCTAssertNotNil(screen.painter.pressLook)
+        screen.up(start, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNil(screen.painter.pressLook)
+        XCTAssertEqual(events, ["hold", "hold"])
     }
 
     func testAViewWithOnPressTakesTheGesturesOfTheViewBelow() throws {

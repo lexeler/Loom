@@ -205,6 +205,22 @@ final class NavigationHostTests: XCTestCase {
         XCTAssertTrue(navigation.controller === root)
     }
 
+    func testAPageStaysWhileAMenuIsOpen() throws {
+        let next = try open("covered"), rows = try LoomCompiler.compile("state items = []\nstate selected = -1\nstate hovered = -1\nstate scrolls = false\nRect().frame(width: 160, height: 28)")
+        settle()
+        let menu = LoomMenuPresenter(entries: [LoomMenuEntry(title: "Copy")], style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
+            LoomView(document: rows, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["items": items], trust: .app, rendersInitially: false)
+        }
+        menu.show(event: HostEvent(.secondaryDown, in: window, at: CGPoint(x: 40, y: 200)), from: next.document)
+        XCTAssertFalse(menu.isClosed)
+        swipe([10, 100, 120])
+        XCTAssertTrue(navigation.controller === next)
+        XCTAssertFalse(window.router.isSwiping)
+        menu.close()
+        swipe([10, 100, 120])
+        XCTAssertTrue(navigation.controller === root)
+    }
+
     func testRemovingAnotherOwnerLeavesTheSwipeAlone() throws {
         let next = try open("swiped")
         settle()

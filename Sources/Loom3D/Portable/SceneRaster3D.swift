@@ -537,14 +537,15 @@ extension RasterFrame3D {
         }
         if let part {
             for piece in part.pieces where asset.submeshes.indices.contains(piece.submesh) {
-                add(asset.submeshes[piece.submesh], piece.indexStart..<piece.indexStart + piece.indexCount, asset, node, bones, view)
+                add(piece.submesh, piece.indexStart..<piece.indexStart + piece.indexCount, asset, node, bones, view)
             }
         } else {
-            for submesh in asset.submeshes { add(submesh, submesh.indices.indices, asset, node, bones, view) }
+            for (i, submesh) in asset.submeshes.enumerated() { add(i, submesh.indices.indices, asset, node, bones, view) }
         }
     }
 
-    private mutating func add(_ submesh: ModelSubmesh3D, _ range: Range<Int>, _ asset: Model3DAsset, _ node: Node3D, _ bones: [M4], _ view: SceneView3D) {
+    private mutating func add(_ index: Int, _ range: Range<Int>, _ asset: Model3DAsset, _ node: Node3D, _ bones: [M4], _ view: SceneView3D) {
+        let submesh = asset.submeshes[index]
         let material = asset.material(at: submesh.materialIndex)
         let kind = node.hasMaterialOverride ? node.material : material.materialKind
         guard !node.hiddenSubmeshes.contains(ObjectIdentifier(submesh)), submesh.indices.indices.contains(range.lowerBound), range.upperBound <= submesh.indices.count else { return }
@@ -588,6 +589,7 @@ extension RasterFrame3D {
         let cardScale = simd_length(F3(m0.x, m0.y, m0.z)) / 1024
         let axes = submesh.hasCards && surface.casts && view.shadow != nil ? RasterShadow3D.cardAxes(view.lighting.direction) : nil
         var casters: [F3] = []
+        let shape = node.animPlayer?.morphed(submesh: index)?.vertices ?? submesh.vertices
         func appendVertex(_ v: ModelVertex3D) {
             var place = F4(v.px, v.py, v.pz, 1), normal = F3(v.nx, v.ny, v.nz)
             if skins {
@@ -624,9 +626,9 @@ extension RasterFrame3D {
             vertices.append(vertex)
         }
         let indices = submesh.indices[range]
-        if range.count <= submesh.indices.count / 2, range.count <= 2 * submesh.vertices.count {
-            if partSlots.count < submesh.vertices.count {
-                partSlots = [UInt32](repeating: .max, count: submesh.vertices.count)
+        if range.count <= submesh.indices.count / 2, range.count <= 2 * shape.count {
+            if partSlots.count < shape.count {
+                partSlots = [UInt32](repeating: .max, count: shape.count)
             }
             var local: [UInt32] = []
             local.reserveCapacity(indices.count)
@@ -634,15 +636,15 @@ extension RasterFrame3D {
                 let i = Int(index)
                 if partSlots[i] == .max {
                     partSlots[i] = UInt32(vertices.count - base)
-                    appendVertex(submesh.vertices[i])
+                    appendVertex(shape[i])
                 }
                 local.append(partSlots[i])
             }
             for index in indices { partSlots[Int(index)] = .max }
             addSurface(local[...], base: base, surface, finish, opacity: paint.w, view, casters: casters)
         } else {
-            if axes != nil { casters.reserveCapacity(submesh.vertices.count) }
-            for vertex in submesh.vertices { appendVertex(vertex) }
+            if axes != nil { casters.reserveCapacity(shape.count) }
+            for vertex in shape { appendVertex(vertex) }
             addSurface(indices, base: base, surface, finish, opacity: paint.w, view, casters: casters)
         }
     }

@@ -57,7 +57,7 @@ Model3DAsset (shared, cached in ModelLibrary) ──▶ AnimationPlayer3D (per n
 |---|---|
 | `LoomView(…, models:)` (a `LoomModelAssetSource`: `modelAssetScope`, `modelPayloadData(named:)`) | Per-view source, set when the view is created; used for plugin packages. When set, it is the only source for that view; assets are cached under its scope (a package digest, for example). |
 | `Loom3D.registerModel(name:payload:)`, `Loom3D.registerModelPayload(name:data:)` | Registers a model for app-trusted documents. |
-| `Loom3D.modelLoader` | Asynchronous loader for app-trusted documents: called with a name, answers with payload bytes. At most 64 requests per scene; the scene redraws when the model arrives. |
+| `Loom3D.modelLoader` | Asynchronous loader for app-trusted documents: called with a name, answers with payload bytes. At most 64 requests per scene; the scene redraws when the model arrives. LoomDesktop asks it too. |
 | `Loom3D.unregisterModel(name:)`, `Loom3D.clearModelCache()` | Removes a registration or empties the shared cache. |
 
 Model names are 1–200 bytes. Below app trust, a view without a `models` source resolves no models.
@@ -72,7 +72,7 @@ Without `LoomView`, supply the same `LoomModelAssetSource` to `SceneDriver3D(tru
 |---|---|
 | v1 | Meshes (positions, normals, optional UVs, triangle indices, material index), PBR/Phong/constant materials, RGBA8 textures. |
 | v2 | All v1 data plus optional per-mesh skinning (`4 × UInt16` joint indices and `4 × Float` normalised weights per vertex), an optional `Skeleton` (joint names, parent indices, local bind transforms, inverse bind matrices) and an `AnimationClip` list (name, duration, per-joint T/R/S keyframe tracks, keyframe event markers). |
-| v3 | All v2 data plus optional fields. Bit 4 in the flags of a material adds 32 bytes after its name: alpha mode (0 opaque, 1 mask, 2 blend), cutoff, wrap modes, emissive colour, emissive texture and its wrap modes. Wrap modes are one `UInt32`: U in bits 0 and 1, V in bits 2 and 3, each 0 repeat, 1 clamp or 2 mirror. Bit 32 in the flags of a mesh adds vertex colours, 4 bytes per vertex, before the indices. Bit 256 in the flags of a material adds a normal map after that (texture index and `Float` scale), bit 512 the index of a texture with occlusion in red, roughness in green and metalness in blue. |
+| v3 | All v2 data plus optional fields. Bit 4 in the flags of a material adds 32 bytes after its name: alpha mode (0 opaque, 1 mask, 2 blend), cutoff, wrap modes, emissive colour, emissive texture and its wrap modes. Wrap modes are one `UInt32`: U in bits 0 and 1, V in bits 2 and 3, each 0 repeat, 1 clamp or 2 mirror. Bit 32 in the flags of a mesh adds vertex colours, 4 bytes per vertex, before the indices. Bit 64 in the flags of a mesh adds morph targets after them: a count, a `Float` rest weight per target, then for each target its flags (`1` positions, `2` normals) and those deltas. A file with morph targets ends with a list of morph clips: name, duration and, for each moving mesh, key times and one weight per target and key. Bit 256 in the flags of a material adds a normal map after that (texture index and `Float` scale), bit 512 the index of a texture with occlusion in red, roughness in green and metalness in blue. |
 
 `ModelPreviewPayload.encoded()` selects v3 when a model uses one of these fields, v1 when it has no skeleton, skin weights or animation clips, and v2 otherwise. A reader refuses a version or a flag that it doesn't know.
 
@@ -110,7 +110,8 @@ Every decode rejects:
 - negative skin weights, more than 4 influences per vertex, and skinning without a valid skeleton (valid weights are normalised to sum to 1);
 - cyclic joint hierarchies and parent indices outside `-1 ..< jointCount`;
 - non-monotonic keyframe times, duplicate clip names, and path separators in joint, clip or event names;
-- zero or non-unit quaternions.
+- zero or non-unit quaternions;
+- morph deltas that don't match the vertices of their mesh, weights past ±1000, morph tracks of a mesh without targets, and two tracks of one mesh in a clip.
 
 ## glTF 2.0 (`LoomGLTF`)
 
@@ -134,9 +135,10 @@ Every decode rejects:
 | Skins: `joints`, `inverseBindMatrices`, `JOINTS_0/1`, `WEIGHTS_0/1` | All skins share one skeleton; a node bound by two skins with different inverse bind matrices is duplicated (`name~skin`). The 4 largest influences are kept and normalised. |
 | Animations: `translation`, `rotation`, `scale`; `LINEAR`, `STEP`, `CUBICSPLINE` | One clip per animation, one track per joint on the union of its channels' key times. `STEP` adds a hold key before each step; `CUBICSPLINE` is evaluated as a Hermite spline; rotations are normalised. Tracks longer than `maxKeyframesPerTrack` are resampled uniformly. |
 | `EXT_mesh_gpu_instancing` (required or optional) | Each instance of a triangle primitive becomes a payload mesh. Its local translation, quaternion rotation and scale are applied before the node’s world transform. Children are not duplicated; animated nodes retain rigid binding. |
-| Morph targets | Baked at the default weights; `weights` channels are ignored. |
+| Morph targets: `POSITION`, `NORMAL`, default weights of the mesh or node | A mesh that no animation moves is baked at its default weights. A mesh with a `weights` channel is baked the same way and keeps its targets, moved into the space of the baked mesh. `TANGENT` deltas aren't read. |
+| Animations: `weights`; `LINEAR`, `STEP`, `CUBICSPLINE` | One morph clip per animation, under the name of its joint clip, with one track per mesh. The targets and tracks of a file take at most half of `maxPayloadBytes`; a file past that is rejected. |
 
-Not supported: cameras, lights, animated morph weights. An unknown extension is ignored, also when the file requires it. A `.gltf` that refers to external `.bin` or image files loads only when the caller passes `GLTFImportOptions.resolveURI`; ship `.glb`, or embed buffers as `data:` URIs.
+Not supported: cameras, lights. An unknown extension is ignored, also when the file requires it. A `.gltf` that refers to external `.bin` or image files loads only when the caller passes `GLTFImportOptions.resolveURI`; ship `.glb`, or embed buffers as `data:` URIs.
 
 `KHR_draco_mesh_compression` is read by a Swift decoder for bitstream 2.2 triangle meshes: sequential and Edgebreaker connectivity (standard and valence), attribute seams, and quantized, integer, float and normal attributes. The indices and the listed attributes come from the compressed view, in the order of the reference decoder, so other attributes and morph targets still match. Accessor counts and types must agree with the compressed mesh. If the extension is optional and the file also has uncompressed data, that data is used. Point clouds, triangle strips and older bitstreams are rejected as unsupported.
 
@@ -174,12 +176,14 @@ Instance attributes must have the same count. `TRANSLATION` and `SCALE` use floa
 - **Per-node state.** Each `Model` node owns an `AnimationPlayer3D` with reusable pose buffers (local and blended TRS, global pose, skin matrices); evaluating a pose makes no heap allocations.
 - **Vertex format.** `ModelVertex3D` is 64 bytes (position, normal, UV, 4 weights, 4 joint indices). Instances stay 80 bytes; two spare fields carry the bone offset and count.
 - **Skinning.** Triple-buffered bone buffers hold `float4x4` skin matrices for visible skinned instances only. The model vertex and shadow shaders do 4-bone linear blend skinning of position and normal; the fragment shader samples the RGBA8 albedo (a 1×1 white texture when there is none), handles double-sided normals, PBR or Lambert lighting, shadows and fog.
-- **Instancing and culling.** Visible models that share a (submesh, texture, double-sided) batch are one instanced draw per pass. Off-screen models are frustum-culled with precomputed animated clip bounds before pose evaluation and bone upload.
+- **Morph targets.** Weights are blended on the processor and added to the vertices before skinning, so shadows, picking boxes and every renderer see the same shape. Only the vertices a target moves are stored and recalculated. The result is kept per `Model` node until its weights change; a moving mesh is uploaded once per changed frame.
+- **Instancing and culling.** Visible models that share a (submesh, texture, double-sided) batch are one instanced draw per pass; a model whose morph weights differ from the rest shape is drawn on its own. Off-screen models are frustum-culled with precomputed animated clip bounds, which include the whole range of the morph weights, before pose evaluation and bone upload.
 - Scenes without models never create the model pipelines or buffers, and documents without 3D never create a scene plugin.
 
 ### Playback
 
 - **Sampling.** Binary search over the key times, linear interpolation for translation and scale, shortest-path slerp for rotation.
+- **Morph weights.** They play, blend, loop and seek with the clip of the same name, also in a model without a skeleton. A clip that has no track for a mesh returns it to the rest weights. In a `.mix` layer with `joint:`, a mesh follows the layer when the joint it is bound to most belongs to that joint's subtree.
 - **Cross-fades.** `.play("run", loop: true, blend: 0.2)` snapshots the current pose (even mid-blend) and blends to the new clip over `blend` seconds.
 - **Controls.** Looping or clamped playback, positive, negative or zero `.speed(...)`, `.time(...)` seeking and `.stop()`; the same from actions with `g3d.play`, `g3d.stop`, `g3d.setSpeed` and `g3d.setTime`.
 - **Layers.** `.mix(clip, weight:, joint:, sync:, loop:)` blends up to four clips over the playing clip, after its cross-fade. A layer without `joint:` follows the base clip's phase (a locomotion blend); with `joint:` it moves only that joint's subtree on its own clock (an upper-body wave). Joints the layer clip doesn't animate keep the base pose. Changing only a weight updates the layer in place; masks are rebuilt only when the clip, joint, sync or loop changes. Unsynced layers keep a model animating while their weight is above zero.
@@ -198,7 +202,7 @@ Plugins ship model files (`.glb`, `.gltf`, `.usdz`, `.obj`) under `assets/`, and
 - Demo gallery ([tools/demo.md](tools/demo.md)): **Animated 3D models** (`g3d-models`: a solo, 12 or 50 character crowd, clip buttons, speed and cross-fade sliders, attachments) and **glTF characters** (`g3d-gltf`: `robot.glb` with a 17-joint skin, a textured face, a rigid animated antenna, a baked morph target and LINEAR, CUBICSPLINE and STEP clips; a run mix slider, a wave layer on the chest, a lantern on `leftHand`, an instanced crowd and an inspector using `g3d.clips`, `g3d.joints` and `g3d.jointPosition`).
 - `loomc fuzz --targets modelPayload` mutates valid v1, v2 and v3 payloads and random blobs (bit and byte flips, extreme integer and NaN/Inf patches, header fuzzing, truncation, trailing bytes, splices) under all three limit sets, re-encodes valid outputs, builds a `Model3DAsset` and evaluates an `AnimationPlayer3D` with CPU skinning.
 - `loomc fuzz --targets gltf` mutates the demo robot and a textured two-node quad (`.glb` and embedded `.gltf`) with byte-level edits and structural JSON edits re-packed into valid GLB containers, imports them under `.untrusted` and `.plugin` limits, and requires every accepted model to re-encode, decode, build an asset and evaluate clips with a `.mix` layer.
-- `swift test --filter 'GLTFImportTests|GLTFInstancingTests|GLTFTextureTransformTests'` (importer), `swift test --filter 'Model3DTests|AnimationLayers3DTests'` (assets, playback, layers, attachments).
+- `swift test --filter 'GLTFImportTests|GLTFInstancingTests|GLTFTextureTransformTests|GLTFMorphAnimationTests'` (importer), `swift test --filter 'Morph3DTests|MorphMetalTests'` (morph targets in both renderers), `swift test --filter 'Model3DTests|AnimationLayers3DTests'` (assets, playback, layers, attachments).
 
 ## Rules and pitfalls
 
@@ -206,6 +210,6 @@ Plugins ship model files (`.glb`, `.gltf`, `.usdz`, `.obj`) under `assets/`, and
 - A model past its trust limits (file size, vertices, joints, clips…) is rejected as a whole; oversized textures are downscaled and textures past the count or byte limit are dropped while the material keeps its colour.
 - Clip and joint names are case-sensitive and come from the file; list them with `g3d.clips(id)` and `g3d.joints(id)` before hard-coding `.play`, `.mix` or `.attach` arguments.
 - Ship glTF as `.glb` (or with `data:` URIs): external buffer and image files are not resolved unless the importer's caller provides `resolveURI`.
-- Morph targets are baked at their default weights; animated morph weights, cameras and lights in the file are ignored.
+- Morph weights move only through the clips of the file; a mesh that no clip moves is baked at its default weights. Cameras and lights in the file are ignored.
 - At most 4 `.mix` layers per model; an unsynced layer with a weight above zero keeps the scene drawing every frame.
 - Visible models count towards the scene's triangle budget ([Loom3D limits](loom3d.md#limits)); a model that doesn't fit the remaining budget, or the per-frame caps on model instances and bone matrices, is skipped for that frame.

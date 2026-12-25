@@ -40,7 +40,10 @@ final class TextRoll {
             shown = (block, text)
         }
         let phase = playback.phase(spec, at: now, media: media, on: clock)
-        guard phase != .text else { return .text }
+        guard phase != .text else {
+            (measured, glyphs, digits, still) = (nil, [:], [], [])
+            return .text
+        }
         if measured?.block !== block || measured?.turns != spec.turns {
             measured = (block, spec.turns)
             measure(placed, turns: spec.turns, type)
