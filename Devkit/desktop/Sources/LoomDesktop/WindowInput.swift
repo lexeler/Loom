@@ -25,10 +25,8 @@ extension DocumentWindowInput {
 extension Screen {
     private var hearsWindowInput: Bool { runtime.hasHandler(Self.windowInputHandler) || nested.values.contains(where: \.hearsWindowInput) }
 
-    private func menuTakes(_ p: CGPoint) -> Bool { painter.menu != nil || child(p).map { $0.menuTakes($0.local(p)) } ?? false }
-
     func announce(_ input: DocumentWindowInput, at p: CGPoint) {
-        guard parent == nil, painter.hostMenu == nil, hearsWindowInput, !menuTakes(p) else { return }
+        guard parent == nil, painter.hostMenu == nil, painter.menu == nil, hearsWindowInput else { return }
         switch input {
         case let .scroll(dx, dy, .changed, precise, momentum):
             let phase = windowScroll == nil ? DocumentWindowInput.Phase.began : .changed

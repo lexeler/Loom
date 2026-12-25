@@ -40,6 +40,7 @@ extension Desktop {
         HostWebViews.makePane = { WebPane() }
         CameraRecording.makeLayer = { CameraLayer() }
         #if os(Linux)
+        LinuxPlatform.speak = { Desktop.announce($0) }
         LinuxPlatform.install()
         running = LinuxPlatform.run
         #else

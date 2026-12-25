@@ -101,6 +101,7 @@ public class LoomSearchField {
         let view = LoomView(document: LoomPlans.search, context: LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField]), trust: .app, rendersInitially: false)
         view.backgroundToken = "clear"
         view.onUpdate = { [weak self] _ in self?.textChanged() }
+        view.onHostFieldCommand = { [weak self] in self?.takes($0) ?? false }
         return Editor(view)
     }
 
@@ -179,6 +180,14 @@ public class LoomSearchField {
     }
 
     private func focusInput() { textInput.map { _ = window?.makeFirstResponder($0) } }
+
+    private func takes(_ command: LoomFieldCommand) -> Bool {
+        if onEditCommand?(command) == true { return true }
+        guard command == .cancel else { return false }
+        setString("")
+        focus()
+        return true
+    }
 
     private func report() {
         let next = Snapshot.reported(state: state, text: query, responder: isResponder)

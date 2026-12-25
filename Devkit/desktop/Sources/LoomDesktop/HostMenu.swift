@@ -1026,6 +1026,7 @@ extension Screen {
             closeEditMenus()
             cancelTabs()
         }
+        if let menu = painter.menu, menu.owner.map(contains) != true { closeEditMenus() }
         guard let menu = painter.hostMenu, left && !menu.staysInBackground || menu.opener.map(contains) != true else { return }
         menu.finish(nil)
     }
@@ -1036,11 +1037,9 @@ extension Screen {
     }
 
     func closeEditMenus() {
-        if painter.menu != nil {
-            painter.menu = nil
-            loom_host_redraw()
-        }
-        nestedScreens.forEach { $0.closeEditMenus() }
+        guard painter.menu != nil else { return }
+        painter.menu = nil
+        loom_host_redraw()
     }
 
     private func contains(_ screen: Screen) -> Bool { screen === self || nestedScreens.contains { $0.contains(screen) } }

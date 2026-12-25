@@ -38,7 +38,6 @@ final class LoomViewScrolling {
     var nextObserver = 0
     var isNotifying = false
     var ids = LoomScrollIndex()
-    weak var live: Element?
     var liveObservers: [(id: Int, observer: (Element, Bool) -> Void)] = []
 
     deinit {
@@ -68,10 +67,13 @@ public extension LoomView {
     }
 
     func overscroll(of element: Element) -> CGFloat { element.overscrollY }
-    func animatedScrollOffset(of element: Element) -> CGFloat? { nil }
+    func animatedScrollOffset(of element: Element) -> CGFloat? {
+        scrolling.index(of: element) != nil || isGliding(element) ? element.scrollOffset.y : nil
+    }
+
     var displayRate: Int? { nil }
     func isGliding(_ element: Element) -> Bool { surface.isGliding(element) }
-    func isScrollTouched(_ element: Element) -> Bool { scrolling.live === element && !isGliding(element) }
+    func isScrollTouched(_ element: Element) -> Bool { window != nil && surface.isScrollTouched(element) }
     func scrollElement(id: String) -> Element? { scrolling.ids.scroll(id: id, in: runtime, committed: committed) }
 
     func scroll(_ element: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
@@ -150,9 +152,9 @@ public extension LoomView {
 
     var observesLiveScroll: Bool { !scrolling.liveObservers.isEmpty }
 
-    func liveScrolled(_ element: Element, started: Bool) {
+    func liveScrolled(_ element: Element, started: Bool, gesture: Bool = true) {
         if started { release(element) }
-        scrolling.live = started ? element : nil
+        guard gesture else { return }
         for (_, observer) in scrolling.liveObservers { observer(element, started) }
     }
 

@@ -702,14 +702,6 @@ Not there yet: Tab leaving the page after its last field, touch, files and pictu
 
 `WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
 
-## Windows video and sound encoders
-
-`Platform.current.makeH264Encoder` and `makeAACEncoder` use the encoders that are part of Windows. The Rust host loads Media Foundation from the system folder on first use, so the program also starts on an edition of Windows without it, where both encoders are not available. Frames are I420 pictures in a `WindowsVideoSample`, sound is float samples in a `PlatformAudioSample`. Nothing is written to disk.
-
-Video is H.264 High without reordered frames, from 48 to 4096 pixels a side, with even sizes. It always runs on the processor. Windows does not write the color matrix into the stream, so `WindowsH264Stream` adds it to the decoder configuration. All frames of one encoder need the same colors. Sound comes out at 32, 44.1 or 48 kHz with one or two channels, from any rate between 8 and 192 kHz. It is always AAC-LC with 1024 frames in a packet. The lowest bit rate is 64 kbit/s, or 96 kbit/s for two channels at 44.1 and 48 kHz, where Windows would change to HE-AAC below that. Windows damages the first packet of a recording, so 1024 silent frames go before the sound and `primingFrames` tells the player to skip them.
-
-`cargo test -p loom_win32_shell encoders` in `Devkit/gpui` encodes generated pictures and tones and decodes them with the decoders of Windows. `EncoderTests` go the same way through the whole platform.
-
 ## Text in pictures on Windows
 
 `HostTextReader` reads text with the recognition that is part of Windows (`Windows.Media.Ocr`), for the `WindowsTextReader` of `PlatformWindows`. It gets grey pixels that are already decoded and never opens a file. It knows only the languages whose recognition is installed in the settings of Windows, the one of the user first, and reads nothing without one. Windows sometimes takes a small l for a capital I, or misses a picture with a single word. The picture stays on the computer.
@@ -844,15 +836,23 @@ The desktop platform lists cameras through `WindowsCaptureDevices`. On start, a 
 
 ## Linux appearance
 
-`Platform.current.application` reports the color scheme and the accent color of the desktop, and `Platform.current.accessibility` reports reduced motion. They come from the `org.freedesktop.appearance` settings of the portal, over the connection of the file panels. The host reads them at startup, after each change that the portal's owner reports and when the portal starts again. A setting that is missing, unknown or out of range counts as no preference: light, no accent color, normal motion. While the portal is away the last values stay.
+`Platform.current.application` reports the color scheme and the accent color of the desktop, and `Platform.current.accessibility` reports reduced motion. While the desktop asks for higher contrast it also reports reduced transparency, because macOS joins these two settings. They come from the `org.freedesktop.appearance` settings of the portal, over the connection of the file panels. The host reads them at startup, after each change that the portal's owner reports and when the portal starts again. A setting that is missing, unknown or out of range counts as no preference: light, no accent color, normal motion and contrast. While the portal is away the last values stay.
 
 An open window follows them as described for [Windows](#windows-appearance), and `--verbose` prints them at startup and after each change. If the first read has to start the portal, the window can open light and change when the portal answers.
 
 `LOOM_APPEARANCE_SMOKE` names a program that serves the settings on a disposable session bus for the native test. It receives the step name.
 
+`voiceOverEnabled` follows `ScreenReaderEnabled` of `org.a11y.Status` on the session bus, also without a portal, and `observeAssistiveTechnology` reports a change on the main thread. `announce(_:)` adds a live text to the accessibility tree of the active window, or of the main one when none is active. It stays for two seconds, and AT-SPI turns it into an announcement. A window keeps the last eight.
+
+`the_reader_of_the_bus_is_reported_until_the_watch_stops` in `Devkit/gpui` plays `org.a11y.Bus` on a private bus. It is ignored by default because it needs `dbus-run-session`.
+
 ## Linux global shortcuts
 
-`HostPortalBus.makeGlobalShortcuts` returns `PortalGlobalShortcuts`, which binds one shortcut that works while another app has focus, through the GlobalShortcuts portal and over the connection of the file panels. Most desktops ask the user first and may bind another key than the preferred one, or none yet. Portals since 1.21 refuse an app without an app ID, such as one started from a terminal outside Flatpak. The host takes presses, releases and changed triggers only from the portal's owner. A list holds at most 64 shortcuts, and a broken list counts as no answer. When the portal goes away, a held shortcut is released. No screen uses it yet: the call screen has to pass the sleep and lock events of the session.
+In an X11 session `Platform.current.input.monitorGlobalShortcuts` hears the keys and the middle and side mouse buttons while another app has focus, by the same rules as on [Windows](#windows-global-shortcuts). The first listener starts a thread that asks the X server for raw XInput 2 events on a connection of its own, and the last one ends it. Without a listener there is no connection and no key is read. While somebody listens, the listener gets the place of every key pressed in any program, as on Windows, because `monitorGlobalShortcuts` takes no list of shortcuts. These events stay inside the process. No typed text is stored and nothing is logged; only the keys that are down are remembered, until they are released or listening ends. Every event still reaches the program it was meant for. A key is known by its place on the keyboard, so the layout doesn't matter. Without XInput 2.1 or with keys that aren't numbered like `evdev` there is no monitor. If the connection is lost, listening ends. In a Wayland session there is no monitor and `hasMonitoringPermission` is false, because Xwayland only gets the keys pressed in its own windows. No screen of LoomDesktop uses it yet.
+
+With `LOOM_KEYBOARD_SMOKE=1`, `swift test --filter GlobalShortcutTests` presses keys and mouse buttons on the display with `xdotool` while `xclock` has focus. It also needs `setxkbmap`, so run it under `xvfb-run`.
+
+`HostPortalBus.makeGlobalShortcuts` also works in a Wayland session. It returns `PortalGlobalShortcuts`, which binds one shortcut that works while another app has focus, through the GlobalShortcuts portal and over the connection of the file panels. Most desktops ask the user first and may bind another key than the preferred one, or none yet. Portals since 1.21 refuse an app without an app ID, such as one started from a terminal outside Flatpak. The host takes presses, releases and changed triggers only from the portal's owner. A list holds at most 64 shortcuts, and a broken list counts as no answer. When the portal goes away, a held shortcut is released. No screen uses it yet: the call screen has to pass the sleep and lock events of the session.
 
 `LOOM_SHORTCUT_SMOKE` names a program that plays the portal on a disposable session bus for the native test. It receives the step name.
 

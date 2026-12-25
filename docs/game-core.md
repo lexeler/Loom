@@ -190,14 +190,15 @@ The original `LoomTiled.parse(_:)` overloads and the `tiled:` compiler path stil
 spritesheet heroSheet(image: "hero", frame: 16, columns: 4, clips: [
     "idle": ["frames": [0, 1], "fps": 3],
     "run": ["frames": [2, 3, 4, 5], "fps": 12, "events": ["1": "step", "3": "step"]],
+    "dash": ["frames": [8, 9], "holds": [0.05, 0.3], "loop": false],
     "jump": ["frames": [6], "loop": false],
     "land": ["frames": [7, 0], "fps": 12, "loop": false, "next": "idle"]
 ])
 Sprite("heroSheet", clip: state, flip: facing < 0, speed: 1, playing: true, scale: 2)
 ```
 
-- `frame:` is the cell size (a number or `[w, h]`); `columns:` defaults to the image width / frame width for `pixels` atlases. Each clip has `frames:` (cell indexes, row-major), `fps:` (0 holds), `loop:` (default true), `next:` (clip to switch to when a non-looping clip ends) and `events:` (frame position → event name).
-- With `spritesheet hero(aseprite: "hero.aseprite")` every tag of the file is a clip. A tag without a repeat count loops. A tag with one plays that many times, up to 256 frames, and ends like a clip with `loop: false`. Each way of a ping-pong counts as one time, as in Aseprite. A file without tags has one clip, `default`, that loops its frames, up to 256 of them. A layer group with an opacity is drawn as one picture if the file says that its groups are composited.
+- `frame:` is the cell size (a number or `[w, h]`); `columns:` defaults to the image width / frame width for `pixels` atlases. Each clip has `frames:` (cell indexes, row-major), `fps:` (0 holds), `holds:` (seconds for each frame, one per entry of `frames:`, 0.001…3600; it replaces `fps:` for timing when it is there), `loop:` (default true), `next:` (clip to switch to when a non-looping clip ends) and `events:` (frame position → event name).
+- With `spritesheet hero(aseprite: "hero.aseprite")` every tag of the file is a clip. A tag without a repeat count loops. A tag with one plays that many times, up to 256 frames, and ends like a clip with `loop: false`. Each way of a ping-pong counts as one time, as in Aseprite. A file without tags has one clip, `default`, that loops its frames, up to 256 of them. When the frames a clip plays have different durations, the clip carries a hold for each of them from the file, so a tag with uneven frames plays as in Aseprite; frames of one length keep plain `fps:`. Layers blend with the 19 modes of Aseprite. A layer group with an opacity or a blend mode is drawn as one picture if the file says that its groups are composited.
 - `on spriteEvent(name, id, clip)` fires when a clip enters a marked frame, including frame 0 when a platformer changes clips. `on spriteEnd(id, clip)` fires when a non-looping clip ends. `p2d.play(id, clip, restart?)` switches clips from an action.
 - A sprite that is a `.body(.platformer)` with no `clip:` picks `idle`, `run`, `jump` or `fall` from the controller state and flips with its facing.
 - Frames advance on game time (paused and slowed with the loop) and draw by changing one layer's `contentsRect`; atlases are decoded once per document.

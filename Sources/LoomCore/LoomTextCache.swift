@@ -90,23 +90,31 @@ struct LoomSearch {
             return (query, [field], true)
         }
 
-        private struct Cell {
-            let source: String
-            let lower: String
-            let cost: Int
-            var generation: UInt64
-        }
-
         private static let cellLimit = 8192
         private static let byteLimit = 1 << 20
         private static let fieldCallSteps = 4 + 1
         private static let emptyQuerySteps = 4
-        private var cells: [Cell?] = []
+        private var cellSources: [String] = []
+        private var cellLowers: [String] = []
+        private var cellCosts: [Int] = []
+        private var cellGens: [UInt64] = []
+        private var allCellsPopulated = false
+        private var totalCellCost = 0
         private var bytes = 0
         private var lastItems: [Value] = []
         private var generation: UInt64 = 0
         private var lastUniqueQuery = ""
         private var rawByteMisses: [UInt64] = []
+
+        private func resetCells(count: Int) {
+            cellSources = Array(repeating: "", count: count)
+            cellLowers = Array(repeating: "", count: count)
+            cellCosts = Array(repeating: 0, count: count)
+            cellGens = Array(repeating: 0, count: count)
+            bytes = 0
+            allCellsPopulated = false
+            totalCellCost = 0
+        }
 
         private func prepareQuery(_ query: String, count: Int, sameSource: Bool) -> Bool {
             let unique = LoomText.hasOneSpelling(query.utf8)
@@ -117,23 +125,33 @@ struct LoomSearch {
             return unique
         }
 
-        private func containsAndRecordRawMiss(_ text: String, _ query: String, unique: Bool, at index: Int) -> Bool {
+        private func containsAndRecordRawMiss(_ text: String, _ query: String, unique: Bool, asciiQuery: Bool, at index: Int, misses: inout [UInt64]) -> Bool {
             guard unique else { return LoomText.contains(text, query) }
             let word = index >> 6
             let bit = UInt64(1) << (index & 63)
-            if rawByteMisses[word] & bit != 0 { return false }
+            if misses[word] & bit != 0 { return false }
             if #available(macOS 26, *) {
+                #if compiler(>=6.3)
+                if asciiQuery {
+                    let input = text.utf8Span
+                    if input.isKnownASCII {
+                        let found = LoomText.search(input.span, query.utf8Span.span)
+                        if !found { misses[word] |= bit }
+                        return found
+                    }
+                }
+                #endif
                 let bytes = text.utf8.span
                 let needle = query.utf8.span
                 guard let at = LoomText.find(bytes, needle) else {
-                    rawByteMisses[word] |= bit
+                    misses[word] |= bit
                     return false
                 }
                 if LoomText.isBoundary(bytes, before: at),
                    LoomText.isBoundary(bytes, after: at + needle.count) { return true }
             } else {
                 guard let at = LoomText.find(text.utf8, query.utf8) else {
-                    rawByteMisses[word] |= bit
+                    misses[word] |= bit
                     return false
                 }
                 if LoomText.wholeMatch(in: text, at: at, length: query.utf8.count) { return true }
@@ -141,11 +159,24 @@ struct LoomSearch {
             return LoomText.contains(text, query)
         }
 
-        private func cellValue(_ text: String, at index: Int, lowercased: Bool) -> (text: String, cost: Int)? {
-            if var old = cells[index], LoomText.identical(old.source, text) {
-                old.generation = generation
-                cells[index] = old
-                return (old.lower, old.cost)
+        private static func isPlainASCIIQuery(_ query: String) -> Bool {
+            if #available(macOS 26, *) {
+                #if compiler(>=6.3)
+                let q = query.utf8Span
+                guard q.isKnownASCII else { return false }
+                let span = q.span
+                return span.count > 0 && span[0] != 10 && span[span.count - 1] != 13
+                #else
+                return false
+                #endif
+            }
+            return false
+        }
+
+        private func cellValue(_ text: String, at index: Int, lowercased: Bool) -> (text: String, cost: Int, stored: Bool)? {
+            if cellGens[index] != 0, LoomText.identical(cellSources[index], text) {
+                cellGens[index] = generation
+                return (cellLowers[index], cellCosts[index], true)
             }
             let folded: String
             let cost: Int
@@ -157,15 +188,24 @@ struct LoomSearch {
                 folded = text
                 cost = text.utf8.count >> 5
             }
-            if let old = cells[index] { bytes -= old.source.utf8.count + old.lower.utf8.count }
+            if cellGens[index] != 0 {
+                bytes -= cellSources[index].utf8.count + cellLowers[index].utf8.count
+            }
             let size = text.utf8.count + folded.utf8.count
             if bytes + size <= Self.byteLimit {
-                cells[index] = Cell(source: text, lower: folded, cost: cost, generation: generation)
+                cellSources[index] = text
+                cellLowers[index] = folded
+                cellCosts[index] = cost
+                cellGens[index] = generation
                 bytes += size
+                return (folded, cost, true)
             } else {
-                cells[index] = nil
+                cellSources[index] = ""
+                cellLowers[index] = ""
+                cellCosts[index] = 0
+                cellGens[index] = 0
+                return (folded, cost, false)
             }
-            return (folded, cost)
         }
 
         func run(_ items: [Value], _ query: String, _ steps: inout Int) -> Value? {
@@ -188,17 +228,22 @@ struct LoomSearch {
                 return .list(items)
             }
             let count = items.count * fields.count
-            let sameSource = cells.count == count && generation != 0 && LazyEdit.sameListStorage(items, lastItems)
+            let sameSource = cellGens.count == count && generation != 0 && LazyEdit.sameListStorage(items, lastItems)
             if !sameSource {
-                if cells.count != count {
-                    cells = Array(repeating: nil, count: count)
-                    bytes = 0
-                }
+                if cellGens.count != count { resetCells(count: count) }
+                allCellsPopulated = false
                 generation &+= 1
-                if generation == 0 { generation = 1 }
+                if generation == 0 {
+                    resetCells(count: count)
+                    generation = 1
+                }
                 lastItems = items
             }
             let unique = prepareQuery(query, count: count, sameSource: sameSource)
+            let asciiQuery = unique && Self.isPlainASCIIQuery(query)
+            var misses: [UInt64] = []
+            swap(&misses, &rawByteMisses)
+            defer { swap(&misses, &rawByteMisses) }
             let queryCost = query.utf8.count >> 5
             let callCost = Self.fieldCallSteps + LoomSearch.predicate.count + 2 * queryCost
             var hits: [Value] = []
@@ -207,11 +252,16 @@ struct LoomSearch {
                 let base = row * fields.count
                 for column in 0..<fields.count {
                     let idx = base + column
+                    if sameSource, unique, misses[idx >> 6] & (UInt64(1) << (idx & 63)) != 0, cellGens[idx] == generation {
+                        steps += callCost + cellCosts[idx]
+                        guard steps <= LoomRuntimeLimits.appExpressionSteps else { return nil }
+                        continue
+                    }
                     let folded: String
                     let cost: Int
-                    if sameSource, let cell = cells[idx], cell.generation == generation {
-                        folded = cell.lower
-                        cost = cell.cost
+                    if sameSource, cellGens[idx] == generation {
+                        folded = cellLowers[idx]
+                        cost = cellCosts[idx]
                     } else {
                         guard case let .record(record) = item,
                               case let .string(text) = fields[column].read(record),
@@ -224,7 +274,7 @@ struct LoomSearch {
                     }
                     steps += callCost + cost
                     guard steps <= LoomRuntimeLimits.appExpressionSteps else { return nil }
-                    if containsAndRecordRawMiss(folded, query, unique: unique, at: idx) {
+                    if containsAndRecordRawMiss(folded, query, unique: unique, asciiQuery: asciiQuery, at: idx, misses: &misses) {
                         hits.append(item)
                         break
                     }
@@ -240,43 +290,133 @@ struct LoomSearch {
                 return .list(items)
             }
             let count = items.count
-            let sameSource = cells.count == count && generation != 0 && LazyEdit.sameListStorage(items, lastItems)
+            let sameSource = cellGens.count == count && generation != 0 && LazyEdit.sameListStorage(items, lastItems)
             if !sameSource {
-                if cells.count != count {
-                    cells = Array(repeating: nil, count: count)
-                    bytes = 0
-                }
+                if cellGens.count != count { resetCells(count: count) }
+                allCellsPopulated = false
+                totalCellCost = 0
                 generation &+= 1
-                if generation == 0 { generation = 1 }
+                if generation == 0 {
+                    resetCells(count: count)
+                    generation = 1
+                }
                 lastItems = items
             }
             let unique = prepareQuery(query, count: count, sameSource: sameSource)
+            let asciiQuery = unique && Self.isPlainASCIIQuery(query)
+            var misses: [UInt64] = []
+            swap(&misses, &rawByteMisses)
+            defer { swap(&misses, &rawByteMisses) }
             let queryCost = query.utf8.count >> 5
             let bodySteps = lowercased ? 9 : 8
             let rowBaseSteps = 1 + bodySteps + 2 * queryCost
-            let field = fields[0]
             var hits: [Value] = []
+            if sameSource, allCellsPopulated, unique {
+                let total = steps + count * rowBaseSteps + totalCellCost
+                guard total <= LoomRuntimeLimits.appExpressionSteps else { return nil }
+                steps = total
+                var lowers: [String] = []
+                swap(&lowers, &cellLowers)
+                defer { swap(&lowers, &cellLowers) }
+                if #available(macOS 26, *) {
+                    #if compiler(>=6.3)
+                    if asciiQuery {
+                        let needle = query.utf8Span.span
+                        var word = 0
+                        while word < misses.count {
+                            let base = word << 6
+                            let limit = min(64, count - base)
+                            let validMask: UInt64 = limit == 64 ? ~UInt64(0) : (UInt64(1) << limit) - 1
+                            var live = (~misses[word]) & validMask
+                            var addedMisses: UInt64 = 0
+                            while live != 0 {
+                                let bit = live.trailingZeroBitCount
+                                live &= live - 1
+                                let row = base + bit
+                                let input = lowers[row].utf8Span
+                                let found: Bool
+                                if input.isKnownASCII {
+                                    found = LoomText.search(input.span, needle)
+                                    if !found { addedMisses |= UInt64(1) << bit }
+                                } else {
+                                    let bytes = lowers[row].utf8.span
+                                    if let at = LoomText.find(bytes, needle) {
+                                        if LoomText.isBoundary(bytes, before: at),
+                                           LoomText.isBoundary(bytes, after: at + needle.count) {
+                                            found = true
+                                        } else {
+                                            found = LoomText.contains(lowers[row], query)
+                                        }
+                                    } else {
+                                        addedMisses |= UInt64(1) << bit
+                                        found = false
+                                    }
+                                }
+                                if found { hits.append(items[row]) }
+                            }
+                            if addedMisses != 0 { misses[word] |= addedMisses }
+                            word += 1
+                        }
+                        return .list(hits)
+                    }
+                    #endif
+                }
+                var word = 0
+                while word < misses.count {
+                    let base = word << 6
+                    let limit = min(64, count - base)
+                    let validMask: UInt64 = limit == 64 ? ~UInt64(0) : (UInt64(1) << limit) - 1
+                    var live = (~misses[word]) & validMask
+                    while live != 0 {
+                        let bit = live.trailingZeroBitCount
+                        live &= live - 1
+                        let row = base + bit
+                        if containsAndRecordRawMiss(lowers[row], query, unique: true, asciiQuery: asciiQuery, at: row, misses: &misses) {
+                            hits.append(items[row])
+                        }
+                    }
+                    word += 1
+                }
+                return .list(hits)
+            }
+            let field = fields[0]
+            var populated = true
+            var costSum = 0
             for (row, item) in items.enumerated() {
+                if sameSource, unique, misses[row >> 6] & (UInt64(1) << (row & 63)) != 0, cellGens[row] == generation {
+                    let cost = cellCosts[row]
+                    steps += rowBaseSteps + cost
+                    guard steps <= LoomRuntimeLimits.appExpressionSteps else { return nil }
+                    costSum += cost
+                    continue
+                }
                 let text: String
                 let cost: Int
-                if sameSource, let cell = cells[row], cell.generation == generation {
-                    text = cell.lower
-                    cost = cell.cost
+                if sameSource, cellGens[row] == generation {
+                    text = cellLowers[row]
+                    cost = cellCosts[row]
                 } else {
                     guard case let .record(record) = item,
                           case let .string(raw) = field.read(record),
                           let resolved = cellValue(raw, at: row, lowercased: lowercased) else {
                         lastItems = []
+                        allCellsPopulated = false
                         return nil
                     }
                     text = resolved.text
                     cost = resolved.cost
+                    if !resolved.stored { populated = false }
                 }
+                costSum += cost
                 steps += rowBaseSteps + cost
                 guard steps <= LoomRuntimeLimits.appExpressionSteps else { return nil }
-                if containsAndRecordRawMiss(text, query, unique: unique, at: row) {
+                if containsAndRecordRawMiss(text, query, unique: unique, asciiQuery: asciiQuery, at: row, misses: &misses) {
                     hits.append(item)
                 }
+            }
+            if populated {
+                allCellsPopulated = true
+                totalCellCost = costSum
             }
             return .list(hits)
         }

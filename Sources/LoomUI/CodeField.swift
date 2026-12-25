@@ -10,7 +10,7 @@ extension LoomView {
     var codeFieldNames: LoomCodeFieldNames { LoomCodeFieldNames { runtime.environment?.localized($0) } }
 
     func codeField(at p: CGPoint) -> (CodeFieldLayer, Int)? {
-        guard renderer.codeFieldsCount > 0, let e = hit(runtime.root, p, { $0.kind == .codeField })?.0, let layer = e.renderObject as? CodeFieldLayer else { return nil }
+        guard renderer.codeFieldsCount > 0, let e = uncoveredControl(.codeField, at: p), let layer = e.renderObject as? CodeFieldLayer else { return nil }
         guard let index = layer.cell(at: layer.convert(p, from: content)) else { return nil }
         return (layer, index)
     }
