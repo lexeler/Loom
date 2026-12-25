@@ -377,11 +377,17 @@ extension Desktop {
         layer.page?.open()
         serve(next)
         push(layer)
+        if focusesOnOpen(layer) { next.wantFirstField() }
         if let pointer = popoverPointer, let point = pointer.point, origin.frame?.contains(point) == true { layer.card?.track(pointer) }
         below.makeWay()
         below.exit()
         if layer.card?.hasKeys != false { below.release(except: next) }
         loom_host_redraw()
+    }
+
+    private static func focusesOnOpen(_ layer: Layer) -> Bool {
+        let content = layer.document, searches = layer.page != nil && PageSearch.slot(of: content).flatMap { content.runtime.value(of: $0) }?.isTruthy == true
+        return !searches && content.meta("autoFocus")?.isTruthy != false && content.meta("acceptsFocus")?.isTruthy ?? (layer.card?.isModal != false)
     }
 
     @discardableResult

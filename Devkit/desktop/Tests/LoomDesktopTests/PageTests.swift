@@ -111,6 +111,28 @@ final class PageTests: XCTestCase {
 
     private var below: Screen { Desktop.layers[0].document }
 
+    func testAPageWithAFieldFarDownOpensAtItsTop() throws {
+        let page = try open("state text = \"\"\nScrollView { VStack(spacing: 0) { Rect().fillWidth().frame(height: 2000).id(\"first\"); TextField(\"Name\", text: $text).id(\"name\") } }.fillWidth().fillHeight()")
+        XCTAssertTrue(page.content.holdsKeyboard)
+        XCTAssertGreaterThan(try XCTUnwrap(page.content.elementFrame("name")).minY, size.height)
+    }
+
+    func testTheFirstFieldOfAPageTakesTheKeyboard() throws {
+        let views = "state text = \"\"\nstate finds = true\nVStack { TextField(\"Name\", text: $text).id(\"name\"); TextField(\"Next\", text: $text) }"
+        let page = try open(views, rests: false)
+        XCTAssertTrue(page.content.holdsKeyboard)
+        Desktop.screen?.type("ab")
+        draw()
+        XCTAssertEqual(value("text"), .string("ab"))
+        XCTAssertFalse(try open("meta acceptsFocus = false\n" + views).content.holdsKeyboard)
+        let found = try open("meta search = \"finds\"\n" + views)
+        XCTAssertFalse(found.content.holdsKeyboard)
+        XCTAssertTrue(found.window.holdsKeyboard)
+        Desktop.screen?.type("c")
+        draw()
+        XCTAssertEqual(value("text"), .string(""))
+    }
+
     func testAPushedPageHasABarAndCoversThePageBelow() throws {
         let page = try open("title \"Profile\"\nstate opened = true\nRect().fillWidth().fillHeight().id(\"body\")")
         XCTAssertEqual(look(page, "bar"), .record(["back": .record(["kind": .string("back"), "label": .string("Back")]), "title": .string("Profile"), "status": .string(""), "actions": .list([])]))
