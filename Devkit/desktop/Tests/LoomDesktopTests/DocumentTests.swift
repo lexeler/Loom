@@ -424,6 +424,20 @@ final class DocumentTests: XCTestCase {
         }
         """)
         XCTAssertEqual(try runFixtures(), "1 passed, 0 failed")
+
+        let file = folder.appendingPathComponent("card.loom")
+        var options = try Options([file.path])
+        options.size = CGSize(width: 360, height: 500)
+        let document = try Screen.compile(file, prelude: Prelude(nil))
+        for keeps in [true, false] {
+            let screen = try Screen(options, fixture: Screen.Fixture(document: document, scenario: Scenario(), registry: .standard, libraries: { $0 }, prepare: { _ in }, keepsSizeSlots: keeps))
+            func slots(at size: CGSize) -> [Value?] {
+                screen.frame(size, scale: 1, time: 0)
+                return ["width", "height"].map { screen.runtime.value(of: $0) }
+            }
+            XCTAssertEqual(slots(at: CGSize(width: 360, height: 500)), keeps ? [.int(600), .int(640)] : [.int(360), .int(500)])
+            XCTAssertEqual(slots(at: CGSize(width: 320, height: 500)), [.int(320), .int(500)])
+        }
     }
 
     func testFailureLocationsAndContinuationAfterCompilationFails() throws {
