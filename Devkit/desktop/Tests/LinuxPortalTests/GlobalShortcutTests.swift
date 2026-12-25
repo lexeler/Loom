@@ -37,6 +37,7 @@ final class GlobalShortcutTests: XCTestCase {
         XCTAssertEqual(listening(), 0)
         let one = try XCTUnwrap(input.monitorGlobalShortcuts { first.append($0) })
         let two = try XCTUnwrap(input.monitorGlobalShortcuts { second.append($0) })
+        waitUntil { listening() == 1 }
         XCTAssertEqual(listening(), 1)
         XCTAssertNil(WindowsGlobalShortcuts(host: HostShortcuts()).monitorShortcuts { _ in })
         try press()
@@ -87,6 +88,7 @@ final class GlobalShortcutTests: XCTestCase {
     func testWaitingForKeysTakesNoProcessorTime() throws {
         let input = try installedInput()
         let observation = try XCTUnwrap(input.monitorGlobalShortcuts { _ in })
+        waitUntil { listening() == 1 }
         let thread = try XCTUnwrap(threads().first)
         func ticks() throws -> [String] {
             let fields = try String(contentsOfFile: "/proc/self/task/\(thread)/stat", encoding: .utf8).split(separator: ")").last?.split(separator: " ") ?? []
