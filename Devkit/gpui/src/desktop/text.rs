@@ -3632,6 +3632,7 @@ pub mod tests {
 
     #[test]
     fn a_picture_borrows_fonts_only_where_no_window_gave_them() {
+        let _guard = crate::desktop::media::tests::exclusive();
         std::thread::spawn(|| {
             assert!(loom_ink_begin());
             assert!(!loom_ink_begin());
@@ -3647,11 +3648,21 @@ pub mod tests {
 
     #[test]
     fn a_thread_that_measures_learns_of_new_fonts() {
+        struct Restore(Option<Arc<dyn PlatformTextSystem>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                *SHARED.lock().unwrap_or_else(PoisonError::into_inner) = self.0.take();
+            }
+        }
+        // the counter and the shared system belong to the whole process: no test that shares fonts runs beside this one, and the system that
+        // other tests find afterwards is the one they found before
+        let _guard = crate::desktop::media::tests::exclusive();
+        let _restore = Restore(SHARED.lock().unwrap_or_else(PoisonError::into_inner).clone());
         let before = loom_text_fonts();
         install_platform(gpui_platform::current_text_system());
         assert_eq!(loom_text_fonts(), before, "fonts are shared once they are loaded");
         share_platform();
-        assert_ne!(loom_text_fonts(), before);
+        assert_eq!(loom_text_fonts(), before.wrapping_add(1));
         let ours = super::platform().unwrap();
         std::thread::spawn(move || {
             assert!(loom_ink_begin());

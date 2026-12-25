@@ -135,6 +135,91 @@ final class ThreadMeasureTests: XCTestCase {
         XCTAssertEqual(short, 0)
     }
 
+    func testASecondAskerWaitsForItsTurnAndGetsItsOwnAnswer() {
+        let gate = DispatchSemaphore(value: 0), entered = DispatchSemaphore(value: 0), secondDone = DispatchSemaphore(value: 0), firstDone = DispatchSemaphore(value: 0)
+        let face = faces()[0], first = Self.texts[0].text, second = Self.texts[1].text
+        var asks = 0
+        let shaper = QueueShaper {
+            asks += 1
+            if asks == 1 {
+                entered.signal()
+                gate.wait()
+            }
+            return 1
+        }
+        var one: [LoomGlyphCluster] = [], two: [LoomGlyphCluster] = []
+        DispatchQueue(label: "first").async {
+            one = shaper.clusters(of: first, face, italic: false, kern: 0)
+            firstDone.signal()
+        }
+        entered.wait()
+        DispatchQueue(label: "second").async {
+            two = shaper.clusters(of: second, face, italic: false, kern: 0)
+            secondDone.signal()
+        }
+        XCTAssertEqual(secondDone.wait(timeout: .now() + 0.3), .timedOut, "the second text may not use the thread while the first has it")
+        gate.signal()
+        XCTAssertEqual(firstDone.wait(timeout: .now() + 60), .success)
+        XCTAssertEqual(secondDone.wait(timeout: .now() + 60), .success)
+        XCTAssertEqual(one, here(first, face))
+        XCTAssertEqual(two, here(second, face))
+    }
+
+    func testFontsThatChangeWhileQueuesMeasureNeverGiveAWrongAnswer() {
+        let faces = faces(), lock = NSLock(), group = DispatchGroup()
+        var fonts: UInt32 = 1, wrong = 0
+        let shaper = QueueShaper { lock.withLock { fonts } }
+        let texts = Self.texts.map(\.text) + (0..<20).map { "message number \($0) — сообщение \($0) 🎉" }
+        let expected = faces.map { face in texts.map { here($0, face) } }
+        for queue in 0..<6 {
+            DispatchQueue(label: "rows \(queue)").async(group: group) {
+                for step in 0..<texts.count * faces.count * 3 {
+                    let at = (step * 5 + queue * 11) % (texts.count * faces.count), (text, face) = (at % texts.count, at / texts.count)
+                    if shaper.clusters(of: texts[text], faces[face], italic: false, kern: 0) != expected[face][text] { lock.withLock { wrong += 1 } }
+                }
+            }
+        }
+        let deadline = Date().addingTimeInterval(120)
+        while group.wait(timeout: .now() + 0.001) == .timedOut, Date() < deadline { lock.withLock { fonts += 1 } }
+        XCTAssertEqual(group.wait(timeout: .now()), .success)
+        XCTAssertEqual(wrong, 0)
+        XCTAssertGreaterThan(shaper.renewals, 2)
+    }
+
+    func testTextOfAViewThatGoesAwayIsStillMeasured() throws {
+        let texts = Self.texts.map(\.text), expected = try texts.map { try XCTUnwrap(measured(layout($0))) }
+        let group = DispatchGroup(), lock = NSLock()
+        var wrong = 0
+        for queue in 0..<6 {
+            DispatchQueue(label: "rows \(queue)").async(group: group) {
+                for step in 0..<300 {
+                    let at = (step + queue) % texts.count
+                    if self.measured(self.layout(texts[at])) != expected[at] { lock.withLock { wrong += 1 } }
+                }
+            }
+        }
+        var swaps = 0
+        let deadline = Date().addingTimeInterval(120)
+        repeat {
+            LoomTextShapers.current = LabelShaper(try XCTUnwrap(try? Palette(file: nil, name: "Day")))
+            swaps += 1
+            XCTAssertEqual(measured(layout(texts[swaps % texts.count])), expected[swaps % texts.count])
+        } while group.wait(timeout: .now() + 0.0002) == .timedOut && Date() < deadline
+        XCTAssertEqual(group.wait(timeout: .now()), .success)
+        XCTAssertGreaterThan(swaps, 1)
+        XCTAssertEqual(wrong, 0)
+    }
+
+    func testAShaperThatIsGoneTakesItsThreadAway() {
+        let before = QueueShaper.threads, face = faces()[0]
+        var shapers: [QueueShaper]? = (0..<5).map { _ in QueueShaper() }
+        for shaper in shapers ?? [] { XCTAssertFalse(elsewhere { shaper.clusters(of: "hello", face, italic: false, kern: 0) }.isEmpty) }
+        XCTAssertEqual(QueueShaper.threads, before + 5)
+        shapers = nil
+        for _ in 0..<200 where QueueShaper.threads > before { usleep(25_000) }
+        XCTAssertEqual(QueueShaper.threads, before)
+    }
+
     func testAPictureOnTheSameThreadTakesNothingAway() {
         let text = Self.texts[3].text, expected = measured(layout(text))
         let both = elsewhere { () -> [Measured?] in

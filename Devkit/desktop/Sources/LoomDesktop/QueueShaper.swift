@@ -11,6 +11,8 @@ final class QueueShaper {
 
         init() {
             let thread = Thread { [self] in
+                QueueShaper.census.withLock { QueueShaper.running += 1 }
+                defer { QueueShaper.census.withLock { QueueShaper.running -= 1 } }
                 while true {
                     asked.wait()
                     guard perform() else { return loom_ink_end() }
@@ -41,6 +43,12 @@ final class QueueShaper {
     }
 
     static let shared = QueueShaper()
+    private static let census = NSLock()
+    private static var running = 0
+
+    /// How many threads of this kind are alive, for the tests.
+    static var threads: Int { census.withLock { running } }
+
     private static let clusterLimit = 1 << 20
 
     private let turn = NSLock()
