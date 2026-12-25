@@ -99,19 +99,34 @@ final class ChartPreviewStateTests: XCTestCase {
         XCTAssertEqual(state.cursor(at: CGPoint(x: 96, y: 10), in: area), "resizeLeftRight")
         XCTAssertNil(state.cursor(at: CGPoint(x: 96, y: 60), in: area))
         state.beginPieZoom(data: state.data, range: 0...0.5)
+        XCTAssertEqual(state.range, 0...0.5)
         XCTAssertTrue(state.isPaged)
         XCTAssertEqual(state.selectAdjacentPage(1), 0.5...1)
         XCTAssertEqual(state.range, 0.5...1)
         XCTAssertNil(state.selectAdjacentPage(1))
-        XCTAssertEqual(state.cursor(at: CGPoint(x: 196, y: 10), in: area), "openHand")
+        XCTAssertEqual(state.cursor(at: CGPoint(x: 210, y: 10), in: area), "openHand")
         XCTAssertEqual(state.cursor(at: CGPoint(x: 40, y: 10), in: area), "pointingHand")
     }
 
     func testADragInAPieStaysOnItsDays() throws {
         var state = preview()
         state.beginPieZoom(data: state.data, range: 0...0.5)
-        XCTAssertNil(state.beginDrag(at: 66, in: area, clicks: 1))
-        XCTAssertEqual(try XCTUnwrap(state.continueDrag(to: 146, in: area)), 0.5...1)
+        XCTAssertNil(state.beginDrag(at: 116, in: area, clicks: 1))
+        XCTAssertEqual(try XCTUnwrap(state.continueDrag(to: 196, in: area)), 0.5...1)
+        XCTAssertEqual(state.range, 0.5...1)
+        state.setInteractiveRange(0...0.5)
+        XCTAssertEqual(state.beginDrag(at: 146, in: area, clicks: 1), 0.5...1)
+    }
+
+    func testAHandleStopsAtTheSmallestRange() throws {
+        var options = ChartOptions()
+        options.minRange = 0.5
+        var state = ChartPreviewState()
+        configure(&state, options: options, range: pair(0.2, 0.8))
+        XCTAssertNil(state.beginDrag(at: 176, in: area, clicks: 1))
+        let moved = try XCTUnwrap(state.continueDrag(to: 36, in: area))
+        XCTAssertEqual(moved.upperBound, 0.7, accuracy: 1e-9)
+        XCTAssertEqual(moved.lowerBound, 0.2)
     }
 
     func testAPieKeepsTheRangeOfTheStripForItsEnd() {
@@ -126,6 +141,11 @@ final class ChartPreviewStateTests: XCTestCase {
         state.endPieZoom()
         XCTAssertFalse(state.isPieZoomed)
         XCTAssertEqual(state.range, 0.2...0.8)
+        state.setInteractiveRange(0.1...0.4)
+        state.beginPieZoom(data: state.data, range: 0...0.5)
+        state.setInteractiveRange(0.5...1)
+        state.endPieZoom()
+        XCTAssertEqual(state.range, 0.1...0.4)
     }
 
     func testABoundRangeMovesTheStripOnceForEachNewValue() {
@@ -138,6 +158,8 @@ final class ChartPreviewStateTests: XCTestCase {
         XCTAssertTrue(state.updateRange(pair(0.3, 0.7)))
         XCTAssertEqual(state.range, 0.3...0.7)
         XCTAssertFalse(state.updateRange(.list([.double(0.3), .double(0.7), .double(1)])))
+        XCTAssertTrue(state.updateRange(.null))
+        XCTAssertEqual(state.range, 0...1)
     }
 
     func testVoiceOverStepsMoveTheRange() {
@@ -168,8 +190,21 @@ final class ChartPreviewStateTests: XCTestCase {
         XCTAssertEqual(step()?.mask, [true, false])
         state.beginPieZoom(data: ChartData(x: [0], series: series(["a", "b"])), range: 0...1)
         key = nil
-        XCTAssertEqual(step()?.type, .stackedBars)
+        let zoomed = step()
+        XCTAssertEqual(zoomed?.type, .stackedBars)
+        XCTAssertEqual(zoomed?.count, 1)
         state.endPieZoom()
         XCTAssertEqual(step()?.count, 2)
+    }
+
+    func testTheStripOfAChartWithTwoScalesKeepsBoth() {
+        var options = ChartOptions()
+        options.dualAxis = true
+        var state = ChartPreviewState()
+        configure(&state, options: options)
+        var key: ChartPreviewPlotKey<Bool>?
+        guard case let .draw(input) = state.plotStep(replacing: &key, size: CGSize(width: 100, height: 40), scale: 2, space: false,
+                                                     themeIdentity: 0) else { return XCTFail() }
+        XCTAssertNotNil(input.right)
     }
 }
