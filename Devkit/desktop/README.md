@@ -64,9 +64,11 @@ A page with `meta sections = "tabs"` shows a segmented control in the bar in pla
 
 A host calls `Desktop.openWindow(screen)`. Work that changes a screen of another window goes into `HostWindow.perform`, so that its requests for a frame, a title or a cursor reach that window. `--shot` and `--fixture` draw the first window only.
 
-`HostWindow.place` is the frame of a window and whether it is maximized or full screen, and `placeChanged` hears each change. A maximized or full screen window keeps the frame it returns to. `openWindow(screen, at: place, minimumSize: size)` opens a window there, and `Desktop.main.start(at:minimumSize:)` does it for the first window before `Desktop.run`. A frame that no screen shows, or whose top is above the screen, opens in the middle of the main one. Wayland hides the position of a window from programs, so only the size and the state come back there. On X11 the window manager can choose the position of a window that opened maximized or full screen and then left that state. A desktop can ignore a size, a position or a minimum size.
+`HostWindow.place` is the frame of a window and whether it is maximized or full screen, and `placeChanged` hears each change. A maximized or full screen window keeps the frame it returns to. `openWindow(screen, at: place, minimumSize: size)` opens a window there, and `Desktop.main.start(at:minimumSize:)` does it for the first window before `Desktop.run`. A frame that no screen shows, or whose top is above the screen, opens in the middle of the main one. A frame that is larger than the part of its screen without the taskbar is cut to that part, as on macOS, unless the screens beside it hold the rest. Wayland hides the position of a window from programs, so only the size and the state come back there. On X11 the window manager can choose the position of a window that opened maximized or full screen and then left that state. A desktop can ignore a size, a position or a minimum size.
 
 `emit("fullScreen", true)` and `emit("fullScreen", false)` turn full screen on and off for the window of the document, and `emit("fullScreen")` toggles it. It needs `app` trust. A host calls `window.setFullScreen(_:)` on an open window, or opens it with a `fullScreen` place. A host on macOS can pass `buttons:` to `LoomHostProgram.run`: the document then covers the title bar, the buttons of the window stand at that point, and a press on the background moves the window. `--min-size WxH` limits the first window, and `--place file.json` opens it where it was and keeps its place in the file when LoomDesktop ends. `demo/fullscreen.loom` shows both.
+
+A compositor that draws no frame, as GNOME on Wayland does, leaves it to the program. The window of an app then has a bar of 36 points above its content with the title and the buttons that the settings of the desktop name. The bar moves the window, a double click maximizes it and a right click opens the window menu. A band of 5 points inside each free edge resizes it. In full screen there is no bar, and a maximized window has no resize bands. There is no shadow. The bar takes the background color of the window. A program that draws documents without a stage keeps its window as it was.
 
 ## Dragging selected text
 
@@ -272,9 +274,17 @@ exit(try program.run(window, title: "App") ? 0 : 1)
 
 It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that act on a window, and refuses a screen file.
 
+When the first window can't open, `run` prints the reason and returns `false`. Without a display that is so too, unless `GPUI_HEADLESS` asks for a window that nobody sees. When a later window can't open, the reason is printed too, the app hears that the window closed, and the program goes on as long as another window is open.
+
 While the program runs, every `LoomPresentedWindow` opens in a system window of its own: `makeKeyAndOrderFront` and `orderFront` show it, `orderOut` and `close` take it away, and `title`, `setFrame` and `toggleFullScreen` act on the open window. `minSize` counts from the next time the window is shown. One shown before `run` opens with the first window. The close button of the system asks `closeInterceptor`, and moves and full screen by the user come back to the window. A window that can't become the key window opens as a pop-up without a border and without the focus, and leaves with the window that had the keys when it opened. The other windows stay, and the program ends with the last of them. `ignoresMouseEvents` works on Linux and does nothing on Windows. On Wayland a program neither knows nor sets the place of a window: a pop-up opens at its place in the active window and doesn't move afterwards, and typed text goes to that window even after the pop-up has become the key window, while shortcuts such as Escape then reach neither of them.
 
 Copy the folder `zoneinfo` next to your program to give it newer time zone data than Foundation has. Create `LoomHostProgram` before you use a time zone: ICU reads the folder only once.
+
+On Windows the program needs a manifest that declares it DPI aware. Without one Windows stretches the finished window on a display above 100 %. Embed `windows/LoomDesktop.exe.manifest` or your own, here with its path in `manifest`, and give the main thread the 8 MB stack that LoomDesktop has. Without `/MANIFESTUAC:NO` Swift's linker merges its own `trustInfo` into the manifest in a form that Windows refuses, and the program doesn't start:
+
+```swift
+linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:8388608", "-Xlinker", "/MANIFEST:EMBED", "-Xlinker", "/MANIFESTUAC:NO", "-Xlinker", "/MANIFESTINPUT:" + manifest])]
+```
 
 With `program.staysInTray = true` the close button hides the first window while the program has an icon in the tray, and the program goes on. Everything that activates the program brings the window back at its place: a click on the icon, its menu, a second start. Without an icon, or when the panel that shows it is gone, closing ends the program as before, and a window hidden earlier comes back. Other windows close as usual, and the application's `quit` ends the program. On Wayland, where a program can't take its window away, the window is minimized instead. If the desktop can't do that, or the window is asked to close once more, it closes. On macOS the setting does nothing.
 
@@ -597,6 +607,10 @@ LoomDesktop reports the connection that Windows uses for the internet as `Platfo
 On Linux the state comes from the NetworkMonitor portal over the connection of the file panels. The platform service checks again after a signal because the route can change a little later.
 
 On both systems the state includes the local address the system would use for the internet. This lets the app notice a change of network even when the connection stays up and the cost stays the same. Asking for the address sends nothing.
+
+## Windows proxy
+
+`Platform.current.systemProxy` is `WindowsSystemProxy.system` of PlatformServices. It reads the proxy settings of the user, including automatic detection and a configuration script. For an address it answers with a direct connection, a SOCKS5 proxy, or that the proxy can't be used, for example because it is an HTTP proxy. A script has to name a SOCKS5 proxy `SOCKS host:port`: WinHTTP skips `SOCKS5 host:port` without an error, so `SOCKS5 host:port; DIRECT` is answered with a direct connection. A script can take seconds, so ask with a completion handler. LoomDesktop doesn't use the answer itself.
 
 ## Windows appearance
 

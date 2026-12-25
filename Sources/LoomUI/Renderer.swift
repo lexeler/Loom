@@ -3461,7 +3461,7 @@ final class Renderer {
                   rs.borderWidth == 0, rs.shadow == 0,
                   rs.animation == 0, rs.transition.isEmpty,
                   rs.scale == 1, rs.scaleX == 1, rs.scaleY == 1, rs.rotation == 0, rs.offsetX == 0, rs.offsetY == 0,
-                  rs.rotation3D == .null, rs.transform == .null, rs.cube == .null,
+                  rs.rotation3D == .null, rs.transform == .null, rs.cube == .null, rs.game == .null, rs.body == .null,
                   rs.pressScale == 1, rs.hoverColor == nil, rs.pressColor == nil else { return nil }
         }
         let color = rs.background ?? rs.foreground

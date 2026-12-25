@@ -1061,14 +1061,7 @@ extension LoomTokenizedView: NSTextViewDelegate {
     }
 
     func shake(_ t: TokenLayer) {
-        let a = CABasicAnimation(keyPath: "position")
-        a.duration = 0.04
-        a.repeatCount = 4
-        a.autoreverses = true
-        a.isRemovedOnCompletion = true
-        a.fromValue = NSValue(point: NSPoint(x: t.position.x - 3, y: t.position.y))
-        a.toValue = NSValue(point: NSPoint(x: t.position.x + 3, y: t.position.y))
-        t.add(a, forKey: "position")
+        LoomView.addShake(to: t)
     }
 
     public func addTooltip(for id: Int64, text: String) {

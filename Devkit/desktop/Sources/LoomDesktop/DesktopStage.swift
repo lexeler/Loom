@@ -54,14 +54,13 @@ struct PinchedView {
 
 private extension Face {
     func font(italic: Bool) -> LoomFont {
-        let weights = ["thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"], isMonospaced = family == Palette.monospaced
-        let name = weights.last { Palette.weight($0) <= weight } ?? "ultraLight"
+        let isMonospaced = family == Palette.monospaced, weight = LoomFontWeight(number: self.weight)
         #if canImport(CoreText)
         let font = (isMonospaced || family == Palette.system ? nil : LoomFont.named(family, size: CGFloat(size)))
-            ?? LoomTheme.light.font(FontSpec(size: CGFloat(size), weight: name, monospaced: isMonospaced ? true : nil, digits: tabular ? true : nil))
+            ?? LoomTheme.light.font(FontSpec(size: CGFloat(size), weight: weight.name, monospaced: isMonospaced ? true : nil, digits: tabular ? true : nil))
         return italic ? font.italicized() : font
         #else
-        var face = LoomFontFace(name: isMonospaced || family == Palette.system ? LoomFontFace.systemName : family, weight: LoomFontWeight(named: name))
+        var face = LoomFontFace(name: isMonospaced || family == Palette.system ? LoomFontFace.systemName : family, weight: weight)
         (face.isItalic, face.isMonospaced, face.hasFixedDigits, face.design) = (italic, isMonospaced, tabular, isMonospaced ? "monospaced" : "")
         return LoomFont(face: face, size: CGFloat(size))
         #endif
@@ -1094,8 +1093,18 @@ final class DesktopStage: LoomWindowSystem {
         return order.last { $0.acceptsFocus && !$0.passesThroughUnpainted && $0.superview?.isHidden == false }?.surface as? Screen
     }
 
+    static func content(of size: CGSize, under bar: CGFloat) -> CGRect {
+        CGRect(x: 0, y: bar, width: size.width, height: max(size.height - bar, 0))
+    }
+
+    private var bar: CGFloat {
+        guard RenderWindows.current.stage === self, (window as? LoomPresentedWindow)?.canBecomeKey != false else { return 0 }
+        return CGFloat(loom_host_frame_inset(window.title, Ink(window.root.backgroundColor)?.packed ?? 0))
+    }
+
     private func follow(_ size: CGSize) {
-        guard window.root.frame.size != size else { return }
+        let content = Self.content(of: size, under: bar)
+        guard window.root.frame != content else { return }
         if arranged {
             window.inLiveResize = true
             resizeEnd?.cancel()
@@ -1103,7 +1112,7 @@ final class DesktopStage: LoomWindowSystem {
             resizeEnd = end
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.resizePause, execute: end)
         }
-        window.root.frame.size = size
+        window.root.frame = content
     }
 
     func arrange(in size: CGSize, scale: Double, time: Double) {

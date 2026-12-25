@@ -1,3 +1,4 @@
+import LoomCore
 import Foundation
 @testable import LoomUI
 import XCTest
@@ -31,6 +32,16 @@ final class TokenPointerTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(hit(115)).onClear, "the button is measured from its own token")
         XCTAssertNil(hit(67), "the gap between tokens is empty")
         XCTAssertNil(hit(10, 27))
+    }
+
+    func testAValueHostHitsOnlyActiveTokensAndUsesAbsoluteClearFrames() throws {
+        let frame = CGRect(x: 10, y: 4, width: 60, height: 22), at = CGPoint(x: 20, y: 15)
+        func hit(_ active: (Int) -> Bool) -> LoomTokenHit<Int>? {
+            LoomTokenHit(at: at, in: [1, 2], frame: { _ in frame }, clear: { CGRect(x: $0 == 1 ? 14 : 49, y: 8, width: 13, height: 13) }, clearIsLocal: false, active: active)
+        }
+        XCTAssertEqual(hit { _ in true }?.token, 2); XCTAssertFalse(try XCTUnwrap(hit { _ in true }).onClear)
+        XCTAssertEqual(hit { $0 == 1 }?.token, 1); XCTAssertTrue(try XCTUnwrap(hit { $0 == 1 }).onClear)
+        XCTAssertNil(hit { _ in false })
     }
 
     func testTheTopmostOfTwoTokensThatCrossWhileTheyMoveIsHit() throws {

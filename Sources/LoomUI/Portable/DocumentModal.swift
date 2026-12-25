@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomNavigation
 
 public protocol LoomMorphLiveLandingSource: AnyObject {
     var morphLandingLayer: LoomPlatformLayer? { get }
@@ -208,6 +209,8 @@ public final class LoomDocumentModal: NSObject {
     public let isOverlay: Bool
     public let blocksContentInteraction: Bool
     public private(set) var isClosing = false
+    private var previousFocus: LoomFocusReturn?
+    private weak var previousOwner: AnyObject?
     public var attachment: AnyObject?
     public var hostState: AnyObject?
 
@@ -286,11 +289,42 @@ public final class LoomDocumentModal: NSObject {
         root(bounds, inset: host.inset(stage.window), fullScreen: content.modalTraits.fullScreen, initial: content.modalFrame)
     }
 
+    private static func focusOwner(_ host: LoomFocusHost?) -> AnyObject? {
+        if let input = (host as? LoomView)?.documentTextInput { return input }
+        return host
+    }
+
+    private var activeModal: LoomDocumentModal? {
+        Self.stack.last { !$0.isPassive && $0.isPresented(in: stage.window) }
+    }
+
+    private func contains(_ host: LoomFocusHost) -> Bool {
+        host.isInside(rootView.view) || content.map { host.isInside($0.view) } == true
+    }
+
+    private var currentFocus: LoomFocusReturn {
+        LoomFocusReturn(stage.window.focusTarget, host: stage.window.focusedHost)
+    }
+
+    private var canReturnFocus: Bool {
+        guard let target = stage.window.focusTarget, target !== stage.window else { return true }
+        return currentFocus.host.map(contains) == true
+    }
+
+    private func returnFocus() {
+        guard let focus = previousFocus else { return }
+        previousFocus = nil
+        guard canReturnFocus, let previousOwner, Self.focusOwner(focus.host) === previousOwner,
+              let target = focus.target(in: stage.window, allowing: { activeModal?.contains($0) ?? true }) else { return }
+        stage.focus(target)
+    }
+
     private func detach() {
         Self.host.unbind(stage.window, self)
         content?.view.removeFromSuperview()
         content?.modalDidDisappear()
         content?.modalAttach(nil, window: stage.window)
+        returnFocus()
         content = nil
         stage.presents = nil
         attachment = nil
@@ -339,6 +373,7 @@ public final class LoomDocumentModal: NSObject {
         case .scaleLayerToRect: dismissKind = .scaleLayerToRect
         }
         guard let closing = Closing(dismissKind, isClosing: &isClosing) else { return }
+        if activeModal !== self || !canReturnFocus { previousFocus = nil }
         closing.begin(readiness: readiness, unbind: { Self.host.unbind(stage.window, self) },
                       passive: rootView.isPassivePreview, bindClosingPress: {
             guard let content else { return }
@@ -451,6 +486,7 @@ public final class LoomDocumentModal: NSObject {
     private func unregister(animated: Bool) {
         Self.syncBackdrops(among: Self.presented, in: stage.window, changing: self, closing: true, animated: animated)
         Self.stack.remove(self)
+        if isClosing, activeModal != nil { returnFocus() }
         NotificationCenter.default.post(name: Self.stackDidChange, object: stage.window)
     }
 
@@ -552,6 +588,8 @@ public final class LoomDocumentModal: NSObject {
             startMorph(from: sourceRect, image: morphStaticSource.image, cornerRadius: 0, corners: LoomModalMorph.allCorners)
         }
         presentation.reveal(standalone: revealStandaloneContent, passive: rootView.isPassivePreview, focusController: { controller in
+            previousFocus = currentFocus
+            previousOwner = Self.focusOwner(previousFocus?.host)
             stage.focus(controller ? content.modalFirstResponder() : nil)
         }, didAppear: content.modalDidAppear, background: revealBackground,
             morphs: morph != nil,

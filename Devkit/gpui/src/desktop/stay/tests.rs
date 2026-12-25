@@ -82,12 +82,32 @@ fn activating_the_program_brings_the_window_back() {
             let asked = if from_other { panes::handle(1).unwrap() } else { main };
             assert!(!closes(cx, main));
             cx.update_window(asked, |_, window, _| panes::enter(window)).unwrap();
-            window::loom_host_activate();
+            window::loom_host_activate_main();
             ask(cx, asked);
             assert!(!is_hidden());
             assert!(cx.update_window(main, |_, window, _| window.is_window_active()).unwrap());
         });
     }
+}
+
+#[test]
+fn activating_a_second_window_leaves_the_main_one_in_the_tray() {
+    open(|cx, main| {
+        loom_host_open_window(1, c"Other".into(), 200., 100.);
+        cx.update(window::open_asked);
+        cx.run_until_parked();
+        let other = panes::handle(1).unwrap();
+        assert!(!closes(cx, main));
+        cx.update_window(other, |_, window, _| panes::enter(window)).unwrap();
+        window::loom_host_activate();
+        ask(cx, other);
+        assert!(is_hidden());
+        assert!(cx.update_window(other, |_, window, _| window.is_window_active()).unwrap());
+        cx.update_window(main, |_, window, _| panes::enter(window)).unwrap();
+        window::loom_host_activate();
+        ask(cx, main);
+        assert!(!is_hidden());
+    });
 }
 
 #[test]
@@ -153,7 +173,7 @@ fn a_program_that_quits_lets_its_window_close() {
 fn a_window_whose_screen_went_comes_back_on_another() {
     open(|cx, _| {
         cx.update(|cx| {
-            let screen = cx.primary_display().unwrap().bounds();
+            let screen = cx.primary_display().unwrap().visible_bounds();
             let kept = Bounds::new(screen.origin, size(px(300.), px(200.)));
             let lost = Bounds::new(gpui::point(screen.right() + px(50.), px(40.)), kept.size);
             assert_eq!(place::on_screen(kept, cx), kept);

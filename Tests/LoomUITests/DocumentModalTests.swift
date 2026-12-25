@@ -6,6 +6,8 @@ import XCTest
 
 final class DocumentModalTests: XCTestCase {
     private final class QuietWindow: NSWindow {
+        var key = false
+        override var isKeyWindow: Bool { key || super.isKeyWindow }
         override func sendEvent(_ event: NSEvent) {}
     }
 
@@ -99,6 +101,31 @@ final class DocumentModalTests: XCTestCase {
         let closed = expectation(description: "closed")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { closed.fulfill() }
         wait(for: [closed], timeout: 5)
+    }
+
+    func testDismissingStackedModalsRestoresTheResponderInTheirWindow() throws {
+        let window = window(), first = try content(), second = try content()
+        window.key = true
+        let root = try XCTUnwrap(window.contentView)
+        let form = LoomView(document: try LoomCompiler.compile("""
+        state name = ""
+        TextField("Name", text: $name).frame(width: 160, height: 24).id("name")
+        """), frame: root.bounds, trust: .app)
+        root.addSubview(form)
+        form.updateNow()
+        let field = try XCTUnwrap(form.textField(for: try XCTUnwrap(form.element(id: "name"))))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        XCTAssertNotNil(field.currentEditor())
+        let below = LoomDocumentModal(content: first, window: window, animated: false)
+        below.show()
+        let top = LoomDocumentModal(content: second, window: window, animated: false)
+        top.show()
+        XCTAssertTrue(window.firstResponder === second.view)
+        close(top)
+        XCTAssertTrue(window.firstResponder === first.view)
+        close(below)
+        XCTAssertTrue(window.firstResponder === field.currentEditor())
+        XCTAssertNotNil(field.currentEditor())
     }
 
     func testAModalAppearsResizesAndLeavesItsWindow() throws {

@@ -38,6 +38,22 @@ final class IconRasterTests: XCTestCase {
         XCTAssertEqual(alpha(two, x: 2, y: 2), 255)
     }
 
+    func testAnIconStandsUprightInItsPlaceInBothDirections() throws {
+        let bar = try LoomSVG.compile("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"8\" viewBox=\"0 0 10 8\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"2\" fill=\"#000000\"/></svg>").vector
+        for flipped in [false, true] {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 20, height: 20, bitsPerComponent: 8, bytesPerRow: 80, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            if flipped { context.concatenate(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 20)) }
+            func rows() throws -> [Int] {
+                let image = try XCTUnwrap(context.makeImage())
+                return (0..<20).filter { alpha(image, x: 9, y: $0) > 0 }
+            }
+            for size in [CGSize(width: 0, height: 8), CGSize(width: 10, height: 0)] { LoomIconDrawing(bar).draw(in: context, rect: CGRect(origin: CGPoint(x: 4, y: 6), size: size), flipped: flipped) }
+            XCTAssertEqual(try rows(), [])
+            LoomIconDrawing(bar).draw(in: context, rect: CGRect(x: 4, y: 6, width: 10, height: 8), flipped: flipped)
+            XCTAssertEqual(try rows(), [6, 7])
+        }
+    }
+
     func testRepeatedRequestsHitTheCacheAndReturnTheSameImage() throws {
         let raster = LoomIconRaster(byteLimit: 1 << 20, countLimit: 16)
         let v = try vector()

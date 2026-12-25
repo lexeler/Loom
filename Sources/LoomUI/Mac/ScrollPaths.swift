@@ -1,6 +1,19 @@
 import Foundation
 import LoomCore
 
+extension LoomRuntime {
+    func scrollPathElements() -> [(element: Element, path: LoomScrollPath)] {
+        guard document.hasScrollPaths else { return [] }
+        var found: [(element: Element, path: LoomScrollPath)] = []
+        func note(_ element: Element) {
+            if element.rendered, let path = LoomScrollPath(element.style.scrollPath) { found.append((element, path)) }
+        }
+        note(root)
+        root.forEachDescendant(note)
+        return found
+    }
+}
+
 final class LoomScrollPaths: LoomViewPlugin {
     private static let keys = ["position", "transform", "opacity"].map { (path: $0, key: "loom.scrollPath." + $0) }
 
@@ -14,6 +27,7 @@ final class LoomScrollPaths: LoomViewPlugin {
 
     private weak var view: LoomView?
     private var elements: [(element: Element, path: LoomScrollPath)] = []
+    private var contents: [LoomScrollPathContent] = []
     private var installed: [ObjectIdentifier: Installed] = [:]
 
     init(view: LoomView) { self.view = view }
@@ -23,42 +37,48 @@ final class LoomScrollPaths: LoomViewPlugin {
     func detach(_ view: LoomView) { stopAll() }
 
     func didRender(_ view: LoomView) {
-        elements.removeAll(keepingCapacity: true)
-        func note(_ element: Element) {
-            if element.rendered, let path = LoomScrollPath(element.style.scrollPath) { elements.append((element, path)) }
+        elements = view.runtime.scrollPathElements()
+        contents.removeAll(keepingCapacity: true)
+        view.runtime.root.forEachDescendant { element in
+            guard element.kind == .media, let content = (element.renderObject as? LoomLayer)?.hosted as? LoomScrollPathContent else { return }
+            content.onScrollPathsChange = { [weak self] in self?.follow() }
+            contents.append(content)
         }
-        note(view.runtime.root)
-        view.runtime.root.forEachDescendant(note)
+        for content in contents { content.pageDidRender() }
         follow()
     }
 
     func didScroll(_ view: LoomView, _ scroll: Element) { follow() }
 
     func follow() {
-        guard let view, !elements.isEmpty, let scroll = view.firstScroll(), let glide = view.glidePath(of: scroll) else { return stopAll() }
-        let stepped = (scroll.renderObject as? ScrollLayer)?.glideTrack != nil
+        guard let view, !elements.isEmpty || !contents.isEmpty, let scroll = view.firstScroll() else { return stopAll() }
+        let glide = view.glidePath(of: scroll)
+        let stepped = glide != nil && (scroll.renderObject as? ScrollLayer)?.glideTrack != nil
         LoomLayerTransaction.still {
             var live: Set<ObjectIdentifier> = []
+            func play(_ path: LoomScrollPath, on layer: CALayer, scales: Bool = true) {
+                guard let track = glide.map({ path.track(times: $0.times, offsets: $0.offsets, origin: scroll.scrollOffset.y, stepped: stepped) }) ?? path.rest(at: scroll.scrollOffset.y) else { return }
+                install(track, on: layer, stepped: stepped, content: glide?.content, scales: scales)
+                live.insert(ObjectIdentifier(layer))
+            }
             for (element, path) in elements {
-                guard let own = element.renderObject as? CALayer,
-                      let track = path.track(times: glide.times, offsets: glide.offsets, origin: scroll.scrollOffset.y, stepped: stepped) else { continue }
-                install(track, on: own, stepped: stepped, content: glide.content, scales: true)
-                live.insert(ObjectIdentifier(own))
-                for hosted in view.hostedLayers(in: element) {
-                    install(track, on: hosted, stepped: stepped, content: glide.content, scales: false)
-                    live.insert(ObjectIdentifier(hosted))
-                }
+                guard let own = element.renderObject as? CALayer else { continue }
+                play(path, on: own)
+                for hosted in view.hostedLayers(in: element) { play(path, on: hosted, scales: false) }
+            }
+            for content in contents {
+                for (layer, path) in content.scrollPaths { if let layer = layer as? CALayer { play(path, on: layer) } }
             }
             for id in installed.keys where !live.contains(id) { stop(id) }
         }
     }
 
-    private func install(_ track: LoomScrollPath.Track, on layer: CALayer, stepped: Bool, content: CALayer, scales: Bool) {
+    private func install(_ track: LoomScrollPath.Track, on layer: CALayer, stepped: Bool, content: CALayer?, scales: Bool) {
         let id = ObjectIdentifier(layer)
         if let old = installed[id], old.layer === layer, old.track == track, old.stepped == stepped, old.size == layer.bounds.size,
            CATransform3DEqualToTransform(old.transform, layer.transform), layer.animation(forKey: LoomScrollPaths.keys[0].key) != nil { return }
         installed[id] = Installed(layer: layer, track: track, stepped: stepped, transform: layer.transform, size: layer.bounds.size)
-        let begin = layer.convertTime(track.times[0], from: content)
+        let begin = content.map { layer.convertTime(track.times[0], from: $0) } ?? layer.convertTime(CACurrentMediaTime(), from: nil) - 1
         let span = max(track.times[track.times.count - 1] - track.times[0], stepped ? 0 : 1.0 / 240) + (stepped ? LoomGlidePlan.hold : 0)
         let times = (track.times.map { ($0 - track.times[0]) / span } + (stepped ? [1] : [])).map { NSNumber(value: $0) }
         let corner = CGPoint(x: -layer.bounds.width * layer.anchorPoint.x, y: -layer.bounds.height * layer.anchorPoint.y)

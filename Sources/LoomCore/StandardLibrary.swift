@@ -209,7 +209,8 @@ extension VM {
         case .luma:
             if let rgb = colorComponents(first) { return luma(rgb) }
             guard case let .rgba(packed)? = ColorRef.operand(first) else { return .null }
-            return luma(ColorRef.components(packed))
+            let rgb = ColorRef.components(packed)
+            return luma([rgb.x, rgb.y, rgb.z])
         case .log:
             guard let value = first.asDouble, value > 0 else { return .null }
             guard args.count > 1 else { return .double(Foundation.log(value)) }

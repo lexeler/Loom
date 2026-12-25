@@ -52,6 +52,7 @@ public protocol LoomViewSurface: AnyObject {
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector?
     func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage?
     func wantShake(_ id: String, silent: Bool)
+    func wantShakeWhole(_ id: String, silent: Bool)
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func opensMenu(at point: CGPoint) -> Bool?
     func bindSecretField(_ name: String, _ field: LoomSecretField)
@@ -223,6 +224,7 @@ public extension LoomViewSurface {
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector? { nil }
     func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
     func wantShake(_ id: String, silent: Bool) {}
+    func wantShakeWhole(_ id: String, silent: Bool) {}
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool { event.eventKind == .scroll && scroll(event, at: point) }
     func bindSecretField(_ name: String, _ field: LoomSecretField) {}
     func search(in element: Element) -> LoomSurfaceSearch? { nil }
@@ -992,19 +994,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if committed { updateNow() }
     }
 
-    public func element(id: String) -> Element? { element(id: id, within: runtime.root) }
     public func textLink(at point: CGPoint) -> (element: Element, target: String)? { surface.textLink(at: point) }
-
-    public func element(id: String, within root: Element) -> Element? {
-        func visit(_ element: Element) -> Element? {
-            if element.style.id == id { return element }
-            for child in element.children where element.hostsChosenAlternative(child) {
-                if let found = visit(child) { return found }
-            }
-            return nil
-        }
-        return visit(root)
-    }
 
     public func hostTooltips(_ rects: [CGRect], _ text: @escaping () -> String) -> AnyObject {
         let tips = LoomHostTooltips(rects, text)

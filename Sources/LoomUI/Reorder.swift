@@ -20,16 +20,12 @@ final class LoomLift {
         plate.mask = shape
     }
 
-    func move(to target: CGPoint, animation: CABasicAnimation?, key: String) {
+    func move(to target: CGPoint, curve: LoomCurve?, key: String) {
         let offset = ReorderLiftMath.displacement(from: plate.position, to: target)
         guard offset != .zero else { return }
         plate.position = target
-        if let animation {
-            animation.fromValue = NSValue(point: offset)
-            animation.toValue = NSValue(point: .zero)
-            animation.isAdditive = true
-            plate.add(animation, forKey: key)
-        }
+        let animation = curve?.animation(keyPath: "position", from: NSValue(point: offset), to: NSValue(point: .zero), additive: true)
+        if let animation { plate.add(animation, forKey: key) }
         for view in host.subviews {
             view.setFrameOrigin(ReorderLiftMath.shiftedOrigin(view.frame.origin, by: offset))
             if let animation {
@@ -56,28 +52,18 @@ final class LoomReorder: RowDrag {
     var sliding = false
     var lift: LoomLift?
     var gap: CALayer?
-    weak var cardHost: CALayer?
-    weak var clip: Element?
-    var liftColor: CGColor?
-    var gapColor: CGColor?
-    var shape: ReorderLiftShape?
+    var plate: Plate<CGColor>?
 
     var hole: Int { drag.hole }
     var landing: Bool { drag.isLanding }
-    var slide: LoomCurve { ReorderLiftMath.slideCurve(hold: drag.hold) == .strip ? LoomView.stripSlide : LoomView.reorderSlide }
 }
 
 extension LoomView {
     public var isReordering: Bool { reorder != nil }
 
-    static let reorderSlide = LoomCurve(kind: .timing("default"), duration: LoomReorderRuntimePlan.slideDuration, delay: 0)
-    static let reorderDrop = LoomReorderRuntimePlan.dropDuration
-    static let reorderCorners = LoomReorderRuntimePlan.cornersDuration
-    static let stripSlide = LoomCurve(kind: .timing("easeOut"), duration: LoomReorderRuntimePlan.stripSlideDuration, delay: 0)
-
     func reorderItem(at p: CGPoint) -> (forEach: Element, group: Element)? {
         guard let (e, _) = hit(runtime.root, p, { _ in true }) else { return nil }
-        if let (control, _) = hit(runtime.root, p, isInteractive), ReorderLiftMath.isNonReorderableControl(control.kind) { return nil }
+        if let (control, _) = hit(runtime.root, p, isInteractive), RowDrag.leavesPress(to: control.kind) { return nil }
         return reorderItem(containing: e)
     }
 
@@ -102,7 +88,7 @@ extension LoomView {
         reorder = r
         guard r.drag.hold else { return }
         let item = DispatchWorkItem { [weak self, weak r] in
-            guard let self, let r, self.reorder === r, LoomReorderRuntimePlan.shouldStartLift(isDragging: r.drag.isActive, isLanding: r.landing) else { return }
+            guard let self, let r, self.reorder === r, !r.drag.isActive else { return }
             r.holding = nil
             guard r.drag.finishHold(), self.beginReorder(r) else {
                 self.reorder = nil
@@ -174,15 +160,6 @@ extension LoomView {
         }
     }
 
-    private func scrollAncestor(_ e: Element, horizontal: Bool = false) -> Element? {
-        var p: Element? = e
-        while let x = p {
-            if x.kind == (horizontal ? .hscroll : .scroll) { return x }
-            p = x.parent
-        }
-        return nil
-    }
-
     private func contentOrigin(_ container: Element) -> CGPoint {
         var o = frameInRoot(container).origin
         if container.kind.isScroll {
@@ -195,27 +172,16 @@ extension LoomView {
     private func followReorder(_ r: LoomReorder, _ p: CGPoint) {
         guard let lift = r.lift else { return }
         let horizontal = r.drag.horizontal
-        let contentStart = r.drag.grid ? nil : scrollAncestor(r.container, horizontal: horizontal).map { s in
+        let contentStart = r.drag.grid ? nil : r.scroll.map { s in
             horizontal ? frameInRoot(s).minX - s.scrollOffset.x : frameInRoot(s).minY - s.scrollOffset.y
         }
         let target = r.drag.position(at: p, from: lift.plate.position, contentStart: contentStart)
         guard target != lift.plate.position else { return }
-        var spring: CASpringAnimation?
-        if r.drag.springsToPointer() {
-            let a = CASpringAnimation(keyPath: "position")
-            a.mass = 3
-            a.stiffness = 1000
-            a.damping = 500
-            a.duration = 0.5
-            a.speed = Float(0.5 / 0.2)
-            a.timingFunction = CAMediaTimingFunction(name: .linear)
-            spring = a
-        }
-        lift.move(to: target, animation: spring, key: "loom.reorder.follow")
+        lift.move(to: target, curve: r.drag.springsToPointer() ? RowDrag.followCurve : nil, key: "loom.reorder.follow")
     }
 
     private func autoscrollReorder(_ r: LoomReorder, _ p: CGPoint) {
-        guard let s = scrollAncestor(r.container, horizontal: r.drag.horizontal) else { return }
+        guard let s = r.scroll else { return }
         let distance = r.drag.autoscroll(at: p, in: frameInRoot(s))
         guard distance != 0 else { return }
         if r.drag.horizontal { scroll(s, byX: distance) } else { scroll(s, by: distance) }
@@ -225,7 +191,7 @@ extension LoomView {
         let origin = contentOrigin(r.container)
         guard let index = r.hole(at: CGPoint(x: p.x - origin.x, y: p.y - origin.y)), r.moveHole(to: index) else { return }
         r.sliding = true
-        updateForReorder(animation: r.slide.duration, curve: r.slide)
+        updateForReorder(animation: r.slideCurve.duration, curve: r.slideCurve)
         r.sliding = false
         guard let slot = slotRect(r.row) else { return }
         styleLift(r, slot: slot, animated: true)
@@ -243,11 +209,7 @@ extension LoomView {
             guard let self = self, let r = r, self.reorder === r else { return }
             self.landReorder(r, emit: true)
         }
-        let curve = ReorderLiftMath.slideCurve(hold: r.drag.hold)
-        let a = CABasicAnimation(keyPath: "position")
-        a.duration = curve == .strip ? LoomView.stripSlide.duration : LoomView.reorderDrop
-        a.timingFunction = CAMediaTimingFunction(name: curve == .strip ? .easeOut : .default)
-        lift.move(to: dest.origin, animation: a, key: "loom.reorder.drop")
+        lift.move(to: dest.origin, curve: r.slideCurve, key: "loom.reorder.drop")
         CATransaction.commit()
     }
 
@@ -296,71 +258,29 @@ extension LoomView {
         if let lift = r.lift, lift.host.frame != bounds { lift.host.frame = bounds }
         placeLiftedNatives(r)
         guard !r.sliding, let slot = slotRect(r.row) else { return }
-        refreshLiftStyle(r)
+        r.plate = r.plate(otherwise: theme.color(nil, default: "background")) { theme.colorOrNil($0) }
         styleLift(r, slot: slot, animated: false)
         placeGap(r, slot: slot, animated: false)
-    }
-
-    private func background(of e: Element?) -> (Element, CGColor)? {
-        var p = e
-        while let x = p {
-            if let c = theme.colorOrNil(x.style.background) { return (x, c) }
-            p = x.parent
-        }
-        return nil
-    }
-
-    private func clipAncestor(_ e: Element?) -> Element? {
-        var p = e
-        while let x = p {
-            if x.style.clip && x.style.cornerRadius > 0 { return x }
-            p = x.parent
-        }
-        return nil
-    }
-
-    private func refreshLiftStyle(_ r: LoomReorder) {
-        if r.drag.hold || r.drag.horizontal {
-            r.liftColor = nil
-            r.cardHost = nil
-            r.gapColor = nil
-            r.clip = nil
-            r.shape = nil
-            return
-        }
-        r.liftColor = background(of: r.container)?.1 ?? theme.color(nil, default: "background")
-        if let (card, _) = background(of: r.container), let host = card.renderObject as? CALayer {
-            r.cardHost = host
-            r.gapColor = background(of: card.parent)?.1 ?? theme.color(nil, default: "background")
-        } else {
-            r.cardHost = nil
-            r.gapColor = nil
-        }
-        r.clip = clipAncestor(r.container)
-        r.shape = nil
     }
 
     private func styleLift(_ r: LoomReorder, slot: CGRect, animated: Bool) {
         guard let lift = r.lift else { return }
         let plate = lift.plate
-        if plate.backgroundColor != r.liftColor { plate.backgroundColor = r.liftColor }
-        let shape = ReorderLiftShape(slot: slot, card: r.clip.map(frameInRoot), cornerRadius: r.clip?.style.cornerRadius ?? 0)
-        if r.shape == shape, lift.shape.path != nil { return }
-        r.shape = shape
-        let path = shape.card.map { CGPath(roundedRect: $0, cornerWidth: shape.radius, cornerHeight: shape.radius, transform: nil) } ?? CGPath(rect: plate.bounds, transform: nil)
-        if animated, let old = lift.shape.presentation()?.path ?? lift.shape.path, old != path {
-            let a = CABasicAnimation(keyPath: "path")
-            a.fromValue = old
-            a.toValue = path
-            a.duration = LoomView.reorderCorners
-            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            lift.shape.add(a, forKey: "loom.reorder.corners")
+        if plate.backgroundColor != r.plate?.color { plate.backgroundColor = r.plate?.color }
+        let card = r.plate == nil ? nil : r.roundedCard
+        let path = card.map { card in
+            let frame = frameInRoot(card).offsetBy(dx: -slot.minX, dy: -slot.minY), radius = min(card.style.cornerRadius, frame.width / 2, frame.height / 2)
+            return CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        } ?? CGPath(rect: plate.bounds, transform: nil)
+        guard lift.shape.path != path else { return }
+        if animated, let old = lift.shape.presentation()?.path ?? lift.shape.path {
+            lift.shape.add(RowDrag.cornersCurve.animation(keyPath: "path", from: old, to: path), forKey: "loom.reorder.corners")
         }
         lift.shape.path = path
     }
 
     private func placeGap(_ r: LoomReorder, slot: CGRect, animated: Bool) {
-        guard let host = r.cardHost, let color = r.gapColor else {
+        guard let (card, color) = r.plate?.gap, let host = card.renderObject as? CALayer else {
             r.gap?.removeFromSuperlayer()
             r.gap = nil
             return
@@ -383,7 +303,7 @@ extension LoomView {
         guard old != frame else { return }
         gap.frame = frame
         if animated, old.size == frame.size {
-            renderer.slideAdditively(gap, from: old.origin, to: frame.origin, curve: LoomView.reorderSlide)
+            renderer.slideAdditively(gap, from: old.origin, to: frame.origin, curve: r.slideCurve)
         }
     }
 

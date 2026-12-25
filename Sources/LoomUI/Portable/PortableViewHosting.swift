@@ -91,11 +91,30 @@ public extension LoomView {
 
     func shake(id: String, silent: Bool = false) {
         updateIfPending()
-        if let input = element(id: id).flatMap({ slots?.control(of: $0) }) as? LoomNativeTextInput { return input.shake(silent: silent) }
+        if let root = runtime.root {
+            switch LoomShakeMotion.plan(id: id, in: root, silent: silent) {
+            case let .input(element, isSilent):
+                if let input = slots?.control(of: element) as? LoomNativeTextInput {
+                    return isSilent ? input.shake(silent: true) : input.shake()
+                }
+            case let .element(element, beep):
+                if let input = slots?.control(of: element) as? LoomNativeTextInput {
+                    return beep ? input.shake() : input.shake(silent: true)
+                }
+            default:
+                break
+            }
+        }
         surface.wantShake(id, silent: silent)
     }
 
-    func shakeWhole(id: String) { shake(id: id) }
+    func shakeWhole(id: String) {
+        updateIfPending()
+        LoomModalMorph.beep()
+        guard let root = runtime.root, case let .whole(container, _) = LoomShakeMotion.wholePlan(id: id, in: root) else { return }
+        surface.wantShakeWhole(id, silent: true)
+        for host in slots?.hosts(within: container) ?? [] { host.shake(beep: false) }
+    }
 
     func pulseFocus(id: String, since: TimeInterval) {
         updateIfPending()

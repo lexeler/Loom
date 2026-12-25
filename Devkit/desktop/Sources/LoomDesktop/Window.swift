@@ -126,6 +126,13 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
         return
     }
     var p = CGPoint(x: Double(x), y: Double(y))
+    if kind == 5 {
+        Desktop.leavePopovers(at: p)
+        for open in [Desktop.screen].compactMap({ $0 }) + (Desktop.stage?.embeddedScreens ?? []) where open.showsMenu {
+            open.down(p, button: 0, clicks: 1, modifiers: 0)
+        }
+        return
+    }
     if let look = PointerLock.active {
         guard let spot = look.route(kind, p, button: button) else { return }
         p = spot

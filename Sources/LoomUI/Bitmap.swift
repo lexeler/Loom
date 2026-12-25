@@ -127,11 +127,6 @@ public enum WindowColorSpace {
     public static let sRGB: CGColorSpace = LoomRasterSpace.sRGB
     private static let deviceRGB: CGColorSpace = CGColorSpaceCreateDeviceRGB()
 
-
-    public static func retagged(_ image: CGImage) -> CGImage {
-        guard usesSRGB, let colorSpace = image.colorSpace, CFEqual(colorSpace, deviceRGB) else { return image }
-        return image.copy(colorSpace: sRGB) ?? image
-    }
 }
 
 public let deviceColorSpace: CGColorSpace = {

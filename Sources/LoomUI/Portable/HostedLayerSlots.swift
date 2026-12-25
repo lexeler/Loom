@@ -64,3 +64,13 @@ public extension LoomHostedMotionLayer {
 
 public typealias LoomHostedLayerFactory = (_ element: Element) -> LoomHostedLayer?
 public typealias LoomHostedLayerFilter = (_ element: Element) -> Bool
+
+public protocol LoomScrollPathContent: LoomHostedLayer {
+    var scrollPaths: [(layer: LoomHostLayer, path: LoomScrollPath)] { get }
+    var onScrollPathsChange: (() -> Void)? { get set }
+    func pageDidRender()
+}
+
+public extension LoomScrollPathContent {
+    func pageDidRender() {}
+}

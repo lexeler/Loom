@@ -92,10 +92,8 @@ extension Screen {
         stepping = nil
     }
 
-    func hoverSegments(_ p: CGPoint?, top: Element?) -> Bool {
-        guard painter.glass.enabled else { return false }
+    func hoverSegments(_ p: CGPoint?, _ next: Element?) -> Bool {
         var changed = false
-        let next = top.flatMap { painter.glassControl($0) == nil ? nil : $0 }
         if let old = hoveredSegments, old !== next, painter.glassControl(old)?.hover(nil) == true { changed = true }
         hoveredSegments = next
         if let next, let p, let at = local(p, in: next), painter.glassControl(next)?.hover(at) == true { changed = true }

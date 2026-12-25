@@ -89,19 +89,39 @@ fn reachable(frame: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> bool {
     })
 }
 
+fn covered(frame: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> bool {
+    let mut xs = std::iter::once(frame.left()).chain(screens.iter().map(|screen| screen.right()));
+    let ys = std::iter::once(frame.top()).chain(screens.iter().map(|screen| screen.bottom()));
+    xs.all(|x| ys.clone().all(|y| {
+        let corner = point(x, y);
+        !frame.contains(&corner) || screens.iter().any(|screen| screen.contains(&corner))
+    }))
+}
+
 fn settled(frame: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> Bounds<Pixels> {
-    match screens.first() {
-        Some(screen) if !reachable(frame, screens) => Bounds::centered_at(screen.center(), frame.size.min(&screen.size)),
-        _ => frame,
+    let Some(main) = screens.first() else { return frame };
+    if !reachable(frame, screens) {
+        return Bounds::centered_at(main.center(), frame.size.min(&main.size));
     }
+    let screen = most(frame, screens.iter().map(|screen| (screen, *screen))).unwrap_or(main);
+    let size = frame.size.min(&screen.size);
+    if size == frame.size || covered(frame, screens) {
+        return frame;
+    }
+    let limit = point(screen.right() - size.width, screen.bottom() - size.height);
+    Bounds::new(frame.origin.clamp(&screen.origin, &limit), size)
+}
+
+fn most<T>(frame: Bounds<Pixels>, screens: impl Iterator<Item = (T, Bounds<Pixels>)>) -> Option<T> {
+    let shared = screens.map(|(id, screen)| {
+        let size = frame.intersect(&screen).size;
+        (id, f32::from(size.width) * f32::from(size.height))
+    });
+    shared.filter(|(_, area)| *area > 0.).reduce(|most, next| if next.1 > most.1 { next } else { most }).map(|(id, _)| id)
 }
 
 fn holder(frame: Bounds<Pixels>, screens: &[(DisplayId, Bounds<Pixels>)]) -> Option<DisplayId> {
-    let shared = screens.iter().map(|(id, screen)| {
-        let size = frame.intersect(screen).size;
-        (*id, f32::from(size.width) * f32::from(size.height))
-    });
-    shared.filter(|(_, area)| *area > 0.).reduce(|most, next| if next.1 > most.1 { next } else { most }).map(|(id, _)| id)
+    most(frame, screens.iter().copied())
 }
 
 pub fn title_bar(id: u32, title: String) -> TitlebarOptions {
@@ -151,8 +171,10 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
         return (WindowBounds::Windowed(Bounds::centered(near, extent.max(&least), cx)), start.minimum, near);
     };
     frame.size = frame.size.max(&least).max(&size(px(LEAST), px(LEAST)));
-    let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| (display.id(), display.bounds())).collect();
-    let frame = settled(frame, &screens.iter().map(|(_, screen)| *screen).collect::<Vec<_>>());
+    let (screens, work): (Vec<_>, Vec<_>) = cx.primary_display().into_iter().chain(cx.displays())
+        .map(|screen| ((screen.id(), screen.bounds()), screen.visible_bounds())).unzip();
+    let mut frame = settled(frame, &work);
+    frame.size = frame.size.max(&least);
     let display = if cfg!(target_os = "windows") { holder(frame, &screens) } else { None };
     let bounds = match state {
         1 => WindowBounds::Maximized(frame),
@@ -164,7 +186,7 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
 
 #[cfg(target_os = "linux")]
 pub fn on_screen(frame: Bounds<Pixels>, cx: &App) -> Bounds<Pixels> {
-    let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| display.bounds()).collect();
+    let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| display.visible_bounds()).collect();
     settled(frame, &screens)
 }
 
@@ -302,6 +324,49 @@ mod tests {
         }
         assert_eq!(settled(bounds(5000., 0., 3000., 300.), &screens), bounds(0., 250., 1000., 300.));
         assert_eq!(settled(bounds(5000., 0., 300., 300.), &[]), bounds(5000., 0., 300., 300.));
+    }
+
+    #[test]
+    fn a_large_window_fits_the_work_area_after_undocking() {
+        let laptop = bounds(0., 0., 1920., 1080.);
+        assert_eq!(settled(bounds(60., 40., 2300., 1300.), &[laptop]), laptop);
+        let work = bounds(48., 40., 1872., 1040.);
+        assert_eq!(settled(bounds(60., 90., 2300., 600.), &[work]), bounds(48., 90., 1872., 600.));
+        assert_eq!(settled(bounds(1600., 60., 500., 1300.), &[work]), bounds(1420., 40., 500., 1040.));
+        for kept in [bounds(60., 700., 500., 600.), bounds(48., 40., 936., 1040.)] {
+            assert_eq!(settled(kept, &[work]), kept);
+        }
+    }
+
+    #[test]
+    fn a_window_can_span_screens_but_not_a_gap_between_them() {
+        let main = bounds(0., 0., 1000., 800.);
+        let side = bounds(1000., 0., 1200., 900.);
+        let frame = bounds(600., 100., 1500., 600.);
+        assert_eq!(settled(frame, &[main, side]), frame);
+        let gap = bounds(1100., 0., 1200., 900.);
+        assert_eq!(settled(frame, &[main, main, gap]), bounds(1100., 100., 1200., 600.));
+        let below = bounds(0., 800., 1000., 800.);
+        let tall = bounds(100., 300., 500., 1200.);
+        assert_eq!(settled(tall, &[main, below]), tall);
+    }
+
+    #[test]
+    fn a_large_restore_frame_fits_in_every_window_state() {
+        TestAppContext::single().update(|cx| {
+            let work = cx.primary_display().unwrap().visible_bounds();
+            for state in 0..=2 {
+                loom_host_place_window(90, LoomWindowPlace { state, x: 60., y: 40., width: 2300., height: 1300. });
+                let (window, _, _) = opening(90, extent(500., 400.), None, cx);
+                assert_eq!(LoomWindowPlace::of(window).state, state);
+                assert_eq!(window.get_bounds(), work);
+            }
+            loom_host_limit_window(90, 2000., 500.);
+            loom_host_place_window(90, LoomWindowPlace { state: 0, x: 60., y: 40., width: 2300., height: 1300. });
+            let (window, least, _) = opening(90, extent(500., 400.), None, cx);
+            assert_eq!(least, Some(extent(2000., 500.)));
+            assert_eq!(window.get_bounds(), bounds(0., 0., 2000., 1080.));
+        });
     }
 
     #[test]

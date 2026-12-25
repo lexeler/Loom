@@ -384,29 +384,26 @@ extension LoomView {
     }
 
     func textCursorName(at p: CGPoint) -> String? {
-        if spoiler(at: p) != nil { return "pointingHand" }
-        if let cursor = textActionCursorName(at: p) { return cursor }
-        if link(at: p) != nil { return "pointingHand" }
-        if lazyField(at: p) != nil { return "iBeam" }
-        guard pointerCensus.contains(.selectableText), let (e, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let box = textBox(e) else { return nil }
+        LoomPointerShape.overText(isConcealed: spoiler(at: p) != nil, action: textActionCursorName(at: p), isLink: link(at: p) != nil,
+                                  isField: lazyField(at: p) != nil, isSelectable: isOverSelectableText(p))
+    }
+
+    private func isOverSelectableText(_ p: CGPoint) -> Bool {
+        guard pointerCensus.contains(.selectableText), let (e, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let box = textBox(e) else { return false }
         let local = textPoint(e, box, root: p)
-        guard local.x >= 0, local.y >= 0, local.x <= box.size.width, local.y <= box.size.height else { return nil }
-        return "iBeam"
+        return local.x >= 0 && local.y >= 0 && local.x <= box.size.width && local.y <= box.size.height
     }
 
     func textActionCursorName(at p: CGPoint) -> String? {
         guard let name = textActionHit(at: p)?.action.cursor else { return nil }
-        return LoomHostCursor.named(name) == nil ? "pointingHand" : name
+        return LoomHostCursor.named(name) == nil ? LoomPointerShape.hand : name
     }
 
     func elementCursorName(at p: CGPoint) -> String? {
         guard Self.buttonPointer || pointerCensus.contains(.cursor), let (e, local) = hit(runtime.root, p, {
-            !$0.style.cursor.isEmpty || ($0.kind == .stepSlider && isInteractive($0)) ||
-                (Self.buttonPointer && !$0.style.disabled && ($0.kind == .button || $0.style.onTap != nil) && $0.style.accessibilityRole != "none")
+            LoomPointerShape.belongs(to: $0, pointsAtButtons: Self.buttonPointer, isInteractive: isInteractive)
         }) else { return nil }
-        if !e.style.cursor.isEmpty { return e.style.cursor }
-        if e.kind != .stepSlider { return "pointingHand" }
-        return (e.renderObject as? StepSliderLayer)?.stepRects.contains { $0.contains(local) } == true ? "pointingHand" : nil
+        return LoomPointerShape.name(of: e, isOverStep: (e.renderObject as? StepSliderLayer)?.stepRects.contains { $0.contains(local) } == true)
     }
 
     var selectedPart: (element: Element, range: NSRange, text: LoomCopiedText)? {

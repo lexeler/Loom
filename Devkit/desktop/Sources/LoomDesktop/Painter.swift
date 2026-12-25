@@ -185,6 +185,7 @@ final class Painter {
     var toggleDrag: LoomToggleDrag.Session?
     var toggleChoices: [ObjectIdentifier: LoomToggleChoice] = [:]
     let texts = FieldTexts()
+    var hoveredChart: Element?
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
     var menu: EditMenu? {
@@ -201,6 +202,7 @@ final class Painter {
     var hoverColored: Element?
     var hoverContent: Element?
     let hoverColors: Bool
+    let hasCharts: Bool
     let stateContent: Bool
     var fades = PressFades()
     var poses: [String: Pose] = [:]
@@ -270,6 +272,7 @@ final class Painter {
         self.document = document
         self.clock = clock
         hoverColors = document.uses(.hoverColor)
+        hasCharts = document.nodes.contains { $0.kind == .chart || $0.kind == .pieChart }
         stateContent = document.uses(.hoverImage, .pressImage, .hoverTint, .pressTint)
         swipes = RowSwipes(type: type, images: images, clock: clock)
         self.type = type
@@ -627,6 +630,33 @@ final class Painter {
         #else
         return nil
         #endif
+    }
+
+    static func tilt(_ e: Element, _ look: Look, _ bodies: ElementBodies?) -> Homography? {
+        let face = Cubes.Face(e)
+        guard face != nil || look.hasMatrix || e.style.rotation3D != .null, bodies?.placement(of: e) == nil else { return nil }
+        let rect = e.clickTurnFrame
+        guard let whole = face.map({ $0.whole(rect) }) ?? Turn(e).whole(rect) else { return nil }
+        return Homography(.translation(Double(e.frame.minX - rect.minX), Double(e.frame.minY - rect.minY))).then(whole)
+    }
+
+    func inside(_ e: Element, _ look: Look, _ p: CGPoint) -> CGPoint? {
+        guard let tilt = Self.tilt(e, look, bodies) else { return pose(e).inverse?.apply(p) }
+        let shift = swipes.offset(e), drop = rowPins?.shift(of: e) ?? 0
+        return tilt.back(Double(p.x), Double(p.y) - Double(drop)).map { CGPoint(x: $0.x - Double(shift), y: $0.y) }
+    }
+
+    func isTilted(_ e: Element) -> Bool {
+        sequence(first: e, next: \.parent).contains { !$0.kind.isTransparent && Self.tilt($0, look($0), bodies) != nil }
+    }
+
+    func inside(_ p: CGPoint, of e: Element) -> CGPoint? {
+        var own = p
+        if let parent = e.parent {
+            guard let around = inside(p, of: parent), let back = Affine().pinned(e, in: parent).inside(parent, bodies).inverse else { return nil }
+            own = back.apply(around)
+        }
+        return e.kind.isTransparent ? own : inside(e, look(e), own)
     }
 
     private func shifted(_ e: Element, _ pose: Affine) -> Affine {
@@ -1456,49 +1486,37 @@ final class Painter {
         }
     }
 
-    private static func background(of e: Element?) -> (element: Element, color: ColorRef)? {
-        var node = e
-        while let x = node {
-            if let color = x.style.background { return (x, color) }
-            node = x.parent
-        }
-        return nil
+    private func plate(_ reorder: Reorder) -> RowDrag.Plate<Ink>? {
+        reorder.plate(otherwise: palette.ink(.token("background"), "background")) { palette.ink($0) }
     }
 
     private func card(_ reorder: Reorder) -> (rect: CGRect, radii: Radii)? {
-        var node: Element? = reorder.container
-        while let x = node {
-            if x.style.clip, x.style.cornerRadius > 0 {
-                guard let back = Self.content(reorder.container, bodies).inverse else { return nil }
-                return (Self.window(x, bodies).then(back).bounds(CGRect(origin: .zero, size: x.frame.size)), Radii(x.style, x.frame.size))
-            }
-            node = x.parent
-        }
-        return nil
+        guard let card = reorder.roundedCard, let back = Self.content(reorder.container, bodies).inverse else { return nil }
+        return (Self.window(card, bodies).then(back).bounds(CGRect(origin: .zero, size: card.frame.size)), Radii(card.style, card.frame.size))
     }
 
     private func gap(_ reorder: Reorder, _ canvas: Canvas) {
         if reorder.isMoving(at: time) { again(0) }
-        guard reorder.hasPlate, let own = Self.background(of: reorder.container) else { return }
+        guard let ink = plate(reorder)?.gap?.color else { return }
         let shift = reorder.gapSlide(at: time), slot = reorder.slot.offsetBy(dx: shift.x, dy: shift.y)
-        let ink = palette.ink(Self.background(of: own.element.parent)?.color ?? .token("background"), "background")
         guard let card = card(reorder) else { return canvas.fill(slot, ink) }
         canvas.clipping(card.rect, card.radii) { $0.fill(slot, ink) }
     }
 
     private func lift(_ reorder: Reorder, _ canvas: Canvas) {
-        let slot = reorder.slot, at = reorder.position(at: time)
+        let slot = reorder.slot, at = reorder.position(at: time), plate = plate(reorder), corners = reorder.cornersSlide(at: time)
         var canvas = canvas
         canvas.clips = []
         canvas.t = Affine.translation(Double(at.x - slot.minX), Double(at.y - slot.minY)).then(canvas.t)
         func body(_ canvas: Canvas) {
-            if reorder.hasPlate { canvas.fill(slot, palette.ink(Self.background(of: reorder.container)?.color ?? .token("background"), "background")) }
+            if let plate { canvas.fill(slot, plate.color) }
             hidesDividers = true
             drawChildren(reorder.row, canvas, Area(window))
             hidesDividers = false
         }
         canvas.clipping(slot, Radii()) { inner in
-            if reorder.hasPlate, let card = card(reorder) { inner.clipping(card.rect, card.radii, body) } else { body(inner) }
+            guard plate != nil, let card = card(reorder) else { return body(inner) }
+            inner.clipping(card.rect.offsetBy(dx: corners.x, dy: corners.y), card.radii, body)
         }
     }
 
@@ -1907,7 +1925,8 @@ final class Painter {
         case .slider: slider(e, c, e.style.vertical ? bounds : inner)
         case .stepSlider: steps(e, c)
         case .progress: progress(e, c, inner)
-        case .spinner, .infiniteProgress: spinner(e, c, inner)
+        case .spinner: spinnerFins(c, inner, palette.ink(DesktopSpinner.colorRef(e), "text"))
+        case .infiniteProgress: infinite(e, c, bounds, visible)
         case .radialProgress: radial(e, c, bounds)
         case .pieChart: pieChart(e, c, bounds)
         case .fireTimer: fireTimer(e, c, bounds, sendsEvents: !drawsGone && !isBetweenFrames)
@@ -2492,30 +2511,6 @@ final class Painter {
         let radii = Radii(Double(rect.height) / 2)
         c.fill(rect, radii, palette.ink(e.style.background, "track"))
         c.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width * Self.fraction(e), height: rect.height), radii, palette.ink(e.style.tint ?? e.style.foreground, "accent"))
-    }
-
-    static func progressArc(_ e: Element, side: Double) -> (radius: Double, width: Double, sweep: Double) {
-        let s = e.style
-        let width = s.lineWidth.map { Double($0) } ?? max(1.6, 2.25 * side / 50)
-        let inset = Double(s.inset) + (s.lineWidth == nil ? 5 : 0)
-        let fraction = max(0, min(1, s.progress ?? 0.8))
-        return (max(0, side - width - inset) / 2, width, 2 * .pi * fraction)
-    }
-
-    private func spinner(_ e: Element, _ c: Canvas, _ rect: CGRect) {
-        if e.kind == .spinner {
-            spinnerFins(c, rect, palette.ink(DesktopSpinner.colorRef(e), "text"))
-            return
-        }
-        let arc = Self.progressArc(e, side: Double(min(rect.width, rect.height)))
-        guard arc.radius > 0, arc.width > 0, arc.sweep > 0 else { return }
-        spin(c, rect, radius: arc.radius, width: arc.width, sweep: arc.sweep, palette.ink(e.style.foreground ?? e.style.tint, "accent"))
-    }
-
-    func spin(_ c: Canvas, _ rect: CGRect, radius: Double, width: Double, sweep: Double, _ ink: Ink) {
-        let from = (time - animations.lag).truncatingRemainder(dividingBy: 1) * 2 * .pi
-        c.arc(CGPoint(x: rect.midX, y: rect.midY), radius, from, from + sweep, width: width, ink)
-        if sweep < 2 * .pi { again(1.0 / 60) }
     }
 
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {

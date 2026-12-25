@@ -8,7 +8,7 @@ struct HostWindowControl {
         HostApplication.presence = changed
         loom_host_presence { HostApplication.presence?($0, $1) }
     }
-    var activate: () -> Void = loom_host_activate
+    var activate: () -> Void = loom_host_activate_main
     var hide: () -> Void = loom_host_hide
     var requestAttention: () -> Void = loom_host_attention
     var quit: () -> Void = {

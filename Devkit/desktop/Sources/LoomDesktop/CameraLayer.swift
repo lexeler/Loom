@@ -17,7 +17,7 @@ final class CameraLayer: SimpleLayer, PlatformVideoSurface {
     }
 
     func show(_ frame: PlatformVideoFrame) {
-        present(CameraStill(frame).flatMap { LoomPixelImage(width: $0.width, height: $0.height, bytesPerRow: $0.width * 4, pixels: $0.rgba) })
+        present(CameraStill(frame).flatMap { LoomPixelImage.of(rgba: $0.rgba, width: $0.width, height: $0.height) })
     }
 
     func clear() { present(nil) }

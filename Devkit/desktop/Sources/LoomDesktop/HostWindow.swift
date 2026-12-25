@@ -146,6 +146,7 @@ extension Desktop {
 #if LOOM_PORTABLE
 extension HostWindow {
     var isHidden: Bool { Desktop.isHidden(id) }
+    var isOccluded: Bool { isHidden }
     var frameScreen: LoomFrameScreen? { Desktop.drivesFrames ? frames : nil }
     private var takesFocus: Bool { (stage?.window as? LoomPresentedWindow)?.canBecomeKey != false }
     fileprivate var frontOrder: (Int, Int, UInt32) { (isHidden ? 1 : 0, takesFocus ? 0 : 1, id) }

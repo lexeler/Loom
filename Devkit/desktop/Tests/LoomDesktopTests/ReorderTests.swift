@@ -91,6 +91,84 @@ final class ReorderTests: XCTestCase {
         XCTAssertFalse(reorder.isMoving(at: time + 1))
     }
 
+    func testALiftedRowCatchesUpWithThePointerAsFastAsOnTheMac() throws {
+        let screen = try open(Self.list)
+        press(screen, 100, 20)
+        drag(screen, 100, 70)
+        let reorder = try XCTUnwrap(screen.reorder)
+        for (at, y) in [(0, 0), (0.05, 33.3), (0.07, 41.4), (0.1, 47.1), (0.2, 50)] { XCTAssertEqual(reorder.position(at: at).y, y, accuracy: 0.1) }
+    }
+
+    func testTheCornersOfALiftedRowMoveInStepWithItsPlaceInTheCard() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                for row in ["a", "b", "c", "d"] key row { Image(row).frame(width: 200, height: 40) }.onMove { emit("move", from, to) }
+            }.background(.card).clip().cornerRadius(10)
+            Spacer()
+        }
+        """)
+        var corners: Double?
+        screen.draw { name, canvas, _ in
+            if name == "a" { corners = canvas.clips.last(where: { !$0.radii.isZero }).map { Double($0.rect.minY) - canvas.t.ty } }
+            return true
+        }
+        func top(at now: Double) throws -> Double {
+            time = now
+            screen.frame(size, scale: 1, time: now)
+            return try XCTUnwrap(corners)
+        }
+        press(screen, 100, 20)
+        drag(screen, 100, 60)
+        XCTAssertEqual(try top(at: 0), 0, accuracy: 0.01)
+        XCTAssertEqual(try top(at: 0.09), -40 * RowDrag.cornersCurve.progress(at: 0.09), accuracy: 0.51)
+        let shown = try top(at: 0.1)
+        XCTAssertLessThan(shown, -20)
+        XCTAssertGreaterThan(shown, -40)
+        drag(screen, 100, 140)
+        XCTAssertEqual(try top(at: 0.1), shown, accuracy: 1.01)
+        XCTAssertEqual(try top(at: 0.28), -120, accuracy: 0.51)
+        drag(screen, 100, 20)
+        XCTAssertEqual(try top(at: 0.28), -120, accuracy: 0.51)
+        XCTAssertEqual(try top(at: 0.46), 0, accuracy: 0.51)
+    }
+
+    func testTheFreePlaceAndADroppedRowSlideLikeTheOtherRows() throws {
+        let screen = try open(Self.list)
+        press(screen, 100, 20)
+        drag(screen, 100, 70)
+        let reorder = try XCTUnwrap(screen.reorder), left = 1 - reorder.slideCurve.progress(at: 0.1)
+        for (at, y) in [(0, -40), (0.1, -40 * left), (0.25, 0)] { XCTAssertEqual(reorder.gapSlide(at: at).y, y, accuracy: 0.001) }
+        XCTAssertEqual(reorder.drop(at: 1), 0.25)
+        for (at, y) in [(1, 50), (1.1, 40 + 10 * left), (1.25, 40)] { XCTAssertEqual(reorder.position(at: at).y, y, accuracy: 0.001) }
+    }
+
+    private func color(_ x: Int, _ y: Int, hold: Bool, from start: String, to end: String) throws -> [Int] {
+        let screen = try Screen(document: LoomCompiler.compile("""
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                for row in ["a", "b", "c", "d"] key row {
+                    HStack(spacing: 0) { Rect().fill("#00ff00").opacity(row == "a" ? 0 : 1).frame(width: 20, height: 40); Spacer() }.frame(width: 200, height: 40)
+                }.onMove(hold: \(hold)) { emit("move", from, to) }
+            }.background("#ff0000").clip().cornerRadius(20)
+            Spacer()
+        }.background("#0000ff")
+        """), title: "", size: size, state: [:])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let steps = ["--mouse-down", start, "--wait", "1", "--mouse-drag", end, "--wait", "1"]
+        XCTAssertTrue(try Desktop.run(screen, Options(["rows.loom", "--size", "200x200", "--scale", "1"] + steps + ["--shot", file.path])))
+        let shown = try XCTUnwrap(TestPNG.decode(Data(contentsOf: file))).rgb(x, y)
+        return [shown.r, shown.g, shown.b]
+    }
+
+    func testALiftedRowCoversTheListAndItsFreePlaceShowsWhatIsBelowTheCard() throws {
+        XCTAssertEqual(try color(150, 45, hold: false, from: "100,20", to: "100,70"), [0, 0, 255])
+        XCTAssertEqual(try color(10, 85, hold: false, from: "100,20", to: "100,70"), [255, 0, 0])
+        XCTAssertEqual(try color(1, 1, hold: false, from: "100,60", to: "100,20"), [0, 0, 255])
+        XCTAssertEqual(try color(1, 1, hold: true, from: "100,60", to: "100,20"), [0, 255, 0])
+    }
+
     func testAMoveInsideTheRowDoesNotLiftIt() throws {
         let screen = try open(Self.list)
         press(screen, 100, 5)

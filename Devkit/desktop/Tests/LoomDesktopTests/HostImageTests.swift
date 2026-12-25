@@ -164,6 +164,22 @@ final class HostImageTests: XCTestCase {
         XCTAssertTrue(held.rgb(72, 48) == (255, 255, 255))
     }
 
+    func testAPictureMadeFromRGBAIsShownInItsOwnColors() throws {
+        let window = LoomViewWindow(size: size), layer = LoomEffects.videoLayer()
+        let stage = try DesktopStage(window, title: "Frame")
+        stage.show()
+        layer.contents = try XCTUnwrap(LoomPixelImage.of(rgba: [220, 30, 20, 255, 40, 90, 200, 255], width: 2, height: 1))
+        layer.magnificationFilter = .nearest
+        layer.frame = CGRect(origin: .zero, size: size)
+        let view = LoomLayerView(layer)
+        view.frame = layer.frame
+        window.root.addSubview(view)
+        let picture = try withExtendedLifetime(stage) { try capture() }
+        XCTAssertTrue(picture.rgb(20, 48) == (220, 30, 20))
+        XCTAssertTrue(picture.rgb(Int(size.width) * 2 - 20, 48) == (40, 90, 200))
+        XCTAssertNil(LoomPixelImage.of(rgba: [1, 2, 3], width: 1, height: 1))
+    }
+
     func testAFilmOfAnySizeIsShownInItsOwnColors() throws {
         for (width, height) in [(1920, 1080), (2560, 1440), (3840, 2160), (2160, 3840)] {
             let window = LoomViewWindow(size: size), video = LoomEffects.videoLayer()

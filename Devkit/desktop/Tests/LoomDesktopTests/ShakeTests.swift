@@ -22,7 +22,7 @@ final class ShakeTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = #"""
-        [{"name":"ui","summary":"","functions":[{"name":"shake","summary":"","kind":"action","access":"user","parameters":["id","silent"],"parameterTypes":["string","bool"],"optional":1}]}]
+        [{"name":"ui","summary":"","functions":[{"name":"shake","summary":"","kind":"action","access":"user","parameters":["id","silent"],"parameterTypes":["string","bool"],"optional":1},{"name":"shakeWhole","summary":"","kind":"action","access":"user","parameters":["id"],"parameterTypes":["string"],"optional":0}]}]
         """#
         for (name, text) in ["screen.loom": "import ui\n" + source, "prelude.loom": "", "TelegramLibraries.json": library] {
             try Data(text.utf8).write(to: folder.appendingPathComponent(name))
@@ -128,5 +128,68 @@ final class ShakeTests: XCTestCase {
         XCTAssertEqual(digits.digits(in: 2, at: 2.1).map(\.text), ["2"])
         screen.frame(size, scale: 1, time: 2.3)
         XCTAssertEqual((0..<4).flatMap { digits.digits(in: $0, at: 2.3) }.count, 0)
+    }
+
+    func testShakeWholeTargetsTheContainerInsteadOfItsInnerFieldAndBeepsOnce() throws {
+        let screen = try open("""
+        state code = "12"
+        VStack(spacing: 0) {
+            HStack { TextField("Password").secretField("card").id("field") }.id("card")
+            CodeField(count: 4, code: $code).id("code")
+            KeyEntry(text: "", selection: [0, 0]).id("shortcut")
+            Rect().fill(.card).frame(width: 40, height: 20).id("goCard").onTap { ui.shakeWhole("card") }
+            Rect().fill(.card).frame(width: 40, height: 20).id("goCode").onTap { ui.shakeWhole("code") }
+            Rect().fill(.card).frame(width: 40, height: 20).id("goKey").onTap { ui.shakeWhole("shortcut") }
+            Rect().fill(.card).frame(width: 40, height: 20).id("goMissing").onTap { ui.shakeWhole("missing") }
+        }
+        """)
+        let card = try XCTUnwrap(screen.element(withId: "card"))
+        let field = try XCTUnwrap(screen.element(withId: "field"))
+        let code = try XCTUnwrap(screen.element(withId: "code"))
+        let shortcut = try XCTUnwrap(screen.element(withId: "shortcut"))
+
+        try tap("goCard", in: screen, at: 1)
+        XCTAssertEqual(beeps, 1)
+        XCTAssertEqual(try XCTUnwrap(screen.painter.shakes.offset(card, at: 1)), -LoomShakeMotion.distance)
+        XCTAssertNil(screen.painter.shakes.offset(field, at: 1))
+
+        try tap("goCode", in: screen, at: 2)
+        XCTAssertEqual(beeps, 2)
+        XCTAssertEqual(try XCTUnwrap(screen.painter.shakes.offset(code, at: 2)), -LoomShakeMotion.distance)
+        XCTAssertNil(screen.painter.shakes.offset(code, cell: 2, at: 2))
+
+        try tap("goKey", in: screen, at: 3)
+        XCTAssertEqual(beeps, 3)
+        XCTAssertEqual(try XCTUnwrap(screen.painter.shakes.offset(shortcut, at: 3)), -LoomShakeMotion.distance)
+
+        screen.frame(size, scale: 1, time: 4)
+        XCTAssertTrue(screen.painter.shakes.isEmpty)
+
+        try tap("goMissing", in: screen, at: 5)
+        XCTAssertEqual(beeps, 4)
+        XCTAssertTrue(screen.painter.shakes.isEmpty)
+    }
+
+    func testShakeResolvesWrappedAndSecretFields() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            HStack { TextField("Name").id("inner") }.id("row")
+            TextField("Password").secretField("auth.password").id("secret")
+            Rect().fill(.card).frame(width: 40, height: 20).id("goRow").onTap { ui.shake("row", true) }
+            Rect().fill(.card).frame(width: 40, height: 20).id("goSecret").onTap { ui.shake("auth.password", true) }
+        }
+        """)
+        let row = try XCTUnwrap(screen.element(withId: "row"))
+        let inner = try XCTUnwrap(screen.element(withId: "inner"))
+        let secret = try XCTUnwrap(screen.element(withId: "secret"))
+
+        try tap("goRow", in: screen, at: 1)
+        XCTAssertEqual(beeps, 0)
+        XCTAssertEqual(try XCTUnwrap(screen.painter.shakes.offset(inner, at: 1)), -LoomShakeMotion.distance)
+        XCTAssertNil(screen.painter.shakes.offset(row, at: 1))
+
+        try tap("goSecret", in: screen, at: 2)
+        XCTAssertEqual(beeps, 0)
+        XCTAssertEqual(try XCTUnwrap(screen.painter.shakes.offset(secret, at: 2)), -LoomShakeMotion.distance)
     }
 }

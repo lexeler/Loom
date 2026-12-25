@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 import LoomCore
+import LoomUI
 import XCTest
 #if os(macOS)
 import AppKit
@@ -30,6 +31,18 @@ final class PaletteTests: XCTestCase {
         XCTAssertEqual(try Palette(file: file, name: "Mine").ink(.token("systemOrange"))?.packed, 0x1020_30ff)
     }
     #endif
+
+    func testThePaletteIsTheDefaultThemeInTheColoursOfTelegram() throws {
+        for (name, theme, telegram) in [("Day", LoomTheme.light, ["background", "groupedBackground"]), ("Night", .dark, [])] {
+            let palette = try Palette(file: nil, name: name), shared = theme.colors.filter { !$0.key.hasPrefix("system") }
+            let other = shared.filter { palette.colors[$0.key]?.packed != Ink($0.value)?.packed }.keys.sorted()
+            XCTAssertEqual(other, telegram, name)
+            XCTAssertEqual(palette.colors["overlay"]?.packed, name == "Day" ? 0x66 : 0x99)
+            XCTAssertEqual(palette.colors["clear"], .clear)
+        }
+        XCTAssertEqual(try packed("background"), 0xefef_f3ff)
+        XCTAssertEqual(try packed("groupedBackground"), 0xefef_f3ff)
+    }
 
     func testShadesScaleTheBrightnessOfTheirToken() throws {
         XCTAssertEqual(try packed("red.darker"), 0xd932_29ff)

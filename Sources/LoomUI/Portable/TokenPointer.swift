@@ -1,16 +1,5 @@
 import Foundation
-
-struct LoomTokenHit<Token: AnyObject> {
-    let token: Token
-    let onClear: Bool
-
-    init?(at point: CGPoint, in tokens: [Token], frame: (Token) -> CGRect, clear: (Token) -> CGRect) {
-        guard let token = tokens.last(where: { frame($0).contains(point) }) else { return nil }
-        let origin = frame(token).origin
-        self.token = token
-        onClear = clear(token).contains(CGPoint(x: point.x - origin.x, y: point.y - origin.y))
-    }
-}
+import LoomCore
 
 struct LoomTokenPress<Token: AnyObject> {
     enum Click { case remove(Token), select(Token) }

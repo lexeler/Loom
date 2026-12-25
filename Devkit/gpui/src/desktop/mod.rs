@@ -30,6 +30,7 @@ mod drops;
 mod badge;
 mod blur;
 mod field;
+mod frame;
 #[cfg(any(target_os = "windows", test))]
 mod file_name;
 #[cfg(target_os = "linux")]

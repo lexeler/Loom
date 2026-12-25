@@ -90,7 +90,7 @@ final class ScenePanels: ElementBodies {
 
     func aim(at point: CGPoint) {
         guard let scene else { return }
-        pointer = screen.window(scene).inverse?.apply(point)
+        pointer = screen.inside(point, of: scene)
     }
 
     func letsPointerThrough(_ element: Element) -> Bool {

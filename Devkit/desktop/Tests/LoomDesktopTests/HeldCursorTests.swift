@@ -66,6 +66,7 @@ final class HeldCursorTests: XCTestCase {
     }
 
     func testASelectionDraggedOffItsTextKeepsTheTextPointer() throws {
+        prepareDesktopText()
         let screen = try open("""
         VStack(spacing: 0) {
             Text("Selectable words in a row").frame(width: 200, height: 50).selectable()

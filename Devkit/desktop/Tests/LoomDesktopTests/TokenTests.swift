@@ -93,17 +93,17 @@ final class TokenTests: XCTestCase {
     }
 
     func testTokensWrapBeforeTheRowEndsAndLeaveRoomForTheText() {
-        let row = TokenList.place([60, 80, 90], in: 340)
+        let row = LoomTokenFlow.layout(widths: [60, 80, 90], width: 340)
         XCTAssertEqual(row.origins, [CGPoint(x: 5, y: 4), CGPoint(x: 70, y: 4), CGPoint(x: 155, y: 4)])
         XCTAssertEqual(row.end, CGPoint(x: 250, y: 4))
-        let text = TokenList.place([60, 80, 90], in: 339)
+        let text = LoomTokenFlow.layout(widths: [60, 80, 90], width: 339)
         XCTAssertEqual(text.origins, row.origins)
         XCTAssertEqual(text.end, CGPoint(x: 5, y: 30))
-        let wrapped = TokenList.place([60, 80, 90], in: 254)
+        let wrapped = LoomTokenFlow.layout(widths: [60, 80, 90], width: 254)
         XCTAssertEqual(wrapped.origins, [CGPoint(x: 5, y: 4), CGPoint(x: 70, y: 4), CGPoint(x: 5, y: 30)])
         XCTAssertEqual(wrapped.end, CGPoint(x: 100, y: 30))
-        XCTAssertEqual(TokenList.place([], in: 0).end, CGPoint(x: 5, y: 4))
-        XCTAssertEqual(TokenList.place([500, 500], in: 100).origins.map(\.y), [4, 30])
+        XCTAssertEqual(LoomTokenFlow.layout(widths: [], width: 0).end, CGPoint(x: 5, y: 4))
+        XCTAssertEqual(LoomTokenFlow.layout(widths: [500, 500], width: 100).origins.map(\.y), [4, 30])
     }
 
     func testTheFieldGrowsWithItsRowsUpToFour() throws {

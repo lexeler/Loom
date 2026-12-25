@@ -22,6 +22,8 @@ final class TokenSelectionTests: XCTestCase {
         let list = LoomInputToken.list(.list([.record(["id": .int(7), "title": .string("Ann")]), .record(["name": .string("Bob")]), .string("Cid")]))
         XCTAssertEqual(list, [LoomInputToken(id: 7, title: "Ann"), LoomInputToken(id: 1, title: "Bob"), LoomInputToken(id: 2, title: "Cid")])
         XCTAssertEqual(LoomInputToken.list(.null), [])
+        let shared = LoomTokenFlow.read(.list([.record(["id": .int(7), "title": .string("Ann\nMarie")]), .record(["id": .int(7), "name": .string("Bob")]), .string("Cid"), .record([:])]))
+        XCTAssertEqual(shared.map(\.id), [7, 7, 2, 3]); XCTAssertEqual(shared.map(\.title), ["Ann\nMarie", "Bob", "Cid", ""])
     }
 
     func testTheFieldReportsEachChangeOnce() {
