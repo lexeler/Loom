@@ -674,6 +674,7 @@ final class DesktopStage: LoomWindowSystem {
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
     private var session: UInt32 = 0
+    private var inputMethodComposes = false
     var onFieldSync: ((LoomDocumentTextInput) -> Void)?
 
     init(_ window: LoomViewWindow, title: String) throws {
@@ -756,7 +757,10 @@ final class DesktopStage: LoomWindowSystem {
         let kind = sent == Screen.repeatedText ? 0 : sent, none = NSRange(location: NSNotFound, length: 0), place = range.map { NSRange($0) } ?? none
         let isComposing = input.markedRange.location != NSNotFound
         if [0, 1, 4].contains(kind), !isComposing, Desktop.screen?.painter.hostMenu != nil { return false }
-        defer { loom_host_redraw() }
+        defer {
+            inputMethodComposes = input.markedRange.location != NSNotFound
+            loom_host_redraw()
+        }
         if text.isEmpty, range == nil, [0, 1].contains(kind) {
             if isComposing { input.mark("", selecting: none, replacing: none) }
             return true
@@ -1194,9 +1198,11 @@ final class DesktopStage: LoomWindowSystem {
             session = 0
             return false
         }
-        if typedView !== view || session == 0 {
+        let endedComposition = inputMethodComposes && editing?.input.markedRange.location == NSNotFound
+        if typedView !== view || session == 0 || endedComposition {
             typedView = view
             session = Screen.nextSession()
+            inputMethodComposes = false
         }
         if let editing {
             publish(editing.input, of: editing.view)

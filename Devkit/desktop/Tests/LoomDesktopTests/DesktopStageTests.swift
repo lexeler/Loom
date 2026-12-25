@@ -1860,6 +1860,26 @@ final class DesktopStageTests: XCTestCase {
         return (editor, Screen.nextSession() - 1)
     }
 
+    func testACompositionThatTheProgramEndsStartsANewInputSession() throws {
+        let typed = try typedEditor(), editor = typed.editor
+        var session = typed.session
+        for (kind, text) in [(UInt32(1), "ni"), (1, "nih"), (0, "one "), (1, "hao"), (1, ""), (1, "ma")] {
+            XCTAssertTrue(stage.takesText(kind, session: session, range: nil, text: text, selected: nil), text)
+            settle()
+        }
+        XCTAssertEqual(editor.string, "one ma")
+        editor.setAttributedText(NSAttributedString(string: "draft", attributes: editor.typingAttributes))
+        settle()
+        XCTAssertFalse(stage.takesText(1, session: session, range: nil, text: "mao", selected: nil))
+        XCTAssertEqual(editor.string, "draft")
+        session = Screen.nextSession() - 1
+        XCTAssertTrue(stage.publishText(on: stage.screen))
+        XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: " two", selected: nil))
+        settle()
+        XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: "!", selected: nil))
+        XCTAssertEqual(editor.string, "draft two!")
+    }
+
     func testWhatTheInputMethodTypesIsPublishedBeforeTheNextFrame() throws {
         let (editor, session) = try typedEditor()
         var published: [String] = []
