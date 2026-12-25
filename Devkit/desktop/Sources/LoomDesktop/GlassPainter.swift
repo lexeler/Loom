@@ -263,6 +263,11 @@ extension Painter {
     }
 
     func drawLens(_ lens: LensGlass, _ e: Element, _ c: Canvas, around center: CGPoint) -> Bool {
+        var c = c, center = center
+        if e.style.flipsForRightToLeft, c.place.isMirrored {
+            c.t = Affine.scale(-1, 1).then(.translation(Double(e.layerFrame.width), 0)).then(c.t)
+            center.x = e.layerFrame.width - center.x
+        }
         let (progress, size) = lens.shown(at: GlassClock.now())
         guard let zoom = c.place.zoom, c.alpha > 0.999, lens.lifted || progress > 0.001, size.width >= 2, size.height >= 2 else { return false }
         let rect = c.t.unzoomed(zoom).bounds(CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height))

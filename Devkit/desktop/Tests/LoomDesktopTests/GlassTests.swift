@@ -21,8 +21,8 @@ final class GlassTests: XCTestCase {
         GlassClock.override = nil
     }
 
-    private func screen(_ source: String, size: CGSize = CGSize(width: 400, height: 300)) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+    private func screen(_ source: String, size: CGSize = CGSize(width: 400, height: 300), rightToLeft: Bool = false) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
         screen.painter.glass.keyWindow = { true }
         screen.painter.glass.send = { [unowned self] in
             programs.append($0)
@@ -995,6 +995,31 @@ final class GlassTests: XCTestCase {
         draw(screen, size)
         XCTAssertEqual(try place(), 0.5, accuracy: 0.3)
         XCTAssertTrue(screen.painter.lenses.isEmpty)
+    }
+
+    func testTheLensOfASwitchIsMirroredFromRightToLeft() throws {
+        let size = CGSize(width: 200, height: 84), source = "state on = false\nHStack { Toggle(isOn: $on).frame(width: 44, height: 24); Spacer() }.padding(h: 50, v: 30)"
+        func lenses(rightToLeft: Bool) throws -> [CGRect] {
+            (time, programs) = (0, [])
+            let screen = try screen(source, size: size, rightToLeft: rightToLeft)
+            func x(_ left: CGFloat) -> CGFloat { rightToLeft ? size.width - left : left }
+            func lens(at moment: Double) throws -> CGRect {
+                time = moment
+                draw(screen, size)
+                return bounds(try XCTUnwrap(programs.last))
+            }
+            screen.down(CGPoint(x: x(60), y: 42), button: 0, clicks: 1, modifiers: 0)
+            let held = try lens(at: 0.5)
+            screen.move(CGPoint(x: x(80), y: 42), held: true)
+            return [held, try lens(at: 0.5), try lens(at: 2)]
+        }
+        let left = try lenses(rightToLeft: false), right = try lenses(rightToLeft: true)
+        XCTAssertEqual(left[0].midX, 65, accuracy: 1)
+        for (a, b) in zip(left, right) {
+            XCTAssertEqual(b.midX, size.width - a.midX, accuracy: 1)
+            XCTAssertEqual(b.midY, a.midY, accuracy: 0.01)
+            XCTAssertEqual(b.size.width, a.size.width, accuracy: 1)
+        }
     }
 
     func testTheThumbOfASwitchFadesInUnderItsLens() throws {

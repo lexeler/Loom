@@ -49,6 +49,7 @@ struct EditMenu {
     let enabled: Set<Command>
     let frame: CGRect
     let anchor: CGPoint
+    let rightToLeft: Bool
     let misspelling: Misspelling?
     weak var owner: Screen?
     let rows: [(command: Command, frame: CGRect)]
@@ -61,13 +62,14 @@ struct EditMenu {
 
     var isReady: Bool { !enabled.isEmpty }
 
-    init(at p: CGPoint, copying text: String, link: Bool, in size: CGSize) {
+    init(at p: CGPoint, copying text: String, link: Bool, in size: CGSize, rightToLeft: Bool) {
         let command = link ? Command.copyLink : .copy
-        self.init(at: p, commands: [command], enabled: [command], in: size)
+        self.init(at: p, commands: [command], enabled: [command], in: size, rightToLeft: rightToLeft)
         copied = text
     }
 
-    init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, width: Double = Self.width, misspelling: Misspelling? = nil, in size: CGSize) {
+    init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, width: Double = Self.width, misspelling: Misspelling? = nil, in size: CGSize, rightToLeft: Bool = false) {
+        self.rightToLeft = rightToLeft
         self.enabled = enabled
         self.misspelling = misspelling
         let width = min(width, Double(size.width)), gaps = Double(commands.dropFirst().filter(\.opensGroup).count) * Self.gap
@@ -82,7 +84,8 @@ struct EditMenu {
         func fit(_ at: Double, _ length: Double, _ limit: Double) -> Double {
             max(0, at + length <= limit ? at : at - length >= 0 ? at - length : limit - length)
         }
-        let origin = CGPoint(x: fit(Double(p.x), width, Double(size.width)), y: fit(Double(p.y), height, Double(size.height)))
+        let before = Double(p.x) - width
+        let origin = CGPoint(x: rightToLeft && before >= 0 ? before : fit(Double(p.x), width, Double(size.width)), y: fit(Double(p.y), height, Double(size.height)))
         frame = CGRect(origin: origin, size: CGSize(width: width, height: height))
         anchor = CGPoint(x: min(max(p.x, frame.minX), frame.maxX), y: min(max(p.y, frame.minY), frame.maxY))
         rows = places.map { ($0, CGRect(x: Double(origin.x) + Self.inset, y: Double(origin.y) + $1, width: width - Self.inset * 2, height: row)) }
@@ -163,7 +166,7 @@ extension Painter {
             if selected { canvas.fill(frame, Radii(5), palette.ink(.token("accent"), "accent")) }
             let ink = selected ? Ink(1, 1, 1) : palette.ink(.token("text"), "text").faded(menu.enabled.contains(command) ? 1 : 0.35)
             let title = type.line(command.title, face, ink)
-            canvas.text(title, x: Double(frame.minX) + 10, y: Double(frame.midY - title.size.height / 2), width: Double(frame.width) - 20, align: .start)
+            canvas.text(title, x: Double(frame.minX) + 10, y: Double(frame.midY - title.size.height / 2), width: Double(frame.width) - 20, align: menu.rightToLeft ? .end : .start)
         }
     }
 }

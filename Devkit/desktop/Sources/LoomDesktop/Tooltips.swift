@@ -65,6 +65,6 @@ extension Painter {
         let frame = Self.tooltipFrame(block.size, at: p, in: size), radii = Radii(5)
         canvas.shadow(frame, radius: 5, dx: 0, dy: 2, blur: 8, Ink(0, 0, 0, 0.2))
         canvas.fill(frame, radii, palette.ink(.token("tooltip"), "background").opaque(1), border: 0.5, borderInk: palette.ink(.token("tooltipBorder"), "separator"))
-        canvas.text(block, x: Double(frame.minX) + 8, y: Double(frame.minY) + 4, width: Double(block.size.width), align: .start)
+        canvas.text(block, x: Double(frame.minX) + 8, y: Double(frame.minY) + 4, width: Double(block.size.width), align: LoomTextDirection.startsRightToLeft(text) ? .end : .start)
     }
 }
