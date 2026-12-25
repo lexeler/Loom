@@ -287,8 +287,10 @@ final class Images {
     }
 
     func takesInk(_ name: String) -> Bool {
-        guard !hostHandles(name), themePicture(name) == nil else { return false }
-        return packed(name) != nil || !isWatched(name) && icon(name) == nil && namedArt(name) != nil
+        guard !hostHandles(name) else { return false }
+        if iconSet != nil, themePicture(name) == nil, packed(name) != nil { return true }
+        guard named != nil, !isWatched(name), icon(name) == nil else { return false }
+        return themePicture(name) == nil && namedArt(name) != nil
     }
 
     private func namedArt(_ name: String) -> Art? {

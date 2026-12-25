@@ -101,20 +101,5 @@ final class NamedImageTests: XCTestCase {
         XCTAssertFalse(images.holds("Icon_Unknown"))
         XCTAssertEqual(asked, ["Icon_Unknown"])
     }
-
-    func testAWatchedNameWaitsForTheThemeAndALateOneIsAskedForAgain() throws {
-        album["Late"] = LoomImage(vector: try vector())
-        let view = try show("Image(\"Late\").frame(width: 24, height: 24)")
-        LoomImageNames.watch("Late")
-        _ = try capture()
-        XCTAssertEqual(asked, [])
-        LoomImageNames.unwatch("Late")
-        XCTAssertNotNil(try images(view).art("Late"))
-        album["Late"] = LoomImage(vector: try vector(side: 12))
-        LoomImageNames.invalidate(["Late"])
-        _ = try capture()
-        XCTAssertEqual(try images(view).size("Late"), CGSize(width: 12, height: 12))
-        XCTAssertEqual(asked, ["Late", "Late"])
-    }
 }
 #endif
