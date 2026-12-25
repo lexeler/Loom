@@ -959,12 +959,17 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree || hosting.map { $0.parent.isBusy($0.element) } == true }
 
     func hit(_ p: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
-        guard let found = hit(runtime.root, p, { e, _ in match(e) }), !isBusy(found.element) else { return nil }
+        guard let found = uncoveredHit(p, { e, _ in match(e) }), !isBusy(found.element) else { return nil }
         return found
     }
 
+    private func uncoveredHit(_ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+        var cover = LoomNativeCover(in: runtime.document)
+        return hit(runtime.root, p) { !cover.hides($0) && match($0, $1) }
+    }
+
     private func pressTarget(_ p: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
-        guard let found = hit(runtime.root, p, { match($0) && ($0.kind != .codeField || Self.codeCell(of: $0, at: $1) != nil) }), !isBusy(found.element) else { return nil }
+        guard let found = uncoveredHit(p, { match($0) && ($0.kind != .codeField || Self.codeCell(of: $0, at: $1) != nil) }), !isBusy(found.element) else { return nil }
         return found
     }
 
@@ -1162,7 +1167,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var firstText: (Element, CGPoint)?
         var firstTextOrInteractive: (Element, CGPoint)?
         var name = ""
-        let field = hit(runtime.root, p) { e, local in
+        let field = uncoveredHit(p) { e, local in
             if Field.takes(e), Field.opens(e), e.kind != .codeField { return true }
             if firstText == nil, takesText(e) { firstText = (e, local) }
             if firstTextOrInteractive == nil, takesText(e) || Self.interactive(e) { firstTextOrInteractive = (e, local) }

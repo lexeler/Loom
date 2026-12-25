@@ -267,6 +267,10 @@ bool loom_image_push(uint32_t id, uint32_t width, uint32_t height, LoomImageByte
 static inline bool loom_image_show(uint32_t id, uint32_t width, uint32_t height, const uint8_t *_Nonnull rgba, size_t length) {
     return loom_image_push(id, width, height, (LoomImageBytes){rgba, length});
 }
+bool loom_image_push_rows(uint32_t id, uint32_t width, uint32_t height, uint32_t stride, LoomImageBytes bgra);
+static inline bool loom_image_show_rows(uint32_t id, uint32_t width, uint32_t height, uint32_t stride, const uint8_t *_Nonnull bgra, size_t length) {
+    return loom_image_push_rows(id, width, height, stride, (LoomImageBytes){bgra, length});
+}
 void loom_image_close(uint32_t id);
 uint32_t loom_image_keep(uint32_t id);
 uint32_t loom_image_stamp(uint32_t id);

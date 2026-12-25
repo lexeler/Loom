@@ -1,5 +1,6 @@
 import XCTest
 import LoomCore
+import LoomGame
 @testable import LoomCompiler
 
 final class CompilerDocAndSyntaxTests: XCTestCase {
@@ -297,6 +298,58 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile(source)) { error in
             XCTAssertEqual((error as? CompileError)?.line, 2)
             XCTAssertTrue("\(error)".contains("must define LOOM_COLOR_EFFECT"), "\(error)")
+        }
+    }
+
+    func testSpriteHoldsMustMatchTheFramesAndStayInRange() throws {
+        func source(_ holds: String) -> String {
+            """
+            pixels heroArt(palette: ["x": "#ff0000"], size: [16, 8], data: \"\"\"
+            xxxxxxxx xxxxxxxx
+            xxxxxxxx xxxxxxxx
+            xxxxxxxx xxxxxxxx
+            xxxxxxxx xxxxxxxx
+            xxxxxxxx xxxxxxxx
+            xxxxxxxx xxxxxxxx
+            xxxxxxxx xxxxxxxx
+            xxxxxxxx xxxxxxxx
+            \"\"\")
+            spritesheet hero(image: "heroArt", frame: 8, clips: ["run": ["frames": [0, 1], "holds": \(holds)]])
+            VStack { Sprite("hero", clip: "run") }
+            """
+        }
+        let doc = try LoomCompiler.compile(source("[0.5, 0.125]"))
+        let gameProps = doc.nodes.flatMap(\.props).filter { $0.key == .game }
+        guard case let .constant(.record(sprite)) = gameProps.first?.value,
+              case let .record(sheet)? = sprite["sheet"],
+              let clips = sheet["clips"]?.asList,
+              let holds = clips.first?.asList?[6].asList else {
+            return XCTFail("expected the clip holds in the game prop")
+        }
+        XCTAssertEqual(holds.compactMap(\.asDouble), [0.5, 0.125])
+        let parsed = LoomGameValues.spriteSheet(sprite["sheet"])
+        XCTAssertEqual(parsed?.sheet.clips.first?.holds, [0.5, 0.125])
+        XCTAssertEqual(parsed?.sheet.clips.first?.fps, 10)
+        for clips in [[LoomSpriteClip(name: "run", frames: [0, 1], holds: [0.5, 0.125])], [LoomSpriteClip(name: "run", frames: [0, 1])]] {
+            let written = LoomGameValues.spriteSheet(LoomSpriteSheet(image: "hero", frameWidth: 8, frameHeight: 8, columns: 2, clips: clips), pixels: nil)
+            guard case let .record(record) = written else { return XCTFail("expected a record") }
+            XCTAssertEqual(record["clips"]?.asList?.first?.asList?.count, clips[0].holds.isEmpty ? 6 : 7)
+            XCTAssertEqual(LoomGameValues.spriteSheet(written)?.sheet.clips, clips)
+        }
+        let legacy = Value.record(LoomRecord(pairs: [
+            ("image", .string("hero")), ("fw", .int(8)), ("fh", .int(8)), ("cols", .int(2)),
+            ("clips", .list([.list([.string("run"), .list([.int(0), .int(1)]), .double(10), .bool(true), .string(""), .list([])])])),
+        ]))
+        XCTAssertEqual(LoomGameValues.spriteSheet(legacy)?.sheet.clips.first?.holds, [])
+        for holds in ["[0.5]", "[0.5, 0.125, 0.1]", "0.5"] {
+            XCTAssertThrowsError(try LoomCompiler.compile(source(holds)), holds) { error in
+                XCTAssertTrue("\(error)".contains("clip run holds: is one duration in seconds for each of its 2 frames"), "\(holds): \(error)")
+            }
+        }
+        for holds in ["[0, 0.1]", "[-1, 0.1]", "[0.1, 3601]", "[\"a\", 0.1]"] {
+            XCTAssertThrowsError(try LoomCompiler.compile(source(holds)), holds) { error in
+                XCTAssertTrue("\(error)".contains("clip run holds: are durations above 0 and at most 3600 seconds"), "\(holds): \(error)")
+            }
         }
     }
 

@@ -135,11 +135,11 @@ final class PaintedHitTests: XCTestCase {
         VStack { }.border("#000000", width: 1).id("bordered")
         Rect().id("rect")
         """)
-        XCTAssertFalse(Host.paintsItself(try element("spacer")))
-        XCTAssertFalse(Host.paintsItself(try element("plain")))
-        XCTAssertTrue(Host.paintsItself(try element("filled")))
-        XCTAssertTrue(Host.paintsItself(try element("bordered")))
-        XCTAssertTrue(Host.paintsItself(try element("rect")))
+        XCTAssertFalse(try element("spacer").paintsItself)
+        XCTAssertFalse(try element("plain").paintsItself)
+        XCTAssertTrue(try element("filled").paintsItself)
+        XCTAssertTrue(try element("bordered").paintsItself)
+        XCTAssertTrue(try element("rect").paintsItself)
     }
 
     func testClicksStopAtPaintScrollsAndInteractiveElements() throws {
