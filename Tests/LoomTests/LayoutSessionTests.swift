@@ -137,6 +137,43 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertEqual(updates, 0)
     }
 
+    func testAListKnowsWhichOfItsRowsAreShown() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        state hidden = false
+        ScrollView { VStack(spacing: 0) { Rect().frame(height: 40); List(spacing: 0) { for item in range(400) key item { Rect().frame(height: 20).fillWidth() } }.hidden(hidden); List(spacing: 0) { for item in range(3) key item { Rect().frame(height: 20).fillWidth() } } } }.fillWidth().fillHeight()
+        """), measurer: FixedMeasurer(), visibleRowsOnly: true)
+        let size = CGSize(width: 200, height: 100), scroll = try first(.scroll, session.layout(in: size))
+        func shown() -> [Range<Int>] { session.runtime.lazyForEaches.map(\.renderedRange) }
+        XCTAssertEqual(shown(), [0..<3, 0..<0])
+        scroll.scrollOffset.y = 1_050
+        _ = session.layout(in: size)
+        XCTAssertEqual(shown(), [50..<56, 0..<0])
+        scroll.scrollOffset.y = 8_000
+        _ = session.layout(in: size)
+        XCTAssertEqual(shown(), [398..<400, 0..<3])
+        session.runtime.set("hidden", .bool(true))
+        _ = session.layout(in: size)
+        XCTAssertEqual(shown().first, 0..<0)
+    }
+
+    func testOnlyAnUpdateOfTheRowsIsAChangeOfAList() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        state count = 400
+        state shift = 0
+        ScrollView { VStack(spacing: 0) { Rect().frame(height: 10 + shift); List(spacing: 0) { for item in range(count) key item { Rect().frame(height: 20).fillWidth() } } } }.fillWidth().fillHeight()
+        """), measurer: FixedMeasurer(), visibleRowsOnly: true)
+        let size = CGSize(width: 200, height: 200), root = session.layout(in: size)
+        XCTAssertFalse(session.listsChanged)
+        session.followsLists = true
+        root.layoutChildren.first?.scrollOffset.y = 4000
+        session.runtime.set("shift", .int(5))
+        _ = session.layout(in: size)
+        XCTAssertFalse(session.listsChanged)
+        session.runtime.set("count", .int(390))
+        _ = session.layout(in: size)
+        XCTAssertTrue(session.listsChanged)
+    }
+
     func testSizeIsTheHeightOfTheDocumentAtAWidth() throws {
         let document = try LoomCompiler.compile("""
         state rows = 1
@@ -325,6 +362,50 @@ final class LayoutSessionTests: XCTestCase {
         session.runtime.set("messages", .list([]))
         _ = session.layout(in: size)
         XCTAssertNil(dropped)
+    }
+
+    func testGridAnchorColumnsMatchCheckingEveryCell() {
+        for headers in [[], [0], [3, 4, 5, 14, 16, 29], [0, 7, 17, 18, 30]] {
+            let sections = GridSectionCursor(headers)
+            for columns in [1, 2, 3, 7, 64] {
+                for lower in 0...30 {
+                    for upper in lower...30 {
+                        let span = lower...upper
+                        var cursor = sections, visited: [Int] = []
+                        sections.forEachFirstColumn(in: span, columns: columns) { visited.append($0) }
+                        XCTAssertEqual(visited, span.filter { cursor.column($0, columns: columns) == 0 })
+                    }
+                }
+            }
+        }
+    }
+
+    func testRealizedGridOrderAfterReverseScrollAndMovesWithAHeldCell() throws {
+        let session = try makeSession("""
+        state photos = []
+        ScrollView { LazyGrid(columns: 5, spacing: 0, cellHeight: 40) {
+            for p in photos key p.id { Text(str(p.id)).frame(height: 40).id(str(p.id)) }
+        } }
+        """, ["photos": .list(Self.messages(2_000))])
+        let scroll = try first(.scroll, session.layout(in: Self.chatSize))
+        let grid = try XCTUnwrap(session.runtime.lazyForEaches.first)
+        let held = try XCTUnwrap(grid.children.first)
+        session.keptElements = [held]
+        func checkOrder(_ offset: CGFloat) throws {
+            scroll.scrollOffset.y = offset
+            _ = session.layout(in: Self.chatSize)
+            let realized = try XCTUnwrap(grid.lazyRows).compactMap { $0 }
+            XCTAssertEqual(grid.children.map(ObjectIdentifier.init), realized.map(ObjectIdentifier.init))
+        }
+        try checkOrder(8_000)
+        XCTAssertTrue(grid.children.first === held)
+        XCTAssertLessThan(grid.children.count, 300)
+        try checkOrder(7_200)
+        session.keptElements = []
+        try checkOrder(0)
+        XCTAssertTrue(session.runtime.applyListOps("photos", [.move(key: .int(1), to: 8, from: 1)]))
+        try checkOrder(0)
+        XCTAssertEqual(grid.children[8].key, .int(1))
     }
 
     func testVisibleGridCellsMatchAFullLayout() throws {
@@ -609,6 +690,148 @@ final class LayoutSessionTests: XCTestCase {
             _ = session.layout(in: size)
         }
         XCTAssertEqual(try first(.hscroll, scroll).scrollOffset.x, start, accuracy: 0.01)
+    }
+
+    private static let stripSize = CGSize(width: 200, height: 40)
+    private static let unevenTabs = (0..<40).map { box($0, [60, 180, 40, 100, 40, 120, 60, 40][$0 % 8]) }
+
+    private func makeStrip(_ row: String = "List(.horizontal, spacing: 0)", centred: Bool = true, tab: Int, _ tabs: [Value]) throws -> (LoomLayoutSession, Element) {
+        let source = """
+        state tabs = []
+        state tab = 0
+        ScrollView(.horizontal, reveal: "tab \\(tab)"\(centred ? ", justify: .center" : "")) {
+            \(row) { for t in tabs key t.id { Text("tab").frame(width: t.height, height: 20).id("tab \\(t.id)") } }.padding(8)
+        }.frame(height: 40).fillWidth()
+        """
+        let session = try makeSession(source, ["tabs": .list(tabs), "tab": .int(tab)])
+        return (session, try first(.hscroll, session.layout(in: Self.stripSize)))
+    }
+
+    func testAStripShowsItsTabAfterItsCellsAreMeasured() throws {
+        for centred in [false, true] {
+            for (widths, offset) in [([96, 110, 44], 66), ([76, 130, 52], 74), ([130, 84, 60], 90)] as [([Int], CGFloat)] {
+                let (session, strip) = try makeStrip(centred: centred, tab: 2, widths.enumerated().map { Self.box($0.offset, $0.element) })
+                XCTAssertEqual(strip.scrollOffset.x, offset, "\(widths)")
+                XCTAssertNil(strip.takeRevealAnimation(), "\(widths)")
+                _ = session.layout(in: Self.stripSize)
+                XCTAssertEqual(strip.scrollOffset.x, offset, "\(widths)")
+            }
+        }
+    }
+
+    func testRevealedStripKeepsItsCellsApart() throws {
+        let (session, strip) = try makeStrip(tab: 40, (0..<60).map { Self.box($0, 100) })
+        for _ in 0..<2 {
+            let cells = try XCTUnwrap(session.runtime.lazyForEaches.first).layoutChildren
+            XCTAssertNotNil(visibleRows(strip)["tab 40"])
+            XCTAssertEqual(cells.map(\.frame.minX), cells.map { CGFloat(8 + ($0.locals.last?.asInt ?? 0) * 100) })
+            XCTAssertEqual(strip.contentSize.width, 6_016)
+            _ = session.layout(in: Self.stripSize)
+        }
+    }
+
+    func testAStripScrolledAwayFromItsTabIsNotPulledBackByNewCells() throws {
+        for centred in [false, true] {
+            for tab in [12, 21, 39] {
+                let (session, strip) = try makeStrip(centred: centred, tab: tab, Self.unevenTabs)
+                while strip.scrollOffset.x > 0 {
+                    let before = visibleRows(strip), step = min(50, strip.scrollOffset.x)
+                    strip.scrollOffset.x -= step
+                    _ = session.layout(in: Self.stripSize)
+                    let after = visibleRows(strip), kept = before.keys.filter { after[$0] != nil }
+                    XCTAssertEqual(kept.map { after[$0]?.minX }, kept.map { (before[$0]?.minX ?? 0) + step }, "\(tab)")
+                    session.runtime.root.invalidateSubtreeLayout()
+                    _ = session.layout(in: Self.stripSize)
+                    XCTAssertEqual(visibleRows(strip), after, "\(tab)")
+                    XCTAssertNil(strip.takeRevealAnimation(), "\(tab)")
+                }
+                XCTAssertEqual(visibleRows(strip)["tab 0"]?.minX, 8)
+            }
+        }
+    }
+
+    func testAStripScrolledToItsStartInOneStepStaysThere() throws {
+        for centred in [false, true] {
+            let (session, strip) = try makeStrip(centred: centred, tab: 6, Self.unevenTabs)
+            XCTAssertGreaterThan(strip.scrollOffset.x, 0)
+            strip.scrollOffset.x = 0
+            _ = session.layout(in: Self.stripSize)
+            XCTAssertEqual(visibleRows(strip)["tab 0"]?.minX, 8)
+        }
+    }
+
+    func testAStripRevealsItsTabAgainWhenTheTabReturns() throws {
+        let tabs = (0..<40).map { Self.box($0, 36) }
+        for row in ["HStack(spacing: 0)", "List(.horizontal, spacing: 0)"] {
+            let (session, strip) = try makeStrip(row, tab: 20, tabs)
+            XCTAssertEqual(strip.scrollOffset.x, 646, row)
+
+            session.runtime.set("tabs", .list([]))
+            _ = session.layout(in: Self.stripSize)
+            XCTAssertEqual(strip.scrollOffset.x, 0, row)
+            session.runtime.set("tabs", .list(tabs))
+            _ = session.layout(in: Self.stripSize)
+            XCTAssertEqual(strip.scrollOffset.x, 646, "\(row) reloaded")
+
+            session.runtime.set("tab", .int(-1))
+            _ = session.layout(in: Self.stripSize)
+            strip.scrollOffset.x = 0
+            _ = session.layout(in: Self.stripSize)
+            session.runtime.set("tab", .int(20))
+            _ = session.layout(in: Self.stripSize)
+            XCTAssertEqual(strip.scrollOffset.x, 646, "\(row) selected again")
+        }
+    }
+
+    func testAStripScrolledFarFromItsTabStaysThereWhenItGrows() throws {
+        let tabs = (0..<200).map { Self.box($0, 36) }
+        let (session, strip) = try makeStrip(tab: 20, tabs)
+        strip.scrollOffset.x = 5_000
+        _ = session.layout(in: Self.stripSize)
+        session.runtime.set("tabs", .list(tabs + [Self.box(200, 36)]))
+        for _ in 0..<2 { _ = session.layout(in: Self.stripSize) }
+        XCTAssertEqual(strip.scrollOffset.x, 5_000)
+    }
+
+    func testAStripOfGroupsStaysWhereItWasScrolledWhenItsBadgeChanges() throws {
+        for alignment in ["", ", justify: .center"] {
+            let session = try makeSession("""
+            state groups = []
+            state badge = 5
+            ScrollView(.horizontal, reveal: "tab 10"\(alignment)) {
+                HStack(spacing: 0) {
+                    Rect().frame(width: badge, height: 5)
+                    List(.horizontal, spacing: 0) { for g in groups key g.id { List(.horizontal, spacing: 0) { for t in g.tabs key t { Text("tab").frame(width: 50, height: 20).id("tab \\(t)") } } } }
+                }
+            }.frame(height: 40).fillWidth()
+            """, ["groups": .list([.record(["id": .int(0), "tabs": .list((0..<100).map(Value.int))])])])
+            let strip = try first(.hscroll, session.layout(in: Self.stripSize))
+            while strip.scrollOffset.x < 2600 {
+                strip.scrollOffset.x += 100
+                _ = session.layout(in: Self.stripSize)
+            }
+            let offset = strip.scrollOffset.x
+            for badge in [25, 5, 25] {
+                session.runtime.set("badge", .int(badge))
+                _ = session.layout(in: Self.stripSize)
+                XCTAssertEqual(strip.scrollOffset.x, offset, "badge \(badge)\(alignment)")
+            }
+        }
+    }
+
+    func testRowsAfterACollapsedRowStartAtItsEnd() throws {
+        let source = """
+        state rows = []
+        ScrollView { List(spacing: 0) { for r in rows key r.id { Text("row").frame(width: 10, height: r.height).id(str(r.id)) } } }
+        """
+        let session = try makeSession(source, ["rows": .list([Self.box(0, 0)])])
+        let scroll = try first(.scroll, session.layout(in: Self.chatSize))
+        session.runtime.set("rows", .list([Self.box(1, 20), Self.box(0, 20), Self.box(2, 20)]))
+        for _ in 0..<2 {
+            _ = session.layout(in: Self.chatSize)
+            XCTAssertEqual(visibleRows(scroll).mapValues(\.minY), ["1": 0, "0": 20, "2": 40])
+            XCTAssertEqual(scroll.contentSize.height, 60)
+        }
     }
 
     func testScrollingUpFromTheBottomIsNotUndoneWhenRowsAboveAreMeasured() throws {

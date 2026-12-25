@@ -111,8 +111,9 @@ extension LoomPhysicsSimulation {
             }
         case "p2d.place":
             guard let b = target(), let x = num(1), let y = num(2) else { return }
-            let a = num(3).map { $0 * .pi / 180 } ?? world.angle(b)
-            world.setTransform(b, position: V2(x, y) / s, angle: a)
+            let a = num(3).map { $0 * .pi / 180 }
+            world.setTransform(b, position: V2(x, y) / s, angle: a ?? world.angle(b))
+            if let a { world.restartTurns(of: b, at: a) }
         case "p2d.toss":
             for b in takenOver() {
                 world.setLinearVelocity(b, V2((random() - 0.5) * 600, -700 - random() * 400) / s)

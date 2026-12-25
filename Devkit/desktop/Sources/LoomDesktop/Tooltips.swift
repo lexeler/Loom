@@ -1,27 +1,30 @@
 import Foundation
 import LoomCore
+#if os(Linux) || os(Windows)
+import LoomUI
+#endif
 
 final class Tooltips {
     static let delay = 1.0
     static let duration = 10.0
 
     private let clock: Clock
-    private weak var element: Element?
+    private weak var target: AnyObject?
     private var point: CGPoint?
     private var cancel: (() -> Void)?
     private(set) var shown = false
 
     init(_ clock: Clock) { self.clock = clock }
 
-    func aim(at element: Element?, _ p: CGPoint?) {
-        guard element !== self.element || p != point else { return }
-        let same = element != nil && element === self.element
+    func aim(at target: AnyObject?, _ p: CGPoint?) {
+        guard target !== self.target || p != point else { return }
+        let same = target != nil && target === self.target
         point = p
         if same, shown || cancel == nil { return }
         let ready = shown
         dismiss()
-        self.element = element
-        guard element != nil else { return }
+        self.target = target
+        guard target != nil else { return }
         if ready { return show() }
         cancel = clock.schedule(Self.delay) { [weak self] in self?.show() }
     }
@@ -38,7 +41,11 @@ final class Tooltips {
     }
 
     func current(in root: Element) -> (text: String, at: CGPoint)? {
-        guard shown, let point, let element, sequence(first: element, next: \.parent).allSatisfy({ !$0.style.hidden }), element.parent != nil || element === root, !element.style.tooltip.isEmpty else { return nil }
+        guard shown, let point else { return nil }
+        #if os(Linux) || os(Windows)
+        if let tooltip = target as? LoomHostTooltips { return Optional(tooltip.text()).flatMap { $0.isEmpty ? nil : ($0, point) } }
+        #endif
+        guard let element = target as? Element, sequence(first: element, next: \.parent).allSatisfy({ !$0.style.hidden }), element.parent != nil || element === root, !element.style.tooltip.isEmpty else { return nil }
         return (element.style.tooltip, point)
     }
 }

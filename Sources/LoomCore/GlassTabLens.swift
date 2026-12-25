@@ -19,6 +19,19 @@ public struct GlassTabLens {
 
     public var iconOpacity: Double { min(1, 4 * optics) }
 
+    public static func wholePixels(_ rect: CGRect, scale: Double) -> [Int] {
+        func first(_ v: CGFloat) -> Int { Int((Double(v) * scale - 0.5 - 1e-6).rounded(.up)) }
+        return [first(rect.minX), first(rect.minY), first(rect.maxX), first(rect.maxY)]
+    }
+
+    public func missedEdges(scale: Double, origin: [Int], size: [Int]) -> [[Int]] {
+        let p = Self.wholePixels(rect, scale: scale)
+        let x0 = p[0] - origin[0], y0 = p[1] - origin[1], x1 = p[2] - origin[0], y1 = p[3] - origin[1]
+        let left = max(0, x0 - 1), top = max(0, y0 - 1), right = min(size[0], x1 + 1), bottom = min(size[1], y1 + 1)
+        return [[left, top, x0 - left, bottom - top], [x1, top, right - x1, bottom - top], [left, top, right - left, y0 - top], [left, y1, right - left, bottom - y1]]
+            .filter { $0[0] >= 0 && $0[1] >= 0 && $0[2] > 0 && $0[3] > 0 && $0[0] + $0[2] <= size[0] && $0[1] + $0[3] <= size[1] }
+    }
+
     private func mix(_ from: Double, _ to: Double) -> Double { from + (to - from) * optics }
 
     private func shape(canvas: [Double], scale: Double) -> MetalGlassScene? {

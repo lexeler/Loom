@@ -77,30 +77,31 @@ struct GPUIMirrorSpace {
         return (transform, next)
     }
 
+    func child(_ bounds: CGRect, anchor: CGPoint, position: CGPoint, flips: Bool) -> GPUIMirrorSpace {
+        var next = GPUIMirrorSpace(local: local, surface: surface, clip: clip, flipped: flipped != flips)
+        let pivot = CGPoint(x: bounds.origin.x + anchor.x * bounds.size.width, y: bounds.origin.y + anchor.y * bounds.size.height)
+        let dx = position.x - pivot.x, dy = position.y - pivot.y
+        if flips {
+            let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * bounds.origin.y + bounds.size.height)
+            next.local = flip.concatenating(CGAffineTransform(translationX: dx, y: dy)).concatenating(local)
+        } else {
+            next.local.tx += dx * local.a + dy * local.c
+            next.local.ty += dx * local.b + dy * local.d
+        }
+        return next
+    }
+
     func child(_ layer: GPUILayerGeometry, of parent: GPUILayerGeometry) -> (space: GPUIMirrorSpace, facesAway: Bool) {
-        var next = self
-        next.projection = nil
         let bounds = layer.bounds
         let anchor = layer.anchor
         let position = layer.position
         let flips = layer.isFlipped
-        next.flipped = flipped != flips
         let transformLayer = layer.isTransformLayer
         let sublayersIdentity = parent.sublayerTransformIsIdentity
-        let pivot = CGPoint(x: bounds.origin.x + anchor.x * bounds.size.width, y: bounds.origin.y + anchor.y * bounds.size.height)
         let plain = sublayersIdentity && projection == nil && !transformLayer
-        if plain, layer.transformIsIdentity {
-            let dx = position.x - pivot.x, dy = position.y - pivot.y
-            if flips {
-                let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * bounds.origin.y + bounds.size.height)
-                next.local = flip.concatenating(CGAffineTransform(translationX: dx, y: dy)).concatenating(local)
-            } else {
-                next.local = local
-                next.local.tx += dx * local.a + dy * local.c
-                next.local.ty += dx * local.b + dy * local.d
-            }
-            return (next, false)
-        }
+        if plain, layer.transformIsIdentity { return (child(bounds, anchor: anchor, position: position, flips: flips), false) }
+        var next = GPUIMirrorSpace(local: local, surface: surface, clip: clip, flipped: flipped != flips)
+        let pivot = CGPoint(x: bounds.origin.x + anchor.x * bounds.size.width, y: bounds.origin.y + anchor.y * bounds.size.height)
         let transform = layer.transform
         let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * bounds.origin.y + bounds.size.height)
         if plain, transform.isAffine {

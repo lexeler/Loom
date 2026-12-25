@@ -56,6 +56,7 @@ final class HostTextShaper: LoomTextShaper {
     private var indices: [Cut: Int] = [:]
     private(set) var paragraphs = ParagraphCache()
     private var remembers = true
+    let measuredTexts = LoomMeasuredTexts()
     static let capacity = 1024
 
     func withoutRemembering<T>(_ body: () -> T) -> T {
@@ -122,7 +123,7 @@ final class HostTextShaper: LoomTextShaper {
             } else {
                 for cluster in shaped {
                     result.append(LoomGlyphCluster(range: NSRange(location: location + cluster.range.location, length: cluster.range.length),
-                                                   advance: cluster.advance, rightToLeft: cluster.rightToLeft))
+                                                   advance: cluster.advance, rightToLeft: cluster.rightToLeft, hasColor: cluster.hasColor))
                 }
             }
             location += string.utf16.count
@@ -142,11 +143,21 @@ final class HostTextShaper: LoomTextShaper {
         return result
     }
 
+    func mask(of text: String, _ face: Face, italic: Bool, scale: Float, x: Float) -> LoomTextMask? {
+        let cut = cuts[index(Cut(face: face, italic: italic))]
+        let made = loom_label_mask(Self.plain(text), face.family, Float(face.size), Float(face.weight), Self.flags(cut), scale, x, 0, true)
+        var bytes = [UInt8](repeating: 0, count: Int(made.width) * Int(made.height))
+        guard !bytes.isEmpty, loom_label_mask_copy(&bytes, bytes.count) else { return nil }
+        return LoomTextMask(x: Int(made.x), y: Int(made.y), width: Int(made.width), height: Int(made.height), bytes: bytes)
+    }
+
     func width(of text: String, style: LoomClusterStyle) -> Double {
         clusters(of: text, style: style).reduce(0) { $0 + Double($1.advance) }
     }
 
-    func lineBreaks(in text: String) -> [Int]? { (0..<loom_text_breaks(Self.plain(text))).map { Int(loom_text_break($0)) } }
+    func lineBreaks(in text: String) -> [Int]? { Self.breaks(in: text) }
+
+    static func breaks(in text: String) -> [Int] { (0..<loom_text_breaks(plain(text))).map { Int(loom_text_break($0)) } }
 
     static func plain(_ text: String) -> String { text.utf8.contains(0) ? text.replacingOccurrences(of: "\0", with: " ") : text }
 
@@ -162,7 +173,7 @@ final class HostTextShaper: LoomTextShaper {
         let count = loom_text_shape(Self.plain(key.text), cut.face.family, Float(cut.face.size), Float(cut.face.weight), Self.flags(cut), Float(key.kern))
         return (0..<count).map { index in
             let cluster = loom_text_cluster(index)
-            return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), rightToLeft: cluster.rtl)
+            return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), rightToLeft: cluster.rtl, hasColor: cluster.color)
         }
     }
 }

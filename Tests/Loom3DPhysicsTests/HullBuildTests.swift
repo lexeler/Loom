@@ -213,3 +213,9 @@ final class HullBuildTests: XCTestCase {
         }
     }
 }
+
+extension P3HullBuilder {
+    static func mass(_ h: P3HullBuild, density: Float) -> P3MassData {
+        mass(verts: ContiguousArray(h.verts), h.verts.indices, faces: ContiguousArray(h.faces), h.faces.indices, faceVerts: ContiguousArray(h.faceVerts), density: density)
+    }
+}

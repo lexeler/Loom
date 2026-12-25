@@ -16,17 +16,38 @@ fn copy_premultiplied(pixels: &Pixmap, out: &mut [u8]) -> bool {
     true
 }
 
+fn copy_enlarged(pixels: &Pixmap, (width, height): (u32, u32), out: &mut [u8]) -> bool {
+    if out.is_empty() || out.len() != crate::budget::pixmap_bytes(width, height) {
+        return false;
+    }
+    let small = pixels.bytes().as_chunks::<4>().0;
+    let nearest = |at: usize, from: u32, to: u32| at * from as usize / to as usize;
+    for (y, row) in out.as_chunks_mut::<4>().0.chunks_exact_mut(width as usize).enumerate() {
+        let line = &small[nearest(y, pixels.height, height) * pixels.width as usize..];
+        for (x, pixel) in row.iter_mut().enumerate() {
+            *pixel = line[nearest(x, pixels.width, width)];
+        }
+    }
+    true
+}
+
 #[ffi_export]
 pub fn loom_image_read(id: u32, mut bgra: c_slice::Mut<'_, u8>) -> bool {
     STORE.with_borrow_mut(|s| {
         let index = id.wrapping_sub(1);
         let Some(media) = s.items.get_mut(index as usize) else { return false };
         media.extent.whole = true;
+        if media.is_smaller() {
+            media.read_larger(s.generation, index, u32::MAX);
+            return media.wanted.is_none() && media.pixels.as_ref().is_some_and(|pixels| copy_enlarged(pixels, media.size, &mut bgra));
+        }
         if let Some(pixels) = &media.pixels
             && !media.is_coarse()
         {
             return copy_premultiplied(pixels, &mut bgra);
         }
+        media.ask(u32::MAX);
+        media.expects = [f32::INFINITY; 2];
         let tick = media.tick;
         if media.handle != 0 && media.wanted.is_none() && !media.failed {
             s.ask(index, tick);
@@ -149,7 +170,7 @@ mod tests {
         let id = loom_image_from((&PIXELS[..]).into(), 2);
         assert_eq!((loom_image_state(id), loom_image_width(id), loom_image_height(id)), (1, 2, 2));
         assert_eq!(read(id, 16).unwrap(), PIXELS);
-        assert!(loom_image_paint(id, 3., 0., 0., 2., 2., 0., 0., 2., 2., 0., 0., 0., 0., 0, 1.));
+        assert!(loom_image_paint(id, 3., 0., 0., 2., 2., 0., 0., 2., 2., 0., 0., 0., 0., 0, 1., 1.));
         assert_eq!(read(id, 16).unwrap(), PIXELS);
         reset();
         stage::reset();

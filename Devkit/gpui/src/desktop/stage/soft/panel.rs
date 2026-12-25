@@ -1,5 +1,5 @@
 use super::super::{Stage, rect, stage};
-use super::{Capture, Group, Pictures, boundless, finite};
+use super::{Capture, Group, boundless, finite};
 use gpui::{Bounds, Pixels};
 use safer_ffi::prelude::*;
 use std::collections::HashMap;
@@ -11,7 +11,6 @@ const DRAWN: u32 = 2;
 
 struct Panel {
     key: Vec<u32>,
-    pictures: Pictures,
     size: [u32; 2],
     pixels: Vec<u8>,
 }
@@ -50,7 +49,7 @@ fn draw(s: &mut Stage, start: usize, id: u32, region: Bounds<Pixels>, resolution
     }
     let map = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true)?;
     let size = [map.width(), map.height()];
-    s.layers.panels.0.insert(id, Panel { key, pictures: group.pictures(), size, pixels: map.take() });
+    s.layers.panels.0.insert(id, Panel { key, size, pixels: map.take() });
     Some(LoomPanel { state: DRAWN, width: size[0], height: size[1] })
 }
 
@@ -147,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn a_view_with_a_blend_mode_is_drawn_plainly_and_a_faded_one_fades() {
+    fn a_blend_mode_over_nothing_keeps_its_color_and_a_faded_view_fades() {
         let _guard = exclusive();
         reset();
         begin(rect(0., 0., 400., 400.), 1.);

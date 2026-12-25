@@ -3,18 +3,11 @@ import Foundation
 import LoomCore
 
 #if canImport(CoreText)
-import CoreGraphics
-
 extension LoomCoreTextBackend {
-    static func color(_ value: Any?) -> LoomColor? {
-        guard let value, CFGetTypeID(value as CFTypeRef) == CGColor.typeID else { return nil }
-        return (value as! CGColor)
-    }
-
     static func shaped(_ input: NSAttributedString) -> NSAttributedString {
         let result = NSMutableAttributedString(attributedString: input)
         input.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: input.length)) { value, range, _ in
-            guard let color = color(value) else { return }
+            guard let color = LoomColor.attribute(value) else { return }
             result.removeAttribute(.foregroundColor, range: range)
             result.addAttribute(colorKey, value: color, range: range)
         }
@@ -49,8 +42,6 @@ extension LoomCoreTextBackend {
 }
 #else
 extension LoomCoreTextBackend {
-    static func color(_ value: Any?) -> LoomColor? { value as? LoomColor }
-
     static func shaped(_ input: NSAttributedString) -> NSAttributedString { NSAttributedString(attributedString: input) }
 
     static func truncation(_ truncation: LoomTextTruncation) -> LoomLineTruncation { truncation }
@@ -72,9 +63,9 @@ extension LoomTypesetter {
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { fields, range, _ in
             let current = LoomFont.attribute(fields[.font]) ?? font ?? .systemFont(ofSize: 12)
             font = current
-            var style = LoomClusterStyle(font: current, color: LoomCoreTextBackend.color(fields[LoomCoreTextBackend.colorKey]), kern: number(fields[.kern]),
+            var style = LoomClusterStyle(font: current, color: LoomColor.attribute(fields[LoomCoreTextBackend.colorKey]), kern: number(fields[.kern]),
                                          strikethrough: number(fields[.strikethroughStyle]) != 0, underline: number(fields[.underlineStyle]) != 0)
-            style.attachment = (fields[spacerKey] as? LoomTextSpacer)?.width
+            style.attachment = fields[spacerKey].map(number)
             runs.append(.init(source.substring(with: range), style: style))
         }
         return LoomClusterText(runs, shaper: LoomTextShapers.current)
@@ -104,7 +95,7 @@ extension LoomCoreTextBackend {
         mutating func apply(_ key: TextKey, font: LoomFont) {
             guard key.kern != 0 || key.strike || key.underline else { return }
             plain = false
-            if key.kern != 0 { fields[.kern] = key.kern }
+            if key.kern != 0 { fields[.kern] = Double(key.kern) }
             if key.strike, key.legacyStrike {
                 fields[LoomCoreTextBackend.legacyStrikeKey] = LoomLegacyStrike.cap(font)
             } else if key.strike {
@@ -142,10 +133,19 @@ extension LoomCoreTextBackend {
         LoomTypesetter.truncated(line, width: width, truncation: truncation(key), token: token)
     }
 
-    static func foregroundColor(_ fields: [NSAttributedString.Key: Any]) -> LoomColor? { color(fields[colorKey]) }
+    static func foregroundColor(_ fields: [NSAttributedString.Key: Any]) -> LoomColor? { LoomColor.attribute(fields[colorKey]) }
 
     static func wordRange(_ text: String, at index: Int) -> NSRange {
-        TextUnits.word(in: text as NSString, at: index) ?? NSRange(location: index, length: 0)
+        let unit = (text as NSString).rangeOfComposedCharacterSequence(at: index)
+        guard var word = Range(unit, in: text) else { return unit }
+        func kind(_ at: String.Index) -> Int {
+            LoomTextEdit.isWord(text, at) ? 1 : text[at].isWhitespace && !text[at].isNewline ? 2 : 0
+        }
+        let found = kind(word.lowerBound)
+        guard found > 0 else { return unit }
+        while word.lowerBound > text.startIndex, case let before = text.index(before: word.lowerBound), kind(before) == found { word = before ..< word.upperBound }
+        while word.upperBound < text.endIndex, kind(word.upperBound) == found { word = word.lowerBound ..< text.index(after: word.upperBound) }
+        return NSRange(word, in: text)
     }
 
     static func ellipsis(font: LoomFont, color: LoomColor) -> LoomShapedLine { line("…", font: font, ink: color) }
@@ -210,7 +210,7 @@ extension LoomCoreTextBackend.Label: LoomParagraphText {
     public func ellipsis(font: LoomFont, color: LoomColor) -> LoomShapedLine { LoomCoreTextBackend.ellipsis(font: font, color: color) }
 
     public func foregroundColor(at location: Int, effectiveRange: inout NSRange) -> LoomColor? {
-        LoomCoreTextBackend.color(storage.attribute(LoomCoreTextBackend.colorKey, at: location, effectiveRange: &effectiveRange))
+        LoomColor.attribute(storage.attribute(LoomCoreTextBackend.colorKey, at: location, effectiveRange: &effectiveRange))
     }
 
     public func forEachDecorationRun(in range: NSRange, _ body: (NSRange, LoomDecorationRun) -> Void) {
@@ -218,6 +218,22 @@ extension LoomCoreTextBackend.Label: LoomParagraphText {
             body(range, LoomDecorationRun(font: LoomFont.attribute(fields[.font]), color: LoomCoreTextBackend.foregroundColor(fields),
                                           strikethrough: fields[.strikethroughStyle] != nil, underline: fields[.underlineStyle] != nil))
         }
+    }
+}
+
+extension LoomCoreTextBackend.Label {
+    public func fitting(width: CGFloat) -> (label: Self, truncated: Bool) {
+        guard length > 0, width > 0 else { return (self, length > 0) }
+        guard line.metrics.width > width else { return (self, false) }
+        let tail = NSAttributedString(string: "\u{2026}", attributes: storage.attributes(at: length - 1, effectiveRange: nil))
+        let remaining = width - LoomTypesetter.line(tail).metrics.width
+        guard remaining > 0 else { return (Self(storage: tail), true) }
+        let last = min(breaker.clusterEnd(at: 0, width: remaining), length - 1)
+        let count = NSMaxRange((string as NSString).rangeOfComposedCharacterSequence(at: last))
+        let result = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: NSRange(location: 0, length: count)))
+        guard LoomTypesetter.line(result).metrics.width <= remaining else { return (Self(storage: tail), true) }
+        result.append(tail)
+        return (Self(storage: result), true)
     }
 }
 

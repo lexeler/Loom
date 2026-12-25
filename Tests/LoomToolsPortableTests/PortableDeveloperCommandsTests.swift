@@ -182,6 +182,27 @@ final class PortableDeveloperCommandsTests: XCTestCase {
         XCTAssertTrue(nonTree.stderr.contains("Expected an element tree"), nonTree.stderr)
     }
 
+    func testStringSearchKeepsRankLengthAndKeyOrder() {
+        let table = ["CHAT": "root", "chat.b": "second", "chat.a": "first",
+                     "zchat": "inside", "a": "Chat", "b": "CHAT", "x": "none"]
+        let keys = ["CHAT", "chat.a", "chat.b", "zchat", "a", "b"]
+        let values = ["root", "first", "second", "inside", "Chat", "CHAT"]
+        for limit in [Int.min, -1, 0, 1, 2, 3, 4, 5, 6, 7, Int.max] {
+            let hits = LoomPortableFind.matchingStrings("cHaT", in: table, limit: limit)
+            XCTAssertEqual(hits.map(\.key), Array(keys.prefix(max(0, limit))))
+            XCTAssertEqual(hits.map(\.value), Array(values.prefix(max(0, limit))))
+        }
+        XCTAssertTrue(LoomPortableFind.matchingStrings(" ... ", in: table).isEmpty)
+    }
+
+    func testStringSearchKeepsUnicodeAndSplitWordMatches() {
+        let table = ["É.chat": "first", "x.chat.e\u{301}": "second", "a": "é chat", "é": "Chat", "chat": "missing"]
+        let hits = LoomPortableFind.matchingStrings("e\u{301}.CHAT", in: table, limit: 4)
+        XCTAssertEqual(hits.map(\.key), ["É.chat", "x.chat.e\u{301}", "a", "é"])
+        XCTAssertEqual(hits.map(\.value), ["first", "second", "é chat", "Chat"])
+        XCTAssertEqual(LoomPortableFind.matchingStrings("É.Chat", in: table, limit: 2).map(\.key), ["É.chat", "x.chat.e\u{301}"])
+    }
+
     func testFindLocatesLocalizedScreensHostAndLibraryReferences() throws {
         let repo = try makeDirectory("loomc-find")
         let pkg = "packages/Sample/Sources/Sample"
@@ -227,6 +248,26 @@ final class PortableDeveloperCommandsTests: XCTestCase {
         let noRepo = LoomPortableCommandLine.run(["loomc", "find", "Shared heading"], host: host, currentDirectory: repo)
         XCTAssertEqual(noRepo.exitCode, 1)
         XCTAssertTrue(noRepo.stderr.contains("requires visible text and a repository"), noRepo.stderr)
+    }
+
+    func testFindListsTheScreensOfPluralTexts() throws {
+        let repo = try makeDirectory("loomc-find")
+        let folder = "packages/Sample/Sources/Sample/Loom"
+        _ = try write("\(folder)/plural.loom", "Text(l10nPlural(\"Chat.Members\", 3))\n", in: repo)
+        _ = try write("\(folder)/spaced.loom", "Text(\"\\(l10nPlural( \"Chat.Members\", 3)) online\")\n", in: repo)
+        _ = try write("\(folder)/full.loom", "Text(l10nPlural(\"Chat.Members_other\", 3))\n", in: repo)
+        _ = try write("\(folder)/title.loom", "Text(l10n(\"Chat.Members\"))\n", in: repo)
+        _ = try write("\(folder)/longer.loom", "Text(l10nPlural(\"Chat.MembersOnline\", 3))\n", in: repo)
+        _ = try write("en.lproj/Localizable.strings", "\"Chat.Members_one\" = \"%d member\";\n\"Chat.Members_other\" = \"%d members\";\n", in: repo)
+        let host = LoomHostProfile.engine.with(tooling: LoomHostTooling(stringsPath: "en.lproj/Localizable.strings", hostSourceDirectories: []))
+
+        let found = LoomPortableCommandLine.run(["loomc", "find", "member", "--repo", repo.path, "--json"], host: host, currentDirectory: repo)
+        XCTAssertEqual(found.exitCode, 0, found.stdout + found.stderr)
+        let matches = try XCTUnwrap(parseJSON(found.stdout)["matches"] as? [[String: Any]])
+        let screens = Dictionary(uniqueKeysWithValues: matches.map { match in
+            (match["key"] as? String ?? "", (match["screens"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
+        })
+        XCTAssertEqual(screens, ["Chat.Members_one": ["plural", "spaced"], "Chat.Members_other": ["full", "plural", "spaced"]])
     }
 
     func testASTEditsCompilesWritesOutputAndRejectsInvalidOperations() throws {

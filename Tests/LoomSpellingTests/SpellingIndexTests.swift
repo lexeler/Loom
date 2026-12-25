@@ -50,6 +50,38 @@ final class SpellingIndexTests: XCTestCase {
         XCTAssertEqual(homonyms, Array(3_000 ..< 3_064))
     }
 
+    func testFlagSetsAtWordBoundaries() {
+        let first = Array("go".utf16), second = Array("поехали".utf16)
+        let limit = UInt32.max >> 4
+        for flags in [UInt32(0), limit, limit + 1, UInt32.max] {
+            var list = SpellingWordList(0)
+            list.append(first, flags)
+            list.append(second, 5)
+            list.append(first, 9)
+            let words = SpellingWords(list)
+            XCTAssertEqual(words.count, 3)
+            XCTAssertEqual((0 ..< words.count).map { Array(words[$0]) }, [first, second, first])
+            XCTAssertEqual((0 ..< words.count).map { words.flags($0) }, [flags, 5, 9])
+            XCTAssertTrue(words.contains(second))
+            let hash = SpellingHash(first, first.indices)
+            var steps = 0
+            XCTAssertEqual(words.next(hash, &steps, first, 0 ..< 1, first, 1 ..< 2), 0)
+            XCTAssertEqual(words.next(hash, &steps, first, 0 ..< 1, first, 1 ..< 2), 2)
+            XCTAssertNil(words.next(hash, &steps, first, 0 ..< 1, first, 1 ..< 2))
+        }
+    }
+
+    func testWordOffsetsAcrossPowersOfTwo() {
+        var list = SpellingWordList(0)
+        XCTAssertEqual(SpellingWords(list).count, 0)
+        for length in 1 ... 65 {
+            list.append([UInt16(length)], UInt32(length))
+            let words = SpellingWords(list)
+            XCTAssertEqual(Array(words[length - 1]), [UInt16(length)])
+            XCTAssertEqual(words.flags(length - 1), UInt32(length))
+        }
+    }
+
     func testWordsOfTheSameMarkStayApart() {
         let word: [UInt16] = [0x61, 0x62], hash = SpellingHash(word, word.indices)
         var list = SpellingWordList(0), alike = 0

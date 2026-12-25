@@ -11,6 +11,11 @@ extension LoomPaintedHitHost {
         if s.hidden || s.hitThrough { return false }
         if s.aboveNatives { return paintedHit(e, p) }
         if e.kind.isTransparent { return e.children.contains { foregroundHit($0, p) } }
+        var p = p
+        if isPosed(e), let pose = localPose(e), isTranslation(pose) {
+            p.x -= pose.m41
+            p.y -= pose.m42
+        }
         let f = e.frame
         if s.clip && !f.contains(p) { return false }
         let inner = CGPoint(x: p.x - f.minX - (e.kind.isScroll ? -e.scrollOffset.x : 0), y: p.y - f.minY - (e.kind.isScroll ? -e.scrollOffset.y : 0))
@@ -22,7 +27,7 @@ extension LoomPaintedHitHost {
         if s.hitThrough || s.hidden || s.opacity <= 0 { return false }
         if e.kind.isTransparent { return e.children.contains { paintedHit($0, p) } }
         var p = p
-        if e.hitFlags & hitPosed != 0 {
+        if isPosed(e) {
             guard let q = unpose(e, p) else { return false }
             p = q
         }

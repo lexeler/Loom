@@ -196,6 +196,19 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(events, ["changed 1", "changed 2", "changed 1"])
     }
 
+    func testSliderCanReachAndLeaveAMaximumBetweenSteps() throws {
+        let screen = try open("""
+        state volume = 90
+        Slider(value: $volume, min: 0, max: 100, step: 30).accessibilityLabel("Volume")
+            .onChange { emit("changed", volume) }
+        """)
+        try perform(screen, "Volume", .increment)
+        try perform(screen, "Volume", .increment)
+        try perform(screen, "Volume", .decrement)
+        try perform(screen, "Volume", .edit, value: 100)
+        XCTAssertEqual(events, ["changed 100", "changed 70", "changed 100"])
+    }
+
     func testASliderWithoutAStepMovesByATwentiethOfItsRange() throws {
         let screen = try open("""
         state volume = 40
@@ -484,7 +497,7 @@ final class AccessTests: XCTestCase {
         ScrollView { VStack(spacing: 0) { Text(spans: [["text": "Read the "], ["text": "rules", "link": "https://example.com/rules"]]).frame(width: 300, height: 200); Rect().frame(width: 10, height: 500) } }.contentInsets(top: 130).fillWidth().fillHeight()
         """)
         func link() throws -> CGRect { try XCTUnwrap(screen.accessNodes().first { $0.label == "rules" }).frame }
-        XCTAssertGreaterThan(try link().maxY, 210)
+        XCTAssertEqual(try link(), .zero)
         try perform(screen, "rules", .reveal)
         XCTAssertEqual(try link().maxY, 200, accuracy: 0.01)
     }

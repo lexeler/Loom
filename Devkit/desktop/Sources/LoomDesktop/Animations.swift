@@ -61,7 +61,7 @@ struct Turn: Blended {
     var sx = 1.0, sy = 1.0, angle = 0.0, x = 0.0, y = 0.0
     var spin = LoomRotation3D()
     var matrix: LoomTransform3D?
-    let anchor: CGPoint, inset: Insets
+    let anchor: CGPoint
 
     init(_ e: Element) {
         let s = e.style
@@ -73,16 +73,12 @@ struct Turn: Blended {
         if s.rotation3D != .null, let rotation = LoomRotation3D(s.rotation3D) { spin = rotation }
         if !s.transform.isNull { matrix = LoomTransform3D(e) }
         anchor = s.transformAnchor
-        switch e.kind {
-        case .divider, .image, .media, .segments, .spinner, .svg: inset = s.padding
-        default: inset = Insets()
-        }
     }
 
     init(_ card: LoomChildSwap.Card) {
         (sx, sy) = (card.scale, card.scale)
         (spin.degrees.y, spin.depth) = (card.degrees, -1 / LoomChildSwap.perspective)
-        (anchor, inset) = (CGPoint(x: 0.5, y: 0.5), Insets())
+        anchor = CGPoint(x: 0.5, y: 0.5)
     }
 
     func blended(_ to: Turn, _ t: Double) -> Turn {
@@ -102,15 +98,23 @@ struct Turn: Blended {
     func pose(_ frame: CGRect) -> Affine {
         let place = Affine.translation(Double(frame.minX), Double(frame.minY))
         guard matrix != nil || sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero else { return place }
-        let width = max(0, frame.width - inset.horizontal), height = max(0, frame.height - inset.vertical)
-        let w = Double(inset.leading + width * anchor.x), h = Double(inset.top + height * anchor.y)
+        let w = Double(frame.width * anchor.x), h = Double(frame.height * anchor.y)
         var pose = Affine.translation(-w, -h)
         if let matrix {
-            pose = pose.then(matrix.flat(spin, size: CGSize(width: width, height: height), anchor: anchor))
+            pose = pose.then(matrix.flat(spin, size: frame.size, anchor: anchor))
         } else if !spin.isZero {
-            pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y)))))
+            pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: frame.width * (0.5 - anchor.x), y: frame.height * (0.5 - anchor.y)))))
         }
         return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
+    }
+
+    var isDeep: Bool { matrix != nil || !spin.isZero }
+
+    func whole(_ frame: CGRect) -> Homography? {
+        guard isDeep, let tilted = Homography(tilted: matrix?.turned(by: spin) ?? spin.transform) else { return nil }
+        let w = Double(frame.width * anchor.x), h = Double(frame.height * anchor.y)
+        let rest = Affine.rotation(angle * .pi / 180).then(.scale(sx, sy)).then(.translation(w + x + Double(frame.minX), h + y + Double(frame.minY)))
+        return Homography(.translation(-w, -h)).then(tilted).then(Homography(rest))
     }
 }
 
@@ -208,7 +212,6 @@ final class PathMaskFrame {
 
 struct Shown {
     var frame: CGRect
-    var padding: Insets
     var opacity: Double
     var turn: Turn
     var radii: Radii
@@ -255,7 +258,7 @@ final class Moving {
         return out
     }
 
-    subscript<Value>(dynamicMember path: KeyPath<Shown, Value>) -> Value { look.shown[keyPath: path] }
+    @inline(__always) subscript<Value>(dynamicMember path: KeyPath<Shown, Value>) -> Value { look.shown[keyPath: path] }
 }
 
 private struct KeyframeFill {
@@ -721,8 +724,9 @@ final class Animations {
         var stamp: UInt32?
         var lent = false
         var played: Rest?
+        var shownOpacity: Double?
         var arrival: Int?
-        var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
+        var center: Track<CGPoint>, size: Track<CGSize>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>, blur: Track<Double>
         var path: MorphingPath, stroke: Track<StrokeTrim>, sides: Track<[CGRect]>, shadow: MovingShadow
 
@@ -731,7 +735,6 @@ final class Animations {
             host = e.layoutParent.map(ObjectIdentifier.init)
             center = Track(CGPoint(x: look.frame.midX, y: look.frame.midY))
             size = Track(look.frame.size)
-            padding = Track(look.padding)
             opacity = Track(look.opacity)
             turn = Track(look.turn)
             radii = Track(look.radii)
@@ -753,7 +756,6 @@ final class Animations {
                 let size = size.value(at: time), middle = center.value(at: time)
                 out.frame = CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
             }
-            out.padding = padding.value(at: time)
             out.opacity = max(0, min(1, opacity.value(at: time)))
             out.turn = turn.value(at: time)
             out.radii = radii.value(at: time)
@@ -775,7 +777,7 @@ final class Animations {
         var running: Bool { center.running || size.running || dressing }
 
         var dressing: Bool {
-            padding.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running || blur.running || path.running || stroke.running || sides.running || shadow.running
+            opacity.running || turn.running || radii.running || fill.running || border.running || edge.running || blur.running || path.running || stroke.running || sides.running || shadow.running
         }
     }
 
@@ -830,6 +832,7 @@ final class Animations {
     private var tail = 0.0
     private var pace: Pace?
     weak var reordered: Element?
+    var holdsStill: ((Element) -> Bool)?
 
     init(_ document: Document) {
         nodes = document.uses(.animation, .colorAnimation, .keyframes, .matchedGeometry) ? document.memoized("animatedNodes") {
@@ -946,7 +949,18 @@ final class Animations {
         (update, left, shifts, carriers) = (nil, [:], [:], [])
     }
 
+    var isChanging: Bool { update != nil }
+
+    func displaces(_ e: Element) -> Bool { lending && (!left.isEmpty && left[ObjectIdentifier(e)] != nil || moves(e)) }
+
     func moves(_ e: Element) -> Bool { motions[ObjectIdentifier(e)].map { $0.center.running || $0.size.running || $0.turn.running } ?? false }
+    func slides(_ e: Element) -> Bool { motions[ObjectIdentifier(e)]?.center.running == true }
+
+    func forget(_ e: Element) {
+        if motions.removeValue(forKey: ObjectIdentifier(e))?.paint == paint { painted -= 1 }
+        left[ObjectIdentifier(e)] = nil
+        e.children.forEach(forget)
+    }
 
     func enter(_ e: Element) -> Bool {
         let id = ObjectIdentifier(e)
@@ -1011,7 +1025,16 @@ final class Animations {
         return true
     }
 
-    func play(_ e: Element, _ rest: Rest) { motions[ObjectIdentifier(e)]?.played = rest }
+    func play(_ e: Element, _ rest: Rest, opacity: Double) {
+        guard let motion = motions[ObjectIdentifier(e)] else { return }
+        motion.played = rest
+        if lag == 0 { motion.shownOpacity = opacity }
+    }
+
+    func shownOpacity(of e: Element) -> Double? {
+        guard let motion = motion(of: e), motion.paint == paint else { return nil }
+        return motion.shownOpacity
+    }
 
     func canSleepWhenCulled(_ e: Element) -> Bool {
         guard let motion = motions[ObjectIdentifier(e)], !motion.running, motion.settling == nil else { return false }
@@ -1026,6 +1049,7 @@ final class Animations {
             painted -= 1
             return
         }
+        if lag == 0 { motion.shownOpacity = nil }
         guard timed.isEmpty, tail == 0 else { return }
         let played = motion.frames.map { $0.isPlayed(at: time) } ?? (e.style.keyframes == nil)
         motion.rest = played && !motion.running && motion.settling == nil ? rest : nil
@@ -1095,7 +1119,7 @@ final class Animations {
             carriers.insert(ObjectIdentifier(e))
         }
         let hollow = curve != nil && !arrives && motion.lent && motion.origin.isNear(rest.frame.origin) && !motion.running && (e.renderObject as? Look).map { $0.isPlain && $0.isFrameOnly } == true
-        let slide = hollow ? nil : curve
+        let slide = hollow || holdsStill?(e) == true ? nil : curve
         let size = motion.size.aim(rest.frame.size, pace: pace(slide, from: time), at: time, keeps: keeps, tail: tail), middle = motion.center.aim(center, pace: pace(slide, from: time), at: time, keeps: keeps, tail: tail)
         let moves = motion.size.running || motion.center.running
         let frame = moves ? CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height) : rest.frame
@@ -1110,7 +1134,6 @@ final class Animations {
         let recolor = lands ? nil : s.colorCurve ?? dress
         let state = look.fill.state || motion.fill.target.state
         let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: s.animation, delay: 0)
-        out.padding = motion.padding.aim(look.padding, curve, at: time, keeps: keeps, tail: tail)
         out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, dress, at: time, keeps: keeps, tail: tail)))
         if motion.turn.running || motion.turn.target != look.turn { out.turn = motion.turn.aim(look.turn, dress, at: time, keeps: keeps, tail: tail) }
         out.radii = motion.radii.aim(look.radii, arrives ? curve : dress, at: time, keeps: keeps, tail: tail)

@@ -11,6 +11,7 @@ struct P3Character {
     var jumpSpeed: Float
     var gravityScale: Float
     var offset = F3.zero
+    var turnedOffset: F3?
     var walk = F3.zero
     var vy: Float = 0
     var pendingJump: Float = 0
@@ -62,7 +63,10 @@ extension ScenePhysics {
         let shape = P3QueryShape.capsule(halfHeight: c.halfHeight, radius: c.radius)
         let mask = c.mask & ~ScenePhysics.characterBit
         let skin = ScenePhysics.characterSkin
-        let offset = c.offset
+        let q = world.rotation(body)
+        let offset = simd_act(simd_quatf(angle: 2 * atan2(q.imag.y, q.real), axis: F3(0, 1, 0)), c.offset)
+        let swing = offset - (c.turnedOffset ?? offset)
+        c.turnedOffset = offset
         func cast(_ from: F3, _ d: F3) -> P3ShapeCastHit? {
             world.shapeCast(shape, from: P3Transform(p: from + offset), translation: d, mask: mask, ignoringSeparatingInitialHits: true, ignoring: body)
         }
@@ -72,7 +76,7 @@ extension ScenePhysics {
             p += d * max(0, hit.fraction - skin / length)
         }
         let start = world.transform(body).p
-        var p = start
+        var p = start - swing
         var carry = F3.zero
         if c.grounded, c.ground >= 0, world.isValid(c.ground), world.bodyType(c.ground) != .static {
             carry = world.linearVelocity(c.ground)
@@ -84,12 +88,13 @@ extension ScenePhysics {
         c.pendingJump = 0
         if c.grounded { c.vy = 0 } else { c.vy = max(-200, c.vy + world.def.gravity.y * c.gravityScale * h) }
 
-        var d = F3(c.walk.x + carry.x, 0, c.walk.z + carry.z) * h
+        let move = F3(c.walk.x + carry.x, 0, c.walk.z + carry.z) * h
+        var d = move + swing
         for _ in 0..<3 {
             guard simd_length_squared(d) > 1e-12 else { break }
             guard let hit = cast(p, d) else { p += d; break }
             let walkable = hit.normal.y >= c.slopeCos
-            if !walkable, c.grounded, c.step > 0, stepUp(&p, d, c, cast) { break }
+            if !walkable, c.grounded, c.step > 0, move != .zero, stepUp(&p, d, c, cast) { break }
             let before = p
             advance(&p, d, hit)
             var rest = d - (p - before)

@@ -8,6 +8,7 @@ public protocol HostWebPane: PlatformHost {
     var page: HostWebPage? { get set }
     func pageTookFocus()
     func pageGaveFocus(back: Bool)
+    func pageWasPressed(_ button: UInt32, at point: CGPoint)
 }
 
 public final class HostWebViews: WindowsWebHost {
@@ -71,7 +72,7 @@ private final class HostWebHandle: WindowsWebPage {
 
 public final class HostWebPage {
     private enum Event: UInt32 {
-        case committed, completed, download, address, title, history, message, window, dialog, permission, resource, answer, closed, crashed, focused, left
+        case committed, completed, download, address, title, history, message, window, dialog, permission, resource, answer, closed, crashed, focused, left, pressed
     }
 
     private struct Place: Equatable {
@@ -117,6 +118,14 @@ public final class HostWebPage {
     }
 
     public func sizeChanged() { client?.receive(.resized) }
+    public func windowChanged() { client?.receive(.window(pane?.hostWindow)) }
+
+    private func press(_ button: UInt32, at point: CGPoint) {
+        guard let pane, let shown, shown.area.width > 0 else { return }
+        let scale = pane.bounds.width / shown.area.width
+        let place = CGPoint(x: (shown.clip.minX - shown.area.minX + point.x) * scale, y: (shown.clip.minY - shown.area.minY + point.y) * scale)
+        WindowsPlatform.onMain { [weak self] in self?.pane?.pageWasPressed(button, at: place) }
+    }
 
     private func move(to next: Place?) {
         guard place != next else { return }
@@ -135,7 +144,10 @@ public final class HostWebPage {
         settle(in: window, area: place.area, clip: place.clip)
     }
 
-    func settle(in window: UInt64, area: CGRect, clip: CGRect) { loom_web_place(id, window, LoomWebArea(area), LoomWebArea(clip)) }
+    func settle(in window: UInt64, area: CGRect, clip: CGRect) {
+        shown = Place(window: shown?.window ?? 0, area: area, clip: clip)
+        loom_web_place(id, window, LoomWebArea(area), LoomWebArea(clip))
+    }
 
     fileprivate func allows(_ navigation: UInt64, kind: Int32, flags: UInt32, _ url: String) -> Bool {
         let kinds: [WindowsWebNavigation.Kind] = [.reload, .history, .newDocument]
@@ -165,6 +177,7 @@ public final class HostWebPage {
             hasFocus = value != 0
             if hasFocus { pane?.pageTookFocus() }
         case .left: pane?.pageGaveFocus(back: value != 0)
+        case .pressed: press(UInt32(value), at: CGPoint(x: Int(Int32(truncatingIfNeeded: number >> 32)), y: Int(Int32(truncatingIfNeeded: number))))
         case .dialog:
             let kinds: [WindowsWebDialog] = [.alert, .confirm, .prompt, .leave]
             guard let client, kinds.indices.contains(Int(value)) else { return loom_web_answer(id, number, 0) }

@@ -143,24 +143,33 @@ fn inner(map: &Pixmap, path: &Path, view: [f32; 2], radii: [f32; 4]) -> Option<I
     IntRect::from_ltrb(near(bounds.left() + x), near(bounds.top() + y), far(bounds.right() - x, map.width()), far(bounds.bottom() - y, map.height()))
 }
 
-pub(super) fn stretch(map: &mut Pixmap, picture: &Pixmap, place: Transform, opacity: f32, mask: Option<&Mask>, path: &Path, radii: [f32; 4], view: Transform) -> Option<Path> {
+pub(super) fn stretch(map: &mut Pixmap, picture: &Pixmap, place: Transform, opacity: f32, mask: Option<&Mask>, path: &Path, radii: [f32; 4], view: Transform, cells: &[[i32; 4]]) -> Option<Path> {
     let from = place.invert().filter(|from| (place.kx, place.ky) == (0., 0.) && (from.sx, from.sy) != (1., 1.))?;
-    let (width, height) = (map.width(), map.height());
     let inner = inner(map, path, [view.sx, view.sy], radii)?;
-    if width.max(height) > MOST_SIDE || inner.width() * inner.height() < LEAST_PIXELS {
+    if map.width().max(map.height()) > MOST_SIDE || inner.width() * inner.height() < LEAST_PIXELS {
         return None;
     }
     let mut rim = PathBuilder::new();
     rim.push_rect(inner.to_rect());
     rim.push_path(path);
     let rim = rim.finish()?;
-    let (columns, rows) = (inner.left() as u32..inner.right() as u32, inner.top() as u32..inner.bottom() as u32);
+    if cells.is_empty() {
+        fill(map, picture, from, opacity, mask, inner);
+    }
+    for cell in cells.iter().filter_map(|[left, top, right, bottom]| IntRect::from_ltrb(*left, *top, *right, *bottom)?.intersect(&inner)) {
+        fill(map, picture, from, opacity, mask, cell);
+    }
+    Some(rim)
+}
+
+fn fill(map: &mut Pixmap, picture: &Pixmap, from: Transform, opacity: f32, mask: Option<&Mask>, area: IntRect) {
+    let (columns, rows) = (area.left() as u32..area.right() as u32, area.top() as u32..area.bottom() as u32);
     let across = Axis::new(columns.clone(), from.sx, from.tx, picture.width());
     let down = Axis::new(rows.clone(), from.sy, from.ty, picture.height());
     let weights: Vec<[Lane; 2]> = across.weights.chunks(LANES).map(|weights| {
         array::from_fn(|side| array::from_fn(|i| weights.get(i).map_or(0., |weights| weights[side])))
     }).collect();
-    let (width, columns) = (width as usize, columns.start as usize..columns.end as usize);
+    let (width, columns) = (map.width() as usize, columns.start as usize..columns.end as usize);
     let targets = map.data_mut().as_chunks_mut::<4>().0.chunks_exact_mut(width);
     let mut lines = [(); 2].map(|()| Line { row: None, opaque: false, colors: Vec::new() });
     for ((y, target), (cells, down)) in targets.enumerate().skip(rows.start as usize).zip(iter::zip(&down.cells, &down.weights)) {
@@ -208,7 +217,6 @@ pub(super) fn stretch(map: &mut Pixmap, picture: &Pixmap, place: Transform, opac
             rest.copy_from_slice(&whole[..rest.len()]);
         }
     }
-    Some(rim)
 }
 
 #[cfg(test)]
@@ -294,8 +302,39 @@ mod tests {
             let mut expected = random.picture(size[0], size[1]);
             let mut made = expected.clone();
             plain(&mut expected, &picture, place, area, radii, opacity, view, mask.as_ref());
-            stamp(&mut made, &picture, place, area, radii, opacity, view, mask.as_ref());
+            stamp(&mut made, &picture, place, area, radii, opacity, view, mask.as_ref(), &[]);
             assert!(made == expected, "{round} {size:?} {sides:?} {place:?} {area:?} {radii:?} {opacity} {view:?} {}", mask.is_some());
+        }
+    }
+
+    #[test]
+    fn a_picture_is_stretched_only_where_it_is_asked_for() {
+        let mut random = Random(5);
+        for round in 0..400 {
+            let picture = random.picture(17, 23);
+            let place = [random.between(-20., 10.), random.between(-20., 10.), random.between(80., 300.), random.between(80., 300.)];
+            let radii = if round % 2 == 0 { [0.; 4] } else { [random.between(0., 30.); 4] };
+            let opacity = if round % 3 == 0 { 1. } else { random.between(0., 1.) };
+            let mask = (round % 5 == 0).then(|| {
+                let mut mask = Mask::new(90, 70).unwrap();
+                mask.fill_path(&PathBuilder::from_rect(Rect::from_ltrb(7.5, 9.25, 60., 66.).unwrap()), FillRule::Winding, true, Transform::identity());
+                mask
+            });
+            let under = random.picture(90, 70);
+            let draw = |cells: &[[i32; 4]]| {
+                let mut map = under.clone();
+                stamp(&mut map, &picture, place, place, radii, opacity, Transform::identity(), mask.as_ref(), cells);
+                map
+            };
+            let [left, top] = [random.below(40) as i32, random.below(30) as i32];
+            let cells = [[left, top, left + 1 + random.below(20) as i32, top + 1 + random.below(15) as i32], [70, 50, 95, 80]];
+            let (whole, made) = (draw(&[]), draw(&cells));
+            let holds = |x: i32, y: i32| cells.iter().any(|[l, t, r, b]| (*l..*r).contains(&x) && (*t..*b).contains(&y));
+            let pixels = |map: &Pixmap, x: i32, y: i32| map.pixels()[(y * 90 + x) as usize];
+            for (x, y) in (0..70).flat_map(|y| (0..90).map(move |x| (x, y))) {
+                assert!(!holds(x, y) || pixels(&whole, x, y) == pixels(&made, x, y), "{round} {x} {y}");
+            }
+            assert_eq!(pixels(&under, 45, 48), pixels(&made, 45, 48));
         }
     }
 
@@ -321,7 +360,7 @@ mod tests {
         let mut map = Pixmap::new(200, 100).unwrap();
         let mut rim = |place: Transform, radii: [f32; 4], [w, h]: [f32; 2]| {
             let path = PathBuilder::from_rect(Rect::from_xywh(-10.5, 20.5, w, h).unwrap());
-            stretch(&mut map, &picture, place, 1., None, &path, radii, Transform::identity()).map(|rim| rim.bounds())
+            stretch(&mut map, &picture, place, 1., None, &path, radii, Transform::identity(), &[]).map(|rim| rim.bounds())
         };
         let upright = Transform::from_row(20., 0., 0., 9., -10.5, 20.5);
         assert_eq!(rim(upright, [0.; 4], [150., 60.]), Rect::from_ltrb(-10.5, 20.5, 139.5, 80.5));
@@ -330,6 +369,6 @@ mod tests {
         assert_eq!(rim(Transform::from_row(20., 0.1, 0., 9., 5., 5.), [0.; 4], [150., 60.]), None);
         let mut wide = Pixmap::new(MOST_SIDE + 1, 1).unwrap();
         let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., 9000., 1.).unwrap());
-        assert!(stretch(&mut wide, &picture, upright, 1., None, &path, [0.; 4], Transform::identity()).is_none());
+        assert!(stretch(&mut wide, &picture, upright, 1., None, &path, [0.; 4], Transform::identity(), &[]).is_none());
     }
 }

@@ -73,9 +73,11 @@ A `Text` box is `lines × (lineHeight + spacing)` tall, the interline spacing ad
 
 A link label can contain balanced brackets: `[Read [part 2]](guide)` displays `Read [part 2]` as one link. Inside a label, `\[` and `\]` give literal brackets without changing the nesting depth. Links do not nest: in `[see [part 2](guide)]` only `part 2` is clickable.
 
+A target with spaces goes in angle brackets, `[guide](<my file.html>)`; a title after the target, `[guide](page.html "Title")`, is read and not shown.
+
 - `markdown("medium")` sets the weight of bold runs; `markdown(["weight": "medium", "color": "text"])` also their colour; `markdown("links")` reads only links.
 - `markdown(["links": true, "linkColor": .accent])` reads only links and draws them in another colour (a theme token or hex) instead of the `link` token, in every theme; `linkColor` also works with `weight` and on `Text(spans:)`.
-- `markdown(.rich)` adds `` `code` ``, `~~strike~~`, `*italic*` and `||spoiler||`; `\` escapes a marker.
+- `markdown(.rich)` adds `` `code` ``, `~~strike~~`, `*italic*` and `||spoiler||`; `\` escapes a marker. Code that contains a backtick goes between two of them: ``` ``a`b`` ```. Markers with nothing between them, as in `Card ****1234`, stay text.
 - On `Text(spans:)` it reads the markers inside each span, keeping the span's style.
 
 ## Spans
@@ -192,7 +194,7 @@ Use it where legacy code computed from the unrounded size: `floor((text.size("En
 
 Each record has `text`, `index` and `length` (UTF-16, as in spans), `line`, `x` and `width` (pen position and advance), `caret` (the line's caret offset before the cluster, `CTLineGetOffsetForStringIndex`: it leaves out the kerning between the cluster and the one before it, so it is where legacy code that placed each character at its caret offset drew it;
 `x` is where the whole line draws it), `caretEnd` (the caret offset after the cluster, `CTLineGetOffsetForStringIndex` at its end: on a truncated line, the offset where the hidden text starts, which leaves out the kerning before the ellipsis;
-`x + width` for the ellipsis itself), `top` and `baseline` (from the top of the text), `font` and `size` (the run's font, a fallback or emoji font where CoreText chose one) and `truncation` (true for the ellipsis of a truncated last line).
+`x + width` for the ellipsis itself), `top` and `baseline` (from the top of the text), `font` and `size` (the run's font, or a fallback font where the system chose one; a color emoji has `ColorEmoji` in the name of its font on every platform) and `truncation` (true for the ellipsis of a truncated last line).
 `glyphs` is how many glyphs the cluster draws (2 for a letter whose combining mark stays a glyph of its own, 1 for a ligature or an emoji sequence) and `glyphIndex` is the visual index of its first glyph on its line.
 `lineAscent` and `lineDescent` are its line's typographic ascent and descent (`CTLineGetTypographicBounds`), taller than the base font's when a fallback or emoji font joins the line: an icon drawn over a placeholder character goes where legacy text views put an embedded item, `floor(baseline - lineAscent)` down to `ceil(lineAscent + lineDescent)` tall.
 A ligature is one cluster holding all its characters. Use it to give each character its own track while it lands where the whole text draws:

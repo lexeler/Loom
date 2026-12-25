@@ -88,6 +88,24 @@ final class PressRuleTests: XCTestCase {
         }
     }
 
+    func testAViewDisabledOrBusyDuringTheHoldRunsNoLongPress() throws {
+        for modifier in ["disabled", "busy"] {
+            let screen = try open("state waits = false\nRect().frame(width: 200, height: 200).onLongPress { emit(\"hold\") }.\(modifier)(waits)")
+            for (waits, expected) in [(true, []), (false, ["hold"])] {
+                events = []
+                let time = screen.clock.now
+                screen.down(start, button: 0, clicks: 1, modifiers: 0)
+                screen.show(["waits": .bool(waits)])
+                screen.frame(size, scale: 1, time: time + 0.1)
+                screen.frame(size, scale: 1, time: time + 1)
+                XCTAssertEqual(events, expected, modifier)
+                screen.up(start, button: 0, clicks: 1, modifiers: 0)
+                screen.show(["waits": .bool(false)])
+                screen.frame(size, scale: 1, time: time + 2)
+            }
+        }
+    }
+
     func testAViewWithOnPressTakesTheGesturesOfTheViewBelow() throws {
         let screen = try open("""
         ZStack(alignment: .topLeading) {

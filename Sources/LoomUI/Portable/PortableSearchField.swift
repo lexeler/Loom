@@ -33,7 +33,21 @@ public final class LoomSearchField {
     }
 
     private final class Images: LoomImageSource {
-        var images: [String: LoomPixelImage] = [:]
+        private var images: [String: LoomPixelImage] = [:]
+        private var revision = 0
+        private(set) var search = ""
+        private(set) var clear = ""
+        private(set) var placeholder = ""
+
+        func update(search: LoomPixelImage, clear: LoomPixelImage, placeholder: LoomPixelImage?) {
+            revision += 1
+            self.search = "loom.search.icon.\(revision)"
+            self.clear = "loom.search.clear.\(revision)"
+            self.placeholder = placeholder == nil ? "" : "loom.search.placeholder.\(revision)"
+            images = [self.search: search, self.clear: clear]
+            images[self.placeholder] = placeholder
+        }
+
         func handles(_ name: String) -> Bool { name.hasPrefix("loom.search.") }
 
         func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
@@ -52,6 +66,7 @@ public final class LoomSearchField {
     public var onEditCommand: ((LoomFieldCommand) -> Bool)?
     public var onCancel: (() -> Void)?
     public var onWindowDeparture: (() -> Void)?
+    public var onScroll: ((LoomInputEvent) -> Void)?
     public var clearAccessibilityLabel: String?
     public var isEnabled = true
     public var hasTokens = false
@@ -72,10 +87,12 @@ public final class LoomSearchField {
     private var policy: LoomRuntime?
     private var focusObservation: NSObjectProtocol?
     private var changing = false
+    private var placeholderSize = CGSize.zero
+    private let frame: CGRect
 
     public init(frame: CGRect, style: Style, editorOnly: Bool = true) {
-        self.style = style
-        editor = Editor(LoomView(document: LoomPlans.search, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app, rendersInitially: false))
+        (self.style, self.frame) = (style, frame)
+        editor = Editor(LoomView(document: LoomPlans.search, context: LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField]), trust: .app, rendersInitially: false))
         editor.view.backgroundToken = "clear"
         editor.view.onUpdate = { [weak self] _ in self?.textChanged() }
         applyStyle()
@@ -87,19 +104,42 @@ public final class LoomSearchField {
 
     public func makeLoomPresentation(document: Document) -> LoomView {
         if let presentation { return presentation }
-        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), images: images, trust: .app, rendersInitially: false)
+        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["width": .double(Double(frame.width)), "height": .double(Double(frame.height))],
+                            frame: frame, images: images, trust: .app, rendersInitially: false)
         presentation = view
         (view.backgroundToken, view.acceptsFocus) = ("clear", false)
         view.media = { [weak self] element, _ in element.style.image == "search.editor" ? self?.editor : nil }
+        view.hostHitTest = { [weak self, weak view] _, fallback in
+            let hit = fallback()
+            guard let self, let view, let hit, !model.showsText, hit === editor.view || hit.isDescendant(of: editor.view) else { return hit }
+            return view
+        }
         view.onHostPrimaryPointer = { [weak view] event, point in
-            guard event.eventKind != .primaryDragged else { return false }
-            _ = view?.handle(event.eventKind == .primaryDown ? "searchPointerDown" : "searchPointerUp", [.double(point.x), .double(point.y)])
-            return false
+            guard let view else { return false }
+            if event.eventKind == .primaryDown {
+                _ = view.handle("searchPointerDown", [.double(point.x), .double(point.y)])
+            } else if event.eventKind == .primaryUp {
+                _ = view.handle("searchPointerUp", [.double(point.x), .double(point.y)])
+            }
+            return true
+        }
+        view.onHostScrollWheel = { [weak self] event in
+            guard let onScroll = self?.onScroll else { return false }
+            onScroll(event)
+            return true
         }
         view.onEmit = { [weak self] event, _ in
             if event == "searchClear" { self?.requestCancel() } else if event == "searchFocus" { self?.answer(.pointer) }
         }
-        view.onWindowChange = { [weak self] change in if case let .attachment(window) = change { self?.follow(window) } }
+        view.onWindowWillChange = { [weak self] next in
+            guard let self else { return }
+            if let window, window !== next { onWindowDeparture?() }
+            if next == nil { answer(.windowDetached) }
+        }
+        view.onWindowChange = { [weak self] change in
+            if case let .attachment(window) = change { self?.follow(window) }
+            self?.applyStyle()
+        }
         applyStyle()
         view.updateNow()
         return view
@@ -108,10 +148,7 @@ public final class LoomSearchField {
     private func follow(_ window: LoomViewWindow?) {
         focusObservation.map(NotificationCenter.default.removeObserver)
         focusObservation = nil
-        guard let window else {
-            onWindowDeparture?()
-            return answer(.windowDetached)
-        }
+        guard let window else { return }
         focusObservation = NotificationCenter.default.addObserver(forName: LoomViewWindow.didChangeFocusNotification, object: window, queue: nil) { [weak self, weak window] _ in
             guard let self else { return }
             let focused = (window?.focusTarget as? LoomViewInput)?.view === editor.view
@@ -124,6 +161,7 @@ public final class LoomSearchField {
     }
 
     private var model: LoomSearchFieldModel { LoomSearchFieldModel(state: state, hasText: !query.isEmpty, hasTokens: hasTokens, isLoading: isLoading, isClearHidden: isClearHidden, isBare: false) }
+    private var scale: CGFloat { window?.backingScaleFactor ?? 2 }
 
     private func answer(_ event: LoomSearchEditorEvent) {
         switch event.answer(model, responder: isResponder, policy: policy) {
@@ -153,7 +191,9 @@ public final class LoomSearchField {
     }
 
     private func applyStyle() {
-        images.images = ["loom.search.icon": style.searchImage, "loom.search.clear": style.clearImage]
+        let image = Self.placeholderImage(style.placeholder, font: style.font, color: style.placeholderColor, scale: scale)
+        placeholderSize = image.size
+        images.update(search: style.searchImage, clear: style.clearImage, placeholder: image.image)
         let input = editor.view.runtime
         input.set("placeholder", .string(style.placeholder))
         input.set("color", .string(style.textColor.searchHex))
@@ -161,12 +201,26 @@ public final class LoomSearchField {
         publish(animated: false)
     }
 
+    private static func placeholderImage(_ string: String, font: LoomFont, color: LoomColor, scale: CGFloat) -> (image: LoomPixelImage?, size: CGSize) {
+        let line = LoomCoreTextBackend.line(string, font: font, ink: color)
+        let lineHeight = LoomTextBaseline.lineHeight(font)
+        let spacing = LoomTextBaseline.spacing(lineHeight: lineHeight)
+        let lift = LoomTextBaseline.lift(font, lineHeight: lineHeight, spacing: spacing)
+        let raster = LoomSearchPlaceholderRasterPlan(lineWidth: LoomTypesetter.lineWidth(line), lineHeight: lineHeight, baselineLift: lift)
+        let label = LoomCoreTextBackend.Label(string, font: font, color: color)
+        let firstBaseline = label.layout(width: .greatestFiniteMagnitude)?.origins.first?.y ?? 0
+        let image = LoomRaster.text(size: raster.size, scale: scale) {
+            label.draw(at: CGPoint(x: raster.textOrigin.x, y: raster.textOrigin.y - firstBaseline))
+        }
+        return (image, raster.size)
+    }
+
     private func publish(animated: Bool) {
         guard let presentation, !changing else { return }
         func size(_ image: LoomPixelImage) -> CGSize { LoomSearchFieldGeometry.imageSize(width: image.width, height: image.height, scale: style.imageScale) }
-        let layout = LoomSearchFieldLayout(size: presentation.bounds.size, placeholderSize: .zero, searchImageSize: size(style.searchImage), clearSize: size(style.clearImage),
-                                           tokensWidth: tokensWidth, alignsLeft: true, bareInsets: nil)
-        guard let value = chrome.update(model: model, layout: layout, isLeftOriented: true, placeholder: "", icon: "loom.search.icon", clear: "loom.search.clear",
+        let layout = LoomSearchFieldLayout(size: presentation.bounds.size, placeholderSize: placeholderSize, searchImageSize: size(style.searchImage), clearSize: size(style.clearImage),
+                                           tokensWidth: tokensWidth, alignsLeft: isLeftOriented || model.showsText, bareInsets: nil)
+        guard let value = chrome.update(model: model, layout: layout, isLeftOriented: isLeftOriented, placeholder: images.placeholder, icon: images.search, clear: images.clear,
                                         background: style.background.searchHex, radius: style.cornerRadius, spinnerColor: style.textColor.searchHex) else { return }
         _ = presentation.handle("searchChrome", [value, .bool(animated)])
     }

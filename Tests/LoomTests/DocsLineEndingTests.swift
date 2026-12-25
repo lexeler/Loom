@@ -5,6 +5,70 @@ final class DocsLineEndingTests: XCTestCase {
     private func narrow(_ text: String) -> String { text.replacingOccurrences(of: "\r\n", with: "\n") }
     private func wide(_ text: String) -> String { narrow(text).replacingOccurrences(of: "\n", with: "\r\n") }
 
+    func testTheSearchIndexHasTheWeightOfEveryWordInEverySection() {
+        var state: UInt64 = 1747
+        func next(_ limit: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        let pieces = ["animate", "animated", "Animating", "list", "lists", "TextField", "text", "on-tap", "é", "e\u{301}", "crème", "cre\u{300}me", "Жизнь", "x", "a1", "status", "cities", "\u{1F642}", "chat.open", "`Row`", "boxes", "running", "\n", "|"]
+        func text(_ count: Int) -> String { (0..<next(count)).map { _ in pieces[next(pieces.count)] }.joined(separator: [" ", "", "-", ", "][next(4)]) }
+        let random = (0..<300).map { _ in LoomDocSection(id: "page\(next(280))/\(text(3))", title: text(5), kind: "test", names: text(4), keywords: text(4), text: text(60)) }
+        for input in [LoomDocs.engineSections(libraries: .standard), random, []] {
+            let index = LoomDocIndex(input)
+            var seen: Set<String> = [], unique: [LoomDocSection] = []
+            for section in input where seen.insert(section.id).inserted { unique.append(section) }
+            XCTAssertEqual(index.sections, unique)
+            let bodies: [[String]] = unique.map { LoomDocText.words($0.text) }
+            let average = bodies.map { Double(max(8, $0.count)) }.reduce(0, +) / Double(max(1, bodies.count))
+            var weights: [String: [Int32: Float]] = [:], forms: Set<String> = []
+            for (position, section) in unique.enumerated() {
+                let names = LoomDocText.words(section.names + " " + section.id), title = LoomDocText.words(section.title), keywords = LoomDocText.words(section.keywords)
+                XCTAssertEqual(index.heads[position], names + [""] + title)
+                let norm = 1.2 * (0.25 + 0.75 * Double(max(8, bodies[position].count)) / max(1, average))
+                let counts = [String: Int](bodies[position].map { ($0, 1) }, uniquingKeysWith: +)
+                for word in Set(bodies[position] + names + title + keywords) {
+                    let count = Double(counts[word] ?? 0)
+                    var weight = count * 2.2 / (count + norm)
+                    if names.contains(word) { weight += 2.4 }
+                    if title.contains(word) { weight += 1.6 }
+                    if keywords.contains(word) { weight += 1.3 }
+                    weights[word, default: [:]][Int32(position)] = Float(weight)
+                }
+                for token in LoomDocText.tokens(section.text) where token.raw.utf8.count >= 5 && token.raw != token.stem { forms.insert(token.raw + " " + token.stem) }
+            }
+            let postings = index.postings.mapValues { list in [Int32: Float](uniqueKeysWithValues: list.map { ($0.section, $0.weight) }) }
+            XCTAssertEqual(postings, weights)
+            XCTAssertTrue(index.postings.values.allSatisfy { list in zip(list, list.dropFirst()).allSatisfy { $0.section < $1.section } })
+            for (word, list) in weights {
+                let count = Double(list.count)
+                XCTAssertEqual(index.inverse[word], log(1 + (Double(unique.count) - count + 0.5) / (count + 0.5)))
+            }
+            XCTAssertEqual(Set(index.vocabulary.values.flatMap { $0 }.map { String(decoding: $0, as: UTF8.self) }), Set(weights.keys))
+            XCTAssertEqual(Set(index.surface.values.flatMap { $0 }.map { String(decoding: $0.0, as: UTF8.self) + " " + $0.1 }), forms)
+        }
+    }
+
+    func testNamesLoseTheMarksAroundThem() {
+        XCTAssertEqual(LoomDocText.symbols("`Text`, (.font(size:)) \"éa\" ``"), ["text", "font", "éa"])
+        XCTAssertEqual(LoomDocs.headingNames("`.padding`, `Row` (x), two words"), ["padding"])
+        XCTAssertEqual(LoomDocs.headingNames(" .padding`, Row (x), `é`"), ["padding", "Row", "é"])
+    }
+
+    func testLinesAreTrimmedAsByFoundation() {
+        let pieces = [" ", "\t", "\n", "\r", "\r\n", "\u{B}", "\u{C}", "\u{1C}", "\0", "a", "é", "e\u{301}", "\u{301}", "\u{85}", "\u{A0}", "\u{2003}", "\u{2028}", "\u{200B}", "\u{FEFF}", "🙂"]
+        for first in pieces + [""] {
+            for second in pieces + [""] {
+                for third in ["", "word", "x y"] {
+                    for text in [first + second + third, third + first + second, first + third + second, first + second + third + second + first] {
+                        XCTAssertEqual(Array(LoomDocText.trimmed(text).utf8), Array(text.trimmingCharacters(in: .whitespaces).utf8), text.debugDescription)
+                        XCTAssertEqual(Array(LoomDocText.trimmed(text, newlines: true).utf8), Array(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8), text.debugDescription)
+                    }
+                }
+            }
+        }
+    }
+
     func testEveryModifierIsDescribedWithCRLF() {
         let pages = LoomDocs.symbolPages.map { ($0, LoomDocs.page($0) ?? "") }
         let expected = LoomDocCatalog.parsePages(pages.map { ($0.0, narrow($0.1)) })

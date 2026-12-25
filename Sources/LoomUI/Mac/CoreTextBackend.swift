@@ -454,14 +454,6 @@ extension LoomCoreTextBackend {
         private static let newlines = CFCharacterSetCreateWithBitmapRepresentation(nil, CFCharacterSetCreateBitmapRepresentation(nil, CFCharacterSetGetPredefined(.newline)))!
         private static let directionChanges = CharacterSet.newlines.union(CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
 
-        private static let blankAttributes: [NSAttributedString.Key: Any] = LoomFont.named("Menlo", size: 1).map { [.font: $0] } ?? [:]
-        private static let blankParagraphEnd = NSAttributedString(string: "\n", attributes: blankAttributes)
-        private static let blanks: NSAttributedString = {
-            let text = NSMutableString(capacity: 32_768)
-            CFStringPad(text, " " as CFString, 32_768, 0)
-            return NSAttributedString(string: text as String, attributes: blankAttributes)
-        }()
-
         var startsWithLetter: Bool {
             guard length > 0 else { return false }
             let text = CFAttributedStringGetString(storage)!
@@ -490,15 +482,11 @@ extension LoomCoreTextBackend {
                 return (65...90).contains(code) || (97...122).contains(code)
             }
             guard start > 128, latin(0) else { return nil }
-            var boundary = start - 16
+            var boundary = start - LoomTypesetter.Breaker.tailLead
             while boundary > 0 && !(latin(boundary) && CFStringGetCharacterAtIndex(text, boundary - 1) == 32) {
                 boundary -= 1
             }
-            guard boundary > 0, boundary <= Self.blanks.length else { return nil }
-            let tail = NSMutableAttributedString(attributedString: Self.blanks.attributedSubstring(from: NSRange(location: 0, length: boundary - 1)))
-            tail.append(Self.blankParagraphEnd)
-            tail.append(storage.attributedSubstring(from: NSRange(location: boundary, length: length - boundary)))
-            return LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(tail), length: length)
+            return boundary > 0 ? LoomTypesetter.Breaker(tailOf: storage, from: boundary) : nil
         }
 
         func matches(_ previous: Self, from start: Int, to end: Int) -> Bool {
@@ -831,8 +819,7 @@ extension LoomCoreTextBackend {
 
             let reconstructed = NSMutableAttributedString(string: box.string as String)
             for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
-                let r = CTRunGetStringRange(run)
-                let range = NSRange(location: r.location, length: r.length)
+                let range = run.characterRange
                 guard range.length > 0, NSMaxRange(range) <= reconstructed.length else { continue }
                 var attributes: [NSAttributedString.Key: Any] = [:]
                 for (k, v) in CTRunGetAttributes(run) as NSDictionary {
@@ -1069,14 +1056,13 @@ extension TextBox {
     func drawLegacyStrikes(color: CGColor, in ctx: CGContext) {
         let colors = inkColors
         for (line, o) in zip(lines, origins) {
-            let r = CTLineGetStringRange(line)
-            let lineRange = NSRange(location: r.location, length: r.length)
+            let lineRange = line.characterRange
             for strike in legacyStrikes {
                 let range = NSIntersectionRange(strike.range, lineRange)
                 guard range.length > 0 else { continue }
-                let span = StrikeSpan(start: CTLineGetOffsetForStringIndex(line, range.location, nil), end: CTLineGetOffsetForStringIndex(line, NSMaxRange(range), nil),
-                                      lineEnd: CTLineGetOffsetForStringIndex(line, NSMaxRange(lineRange), nil), lineWidth: LoomTypesetter.lineWidth(line))
-                if span.start == 0, !NSLocationInRange(CTLineGetStringIndexForPosition(line, .zero), range) { continue }
+                let span = StrikeSpan(start: line.caret(at: range.location).primary, end: line.caret(at: NSMaxRange(range)).primary,
+                                      lineEnd: line.caret(at: NSMaxRange(lineRange)).primary, lineWidth: LoomTypesetter.lineWidth(line))
+                if span.start == 0, !NSLocationInRange(line.character(at: .zero), range) { continue }
                 let fill = strike.ink.flatMap { i in colors.flatMap { i < $0.count ? $0[i] : nil } } ?? strike.color ?? color
                 ctx.setFillColor(fill)
                 ctx.fill(span.rect(origin: o, capHeight: strike.cap))
@@ -1094,8 +1080,8 @@ extension TextBox {
         let strikeKey = NSAttributedString.Key.strikethroughStyle.rawValue as NSString
         for line in lines {
             for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
-                let r = CTRunGetStringRange(run)
-                let lo = max(r.location, range.location), hi = min(r.location + r.length, NSMaxRange(range))
+                let r = run.characterRange
+                let lo = max(r.location, range.location), hi = min(NSMaxRange(r), NSMaxRange(range))
                 guard lo < hi else { continue }
                 let target = NSRange(location: lo - range.location, length: hi - lo)
                 let attributes = CTRunGetAttributes(run) as NSDictionary
@@ -1225,14 +1211,9 @@ extension TextBox {
             budget = count <= budget ? budget - count : -1
             return budget >= 0
         }
-        func indices(of run: CTRun) -> [Int] {
-            var indices = [CFIndex](repeating: 0, count: CTRunGetGlyphCount(run))
-            CTRunGetStringIndices(run, CFRange(location: 0, length: indices.count), &indices)
-            return indices
-        }
         func range(of run: CTRun) -> Range<Int> {
-            let range = CTRunGetStringRange(run)
-            return range.location..<range.location + range.length
+            let range = run.characterRange
+            return range.location..<NSMaxRange(range)
         }
         func runs(of line: CTLine) -> [CTRun] {
             (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).filter { CTRunGetGlyphCount($0) > 0 }
@@ -1240,7 +1221,7 @@ extension TextBox {
         var truncatedEnds: [Int: Int] = [:]
         if let source = truncationSource {
             guard spend(CTLineGetGlyphCount(source)) else { return }
-            for run in runs(of: source) { truncatedEnds.merge(LoomGlyphClusters.ends(of: indices(of: run), in: range(of: run))) { $1 } }
+            for run in runs(of: source) { truncatedEnds.merge(LoomGlyphClusters.ends(of: run.stringIndices, in: range(of: run))) { $1 } }
         }
         let source = LoomFindGlyphSource(string, without: emojis.map(\.range) + images.map(\.range) + (revealed ? [] : spoilers))
         for (lineIndex, line) in lines.enumerated() {
@@ -1250,7 +1231,7 @@ extension TextBox {
                 guard spend(count) else { return }
                 let attributes = CTRunGetAttributes(run) as NSDictionary
                 guard attributes[LoomCoreTextBackend.truncationTokenKey.rawValue as NSString] == nil, (runInk(attributes) ?? color).alpha > 0 else { continue }
-                let starts = indices(of: run)
+                let starts = run.stringIndices
                 let clusters = LoomGlyphClusters(starts, in: range(of: run))
                 var positions = [CGPoint](repeating: .zero, count: count)
                 var advances = [CGSize](repeating: .zero, count: count)

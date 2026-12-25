@@ -610,6 +610,77 @@ final class PhysicsSimulationTests: XCTestCase {
         XCTAssertEqual(try host.place("held").x, 170, accuracy: 2)
     }
 
+    func testAJointWithOneLimitIsHeldOnThatSideOnly() throws {
+        let host = try Host("""
+        Physics {
+            Rect().frame(width: 20, height: 20).offset(x: 50, y: 100).body(.dynamic).joint(kind: .prismatic, anchor: [60, 110], axis: [0, 1], upper: 60).id("lift")
+            Rect().frame(width: 20, height: 20).offset(x: 150, y: 100).body(.dynamic, gravityScale: -1).joint(kind: .prismatic, anchor: [160, 110], axis: [0, 1], lower: -40).id("float")
+            Rect().frame(width: 80, height: 10).offset(x: 250, y: 100).body(.dynamic).joint(kind: .revolute, anchor: [250, 105], at: [-40, 0], upper: 30).id("flap")
+            Rect().frame(width: 20, height: 20).offset(x: 200, y: 100).body(.dynamic).joint(kind: .prismatic, anchor: [210, 110], axis: [0, 1], lower: -40).id("sink")
+            Rect().frame(width: 20, height: 20).offset(x: 350, y: 100).body(.dynamic, gravityScale: -1).joint(kind: .prismatic, anchor: [360, 110], axis: [0, 1], upper: 60).id("rise")
+        }.frame(width: 400, height: 600)
+        """)
+        XCTAssertEqual(host.physics.stats.joints, 5)
+        host.run(3)
+        XCTAssertEqual(try host.place("lift").y, 170, accuracy: 2)
+        XCTAssertEqual(try host.place("float").y, 70, accuracy: 2)
+        XCTAssertEqual(try host.place("flap").y, 125, accuracy: 2)
+        XCTAssertEqual(try host.place("sink").y, 590, accuracy: 2)
+        XCTAssertEqual(try host.place("rise").y, 10, accuracy: 2)
+    }
+
+    func testAJointWithOneLimitTurnsFreelyPastHalfATurn() throws {
+        for joint in ["motor: 90, lower: -40", "motor: -90, upper: 40", "motor: 90, lower: -40, upper: 720"] {
+            let host = try Host("""
+            Physics(gravity: [0, 0]) {
+                Rect().frame(width: 80, height: 10).offset(x: 150, y: 200).body(.dynamic).joint(kind: .revolute, \(joint)).id("wheel")
+            }.frame(width: 400, height: 600)
+            """)
+            var last = 0.0
+            for _ in 0..<360 {
+                host.run(1.0 / 60)
+                guard case let .record(wheel) = host.physics.query("p2d.body", [.string("wheel")]) else { return XCTFail(joint) }
+                let angle = try XCTUnwrap(wheel["angle"]?.asDouble)
+                XCTAssertLessThan(abs(remainder(angle - last, 360)), 2, joint)
+                last = angle
+            }
+        }
+    }
+
+    func testPlacingABodyAtAnAngleStartsItsTurnsAnew() throws {
+        let cases: [(limits: String, motor: Int, seconds: Double, angle: Double, then: Int, turn: Double, base: Int)] = [
+            ("lower: -40, upper: 2000", 90, 5, 0, -90, -40, 0), ("lower: -40", 90, 9, 0, -90, -40, 0), ("upper: 400", 90, 3, 0, 90, 400, 0),
+            ("lower: -40, upper: 2000", 90, 5, -20, 0, 0, 0), ("lower: 0, upper: 270", 0, 0, 200, 0, 0, 0), ("lower: -90, upper: 30", 0, 0, 60, 0, -30, 0),
+            ("lower: -40, upper: 2000", -90, 6, -43.7, -90, 0, 0), ("lower: -40, upper: 2000", 0, 0, -60, 0, 20, 0), ("upper: 90", 0, 0, 90.5, 90, 0, 0),
+            ("lower: 18", 0, 0, 18, -90, 0, 0), ("lower: 0, upper: 355", -90, 3, -3.7, -90, 0, 0), ("lower: 0, upper: 270", 0, 0, 740, 0, 0, 0),
+            ("lower: 0, upper: 270", 90, 6, -86.3, 90, 0, 0), ("lower: -40, upper: 2000", 0, 0, 360, -90, -40, 0),
+            ("lower: -40, upper: 2000", 0, 0, 200, -90, -40, 200), ("lower: -40, upper: 2000", 0, 0, 170, -90, -20, -170),
+            ("lower: 0, upper: 360", 0, 0, 540, -90, -180, 0), ("lower: -360, upper: 0", 0, 0, -540, 90, 180, 0),
+        ]
+        for (limits, motor, seconds, angle, then, turn, base) in cases {
+            let host = try Host("""
+            Physics(gravity: [0, 0]) {
+                Rect().frame(width: 20, height: 20).offset(x: 180, y: 195).rotation(\(base)).body(.static).id("base")
+                Rect().frame(width: 80, height: 10).offset(x: 150, y: 200).rotation(\(base)).body(.dynamic).joint(kind: .revolute, to: "base", motor: \(motor), \(limits)).id("wheel")
+            }.frame(width: 400, height: 600)
+            """)
+            XCTAssertEqual(host.physics.stats.joints, 1)
+            host.run(seconds)
+            let place = try host.place("wheel")
+            host.physics.perform("p2d.place", [.string("wheel"), .double(Double(place.x)), .double(Double(place.y)), .double(angle)])
+            host.physics.perform("p2d.motor", [.string("wheel"), .int(then)])
+            var turned = 0.0, last = angle
+            for _ in 0..<480 {
+                host.run(1.0 / 60)
+                guard case let .record(wheel) = host.physics.query("p2d.body", [.string("wheel")]) else { return XCTFail(limits) }
+                let now = try XCTUnwrap(wheel["angle"]?.asDouble)
+                turned += remainder(now - last, 360)
+                last = now
+            }
+            XCTAssertEqual(turned, turn, accuracy: 7, "\(limits) placed at \(angle)")
+        }
+    }
+
     func testLettersStayViewsWithoutABodyOnAPortableHost() throws {
         let host = try Host("""
         import p2d

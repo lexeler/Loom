@@ -48,6 +48,9 @@ pub(in crate::v2) type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fast>>;
 #[cfg(has_paths)]
 type Stroke = (Rc<[u8]>, crate::paths::Outline, bool);
 
+#[cfg(has_paths)]
+type Shape = ([f32; 6], Vec<u8>, Rc<[u8]>, Option<gpui::Path>);
+
 struct FrameUse {
     used: bool,
     has_gradient: bool,
@@ -84,6 +87,7 @@ pub(super) struct Layer {
     pub size: (u32, u32),
     rounded: bool,
     first: u64,
+    order: u32,
     usage: FrameUse,
 }
 
@@ -108,6 +112,8 @@ pub(super) struct Page {
     pub level: u32,
     height: u32,
     pub tall: bool,
+    long: bool,
+    length: u32,
     owner: Option<usize>,
     pub texture: Option<GpuTexture>,
     pub written: bool,
@@ -115,13 +121,24 @@ pub(super) struct Page {
     shelf: crate::budget::ScratchShelf,
 }
 
-fn page_size(height: u32, tall: bool) -> (u32, u32) {
-    if tall { (height, PAGE) } else { (PAGE, height) }
+fn page_size(length: u32, height: u32, tall: bool) -> (u32, u32) {
+    if tall { (height, length) } else { (length, height) }
+}
+
+fn is_scratch_page(size: (u32, u32), lengths: [u32; 4]) -> bool {
+    (0..4).any(|kind| {
+        let (length, breadth) = if kind % 2 == 1 { (size.1, size.0) } else { size };
+        length == lengths[kind] && breadth == crate::budget::scratch_page_height(breadth)
+    })
+}
+
+fn page_kind(tall: bool, long: bool) -> usize {
+    tall as usize + 2 * long as usize
 }
 
 impl Page {
     pub fn size(&self) -> (u32, u32) {
-        page_size(self.height, self.tall)
+        page_size(self.length, self.height, self.tall)
     }
 
     fn alloc(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
@@ -132,7 +149,7 @@ impl Page {
 #[derive(Default)]
 pub(in crate::v2) struct Cache {
     pub(super) pages: Vec<Page>,
-    levels: Vec<[crate::budget::ScratchLevel; 2]>,
+    levels: Vec<[crate::budget::ScratchLevel; 4]>,
     pub(super) spare_scenes: Vec<Scene>,
     recycled: Vec<((u32, u32), GpuTexture, bool)>,
     pub(super) lookup_key: Vec<u8>,
@@ -140,6 +157,7 @@ pub(in crate::v2) struct Cache {
     layer_seen: Map<(u64, u64), (u64, u64)>,
     layers: Map<Vec<u8>, Layer>,
     layer_bytes: usize,
+    lookups: u32,
     layer_budget: usize,
     pool: Map<(u32, u32), Vec<(Option<GpuTexture>, u64)>>,
     large_sizes: Map<(u32, u32), (u64, u64)>,
@@ -175,6 +193,8 @@ pub(in crate::v2) struct Cache {
     #[cfg(has_paths)]
     strokes: Map<Vec<u8>, Stroke>,
     #[cfg(has_paths)]
+    last_shape: Option<Shape>,
+    #[cfg(has_paths)]
     trimmed: crate::paths::Trimmed,
     outlines: Map<Vec<u8>, (Rc<slice::Outline>, bool)>,
     outline_key: Vec<u8>,
@@ -198,6 +218,10 @@ const LOOKUP_KEY_CAPACITY_LIMIT: usize = 64 * 1024;
 
 fn texture_bytes((w, h): (u32, u32)) -> usize {
     w as usize * h as usize * 4
+}
+
+fn is_large(size: (u32, u32)) -> bool {
+    texture_bytes(size) >= crate::budget::scratch_page_bytes(crate::budget::SHORT_PAGE_HEIGHT)
 }
 
 fn keep_exact(sized: &mut Vec<SizedTarget>, exact: (u32, u32), frame: u64) {
@@ -233,7 +257,7 @@ impl Cache {
     #[cfg(test)]
     pub(in crate::v2) fn pooled_pages(&self, height: u32) -> usize {
         self.pool.iter()
-            .filter(|&(&(w, h), _)| h == height && (w == PAGE || h == PAGE && w == crate::budget::scratch_page_height(w)))
+            .filter(|&(&(w, h), _)| h == height && (self.page_lengths().contains(&w) || self.page_lengths().contains(&h) && w == crate::budget::scratch_page_height(w)))
             .map(|(_, entries)| entries.len() - crate::budget::deferred_count(entries))
             .sum()
     }
@@ -267,7 +291,9 @@ impl Cache {
         if self.viewport != (0, 0) && self.viewport != (width, height) {
             self.resized = Some(self.frame);
         }
+        let old = self.page_lengths();
         self.viewport = (width, height);
+        self.drop_pages_of_other_lengths(old);
         self.make_room(0, self.frame);
     }
 
@@ -319,24 +345,44 @@ impl Cache {
             usage.begin();
         }
         self.frame += 1;
+        self.lookups = 0;
         self.raster_budget = RASTER_BUDGET;
         self.gradient_damage.clear();
     }
 
-    fn drop_unused_scratch_pages(&mut self, keep: [u32; 2]) {
-        if keep == [0; 2] {
+    fn page_lengths(&self) -> [u32; 4] {
+        let (width, height) = self.viewport;
+        let length = crate::budget::scratch_page_length;
+        [length(width), length(height), PAGE, PAGE]
+    }
+
+    fn drop_pages_of_other_lengths(&mut self, old: [u32; 4]) {
+        let new = self.page_lengths();
+        let mut freed = 0usize;
+        self.pool.retain(|size, textures| {
+            let keep = !is_scratch_page(*size, old) || is_scratch_page(*size, new) || self.sized.iter().any(|known| known.target == *size);
+            if !keep {
+                freed += textures.len() * texture_bytes(*size);
+            }
+            keep
+        });
+        self.pool_bytes = self.pool_bytes.saturating_sub(freed);
+    }
+
+    fn drop_unused_scratch_pages(&mut self, keep: [u32; 4]) {
+        if keep == [0; 4] {
             return;
         }
         let mut freed = 0usize;
+        let lengths = self.page_lengths();
         self.pool.retain(|size, textures| {
-            let (length, breadth, limit) = if size.1 == PAGE && size.0 < PAGE {
-                (size.1, size.0, keep[1])
-            } else {
-                (size.0, size.1, keep[0])
-            };
-            if length == PAGE
-                && breadth > limit
-                && breadth == crate::budget::scratch_page_height(breadth)
+            let mut limits = (0..4).filter_map(|kind| {
+                let (length, breadth) = if kind % 2 == 1 { (size.1, size.0) } else { *size };
+                let is_page = length == lengths[kind] && breadth == crate::budget::scratch_page_height(breadth);
+                is_page.then_some(breadth > keep[kind])
+            });
+            let unused = limits.next().is_some_and(|first| first && limits.all(|other| other));
+            if unused
                 && !self.sized.iter().any(|known| known.target == *size)
             {
                 freed += textures.len() * texture_bytes(*size);
@@ -414,6 +460,7 @@ impl Cache {
         #[cfg(has_paths)]
         {
             self.strokes.retain(|_, (_, _, used)| std::mem::take(used));
+            self.last_shape = None;
             self.trimmed = None;
             self.paths.retain(|_, (_, _, used)| std::mem::take(used));
             if self.paths.len() > PATH_LIMIT {
@@ -436,13 +483,13 @@ impl Cache {
             .retain(|_, (_, last)| frame.saturating_sub(*last) <= POOL_IDLE_FRAMES + 1);
         self.sized
             .retain(|known| known.used_within(SIZED_IDLE_FRAMES, frame));
-        let mut scratch_needed = [0u32; 2];
+        let mut scratch_needed = [0u32; 4];
         for mut page in std::mem::take(&mut self.pages) {
             page.scene.clear();
             let size = page.size();
             self.spare_scenes.push(page.scene);
             let fit = crate::budget::scratch_page_height(page.shelf.needed);
-            let needed = &mut scratch_needed[page.tall as usize];
+            let needed = &mut scratch_needed[page_kind(page.tall, page.long)];
             *needed = (*needed).max(fit);
             if page.owner.is_none() {
                 if page.height > fit {
@@ -608,6 +655,50 @@ impl Cache {
         self.take_target(size, false).flatten()
     }
 
+    pub(super) fn next_lookup(&mut self) -> u32 {
+        self.lookups += 1;
+        self.lookups
+    }
+
+    pub(super) fn take_replaced(&mut self, size: (u32, u32), order: u32) -> Option<GpuTexture> {
+        if order == 0 || !is_large(size) {
+            return None;
+        }
+        let (_, layer) = self
+            .layers
+            .extract_if(|_, layer| {
+                layer.order == order && layer.size == size && layer.mask.is_none() && !layer.usage.used
+            })
+            .next()?;
+        self.layer_bytes -= Self::layer_size(&layer);
+        self.drop_spares(size);
+        Some(layer.content)
+    }
+
+    pub(super) fn make_way(&mut self, size: (u32, u32)) {
+        let needed = if is_large(size) { texture_bytes(size) } else { 0 };
+        let lengths = self.page_lengths();
+        let mut freed = 0;
+        while freed < needed {
+            let largest = self
+                .pool
+                .keys()
+                .copied()
+                .filter(|page| is_scratch_page(*page, lengths) && texture_bytes(*page) >= crate::budget::scratch_page_bytes(PAGE / 2))
+                .max_by_key(|page| texture_bytes(*page));
+            let Some(page) = largest else { return };
+            let spares = self.pool.get_mut(&page).map_or(0, |spares| {
+                spares.pop();
+                spares.len()
+            });
+            if spares == 0 {
+                self.pool.remove(&page);
+            }
+            freed += texture_bytes(page);
+            self.pool_bytes = self.pool_bytes.saturating_sub(texture_bytes(page));
+        }
+    }
+
     fn take_target(&mut self, size: (u32, u32), defer: bool) -> Option<Option<GpuTexture>> {
         if size.0.max(size.1) > PAGE {
             self.large_sizes.entry(size).or_insert((self.frame, self.frame)).1 = self.frame;
@@ -639,17 +730,21 @@ impl Cache {
         w: u32,
         h: u32,
     ) -> Result<Option<(usize, u32, u32)>> {
-        let tall = crate::budget::padded(h) > PAGE / 2 && crate::budget::padded(w) <= PAGE / 2;
+        let tall = crate::budget::is_tall(crate::budget::padded(w), crate::budget::padded(h));
         let (w, h) = if tall { (h, w) } else { (w, h) };
         let padded_height = crate::budget::padded(h);
         if crate::budget::padded(w) > PAGE || padded_height > PAGE {
             return Ok(None);
         }
+        let window_length = self.page_lengths()[tall as usize];
+        let long = crate::budget::padded(w) > window_length;
+        let length = if long { PAGE } else { window_length };
+        let kind = page_kind(tall, long);
         let depth = level as usize;
         if depth >= self.levels.len() {
             self.levels.resize_with(depth + 1, Default::default);
         }
-        for index in self.levels[depth][tall as usize].recent.into_iter().flatten() {
+        for index in self.levels[depth][kind].recent.into_iter().flatten() {
             let page = &mut self.pages[index];
             let Some((x, y)) = page.alloc(w, h) else {
                 continue;
@@ -666,29 +761,31 @@ impl Cache {
         let needed = crate::budget::scratch_page_height(padded_height);
         let owner = depth
             .checked_sub(2)
-            .and_then(|source| self.levels[source][tall as usize].take(needed))
+            .and_then(|source| self.levels[source][kind].take(needed))
             .map(|index| self.pages[index].owner.unwrap_or(index));
         let (height, texture) = if let Some(index) = owner {
             let page = &self.pages[index];
             (page.height, page.texture.clone())
         } else {
-            let defer = self.levels[depth][tall as usize].has_gap(w, h);
+            let defer = self.levels[depth][kind].has_gap(w, h);
             crate::budget::scratch_reuse_heights(needed)
-                .find_map(|height| Some((height, self.take_target(page_size(height, tall), defer)?)))
+                .find_map(|height| Some((height, self.take_target(page_size(length, height, tall), defer)?)))
                 .unwrap_or((needed, None))
         };
         let mut page = Page {
             written: false,
             level,
             tall,
+            long,
+            length,
             height,
             owner,
             texture,
             scene: self.spare_scenes.pop().unwrap_or_default(),
-            shelf: Default::default(),
+            shelf: crate::budget::ScratchShelf::new(length),
         };
         let at = page.alloc(w, h).context("scratch page overflow")?;
-        let shelves = &mut self.levels[depth][tall as usize];
+        let shelves = &mut self.levels[depth][kind];
         if let Some(index) = shelves.recent[1] {
             let older = &self.pages[index];
             if older.written
@@ -713,7 +810,7 @@ impl Cache {
     ) -> Result<(usize, u32, u32)> {
         let page = &self.pages[index];
         let depth = page.level as usize;
-        let tall = page.tall;
+        let kind = page_kind(page.tall, page.long);
         let owner = page.owner.unwrap_or(index);
         if owner != index {
             let needed = page.shelf.needed;
@@ -724,7 +821,7 @@ impl Cache {
             return Ok((index, x, y));
         }
         if self.pages[owner].texture.is_none() {
-            let level = &mut self.levels[depth][tall as usize];
+            let level = &mut self.levels[depth][kind];
             if let Some(older) = level.take_gap(w, h) {
                 let page = &mut self.pages[older];
                 let (left, top) = page.alloc(w, h).context("scratch gap overflow")?;
@@ -748,6 +845,7 @@ impl Cache {
         exact: Option<(u32, u32)>,
         bounds: [f32; 4],
         isolated: bool,
+        order: u32,
     ) -> Option<&Layer> {
         let layer = self.layers.get_mut(self.lookup_key.as_slice())?;
         if let Some(exact) = exact
@@ -757,6 +855,7 @@ impl Cache {
             keep_exact(&mut self.sized, exact, self.frame);
             return None;
         }
+        layer.order = order;
         layer
             .usage
             .draw(bounds, isolated, &mut self.gradient_damage);
@@ -775,6 +874,7 @@ impl Cache {
             size,
             rounded: false,
             first: self.frame,
+            order: 0,
             usage: FrameUse::new(false),
         });
     }
@@ -789,6 +889,7 @@ impl Cache {
         content: GpuTexture,
         mask: Option<GpuTexture>,
         has_gradient: bool,
+        order: u32,
     ) {
         let layer = Layer {
             content,
@@ -796,6 +897,7 @@ impl Cache {
             size,
             rounded,
             first: self.frame,
+            order,
             usage: FrameUse::new(has_gradient),
         };
         let bytes = Self::layer_size(&layer);
@@ -867,6 +969,31 @@ impl Cache {
         }
         let key = key.clone();
         let style = &item.p[16..];
+        let path = self
+            .shape(commands, style, affine)?
+            .map(|shape| crate::paths::paint(shape, word(style, 4), mask));
+        self.paths
+            .insert(key, (commands.clone(), path.clone(), true));
+        Ok(path)
+    }
+
+    #[cfg(has_paths)]
+    fn shape(
+        &mut self,
+        commands: &Rc<[u8]>,
+        style: &[u8],
+        affine: [f32; 6],
+    ) -> Result<Option<gpui::Path>> {
+        if let Some((last_affine, last_style, last_commands, shape)) = &self.last_shape
+            && last_affine.map(f32::to_bits) == affine.map(f32::to_bits)
+            && (&last_style[..4], &last_style[8..]) == (&style[..4], &style[8..])
+            && **last_commands == **commands
+        {
+            return Ok(shape.clone());
+        }
+        let (_, mut last_style, _, _) = self.last_shape.take().unwrap_or_default();
+        last_style.clear();
+        last_style.extend_from_slice(style);
         // The cut of a trimmed stroke usually changes in every frame.
         let whole = (word(style, 28), word(style, 32)) == (0, 1f32.to_bits());
         let outline = if word(style, 0) == 1 && whole {
@@ -874,17 +1001,14 @@ impl Cache {
         } else {
             crate::paths::outline(commands, style, affine, &mut self.trimmed)
         };
-        let path = outline
+        let shape = outline
             .and_then(|outline| match outline {
-                Some(outline) => {
-                    crate::paths::build(outline, word(style, 4), affine, mask).map(Some)
-                }
+                Some(outline) => crate::paths::shape(outline, affine).map(Some),
                 None => Some(None),
             })
             .context("path paint failed")?;
-        self.paths
-            .insert(key, (commands.clone(), path.clone(), true));
-        Ok(path)
+        self.last_shape = Some((affine, last_style, commands.clone(), shape.clone()));
+        Ok(shape)
     }
 
     /// Returns the outline of a stroke, made again only when its commands,
@@ -1272,6 +1396,93 @@ mod tests {
         cache.finish();
         cache.finish();
         assert!(cache.strokes.is_empty() && cache.paths.is_empty());
+    }
+
+    #[test]
+    #[cfg(has_paths)]
+    fn a_copy_of_a_path_in_another_color_or_clip_shares_its_shape() {
+        let bars = |count: u32| -> Rc<[u8]> {
+            let bar = |i: u32| {
+                let (x, half) = (2. + i as f32 * 3.4, 1. + (i * 7 % 11) as f32);
+                [
+                    (0u32, x, 12. - half),
+                    (1, x + 1.5, 12. - half),
+                    (1, x + 1.5, 12. + half),
+                    (1, x, 12. + half),
+                    (4, 0., 0.),
+                ]
+                .map(|(verb, x, y)| [verb, x.to_bits(), y.to_bits(), 0, 0, 0, 0])
+            };
+            (0..count)
+                .flat_map(bar)
+                .flatten()
+                .flat_map(u32::to_le_bytes)
+                .collect()
+        };
+        let draw = |cache: &mut Cache,
+                    commands: &Rc<[u8]>,
+                    [x, y, right]: [f32; 3],
+                    [paint, color]: [u32; 2],
+                    width: f32| {
+            let mut style = [0; 60];
+            for (at, value) in [
+                (16, paint),
+                (20, color),
+                (24, width.to_bits()),
+                (28, 1),
+                (40, 10f32.to_bits()),
+                (48, 1f32.to_bits()),
+            ] {
+                style[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            let item = Record {
+                path: Some(commands),
+                ..Record::leaf(6, &style)
+            };
+            let state = State {
+                matrix: Transform::from_row(2., 0., 0., 2., x, y),
+                clip: rect(0., 0., right, 300.),
+                alpha: 1.,
+                rounded: None,
+            };
+            cache.path(&item, state).unwrap().unwrap()
+        };
+        let fresh = |commands: &Rc<[u8]>, place, paint, width| {
+            draw(&mut Cache::default(), commands, place, paint, width)
+        };
+        let mut cache = Cache::default();
+        let wave = bars(60);
+        let copy: Rc<[u8]> = wave.to_vec().into();
+        let (unplayed, played) = ([1, 0xff0000ff], [1, 0x00ff0080]);
+        for step in 0..12 {
+            let place = [10.3 + step as f32 * 0.37, 90.1 - step as f32 * 7.25, 500.];
+            let cut = [place[0], place[1], 40.5 + step as f32 * 9.];
+            let whole = draw(&mut cache, &wave, place, unplayed, 2.);
+            let colored = draw(&mut cache, &copy, place, played, 2.);
+            let clipped = draw(&mut cache, &copy, cut, played, 2.);
+            assert_eq!(whole.tiles().as_ptr(), colored.tiles().as_ptr());
+            assert_eq!(whole, fresh(&wave, place, unplayed, 2.));
+            assert_eq!(colored, fresh(&copy, place, played, 2.));
+            assert_eq!(clipped, fresh(&copy, cut, played, 2.));
+            cache.finish();
+            assert!(cache.last_shape.is_none());
+        }
+
+        let base = [33.3, 44.4, 500.];
+        let other = bars(59);
+        for (commands, place, paint, width) in [
+            (&copy, [33.3, 44.9, 500.], unplayed, 2.),
+            (&copy, base, unplayed, 3.),
+            (&copy, base, [0, 0xff0000ff], 2.),
+            (&other, base, unplayed, 2.),
+        ] {
+            let mut cache = Cache::default();
+            draw(&mut cache, &wave, base, unplayed, 2.);
+            assert_eq!(
+                draw(&mut cache, commands, place, paint, width),
+                fresh(commands, place, paint, width)
+            );
+        }
     }
 
     #[test]

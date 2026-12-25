@@ -70,6 +70,7 @@ Every override id, and `components`, keeps its versions in `<overrides>/<id>.loo
 - Overrides compile off the main thread into `LoomOverrideCompileCache`, keyed by the file's bytes, the prelude and the trust. `start(warm:)` compiles every override present at launch in the background, so opening a screen whose override did not change compiles nothing.
 - A screen applies a new document on the main thread and keeps its state. An edit that fails to compile or is rejected keeps the document on screen; deleting the override brings back the bundled screen.
 - Release builds should create no override folder and no watcher.
+- `LoomReloadState` (`LoomUI/Portable`) holds what a new document takes over: the slots that are not secret, the first visible row of the first list and the offsets of the other scroll views with an `id`. `LoomView.reload` uses it, and so does `--watch` of [LoomDesktop](../Devkit/desktop/README.md#live-reload), which follows the files of a screen on Linux and Windows.
 
 ## Signing
 

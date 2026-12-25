@@ -18,6 +18,15 @@ extension LoomView {
             ctx.scaleBy(x: 1, y: -1)
         }
         LoomLayerTransaction.flush()
+        var roots: [CALayer] = [content]
+        if let belowView { roots.append(belowView.content) }
+        if let raisedView { roots.append(raisedView.content) }
+        for view in scrollRaisedViews.values { roots.append(view.content) }
+        for container in mediaContainers.values {
+            if let raised = container.document.raised { roots.append(raised.content) }
+        }
+        let shaderFrames = LoomShaders.snapshotFrames(under: roots)
+        defer { LoomLayerTransaction.still { shaderFrames.forEach { $0.removeFromSuperlayer() } } }
         if !renderer.metalGlass.isEmpty {
             renderer.drawMetalGlass(still: true)
             LoomLayerTransaction.flush()

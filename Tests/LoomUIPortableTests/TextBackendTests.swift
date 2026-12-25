@@ -36,6 +36,24 @@ final class TextBackendTests: XCTestCase {
         }
     }
 
+    func testEqualLabelsHaveEqualHashes() {
+        let font = LoomTheme.light.font(FontSpec(size: 13))
+        let label = LoomCoreTextBackend.Label("A gift", font: font), same = LoomCoreTextBackend.Label("A gift", font: font)
+        XCTAssertEqual(label, same)
+        XCTAssertEqual(label.hashValue, same.hashValue)
+    }
+
+    func testAnEqualLabelBuiltAgainFindsItsTypesetter() throws {
+        let text = String(repeating: "a gift with a spoiler ", count: 8)
+        let spans = Value.list([.record(["text": .string(text), "weight": .string("bold")])])
+        let system = TextSystem(theme: .light)
+        for lineLimit in [0, 2, 3, 4] {
+            let key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: lineLimit, align: .start, strike: false, underline: false, spans: spans)
+            XCTAssertNotNil(system.box(for: key, width: 200))
+        }
+        XCTAssertEqual(system.typesetterMisses, 1)
+    }
+
     func testAGrowingTextKeepsItsLinesAndBreaksAsAFreshOne() throws {
         func span(_ text: String, bold: Bool = false) -> Value { .record(bold ? ["text": .string(text), "weight": .string("bold")] : ["text": .string(text)]) }
         func box(_ system: TextSystem, _ spans: [Value]) throws -> TextBox {

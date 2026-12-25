@@ -1,6 +1,7 @@
+use super::stages;
 use gpui::{
-    App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedRun, SharedString,
-    TextAlign, TextRun, Window, WindowTextSystem, fill, font, point, px, rgba, size,
+    App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString,
+    SUBPIXEL_VARIANTS_X, TextAlign, TextRun, TextSystem, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_properties::{CodePointMapData, props::BidiMirroringGlyph};
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
@@ -12,7 +13,7 @@ use std::{
     hash::{Hash, Hasher},
     ops::Range,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 use unicode_bidi::{BidiClass, BidiDataSource, BidiInfo, HardcodedBidiData, Level, ParagraphBidiInfo, ParagraphInfo, bidi_class};
 
@@ -65,6 +66,7 @@ struct Cluster {
     right: f32,
     backward: bool,
     glyphs: u32,
+    emoji: bool,
 }
 
 impl Cluster {
@@ -76,9 +78,10 @@ impl Cluster {
                 if let Some(last) = clusters.last_mut() {
                     last.right = left;
                 }
-                clusters.push(Self { index: glyph.index, left, right: layout.width.into(), backward: rtl, glyphs: 1 });
+                clusters.push(Self { index: glyph.index, left, right: layout.width.into(), backward: rtl, glyphs: 1, emoji: glyph.is_emoji });
             } else if let Some(last) = clusters.last_mut() {
                 last.glyphs += 1;
+                last.emoji |= glyph.is_emoji;
             }
         }
         clusters.sort_by_key(|cluster| cluster.index);
@@ -89,6 +92,7 @@ impl Cluster {
             kept.left = kept.left.min(next.left);
             kept.right = kept.right.max(next.right);
             kept.glyphs += next.glyphs;
+            kept.emoji |= next.emoji;
             true
         });
         let touches = |a: f32, b: f32| (a - b).abs() < 0.01;
@@ -130,6 +134,7 @@ pub struct LoomTextGlyph {
     start: u32,
     glyphs: u32,
     backwards: bool,
+    emoji: bool,
 }
 
 struct ReadingOrder {
@@ -271,7 +276,8 @@ struct State {
     base: Option<Style>,
     rows: Vec<Row>,
     clusters: Vec<LoomTextCluster>,
-    breaks: Vec<u32>,
+    broken: String,
+    breaks: Vec<(usize, u32)>,
     features: HashMap<u32, Vec<String>>,
     blocks: HashMap<u32, Rc<Block>>,
     sources: HashMap<u64, Vec<u32>>,
@@ -283,6 +289,8 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::default();
 }
 
+static SHARED: Mutex<Option<Arc<dyn PlatformTextSystem>>> = Mutex::new(None);
+
 pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| s.system = Some(system));
 }
@@ -292,7 +300,46 @@ pub fn system() -> Option<Rc<WindowTextSystem>> {
 }
 
 pub fn install_platform(system: Arc<dyn PlatformTextSystem>) {
+    *SHARED.lock().unwrap_or_else(PoisonError::into_inner) = Some(system.clone());
     STATE.with_borrow_mut(|s| s.platform = Some(system));
+}
+
+fn shared() -> Arc<dyn PlatformTextSystem> {
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    shared
+        .get_or_insert_with(|| {
+            let system = gpui_platform::current_text_system();
+            let fonts = super::window::bundled_fonts();
+            if let Err(e) = if fonts.is_empty() { Ok(()) } else { system.add_fonts(fonts) } {
+                eprintln!("Loom fonts: {e}");
+            }
+            system
+        })
+        .clone()
+}
+
+#[ffi_export]
+pub fn loom_ink_begin() -> bool {
+    if system().is_some() {
+        return false;
+    }
+    let platform = shared();
+    let system = Rc::new(WindowTextSystem::new(Arc::new(TextSystem::new(platform.clone()))));
+    STATE.with_borrow_mut(|s| {
+        s.system = Some(system);
+        s.platform = Some(platform);
+    });
+    true
+}
+
+#[ffi_export]
+pub fn loom_ink_end() {
+    STATE.with_borrow_mut(|s| {
+        s.system = None;
+        s.platform = None;
+    });
+    reset();
+    super::stage::forget_glyphs();
 }
 
 pub fn platform() -> Option<Arc<dyn PlatformTextSystem>> {
@@ -373,6 +420,28 @@ fn right_to_left(text: &str) -> bool {
         return false;
     }
     text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff | 0x200f | 0xfb1d..=0xfdff | 0xfe70..=0xfefc | 0x10800..=0x10fff | 0x1e800..=0x1efff))
+}
+
+fn has_right_to_left_letter(text: &str) -> bool {
+    right_to_left(text) && text.chars().any(|c| matches!(bidi_class(c), BidiClass::R | BidiClass::AL))
+}
+
+fn line_breaks(text: &str) -> impl Iterator<Item = usize> + '_ {
+    LineSegmenter::new_dictionary(Default::default()).segment_str(text).filter(|index| !splits_syllable(text, *index))
+}
+
+fn is_inside_a_text_without_spaces(text: &str, index: usize) -> bool {
+    let is_complex = |c: char| matches!(c as u32, 0xe00..=0xeff | 0x1000..=0x109f | 0x1780..=0x17ff | 0x1950..=0x19df | 0x1a20..=0x1aad | 0xa9e0..=0xa9ff | 0xaa60..=0xaadf | 0x11700..=0x1174f);
+    text[..index].chars().next_back().is_some_and(is_complex) && text[index..].chars().next().is_some_and(is_complex)
+}
+
+fn splits_syllable(text: &str, index: usize) -> bool {
+    let (Some(before), Some(after)) = (text[..index].chars().next_back(), text[index..].chars().next()) else { return false };
+    let is_written_without_spaces = |c| matches!(c, '\u{e01}'..='\u{eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}');
+    is_written_without_spaces(before)
+        && is_written_without_spaces(after)
+        && (matches!(before, '\u{e40}'..='\u{e44}' | '\u{ec0}'..='\u{ec4}' | '\u{1039}' | '\u{17d2}')
+            || matches!(after, '\u{e2f}'..='\u{e3a}' | '\u{e45}'..='\u{e4e}' | '\u{eaf}'..='\u{ebd}' | '\u{ec6}' | '\u{ec8}'..='\u{ece}' | '\u{102b}'..='\u{103e}' | '\u{17b6}'..='\u{17d3}' | '\u{17d7}' | '\u{17dd}'))
 }
 
 struct Shaper<'a> {
@@ -574,7 +643,7 @@ impl<'a> Shaper<'a> {
                 i += 1;
             }
             let text = &self.text[start..end];
-            if !rtl || right_to_left(text) {
+            if !rtl || has_right_to_left_letter(text) {
                 let (before, after) = (self.letter_before(start), self.letter_after(end));
                 segments.push(if before.is_empty() && after.is_empty() {
                     self.segment(text, start, rtl, styles)
@@ -678,7 +747,7 @@ impl<'a> Shaper<'a> {
     }
 
     fn segment(&self, text: &str, start: usize, rtl: bool, styles: Vec<(usize, Style)>) -> Segment {
-        let layout = if rtl && !right_to_left(text) {
+        let layout = if rtl && !has_right_to_left_letter(text) {
             self.layout(&text.chars().map(mirrored).collect::<String>(), &styles)
         } else {
             self.layout(text, &styles)
@@ -834,29 +903,21 @@ impl<'a> Shaper<'a> {
     }
 
     fn clusters(&self, clusters: &mut Vec<LoomTextCluster>) {
-        clusters.clear();
-        let advances = self.shape(0..self.text.len()).glyphs();
-        if self.text.is_ascii() && !self.text.as_bytes().contains(&b'\r') {
-            clusters.reserve(self.text.len());
-            let mut at = 0;
-            for (index, to) in (1..=self.text.len()).enumerate() {
-                let mut glyphs = 0usize;
-                let mut advance = 0.0f32;
-                while at < advances.len() && advances[at].0 < to {
-                    advance += advances[at].1;
-                    glyphs += 1;
-                    at += 1;
-                }
-                match clusters.last_mut().filter(|_| glyphs == 0 && self.text.as_bytes()[index] != b'\t') {
-                    Some(last) => last.length += 1,
-                    None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, rtl: false }),
-                }
-            }
-            return;
-        }
-        let mut graphemes = GraphemeClusterSegmenter::new().segment_str(self.text).peekable();
-        let (mut at, mut units) = (0, 0);
-        while let (Some(from), Some(&to)) = (graphemes.next(), graphemes.peek()) {
+        let shaped = self.shape(0..self.text.len());
+        clusters_of(self.text, &shaped.glyphs(), || shaped.colored(), clusters);
+    }
+}
+
+fn never_joins(text: &str) -> bool {
+    text.ends_with(['\t', '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
+}
+
+fn clusters_of(text: &str, advances: &[(usize, f32)], colored: impl FnOnce() -> Vec<usize>, clusters: &mut Vec<LoomTextCluster>) {
+    clusters.clear();
+    if text.is_ascii() && !text.as_bytes().contains(&b'\r') {
+        clusters.reserve(text.len());
+        let mut at = 0;
+        for (index, to) in (1..=text.len()).enumerate() {
             let mut glyphs = 0usize;
             let mut advance = 0.0f32;
             while at < advances.len() && advances[at].0 < to {
@@ -864,14 +925,33 @@ impl<'a> Shaper<'a> {
                 glyphs += 1;
                 at += 1;
             }
-            let piece = &self.text[from..to];
-            let length = piece.encode_utf16().count() as u32;
-            match clusters.last_mut().filter(|_| glyphs == 0 && piece != "\t") {
-                Some(last) => last.length += length,
-                None => clusters.push(LoomTextCluster { start: units, length, advance, rtl: right_to_left(piece) }),
+            let alone = never_joins(&text[..index]) || never_joins(&text[..to]);
+            match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
+                Some(last) => last.length += 1,
+                None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, rtl: false, color: false }),
             }
-            units += length;
         }
+        return;
+    }
+    let colored = colored();
+    let mut graphemes = GraphemeClusterSegmenter::new().segment_str(text).peekable();
+    let (mut at, mut units) = (0, 0);
+    while let (Some(from), Some(&to)) = (graphemes.next(), graphemes.peek()) {
+        let mut glyphs = 0usize;
+        let mut advance = 0.0f32;
+        while at < advances.len() && advances[at].0 < to {
+            advance += advances[at].1;
+            glyphs += 1;
+            at += 1;
+        }
+        let piece = &text[from..to];
+        let length = piece.encode_utf16().count() as u32;
+        let alone = never_joins(&text[..from]) || never_joins(piece);
+        match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
+            Some(last) => last.length += length,
+            None => clusters.push(LoomTextCluster { start: units, length, advance, rtl: right_to_left(piece), color: colored.iter().any(|at| (from..to).contains(at)) }),
+        }
+        units += length;
     }
 }
 
@@ -1156,6 +1236,11 @@ impl Line {
         advances
     }
 
+    fn colored(&self) -> Vec<usize> {
+        let glyphs = |s: &Segment| s.layout.iter().flat_map(|l| &l.runs).flat_map(|r| &r.glyphs).filter(|g| g.is_emoji).map(|g| s.start + g.index).collect::<Vec<_>>();
+        self.segments.iter().flat_map(glyphs).collect()
+    }
+
     fn x(&self, index: usize) -> f32 {
         for s in &self.segments {
             if index < s.start + s.len {
@@ -1171,18 +1256,18 @@ impl Line {
         };
         let s = &self.segments[i];
         if s.len == 0 && index == s.start || s.layout.is_none() && index < s.start + s.len {
-            return LoomTextGlyph { left: s.x, right: s.x + s.width, start: s.start as u32, glyphs: 1, backwards: s.rtl };
+            return LoomTextGlyph { left: s.x, right: s.x + s.width, start: s.start as u32, glyphs: 1, backwards: s.rtl, emoji: false };
         }
         if index < s.start + s.len {
             let clusters = s.clusters();
             let at = clusters.partition_point(|c| c.index <= index - s.start).saturating_sub(1);
             if let Some(c) = clusters.get(at) {
                 let start = s.start + if at == 0 { 0 } else { c.index };
-                return LoomTextGlyph { left: s.x + c.left, right: s.x + c.right, start: start as u32, glyphs: c.glyphs, backwards: c.backward };
+                return LoomTextGlyph { left: s.x + c.left, right: s.x + c.right, start: start as u32, glyphs: c.glyphs, backwards: c.backward, emoji: c.emoji };
             }
         }
         let x = s.x + if s.len == 0 { 0. } else { s.offset(s.len) };
-        LoomTextGlyph { left: x, right: x, start: index as u32, glyphs: 0, backwards: s.rtl }
+        LoomTextGlyph { left: x, right: x, start: index as u32, glyphs: 0, backwards: s.rtl, emoji: false }
     }
 
     fn index(&self, x: f32) -> usize {
@@ -1559,6 +1644,12 @@ impl Block {
 
     #[allow(clippy::too_many_arguments)]
     pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, window: &mut Window, cx: &mut App) {
+        let mut letters = Letters::default();
+        self.paint_with(line, x, baseline, scale, zooms, opacity, ink, &mut letters, window, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn paint_with(&self, line: usize, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, letters: &mut Letters, window: &mut Window, cx: &mut App) {
         if !(opacity > 0.) {
             return;
         }
@@ -1589,10 +1680,11 @@ impl Block {
                 }
             });
         }
-        let mut letters = Letters::default();
+        letters.reset();
         for s in segments {
             let Some(layout) = &s.layout else { continue };
             let size = s.styles[0].1.size * scale;
+            let uniform = ink.or_else(|| (s.styles.len() == 1).then_some(s.styles[0].1.color)).map(|color| color.opacity(opacity));
             for run in part.runs(layout) {
                 for glyphs in part.glyphs(run).chunk_by(|a, b| !zooms || a.is_emoji == b.is_emoji) {
                     let emoji = glyphs[0].is_emoji;
@@ -1601,16 +1693,24 @@ impl Block {
                         letters.paint(window, cx);
                         letters.line.font_size = side;
                     }
-                    let placed = glyphs.iter().map(|glyph| {
-                        ShapedGlyph {
+                    let mut out = letters.take_glyphs(glyphs.len());
+                    if let Some(color) = uniform {
+                        let index = letters.color(color);
+                        out.extend(glyphs.iter().map(|glyph| ShapedGlyph {
                             id: glyph.id,
                             position: s.glyph_spot(glyph, x, baseline, scale, side, device),
-                            index: letters.color(ink.unwrap_or_else(|| s.style(glyph.index).color).opacity(opacity)),
+                            index,
                             is_emoji: glyph.is_emoji,
-                        }
-                    });
-                    let glyphs = placed.collect();
-                    letters.line.runs.push(ShapedRun { font_id: run.font_id, glyphs });
+                        }));
+                    } else {
+                        out.extend(glyphs.iter().map(|glyph| ShapedGlyph {
+                            id: glyph.id,
+                            position: s.glyph_spot(glyph, x, baseline, scale, side, device),
+                            index: letters.color(s.style(glyph.index).color.opacity(opacity)),
+                            is_emoji: glyph.is_emoji,
+                        }));
+                    }
+                    letters.line.runs.push(ShapedRun { font_id: run.font_id, glyphs: ShapedGlyphs::from_vec(out) });
                 }
             }
         }
@@ -1618,13 +1718,39 @@ impl Block {
     }
 }
 
+const SPARE_GLYPH_RUNS: usize = 16;
+
 #[derive(Default)]
-struct Letters {
+pub(super) struct Letters {
     line: LineLayout,
     colors: Vec<DecorationRun>,
+    spare_glyphs: Vec<Vec<ShapedGlyph>>,
 }
 
 impl Letters {
+    fn reset(&mut self) {
+        self.line.font_size = Pixels::ZERO;
+        self.recycle_runs();
+        self.colors.clear();
+    }
+
+    fn take_glyphs(&mut self, len: usize) -> Vec<ShapedGlyph> {
+        let mut glyphs = self.spare_glyphs.pop().unwrap_or_default();
+        glyphs.clear();
+        glyphs.reserve(len);
+        glyphs
+    }
+
+    fn recycle_runs(&mut self) {
+        for run in self.line.runs.drain(..) {
+            if self.spare_glyphs.len() < SPARE_GLYPH_RUNS {
+                let mut glyphs = run.glyphs.into_vec();
+                glyphs.clear();
+                self.spare_glyphs.push(glyphs);
+            }
+        }
+    }
+
     fn color(&mut self, color: Hsla) -> usize {
         if self.colors.last().is_none_or(|last| last.color != color) {
             self.colors.push(DecorationRun { len: 1, color, background_color: None, underline: None, strikethrough: None });
@@ -1639,7 +1765,7 @@ impl Letters {
         if let Err(e) = self.line.paint(Point::default(), Pixels::ZERO, TextAlign::Left, None, &self.colors, window, cx) {
             eprintln!("Loom text: {e}");
         }
-        self.line.runs.clear();
+        self.recycle_runs();
         self.colors.clear();
     }
 }
@@ -1684,6 +1810,18 @@ impl Segment {
             }
         }
     }
+}
+
+pub fn device_spot([x, y]: [f32; 2], size: Pixels, is_emoji: bool, device: f32) -> ([i32; 2], u8) {
+    let origin = point(px(x), px(y));
+    let at = if is_emoji { emoji_spot(origin, device) } else { spot(origin, size, device) };
+    let [x, y] = [at.x, at.y].map(|v| f32::from(v) * device);
+    let whole = |v: f32| (v.abs() - 0.5).ceil().copysign(v) as i32;
+    if is_emoji {
+        return ([whole(x), whole(y)], 0);
+    }
+    let steps = whole(x * f32::from(SUBPIXEL_VARIANTS_X));
+    ([steps.div_euclid(i32::from(SUBPIXEL_VARIANTS_X)), whole(y)], steps.rem_euclid(i32::from(SUBPIXEL_VARIANTS_X)) as u8)
 }
 
 fn raster_size(size: f32, zooms: bool, steps: f32, device: f32) -> Pixels {
@@ -1739,20 +1877,9 @@ fn push(text: &str, style: Style) {
 }
 
 fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color: u32, gap: f32, kern: f32) -> Style {
-    let mut face: Font = font(SharedString::from(family.to_str()));
-    face.weight = FontWeight(finite(weight).clamp(100., 900.));
-    if flags & 1 != 0 {
-        face.style = FontStyle::Italic;
-    }
     let kern = finite(kern);
-    face.features = STATE.with_borrow(|s| {
-        let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
-        let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen).map(|(tag, value, _)| (tag, value));
-        let named = s.features.get(&(flags >> 16)).into_iter().flatten().map(|tag| (tag.as_str(), 1));
-        FontFeatures::new(chosen.chain(named).filter_map(|(tag, value)| Some((tag.parse().ok()?, value))))
-    });
     Style {
-        font: face,
+        font: text_font(SharedString::from(family.to_str()), weight, flags, kern),
         size: finite(size).clamp(1., 400.),
         color: rgba(color).into(),
         gap: finite(gap).max(0.),
@@ -1761,6 +1888,21 @@ fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color
         kern,
         attachment: None,
     }
+}
+
+pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
+    let mut face: Font = font(family);
+    face.weight = FontWeight(finite(weight).clamp(100., 900.));
+    if flags & 1 != 0 {
+        face.style = FontStyle::Italic;
+    }
+    face.features = STATE.with_borrow(|s| {
+        let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
+        let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen).map(|(tag, value, _)| (tag, value));
+        let named = s.features.get(&(flags >> 16)).into_iter().flatten().map(|tag| (tag.as_str(), 1));
+        FontFeatures::new(chosen.chain(named).filter_map(|(tag, value)| Some((tag.parse().ok()?, value))))
+    });
+    face
 }
 
 #[ffi_export]
@@ -1820,6 +1962,7 @@ pub fn loom_text_attachment(text: char_p::Ref<'_>, size: f32, width: f32, gap: f
 
 #[ffi_export]
 pub fn loom_text_end() -> u32 {
+    let _stage = stages::enter(stages::Stage::Shaping);
     STATE.with_borrow_mut(|s| {
         let Some(system) = s.system.clone() else { return 0 };
         let Some(base) = s.base.take().or_else(|| s.spans.first().map(|span| span.style.clone())) else { return 0 };
@@ -1940,6 +2083,7 @@ pub struct LoomTextCluster {
     pub length: u32,
     pub advance: f32,
     pub rtl: bool,
+    pub color: bool,
 }
 
 #[derive_ReprC]
@@ -1962,6 +2106,7 @@ pub struct LoomTextExtent {
 
 #[ffi_export]
 pub fn loom_text_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, kern: f32) -> u32 {
+    let _stage = stages::enter(stages::Stage::Shaping);
     let Some(system) = system() else { return 0 };
     let text = text.to_str();
     if text.is_empty() || text.len() > MAX_TEXT {
@@ -1982,23 +2127,32 @@ pub fn loom_text_cluster(index: u32) -> LoomTextCluster {
 
 #[ffi_export]
 pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
+    let _stage = stages::enter(stages::Stage::Shaping);
     let text = text.to_str();
     STATE.with_borrow_mut(|s| {
-        s.breaks.clear();
-        let (mut from, mut units) = (0, 0);
-        for index in LineSegmenter::new_for_non_complex_scripts(Default::default()).segment_str(text) {
-            units += text[std::mem::replace(&mut from, index)..index].encode_utf16().count() as u32;
-            if units > 0 {
-                s.breaks.push(units);
+        let same = text.bytes().zip(s.broken.bytes()).take_while(|(a, b)| a == b).count();
+        s.breaks.truncate(s.breaks.partition_point(|(end, _)| *end < same).saturating_sub(2));
+        while s.breaks.last().is_some_and(|(end, _)| is_inside_a_text_without_spaces(text, *end)) {
+            s.breaks.pop();
+        }
+        let (start, mut units) = s.breaks.last().copied().unwrap_or_default();
+        let mut from = start;
+        for index in line_breaks(&text[start..]) {
+            let end = start + index;
+            units += text[std::mem::replace(&mut from, end)..end].encode_utf16().count() as u32;
+            if index > 0 {
+                s.breaks.push((end, units));
             }
         }
+        s.broken.clear();
+        s.broken.push_str(text);
         s.breaks.len() as u32
     })
 }
 
 #[ffi_export]
 pub fn loom_text_break(index: u32) -> u32 {
-    STATE.with_borrow(|s| s.breaks.get(index as usize).copied().unwrap_or_default())
+    STATE.with_borrow(|s| s.breaks.get(index as usize).map_or(0, |(_, units)| *units))
 }
 
 #[ffi_export]
@@ -2115,6 +2269,68 @@ pub mod tests {
     }
 
     #[test]
+    fn a_mark_after_an_arabic_percent_sign_stands_on_its_left() {
+        let system = system();
+        for text in ["שלום ١٥٪!", "السعر ١٥٪؛", "(السعر ١٥٪)"] {
+            let line = Shaper::new(&system, text, &sized(text, &[(text.len(), 13.)])).shape(0..text.len());
+            let percent = text.find('٪').unwrap();
+            assert!(line.x(percent + '٪'.len_utf8()) < line.x(percent), "{text}");
+        }
+    }
+
+    fn breaks(text: &str) -> Vec<usize> {
+        let count = loom_text_breaks(std::ffi::CString::new(text).unwrap().as_ref().into());
+        (0..count).map(|i| loom_text_break(i) as usize).collect()
+    }
+
+    #[test]
+    fn languages_without_spaces_break_between_their_words() {
+        for words in [
+            &["เรา", "ไป", "เที่ยว", "ทะเล", "กัน", "ไหม"][..],
+            &["ພາສາ", "ລາວ", "ເປັນ", "ພາສາ"],
+            &["ភាសាខ្មែរ", "ជា", "ភាសាផ្លូវការ", "របស់", "ប្រទេស", "កម្ពុជា"],
+            &["မြန်မာဘာသာ", "စကား", "သည်"],
+            &["ภาษา", "ไทย ", "15 ", "วัน"],
+            &["ไทย", "👨\u{200d}👩\u{200d}👧", "ไทย"],
+            &["ภาษา", "ไทย\u{a0}15\u{a0}วัน"],
+            &["ภาษา", "ไทย\u{ad}", "ไทย"],
+            &["ดีมา", "กเรา"],
+            &["เด็กๆ", "ไป"],
+            &["เด็ก ", "ๆ"],
+            &["ไทย ", "\u{e31}", "ไทย"],
+            &["ไทย\n", "\u{e31}", "ไทย"],
+            &["今", "天", "天", "气", "很", "好"],
+            &["one ", "two"],
+        ] {
+            let ends: Vec<usize> = words.iter().scan(0, |end, word| { *end += word.encode_utf16().count(); Some(*end) }).collect();
+            assert_eq!(breaks(&words.concat()), ends, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_khmer_word_keeps_its_stacked_letters() {
+        for text in ["ឡ្ឡឹឡ្ឡុំឡ្ងឺ", "ខ្ឡឹម្ឡាងឡ្យែ", "ភាសាឡ្ឡឹភាសា"] {
+            let letters: Vec<u16> = text.encode_utf16().collect();
+            for end in breaks(text) {
+                assert_ne!(letters[end - 1], 0x17d2, "{text} at {end}");
+                assert!(letters.get(end).is_none_or(|next| !(0x17b6..=0x17d3).contains(next)), "{text} at {end}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_growing_thai_text_has_the_breaks_of_the_whole_text_at_every_step() {
+        let text = "ok สวัสดีครับวันนี้อากาศดีมาก เราไปเที่ยวทะเลกันไหม 15 ภาษาไทย";
+        let grown = text.char_indices().map(|(i, c)| text[..i + c.len_utf8()].to_owned());
+        let shrunk = text.char_indices().rev().map(|(i, _)| text[..i].to_owned());
+        let edited = text.char_indices().map(|(i, _)| format!("{}ไทย{}", &text[..i], &text[i..]));
+        for step in grown.chain(shrunk).chain(edited) {
+            let whole: Vec<usize> = line_breaks(&step).map(|end| step[..end].encode_utf16().count()).filter(|end| *end > 0).collect();
+            assert_eq!(breaks(&step), whole, "{step}");
+        }
+    }
+
+    #[test]
     fn tabs_reach_the_stops_of_their_line() {
         let system = system();
         let line = |text: &str, spans: &[Span], row: Row| Shaper::new(&system, text, spans).line(&row, &style(400., 0.));
@@ -2184,6 +2400,25 @@ pub mod tests {
         let mut places: Vec<_> = line.segments.iter().map(|s| (s.start..s.start + s.len, s.x)).collect();
         places.sort_by(|a, b| a.1.total_cmp(&b.1));
         places
+    }
+
+    #[test]
+    fn a_character_without_a_glyph_joins_neither_a_line_break_nor_a_tab() {
+        for (text, glyphs, expected) in [
+            ("bc\r\n\u{2028}\u{5d0}", &[0, 1, 2, 3, 7][..], &[1, 1, 2, 1, 1][..]),
+            ("ab\u{2028}\u{5d0}", &[0, 1, 5], &[1, 1, 1, 1]),
+            ("\u{5d0}\r\n\u{200f}b", &[0, 2, 3, 7], &[1, 2, 1, 1]),
+            ("a\u{2029}\u{2029}\u{5d0}", &[0, 7], &[1, 1, 1, 1]),
+            ("a\u{b}\u{c}b", &[0, 3], &[1, 1, 1, 1]),
+            ("fi\u{5d0}", &[0, 2], &[2, 1]),
+            ("a\t\u{200c}\u{5d0}", &[0, 1, 5], &[1, 1, 1, 1]),
+        ] {
+            let advances: Vec<_> = glyphs.iter().map(|&at| (at, 7.)).collect();
+            let mut clusters = Vec::new();
+            clusters_of(text, &advances, Vec::new, &mut clusters);
+            let lengths: Vec<u32> = clusters.iter().map(|c| c.length).collect();
+            assert_eq!(lengths, expected, "{text:?}");
+        }
     }
 
     #[test]
@@ -2410,6 +2645,17 @@ pub mod tests {
                 assert_eq!((left, right), if c.is_ascii() { (index, next) } else { (next, index) }, "{text:?} {c:?}");
             }
         }
+    }
+
+    #[test]
+    fn only_color_emoji_are_reported_as_emoji() {
+        let system = system();
+        let text = "a🐱🐶1é👨\u{200d}👩\u{200d}👧";
+        let spans = sized(text, &[(text.len(), 13.)]);
+        let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+        let emoji: Vec<bool> = text.char_indices().take(6).map(|(index, _)| line.glyph(index).emoji).collect();
+        assert_eq!(emoji, [false, true, true, false, false, true]);
+        assert!(!line.glyph(text.len()).emoji);
     }
 
     #[test]
@@ -2698,6 +2944,10 @@ pub mod tests {
     #[test]
     fn clusters_cover_the_text_and_add_up_to_its_width() {
         let system = system();
+        let has_emoji = system.all_font_names().iter().any(|name| name.ends_with("Color Emoji") || name == "Segoe UI Emoji");
+        if !has_emoji {
+            eprintln!("no color emoji font is installed, the color of 👋 is not checked");
+        }
         for text in ["Résumé fi 👋🏽 e\u{301}", "שלום, one (12:45)", "مرحبا بالعالم لا", "日本語 a\nb"] {
             for kern in [0., 1.5] {
                 let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
@@ -2712,6 +2962,10 @@ pub mod tests {
                 assert_eq!(at as usize, text.encode_utf16().count(), "{text}");
                 let width: f32 = clusters.iter().map(|c| c.advance).sum();
                 assert!((width - shaper.shape(0..text.len()).width).abs() < 0.01, "{text}");
+                if has_emoji || !text.contains('👋') {
+                    let colored: Vec<_> = clusters.iter().filter(|c| c.color).map(|c| c.start).collect();
+                    assert_eq!(colored, text.find('👋').map(|at| text[..at].encode_utf16().count() as u32).into_iter().collect::<Vec<_>>(), "{text}");
+                }
             }
         }
     }
@@ -3192,6 +3446,21 @@ pub mod tests {
     }
 
     #[test]
+    fn a_picture_borrows_fonts_only_where_no_window_gave_them() {
+        std::thread::spawn(|| {
+            assert!(loom_ink_begin());
+            assert!(!loom_ink_begin());
+            assert!(loom_text_shape(c"Ag".into(), c"IBM Plex Sans".into(), 20., 400., 0, 0.) > 0);
+            loom_ink_end();
+            assert!(super::system().is_none() && super::platform().is_none());
+        })
+        .join()
+        .unwrap();
+        install(bundled());
+        assert!(!loom_ink_begin());
+    }
+
+    #[test]
     fn a_face_takes_the_features_of_its_set() {
         let system = bundled();
         system.add_fonts(vec![include_bytes!("../../fonts/IBMPlexSans-Regular.ttf").as_slice().into()]).unwrap();
@@ -3396,6 +3665,45 @@ pub mod tests {
             loom_text_free(id);
         }
         assert!(STATE.with_borrow(|s| s.blocks.is_empty() && s.sources.is_empty() && s.texts.is_empty()));
+        reset();
+    }
+
+    #[test]
+    fn the_line_breaks_of_a_text_that_changes_match_a_new_search() {
+        reset();
+        let check = |shown: &str| {
+            let breaks: Vec<usize> = (0..loom_text_breaks(std::ffi::CString::new(shown).unwrap().as_c_str().into())).map(|i| loom_text_break(i) as usize).collect();
+            let expected: Vec<usize> = line_breaks(shown)
+                .skip(1)
+                .map(|end| shown[..end].encode_utf16().count())
+                .collect();
+            assert_eq!(breaks, expected, "{shown:?}");
+        };
+        for shown in ["one two three four", "ones two three four", "one two three four"] {
+            check(shown);
+        }
+        let letters: Vec<char> = concat!(
+            "ab \u{439}\u{5d0}\u{5b0}\u{661}12-.,!/([{}])\"'%$\u{ab}\u{bb}\n\r\t\u{85}\u{a0}\u{ad}\u{200b}\u{200d}\u{2060}\u{301}\u{fffc}\u{2026}\u{2014}",
+            "\u{e01}\u{e32}\u{e34}\u{1000}\u{102c}\u{65e5}\u{3002}\u{3041}\u{ac00}\u{1100}\u{1161}\u{11a8}\u{1f1fa}\u{1f1e6}\u{1f469}\u{1f3fd}\u{2764}\u{fe0f}"
+        ).chars().collect();
+        let mut seed = 5u64;
+        let mut next = |below: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        let mut text = Vec::<char>::new();
+        for _ in 0..20000 {
+            match next(24) {
+                0 => text.clear(),
+                1 => text.truncate(text.len() - next(text.len() + 1)),
+                2 | 3 => {
+                    let at = next(text.len() + 1);
+                    text.insert(at, letters[next(letters.len())]);
+                }
+                _ => text.extend((0..1 + next(3)).map(|_| letters[next(letters.len())])),
+            }
+            check(&text.iter().collect::<String>());
+        }
         reset();
     }
 

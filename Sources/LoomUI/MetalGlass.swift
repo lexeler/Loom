@@ -594,8 +594,11 @@ final class LoomMetalGlassGroup {
             inked.append((glass, snapshot.icons.map(\.layer), masks))
         }
         let canvas = CGSize(width: plan.root.canvas[0], height: plan.root.canvas[1]), s = plan.scene.scale, gamma = plan.scene.renderOptions.targetGamma
-        let content: ((MTLCommandBuffer, MTLTexture) -> Bool)? = pressed.isEmpty && !keeps ? nil : { cb, out in
-            if keeps { self.clean = pipelines.snapshot(cb, out, role: "clean.\(ObjectIdentifier(self).hashValue)").map { ($0, plan.originPixels) } }
+        let clean: (MTLCommandBuffer, MTLTexture) -> (texture: MTLTexture, origin: [Int])? = { cb, out in
+            pipelines.snapshot(cb, out, role: "clean.\(ObjectIdentifier(self).hashValue)").map { ($0, plan.originPixels) }
+        }
+        let content: ((MTLCommandBuffer, MTLTexture) -> Bool)? = pressed.isEmpty ? nil : { cb, out in
+            if keeps { self.clean = clean(cb, out) }
             for (st, local, radius) in pressed {
                 let frame = local.offsetBy(dx: plan.canvas.minX, dy: plan.canvas.minY)
                 let map: (CGPoint) -> CGPoint = { CGPoint(x: frame.minX + $0.x * CGFloat(st.scale), y: frame.minY + $0.y * CGFloat(st.scale)) }
@@ -605,6 +608,7 @@ final class LoomMetalGlassGroup {
             return true
         }
         let finish: ((MTLCommandBuffer, MTLTexture) -> Bool)? = tinted.isEmpty && !keeps ? nil : { cb, out in
+            if keeps, pressed.isEmpty { self.clean = clean(cb, out) }
             if keeps { self.bare = pipelines.snapshot(cb, out, role: "bare.\(ObjectIdentifier(self).hashValue)").map { ($0, plan.originPixels) } }
             for highlight in tinted where !pipelines.highlight(cb, out, highlight, over: self.clean?.texture, canvas: canvas, scale: s, gamma: gamma) { return false }
             for entry in inked {
@@ -616,12 +620,13 @@ final class LoomMetalGlassGroup {
             }
             return true
         }
+        let rimmed: (() -> MTLTexture?)? = keeps && !pressed.isEmpty ? { self.clean?.texture } : nil
         let showIcons = { [weak self] in
             for glass in self?.current ?? [] { glass.icons?.show(inked.first { $0.glass === glass }?.icons ?? []) }
         }
         drawState.begin(signature: key)
         if still {
-            guard let composite = pipelines.render(plan, backdrop: backdrop, overlay: target, keepComposite: true, press: press, content: content, finish: finish, lensed: lensedContent) else { return false }
+            guard let composite = pipelines.render(plan, backdrop: backdrop, overlay: target, keepComposite: true, press: press, content: content, rimmed: rimmed, finish: finish, lensed: lensedContent) else { return false }
             lastGPUSeconds = CACurrentMediaTime() - gpu
             let image = LoomShaders.readBack(plan.lensed != nil ? target : composite)
             output.contents = space.name == LoomMetalGlassSpace.sRGB.name ? image : image?.copy(colorSpace: space.cgSpace)
@@ -635,7 +640,7 @@ final class LoomMetalGlassGroup {
         let frame = targets.advance()
         drawState.submit()
         latest = (target, plan.originPixels)
-        guard pipelines.render(plan, backdrop: backdrop, overlay: target, keepComposite: false, press: press, content: content, finish: finish, lensed: lensedContent, batch: batch, completion: { [weak self, weak owner, weak root] ok, seconds in
+        guard pipelines.render(plan, backdrop: backdrop, overlay: target, keepComposite: false, press: press, content: content, rimmed: rimmed, finish: finish, lensed: lensedContent, batch: batch, completion: { [weak self, weak owner, weak root] ok, seconds in
             guard let self else { return }
             self.drawState.complete()
             self.lastGPUSeconds = seconds
@@ -1474,13 +1479,13 @@ final class LoomMetalGlassPipelines {
     }
 
     func render(_ plan: LoomMetalGlassGroup.Plan, backdrop: MTLTexture, overlay: MTLTexture?, keepComposite: Bool, into target: MTLTexture? = nil,
-                press: [GlassProgramPress] = [], content: ((MTLCommandBuffer, MTLTexture) -> Bool)? = nil,
+                press: [GlassProgramPress] = [], content: ((MTLCommandBuffer, MTLTexture) -> Bool)? = nil, rimmed: (() -> MTLTexture?)? = nil,
                 finish finishing: ((MTLCommandBuffer, MTLTexture) -> Bool)? = nil, lensed: (MTLTexture, CGRect)? = nil, batch: LoomMetalGlassBatch? = nil, completion: ((Bool, Double) -> Void)? = nil) -> MTLTexture? {
         guard let cb = batch?.commandBuffer ?? queue.makeCommandBuffer() else { return nil }
         let W = backdrop.width, H = backdrop.height
         guard let out = target ?? (keepComposite ? device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(W, H)) : cached("composite", W, H, .bgra8Unorm)),
               copy(cb, from: backdrop, to: out) else { return nil }
-        func draw(_ parts: GlassProgramParts, _ press: [GlassProgramPress] = [], beforeRim: ((MTLCommandBuffer) -> Bool)? = nil) -> Bool {
+        func draw(_ parts: GlassProgramParts, _ press: [GlassProgramPress] = [], onto out: MTLTexture, beforeRim: ((MTLCommandBuffer) -> Bool)? = nil) -> Bool {
             drawsGPUI(plan, over: out, commandBuffer: cb) { self.program($0, plan: plan, press: press, lensed: lensed, parts: parts) }
                 || encode(plan, source: backdrop, out: out, commandBuffer: cb, content: lensed, parts: parts, beforeRim: beforeRim)
         }
@@ -1488,9 +1493,9 @@ final class LoomMetalGlassPipelines {
             let saved = gcOrigin
             gcOrigin = [Float(plan.originPixels[0]), Float(plan.originPixels[1]), Float(plan.root.scale)]
             defer { gcOrigin = saved }
-            guard draw([.body, .fringe]), content?(cb, out) ?? true, draw(.rim), finishing(cb, out) else { return nil }
+            guard draw([.body, .fringe], onto: out), content?(cb, out) ?? true, draw(.rim, onto: out), rimmed?().map({ draw(.rim, onto: $0) }) ?? true, finishing(cb, out) else { return nil }
         } else {
-            guard draw(.whole, press, beforeRim: content.map { c in { c($0, out) } }) else { return nil }
+            guard draw(.whole, press, onto: out, beforeRim: content.map { c in { c($0, out) } }) else { return nil }
         }
         if let overlay {
             var keep: [Float]?
@@ -1547,6 +1552,17 @@ final class LoomMetalGlassPipelines {
     }
 
     func gcC(_ canvas: CGSize) -> [Float] { [Float(canvas.width), Float(canvas.height)] + gcOrigin }
+
+    func copy(_ cb: MTLCommandBuffer, _ parts: [[Int]], from: MTLTexture, to: MTLTexture) -> Bool {
+        guard !parts.isEmpty else { return true }
+        guard let blit = cb.makeBlitCommandEncoder() else { return false }
+        for p in parts {
+            blit.copy(from: from, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: p[0], y: p[1], z: 0), sourceSize: MTLSize(width: p[2], height: p[3], depth: 1),
+                      to: to, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: p[0], y: p[1], z: 0))
+        }
+        blit.endEncoding()
+        return true
+    }
 
     func copy(_ cb: MTLCommandBuffer, from src: MTLTexture, to dst: MTLTexture) -> Bool {
         guard let blit = cb.makeBlitCommandEncoder() else { return false }
@@ -2151,7 +2167,7 @@ extension LoomMetalGlassPipelines {
     func soften(_ source: MTLTexture, inside rect: CGRect, scale: Double, _ cb: MTLCommandBuffer) -> MTLTexture? {
         guard let half = cached("control.soft0", source.width, source.height, source.pixelFormat), let whole = cached("control.soft1", source.width, source.height, source.pixelFormat) else { return nil }
         let x = Double(gcOrigin[0]), y = Double(gcOrigin[1]), size = CGSize(width: source.width, height: source.height)
-        let box = [(Double(rect.minX) * scale - x).rounded(.down), (Double(rect.minY) * scale - y).rounded(.down), (Double(rect.maxX) * scale - x).rounded(.up), (Double(rect.maxY) * scale - y).rounded(.up)].map(Float.init)
+        let box = [(Double(rect.minX) * scale - x - 0.001).rounded(.up), (Double(rect.minY) * scale - y - 0.001).rounded(.up), (Double(rect.maxX) * scale - x + 0.001).rounded(.down), (Double(rect.maxY) * scale - y + 0.001).rounded(.down)].map(Float.init)
         let sigma = Float(GlassTabInk.highlightBlur * scale)
         guard controlPass(cb, half, "gc_soften_frag", canvas: size, params: box + [1, 0, sigma], texture: source, clears: true),
               controlPass(cb, whole, "gc_soften_frag", canvas: size, params: box + [0, 1, sigma], texture: half, clears: true) else { return nil }
@@ -2442,7 +2458,10 @@ extension LoomMetalGlassPipelines {
                     $0.lens(rect: rect, canvas: canvas, scale: scale, progress: tabs.optics, dark: dark, drawsPill: false, followsTabs: true, parts: parts, plan: plan.core)
                 }) || self.encode(plan, source: out, out: out, commandBuffer: cb, foregroundAspect: Double(z.width / z.height), parts: parts)
             }
-            return glass(.body) && (lifted.map { self.bend($0, shade: shades ? sheets.below : nil, cb, onto: out, plan: plan, tabs: tabs, canvas: canvas, scale: scale) } ?? true) && glass([.fringe, .rim])
+            guard glass(.body), lifted.map({ self.bend($0, shade: shades ? sheets.below : nil, cb, onto: out, plan: plan, tabs: tabs, canvas: canvas, scale: scale) }) ?? true,
+                  let kept = self.cached("control.edges", out.width, out.height, out.pixelFormat) else { return false }
+            let edges = tabs.missedEdges(scale: scale, origin: plan.originPixels, size: [out.width, out.height])
+            return self.copy(cb, edges, from: out, to: kept) && glass([.fringe, .rim]) && self.copy(cb, edges, from: kept, to: out)
         }
     }
 }

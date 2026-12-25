@@ -796,6 +796,23 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(drawn, CGRect(x: 20, y: 20, width: 60, height: 20))
     }
 
+    func testATurnedPictureDoesNotJumpWhenItsPaddingStartsToChange() throws {
+        let stage = try Stage("""
+        state on = false
+        ZStack(alignment: .topLeading) { Image("face").frame(width: 100, height: 60).padding(leading: on ? 40 : 0).rotation(180).animation(duration: 1, curve: "linear") }.fillWidth().fillHeight()
+        """)
+        var drawn = CGRect.null
+        stage.painter.art = { _, canvas, rect in
+            drawn = canvas.place.bounds(rect)
+            return true
+        }
+        for (time, on, left) in [(0, false, 0), (1, true, 0), (1.5, true, 20), (2, true, 40)] as [(Double, Bool, CGFloat)] {
+            stage.draw(time, ["on": .bool(on)])
+            XCTAssertEqual(drawn.minX, left, accuracy: 0.001, "\(time)")
+            XCTAssertEqual(drawn.maxX, 100, accuracy: 0.001, "\(time)")
+        }
+    }
+
     func testAPillChangesItsCornersDuringTheWholeAnimation() throws {
         let stage = try box(".cornerRadius(on ? 8 : 999).animation(duration: 1, curve: \"linear\")")
         try stage.paint(0)
@@ -1026,7 +1043,7 @@ final class AnimationTests: XCTestCase {
             XCTAssertEqual(before.count, 2)
             let during = try [sizes { try stage.run("turn", start + 1) }] + [0.25, 0.5, 0.9].map { step in try sizes { try stage.paint(start + 1 + step) } }
             let width = try stage.paint(start + 1.95).look.frame.width
-            XCTAssertTrue(width > 40 && width < 160)
+            XCTAssertTrue(width > 28 && width < 148)
             let last = sizes { stage.draw(start + 3) }
             XCTAssertNotEqual(before["image"], last["image"])
             XCTAssertNotEqual(before["media"], last["media"])

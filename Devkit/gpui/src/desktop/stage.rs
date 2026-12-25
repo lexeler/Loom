@@ -7,7 +7,7 @@ pub(super) mod soft;
 
 use super::{
     backdrop::Backdrop,
-    blend::{Blend, MAX_STOPS, Pattern},
+    blend::{Blend, MAX_STOPS, Pattern, soft::Painted},
     glass::{Glass, loom_glass_supported},
     group::{self, Group},
     media, pointer, shader, text,
@@ -16,7 +16,7 @@ use super::{
 };
 use gpui::{
     Background, BorderStyle, Bounds, BoxShadow, ContentMask, CornerCurve, Corners, Edges, FillOptions,
-    FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point, RenderImage, StrokeOptions, Window,
+    FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point, RenderImage, Rgba, StrokeOptions, Window,
     fill, linear_color_stop, linear_gradient, point, px, quad, rgba, size,
 };
 use safer_ffi::prelude::*;
@@ -337,7 +337,7 @@ pub fn expect_single_frame() {
 }
 
 pub fn end() -> Scene {
-    STAGE.with_borrow_mut(|s| {
+    let (scene, moves) = STAGE.with_borrow_mut(|s| {
         s.is_single = false;
         let cap = s.frame.items.capacity();
         let used = s.frame.items.len();
@@ -383,8 +383,12 @@ pub fn end() -> Scene {
             old.stops.clear();
             s.recycle(old);
         }
-        Scene { frame, cursor: pointer::show(s.cursor) }
-    })
+        (Scene { frame, cursor: pointer::show(s.cursor) }, s.layers.asks_again())
+    });
+    if moves {
+        loom_host_redraw();
+    }
+    scene
 }
 
 pub fn reset() {
@@ -442,8 +446,34 @@ impl Stage {
         visible.copied()
     }
 
+    fn blend(&mut self, blend: Blend, bounds: Bounds<Pixels>, radii: Corners<Pixels>, fill: Fill, clip: Bounds<Pixels>, curve: CornerCurve) -> bool {
+        if loom_glass_supported() || self.layers.is_open() {
+            self.frame.items.push(Item { clip, shape: Shape::Blend(blend, bounds, radii, fill), curve });
+            return true;
+        }
+        let bounds = keep_thin(bounds, self.scale);
+        let color = |color: Hsla| {
+            let Rgba { r, g, b, a } = color.into();
+            [r, g, b, a]
+        };
+        let (angle, stops) = match fill {
+            Fill::Solid(solid) => (0., vec![(0., color(solid))]),
+            Fill::Gradient { angle, start, len } => (angle, self.frame.stops[start as usize..][..usize::from(len)].iter().map(|stop| (stop.0, color(stop.1))).collect()),
+        };
+        self.layers.mix(self.frame.items.len());
+        soft::paint_below(self, &Painted { blend, bounds, radii: radii.clamp_radii_for_quad_size(bounds.size), angle, stops })
+    }
+
+    fn fades_part_by_part(&self) -> bool {
+        loom_glass_supported() || !self.layering.fades.is_empty()
+    }
+
     fn draws_in_software(&self) -> bool {
         !loom_glass_supported() && self.depth() > 0
+    }
+
+    fn keeps_steps(&self, area: &Bounds<Pixels>) -> bool {
+        self.draws_in_software() || !loom_glass_supported() && self.is_single || self.layers.reads(area)
     }
 
     fn zooms(&mut self, scale: f32) -> bool {
@@ -729,6 +759,14 @@ fn on_pixels(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
 }
 
 impl Item {
+    fn is_outside(&self) -> bool {
+        match &self.shape {
+            Shape::Quad(bounds, ..) => !bounds.intersects(&self.clip),
+            Shape::Image(draw) => !draw.bounds.intersects(&self.clip),
+            _ => false,
+        }
+    }
+
     fn covers(&self, background: &Item) -> bool {
         let Shape::Quad(base, _, Fill::Solid(_), _, _) = &background.shape else { return false };
         let Shape::Quad(bounds, radii, Fill::Solid(color), edges, _) = &self.shape else { return false };
@@ -757,16 +795,17 @@ impl Scene {
         let stops = self.stops();
         group::begin_frame();
         let mut last_text: Option<(u32, Rc<text::Block>)> = None;
+        let mut letters = text::Letters::default();
         let mut i = 0;
         while i < items.len() {
             let end = clip_run_end(items, i);
             let clip = items[i].clip;
             let run = &items[i..end];
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                for (at, item) in (i..).zip(run) {
+                for (at, item) in (i..).zip(run).filter(|(_, item)| !item.is_outside()) {
                     let mut paint = |window: &mut Window| match item.curve {
-                        CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text),
-                        curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text)),
+                        CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text, &mut letters),
+                        curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text, &mut letters)),
                     };
                     match items.get(at + 1).and_then(|next| item.hidden_by(next, window.scale_factor())) {
                         Some(hidden) => hidden::around(clip, hidden).for_each(|bounds| window.with_content_mask(Some(ContentMask { bounds }), &mut paint)),
@@ -780,12 +819,12 @@ impl Scene {
 }
 
 impl Shape {
-    fn paint(&self, stops: &[Stop], window: &mut Window, cx: &mut gpui::App, last_text: &mut Option<(u32, Rc<text::Block>)>) {
+    fn paint(&self, stops: &[Stop], window: &mut Window, cx: &mut gpui::App, last_text: &mut Option<(u32, Rc<text::Block>)>, letters: &mut text::Letters) {
         match self {
             Shape::Masked(shape, bands) => {
                 let clip = window.content_mask().bounds;
                 for band in bands.iter().filter(|b| b.intersects(&clip)) {
-                    window.with_content_mask(Some(ContentMask { bounds: *band }), |window| shape.paint(stops, window, cx, last_text));
+                    window.with_content_mask(Some(ContentMask { bounds: *band }), |window| shape.paint(stops, window, cx, last_text, letters));
                 }
             }
             Shape::Quad(bounds, radii, fill, edges, border) => {
@@ -834,7 +873,7 @@ impl Shape {
                     *last_text = text::block(*id).map(|block| (*id, block));
                 }
                 if let Some((_, block)) = last_text.as_ref() {
-                    block.paint(*line as usize, *x, *baseline, *scale, *zooms, *opacity, *ink, window, cx);
+                    block.paint_with(*line as usize, *x, *baseline, *scale, *zooms, *opacity, *ink, letters, window, cx);
                 }
             }
             Shape::Image(draw) => draw.paint(window),
@@ -880,6 +919,12 @@ pub fn snapped(edge: Pixels, scale: f32) -> f32 {
     (edge.abs() - 0.5).ceil().copysign(edge)
 }
 
+fn as_painted(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+    let bounds = keep_thin(bounds, scale);
+    let whole = |edge: Pixels| px(snapped(edge, scale) / scale);
+    Bounds::from_corners(bounds.origin.map(whole), bounds.bottom_right().map(whole))
+}
+
 fn keep_thin(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
     let axis = |start: Pixels, length: Pixels| {
         let thin = (0.49..1.).contains(&(f32::from(length) * scale));
@@ -897,16 +942,32 @@ fn stage<T>(f: impl FnOnce(&mut Stage) -> T) -> T {
     STAGE.with_borrow_mut(f)
 }
 
+pub fn forget_glyphs() {
+    stage(|s| s.layers.forget_glyphs());
+}
+
 pub fn image(draw: media::Draw) {
     stage(|s| s.push(Some(draw.bounds), Shape::Image(draw)));
 }
 
-pub fn backdrop(backdrop: Backdrop) {
-    stage(|s| s.push(Some(backdrop.bounds), Shape::Backdrop(Box::new(backdrop))));
+pub fn backdrop(backdrop: Backdrop) -> bool {
+    stage(|s| {
+        if s.fades_part_by_part() {
+            s.push(Some(backdrop.bounds), Shape::Backdrop(Box::new(backdrop)));
+            return true;
+        }
+        soft::paint_below(s, &backdrop)
+    })
 }
 
-pub fn pattern(pattern: Pattern) {
-    stage(|s| s.push(Some(pattern.bounds), Shape::Pattern(Box::new(pattern))));
+pub fn pattern(pattern: Pattern) -> bool {
+    stage(|s| {
+        if s.fades_part_by_part() {
+            s.push(Some(pattern.bounds), Shape::Pattern(Box::new(pattern)));
+            return true;
+        }
+        soft::paint_below(s, &pattern)
+    })
 }
 
 pub fn glass(glass: Glass) {
@@ -1035,7 +1096,7 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
     stage(|s| {
         let bounds = rect(x, y, w, h);
         let curve = take(&mut s.curve);
-        let blend = take(&mut s.blend).filter(|_| s.stops.len() <= MAX_STOPS && loom_glass_supported());
+        let blend = take(&mut s.blend).filter(|_| s.stops.len() <= MAX_STOPS);
         let Some(clip) = s.visible_clip(Some(bounds)) else {
             s.clear_stops(s.stops.len());
             return;
@@ -1044,14 +1105,13 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
         let edges = Edges::all(px(finite(border).max(0.)));
         let radii = corners(a, b, c, d);
         let fill = match blend {
-            Some(blend) => {
-                s.frame.items.push(Item { clip, shape: Shape::Blend(blend, bounds, radii, fill), curve });
+            Some(blend) if s.blend(blend, bounds, radii, fill, clip, curve) => {
                 if edges == Edges::default() {
                     return;
                 }
                 Fill::Solid(rgba(0).into())
             }
-            None => fill,
+            _ => fill,
         };
         let shape = Shape::Quad(bounds, radii, fill, edges, rgba(border_color).into());
         s.frame.items.push(Item { clip, shape, curve });
@@ -1385,7 +1445,7 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
         let path = build(s, style, |path, _| path.with_style(PathStyle::Fill(FillOptions { fill_rule })));
         if let Some(path) = path {
             let fill = s.fill(color);
-            s.layers.record(s.draws_in_software(), s.frame.items.len(), style, &s.steps, &s.dash);
+            s.layers.record(s.keeps_steps(&path.area), s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());
@@ -1413,7 +1473,7 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
         })).flatten();
         if let Some(path) = path {
             let fill = s.fill(color);
-            s.layers.record(s.draws_in_software(), s.frame.items.len(), style, &s.steps, &s.dash);
+            s.layers.record(s.keeps_steps(&path.area), s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());
@@ -1446,6 +1506,9 @@ pub fn loom_path_again(kept: u64, color: u32) -> bool {
         }
         let Some(cached) = s.long_paths.get_mut(&kept).filter(|c| !c.needs_cut(&clip)) else { return false };
         let outline = cached.shown(Some(&clip), || None);
+        if s.keeps_steps(&outline.area) && let Some(cached) = s.long_paths.get(&kept) {
+            s.layers.record(true, s.frame.items.len(), cached.style, &cached.steps, &[]);
+        }
         let fill = s.fill(color);
         s.push(None, Shape::Path(outline, fill));
         true

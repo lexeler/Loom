@@ -55,6 +55,16 @@ final class TypesetterTests: XCTestCase {
         }
     }
 
+    func testThaiLinesEndBetweenWords() {
+        let words = ["เรา", "ไป", "เที่ยว", "ทะเล", "กัน", "ไหม"], text = words.joined()
+        let ends = Set(words.indices.map { words[...$0].joined().utf8.count }), longest = words.map { block($0).widths[0] }.max()!
+        for width in stride(from: longest + 1, through: block(text).widths[0], by: 3) {
+            let made = block(text, width: width)
+            XCTAssertGreaterThan(made.lines, 1)
+            for line in 0..<made.lines { XCTAssertTrue(ends.contains(made.end(line)), "\(lines(made, text)) \(width)") }
+        }
+    }
+
     func testLegacyStrikeUsesTheRunsInkAndCapHeight() throws {
         let large = Face(family: Palette.system, size: 26, weight: 700)
         let red = Ink(1, 0, 0), blue = Ink(0, 0, 1)
@@ -243,6 +253,55 @@ final class TypesetterTests: XCTestCase {
         for _ in 0..<16 { type.sweep() }
         _ = block("some words", width: 40)
         XCTAssertFalse(type.splits.values.first?.first === first)
+    }
+
+    func testAStreamedTextLooksLikeANewOneAtEveryStep() throws {
+        let bold = Face(family: Palette.system, size: 14, weight: 700)
+        let letters = ["a", "word ", " ", "1", "-", "\u{301}", "\r", "\n", "\u{1F468}", "\u{200D}", "\u{1F469}", "\u{1F1FA}", "\u{1F1E6}", "\u{1100}", "\u{1161}",
+                       "\u{5E9}\u{5DC}", "\u{644}", "\u{663}", "\u{65E5}", "ffi", "AV"]
+        var random = SplitMix(state: 11), spans: [Span] = []
+        for step in 0..<400 {
+            if spans.isEmpty || Int.random(in: 0..<6, using: &random) == 0 {
+                spans.append(Span(text: "", face: Bool.random(using: &random) ? face : bold, flags: UInt32.random(in: 0..<2, using: &random),
+                                  ink: Ink(Double(step % 2), 0, 0), gap: step % 5 == 0 ? 3 : 0, kern: step % 7 == 0 ? 0.5 : 0))
+            }
+            spans[spans.count - 1].text += letters.randomElement(using: &random)!
+            if step % 90 == 89 { spans.removeFirst(spans.count / 2) }
+            if step % 3 == 0 { type.sweep() }
+            let key = Typesetter.Key(spans: spans, width: step % 50 == 0 ? 90 : 160, limit: step % 11 == 0 ? 2 : 0)
+            let made = type.block(key), new = try Typesetter(palette: type.palette, images: type.images).block(key)
+            XCTAssertEqual(made.size, new.size, "\(step)")
+            XCTAssertEqual(made.truncated, new.truncated, "\(step)")
+            XCTAssertEqual(made.widths, new.widths, "\(step)")
+            XCTAssertEqual(made.baselines, new.baselines, "\(step)")
+            XCTAssertEqual((0..<made.lines).map { made.start($0)..<made.end($0) }, (0..<new.lines).map { new.start($0)..<new.end($0) }, "\(step)")
+        }
+    }
+
+    func testAStreamedTextDoesNotShapeItsOldRunsAgain() {
+        let bold = Face(family: Palette.system, size: 14, weight: 700), old = "The part that is there"
+        func stream(_ end: String) { _ = type.block(.init(spans: [Span(text: old, face: face), Span(text: end, face: bold)], width: 200)) }
+        stream(" and")
+        for index in 0..<HostTextShaper.capacity { _ = type.shaper.clusters(of: "\(index)", style: type.shaper.style(face)) }
+        for _ in 0..<8 { type.sweep() }
+        stream(" and more")
+        let shaped = Set(type.shaper.paragraphs.known.keys.map(\.text))
+        XCTAssertTrue(shaped.contains(" and more"))
+        XCTAssertFalse(shaped.contains(old))
+    }
+
+    func testAStreamedTextIsForgottenWhenItIsGone() {
+        func stream(_ end: String) { _ = type.block(.init(spans: [Span(text: "one ", face: face), Span(text: end, face: face, kern: 1)], width: 60)) }
+        stream("two")
+        weak var first = type.splits.values.first?.first
+        XCTAssertNotNil(first)
+        for _ in 0..<200 { type.sweep() }
+        XCTAssertNil(first)
+        for index in 0..<200 {
+            stream("\(index)")
+            type.sweep()
+        }
+        XCTAssertLessThanOrEqual(type.splits.values.joined().count, 8)
     }
 
     func testOnlySoMuchSplitTextIsKept() {

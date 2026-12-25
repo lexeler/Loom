@@ -150,4 +150,60 @@ final class GlyphReferenceTests: XCTestCase {
         }
         XCTAssertGreaterThan(inks.count, 1_000)
     }
+
+    func testALaneReadsTheSameLettersFromASheetOfItsOwn() throws {
+        var random = Generator(state: 7), masks = 0
+        let model = Scene3DModel(), shared = RasterGlyphs3D()
+        var g = GlyphGPU()
+        (g.cellFillGrain, g.countSparseInk, g.live) = (F4(0.1, 0.15, 0.2, 0.6), F4(4, 0.3, 1, 0), F4(3, 0, 2, 1))
+        g.codes = SIMD4(0x4443_4241, 0, 0, 0)
+        model.glyphTable = [GlyphGPU(), g]
+        func begin(_ view: SceneView3D) {
+            shared.begin(model, view) { _, _, _, _ in
+                masks += 1
+                return random.image()
+            }
+        }
+        var view = SceneView3D()
+        (view.frost, view.wetness) = (0.4, 0.7)
+        begin(view)
+        var surface = RasterSurface3D(material: RasterSurface3D.glyphs, roughness: 0, metalness: 0)
+        surface.glyph = 1
+        let corners = (0..<3).map { _ in
+            var v = RasterVertex3D(clip: F4(0, 0, 0, 1), world: .zero, normal: .zero, color: .zero, half: .zero)
+            v.glyph = shared.append(RasterGlyphs3D.Vertex(point: random.corner(3), normal: random.corner(1)))
+            return v
+        }
+        let lanes = (0..<2).map { _ in RasterGlyphs3D(sharing: shared) }
+        let triangles = try ([shared] + lanes).map { try XCTUnwrap($0.triangle(corners[0], corners[1], corners[2], surface)) }
+        XCTAssertEqual(Set(triangles.map { ObjectIdentifier($0.atlas) }).count, 3)
+        for triangle in triangles {
+            XCTAssertEqual([triangle.atlas.frost, triangle.atlas.wetness], [0.4, 0.7])
+            XCTAssertEqual(triangle.atlas.time, shared.sheet?.time)
+        }
+        let edge = RasterEdge3D(.zero, .zero), all = SIMDMask<SIMD4<Int32>>(repeating: true)
+        var inks = Set<Float>()
+        for _ in 0..<300 {
+            let t = RasterTriangle3D(a: 0, b: 1, c: 2, surface: 0, turned: false, isEven: false, even: .zero, minX: 0, maxX: 0, minY: 0, maxY: 0,
+                                     edges: (edge, edge, edge), depth: .zero, weight: .zero, weightX: random.corner(0.01), weightY: random.corner(0.01))
+            var shares = RasterQuad3D(.zero)
+            for i in 0..<4 {
+                let share = random.corner(1)
+                (shares.x[i], shares.y[i], shares.z[i]) = (share.x, share.y, share.z)
+            }
+            let marks = triangles.map { $0.sample(shares, t, F4(repeating: 1), world: shares, normal: shares, light: RasterLight3D(), seen: all) }
+            for lane in marks.dropFirst() {
+                XCTAssertEqual(lane.ink, marks[0].ink)
+                XCTAssertEqual(lane.grain, marks[0].grain)
+            }
+            for i in 0..<4 { inks.insert(marks[0].ink[i]) }
+        }
+        XCTAssertGreaterThan(inks.count, 100)
+        let first = try XCTUnwrap(shared.sheet), drawn = masks
+        begin(SceneView3D())
+        XCTAssertEqual(masks, drawn)
+        XCTAssertFalse(shared.sheet === first)
+        XCTAssertEqual(shared.sheet?.texels, first.texels)
+        XCTAssertEqual(shared.sheet?.frost, 0)
+    }
 }

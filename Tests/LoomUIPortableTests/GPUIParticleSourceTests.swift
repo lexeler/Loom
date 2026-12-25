@@ -151,4 +151,222 @@ final class GPUIParticleSourceTests: XCTestCase {
         XCTAssertEqual(run.particles(at: 1.05).count, 1)
     }
 }
+
+  final class GPUIParticleEmitterTests: XCTestCase {
+    private final class Emitter {
+      var active = false
+    }
+
+    private final class Texture: GPUIParticleTexture {
+      let width: Int
+      let height: Int
+
+      init(_ width: Int = 8, _ height: Int = 4) {
+        self.width = width
+        self.height = height
+      }
+    }
+
+    private let runs = GPUIParticleRuns<Emitter, Texture>()
+    private var cache = GPUIParticleTintCache<Texture>()
+
+    private func sample(_ images: [Texture?], rate: Float = 4) -> GPUIParticleSample<Texture> {
+      var sample = GPUIParticleSample<Texture>(
+        position: .zero, size: .zero, shape: "point", outline: false, rects: [], seed: 1)
+      var cell = GPUIParticleCell(
+        birthRate: rate, lifetime: 1, lifetimeRange: 0, emitterBirthRate: 1, emitterLifetime: 1)
+      cell.colorSpeed.w = -1
+      for image in images {
+        sample.append(cell, image: image, contentsScale: 2, velocity: 1, scale: 1, curves: [])
+      }
+      return sample
+    }
+
+    func testInputAppliesEmitterScalesAndSharedCurvesBeforeCellCurves() throws {
+      let rect = CGRect(x: 0, y: 1, width: 3, height: 4)
+      var input = GPUIParticleSample<Texture>(
+        position: .zero, size: .zero, shape: "cuboid", outline: true, rects: [.zero, rect], seed: 9)
+      let shared = try XCTUnwrap(
+        GPUIParticleCurve(keyPath: "color.alpha", values: [0.8], locations: [], additive: false))
+      var cell = GPUIParticleCell(
+        birthRate: -1, lifetime: -1, lifetimeRange: 0.25, emitterBirthRate: 2, emitterLifetime: 3)
+      cell.curves = [
+        try XCTUnwrap(
+          GPUIParticleCurve(keyPath: "color.alpha", values: [0.5], locations: [], additive: false))
+      ]
+      cell.velocity = 5
+      cell.velocityRange = 0.5
+      cell.scaleRange = 0.25
+      cell.scaleSpeed = -1
+      input.append(
+        cell, image: Texture(), contentsScale: 0, velocity: 3, scale: 2, curves: [shared])
+      XCTAssertEqual(input.source.shape, .rectangle)
+      XCTAssertTrue(input.source.outline)
+      XCTAssertEqual(input.source.rects, [rect])
+      let first = try XCTUnwrap(input.source.cells.first)
+      XCTAssertEqual(first.lifetimeRange, 0.75)
+      let active = GPUIParticleCell(
+        birthRate: 7.3, lifetime: 1.11, lifetimeRange: 0.3, emitterBirthRate: 1.2,
+        emitterLifetime: 0.9)
+      XCTAssertEqual(active.birthRate, CGFloat(Float(7.3) * 1.2))
+      XCTAssertEqual(active.lifetime, CGFloat(Float(1.11) * 0.9))
+      XCTAssertEqual(first.size, CGSize(width: 800, height: 400))
+      XCTAssertEqual(
+        [first.birthRate, first.lifetime, first.velocity, first.velocityRange], [0, 0, 15, 1.5])
+      XCTAssertEqual([first.scale, first.scaleRange, first.scaleSpeed], [2, 0.5, -2])
+      XCTAssertEqual(first.curves.map { $0.value(at: 0) }, [0.8, 0.5])
+    }
+
+    func testStoppedRunFadesWithItsOriginalImagesAndMissingSlots() throws {
+      let emitter = Emitter()
+      let replacement = Texture()
+      weak var original: Texture?
+      do {
+        let image = Texture()
+        original = image
+        let start = runs.particles(of: emitter, at: 0, sample: sample([nil, image]))
+        XCTAssertEqual(start.particles.map(\.cell), [0, 1])
+        XCTAssertEqual(start.particles.last?.rect.size, CGSize(width: 4, height: 2))
+      }
+      let stopped = sample([replacement], rate: 0)
+      _ = runs.particles(of: emitter, at: 0.5, sample: stopped)
+      do {
+        let tail = runs.particles(of: emitter, at: 1.25, sample: stopped)
+        XCTAssertTrue(tail.isLive)
+        XCTAssertEqual(tail.particles.map(\.cell), [0, 1])
+        XCTAssertEqual(tail.particles.map(\.opacity), [0.25, 0.25])
+        XCTAssertEqual(tail.images.count, 2)
+        XCTAssertNil(tail.images.first ?? nil)
+        XCTAssertTrue(try XCTUnwrap(tail.images.last ?? nil) === original)
+      }
+      do {
+        let empty = runs.particles(of: emitter, at: 2, sample: stopped)
+        XCTAssertTrue(empty.particles.isEmpty)
+        XCTAssertFalse(empty.isLive)
+      }
+      let next = runs.particles(of: emitter, at: 3, sample: sample([replacement]))
+      XCTAssertNil(original)
+      XCTAssertTrue((next.images.first ?? nil) === replacement)
+      XCTAssertEqual(next.particles.count, 1)
+    }
+
+    func testOnlyStoppedEmittersWakeAndEachRestartIsReportedOnce() {
+      let stopped = Emitter()
+      let running = Emitter()
+      _ = runs.particles(of: running, at: 0, sample: sample([nil]))
+      _ = runs.particles(of: stopped, at: 0, sample: sample([]))
+      func poll() -> [ObjectIdentifier] {
+        runs.restarted {
+          XCTAssertTrue($0 === stopped)
+          return $0.active
+        }
+      }
+      XCTAssertEqual(poll(), [])
+      for _ in 0..<2 {
+        stopped.active = true
+        XCTAssertEqual(poll(), [ObjectIdentifier(stopped)])
+        XCTAssertEqual(poll(), [])
+        stopped.active = false
+        XCTAssertEqual(poll(), [])
+      }
+      _ = runs.particles(of: stopped, at: 1, sample: sample([nil]))
+      _ = runs.particles(of: stopped, at: 2, sample: sample([]))
+      stopped.active = true
+      XCTAssertEqual(poll(), [ObjectIdentifier(stopped)])
+    }
+
+    func testEmitterIsWeakAndOnlyDeadEntriesLoseTheirImagesEvery120Frames() {
+      let live = Emitter()
+      _ = runs.particles(of: live, at: 0, sample: sample([Texture()]))
+      for _ in 0..<2 {
+        weak var owner: Emitter?
+        weak var held: Texture?
+        do {
+          let emitter = Emitter()
+          let image = Texture()
+          owner = emitter
+          held = image
+          _ = runs.particles(of: emitter, at: 0, sample: sample([image]))
+          _ = runs.particles(of: emitter, at: 0.25, sample: sample([]))
+        }
+        XCTAssertNil(owner)
+        XCTAssertTrue(
+          runs.restarted { _ in
+            XCTFail()
+            return true
+          }.isEmpty)
+        for _ in 0..<119 { runs.beginFrame() }
+        XCTAssertNotNil(held)
+        runs.beginFrame()
+        XCTAssertNil(held)
+      }
+      let tail = runs.particles(of: live, at: 0.5, sample: sample([]))
+      XCTAssertEqual(tail.particles.count, 3)
+    }
+
+    func testReplacementDoesNotInheritThePreviousRunOrItsImages() {
+      do {
+        let first = Emitter()
+        _ = runs.particles(of: first, at: 0, sample: sample([Texture()]))
+      }
+      let emitter = Emitter()
+      let empty = runs.particles(of: emitter, at: 0.25, sample: sample([]))
+      XCTAssertTrue(empty.images.isEmpty)
+      XCTAssertFalse(empty.isLive)
+      let next = runs.particles(of: emitter, at: 0.5, sample: sample([nil]))
+      XCTAssertEqual(next.particles.count, 1)
+    }
+
+    func testWhiteBypassesDrawingAndTintHitsUseImageIdentityAndMaskedRGB() {
+      let source = Texture()
+      let result = Texture()
+      var draws: [UInt32] = []
+      func tint(_ image: Texture, _ color: UInt32) -> Texture? {
+        cache.image(image, tinted: color) {
+          draws.append($0)
+          return result
+        }
+      }
+      XCTAssertTrue(tint(source, 0xFFFF_FFFF) === source)
+      XCTAssertTrue(tint(source, 0xF9A7_17FF) === result)
+      XCTAssertTrue(tint(source, 0xFFA0_1000) === result)
+      XCTAssertTrue(tint(Texture(), 0xFFA0_1000) === result)
+      XCTAssertTrue(tint(source, 0xF7A0_1000) === result)
+      XCTAssertEqual(draws, [0xF8A0_1000, 0xF8A0_1000, 0xF0A0_1000])
+    }
+
+    func testAreaLimitAndFailedDrawingLeaveNoEntry() {
+      for image in [Texture(0, 1), Texture(1, -1), Texture(262_145, 1), Texture(.max, 2)] {
+        XCTAssertNil(cache.image(image, tinted: 0) { _ in Texture() })
+      }
+      let source = Texture(512, 512)
+      let made = Texture()
+      var attempts = 0
+      func draw(_ tint: UInt32) -> Texture? {
+        attempts += 1
+        return attempts == 1 ? nil : made
+      }
+      XCTAssertNil(cache.image(source, tinted: 0, draw: draw))
+      XCTAssertTrue(cache.image(source, tinted: 0, draw: draw) === made)
+      XCTAssertTrue(cache.image(source, tinted: 0, draw: draw) === made)
+      XCTAssertEqual(attempts, 2)
+    }
+
+    func testTintCacheRetainsBothImagesAndEvictsInInsertionOrderOnEntry129() {
+      weak var source: Texture?
+      weak var result: Texture?
+      do {
+        let first = Texture()
+        source = first
+        result = cache.image(first, tinted: 0) { _ in Texture() }
+        for _ in 1..<128 { _ = cache.image(Texture(), tinted: 0) { _ in Texture() } }
+        XCTAssertTrue(cache.image(first, tinted: 0) { _ in nil } === result)
+      }
+      XCTAssertNotNil(source)
+      XCTAssertNotNil(result)
+      _ = cache.image(Texture(), tinted: 0) { _ in Texture() }
+      XCTAssertNil(source)
+      XCTAssertNil(result)
+    }
+  }
 #endif

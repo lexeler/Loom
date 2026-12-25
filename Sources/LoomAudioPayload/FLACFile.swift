@@ -45,6 +45,8 @@ struct FLACFile {
         let longest = min(limits.maxFrames(sampleRate: rate), max(0, limits.maxPayloadBytes - LoomAudioPayload.headerSize) / 4 / channels)
         guard total <= longest else { throw LoomAudioPayloadError.limitExceeded }
         var planes = [[Float]](repeating: [], count: channels), offset = audio, last: FLACFrame?
+        let likely = min(total, bytes.count * 8 / channels)
+        for channel in planes.indices { planes[channel].reserveCapacity(channel == 0 ? likely * channels : likely) }
         var decoder = FLACDecoder(bytes, channels: channels, depth: depth, longestBlock: longestBlock)
         while total > 0 ? planes[0].count < total : !isTail(at: offset) {
             let frame = try header(at: offset)
@@ -129,16 +131,33 @@ enum FLACStereo: Int {
 }
 
 enum FLACChecksum {
-    private static let table: [UInt16] = (0..<256).map { index in
-        (0..<8).reduce(UInt16(index) << 8) { value, _ in value << 1 ^ (value & 0x8000 == 0 ? 0 : 0x8005) }
-    }
+    private static let table: [UInt16] = {
+        var table = (0..<256).map { index in
+            (0..<8).reduce(UInt16(index) << 8) { value, _ in value << 1 ^ (value & 0x8000 == 0 ? 0 : 0x8005) }
+        }
+        for index in 256..<2048 { table.append(table[index - 256] << 8 ^ table[Int(table[index - 256] >> 8)]) }
+        return table
+    }()
 
     static func header(_ bytes: ArraySlice<UInt8>) -> Int {
         Int(bytes.reduce(UInt8(0)) { value, byte in (0..<8).reduce(value ^ byte) { value, _ in value << 1 ^ (value & 128 == 0 ? 0 : 7) } })
     }
 
-    static func frame(_ bytes: ArraySlice<UInt8>) -> Int {
+    static func frame(_ bytes: [UInt8], _ range: Range<Int>) -> Int {
         let table = table
-        return Int(bytes.reduce(UInt16(0)) { value, byte in value << 8 ^ table[Int(value >> 8 ^ UInt16(byte))] })
+        precondition(range.lowerBound >= 0 && range.upperBound <= bytes.count && table.count == 2048)
+        var value: UInt16 = 0, index = range.lowerBound
+        while index &+ 8 <= range.upperBound {
+            let first = Int(value &>> 8 ^ UInt16(bytes[index])), second = Int(value & 255 ^ UInt16(bytes[index &+ 1]))
+            let near = table[1792 &+ first] ^ table[1536 &+ second] ^ table[1280 &+ Int(bytes[index &+ 2])] ^ table[1024 &+ Int(bytes[index &+ 3])]
+            let far = table[768 &+ Int(bytes[index &+ 4])] ^ table[512 &+ Int(bytes[index &+ 5])] ^ table[256 &+ Int(bytes[index &+ 6])] ^ table[Int(bytes[index &+ 7])]
+            value = near ^ far
+            index &+= 8
+        }
+        while index < range.upperBound {
+            value = value &<< 8 ^ table[Int(value &>> 8 ^ UInt16(bytes[index]))]
+            index &+= 1
+        }
+        return Int(value)
     }
 }

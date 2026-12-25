@@ -90,37 +90,24 @@ final class FrameCommitSchedulerTests: XCTestCase {
         scheduler.exitFrame()
     }
 
-    func testTimedWorkOrderingAndAnimationRejection() {
+    func testAnimationsEndWithTheirLastTrack() {
+        func track(repeatCount: Double = 0, repeatDuration: Double = 0, autoreverses: Bool = false, speed: Double = 1, startTime: Double? = 10, duration: Double = 0.5) -> LoomAnimationTimingTrack {
+            LoomAnimationTimingTrack(repeatCount: repeatCount, repeatDuration: repeatDuration, autoreverses: autoreverses, speed: speed, startTime: startTime, duration: duration)
+        }
+        XCTAssertEqual(LoomAnimationTimingTrack.end(of: [], now: 10), 10)
+        XCTAssertEqual(LoomAnimationTimingTrack.end(of: [track(speed: 2, duration: 1), track(startTime: nil, duration: 0.25)], now: 10), 10.5)
+        for endless in [track(repeatCount: 1), track(repeatDuration: 2), track(autoreverses: true), track(speed: 0)] {
+            XCTAssertNil(LoomAnimationTimingTrack.end(of: [track(), endless], now: 10))
+        }
+    }
+
+    func testTimedWorkRunsInTheOrderItIsDue() {
         var scheduler = LoomFrameCommitScheduler()
         XCTAssertFalse(scheduler.scheduleInNextFrame(now: 1) {})
-        XCTAssertFalse(scheduler.scheduleAfterAnimations(now: 1, tracks: []) {})
 
         scheduler.beginFrames()
         var order: [String] = []
-        XCTAssertFalse(scheduler.scheduleAfterAnimations(
-            now: 10,
-            tracks: [LoomAnimationTimingTrack(repeatCount: 1, repeatDuration: 0, autoreverses: false, speed: 1, startTime: 10, duration: 0.5)]
-        ) { order.append("bad-repeat") })
-        XCTAssertFalse(scheduler.scheduleAfterAnimations(
-            now: 10,
-            tracks: [LoomAnimationTimingTrack(repeatCount: 0, repeatDuration: 2, autoreverses: false, speed: 1, startTime: 10, duration: 0.5)]
-        ) { order.append("bad-repeat-duration") })
-        XCTAssertFalse(scheduler.scheduleAfterAnimations(
-            now: 10,
-            tracks: [LoomAnimationTimingTrack(repeatCount: 0, repeatDuration: 0, autoreverses: true, speed: 1, startTime: 10, duration: 0.5)]
-        ) { order.append("bad-autoreverse") })
-        XCTAssertFalse(scheduler.scheduleAfterAnimations(
-            now: 10,
-            tracks: [LoomAnimationTimingTrack(repeatCount: 0, repeatDuration: 0, autoreverses: false, speed: 0, startTime: 10, duration: 0.5)]
-        ) { order.append("bad-speed") })
-
-        XCTAssertTrue(scheduler.scheduleAfterAnimations(
-            now: 10,
-            tracks: [
-                LoomAnimationTimingTrack(repeatCount: 0, repeatDuration: 0, autoreverses: false, speed: 2, startTime: 10, duration: 1.0),
-                LoomAnimationTimingTrack(repeatCount: 0, repeatDuration: 0, autoreverses: false, speed: 1, startTime: nil, duration: 0.25),
-            ]
-        ) { order.append("after") })
+        XCTAssertTrue(scheduler.scheduleInNextFrame(now: 10.5) { order.append("after") })
         XCTAssertTrue(scheduler.scheduleInNextFrame(now: 10.1) { order.append("next") })
         XCTAssertEqual(scheduler.pendingTimedCount, 2)
 

@@ -1,6 +1,7 @@
 #if os(Windows) && LOOM_PLATFORM_SERVICES
 import CLoomHost
 import Foundation
+import LoomAudioPayload
 import PlatformServices
 import PlatformWindows
 
@@ -23,12 +24,18 @@ final class HostSounds: WindowsSoundHost {
         return makeSound(fileURL: media.appendingPathComponent((Self.names[name] ?? name) + ".wav"), byReference: true)
     }
 
-    func makeSound(fileURL: URL, byReference: Bool) -> WindowsSoundPlayback? {
-        guard let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= WindowsFeedback.defaultMaxSoundDataBytes else { return nil }
-        return (try? Data(contentsOf: fileURL)).flatMap(makeSound(data:))
+    func makeSound(fileURL: URL, byReference: Bool) -> WindowsSoundPlayback? { read(fileURL).flatMap(makeSound(data:)) }
+
+    func makeRepeatingSound(fileURL: URL, repeats: Int) -> WindowsSoundPlayback? {
+        read(fileURL).flatMap { $0.isEmpty ? nil : HostSound($0, repeats: Int32(clamping: repeats)) }
     }
 
-    func makeSound(data: Data) -> WindowsSoundPlayback? { data.isEmpty ? nil : HostSound([UInt8](data)) }
+    private func read(_ fileURL: URL) -> Data? {
+        guard let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= WindowsFeedback.defaultMaxSoundDataBytes else { return nil }
+        return try? Data(contentsOf: fileURL)
+    }
+
+    func makeSound(data: Data) -> WindowsSoundPlayback? { data.isEmpty ? nil : HostSound(data) }
 }
 
 extension HostSounds: WindowsCursorHost {
@@ -36,19 +43,34 @@ extension HostSounds: WindowsCursorHost {
     func setCursorVisible(_ visible: Bool) { loom_cursor_visible(visible) }
 }
 
-private final class HostSound: WindowsSoundPlayback {
-    private let bytes: [UInt8]
+final class HostSound: WindowsSoundPlayback {
+    private let data: Data
+    private let repeats: Int32
     private var id: UInt32 = 0
+    var isDecodedHere: Bool { loom_sound_holds(id) }
     var volume: Float = 1 {
         didSet { loom_sound_volume(id, volume) }
     }
 
-    init(_ bytes: [UInt8]) { self.bytes = bytes }
+    init(_ data: Data, repeats: Int32 = 0) {
+        self.data = data
+        self.repeats = repeats
+    }
 
     func play() -> Bool {
         stop()
-        id = loom_play_bytes(bytes, bytes.count, volume)
-        return id != 0
+        id = loom_sound_open(volume)
+        guard id != 0 else { return false }
+        DecodedSounds.shared.load(data, repeating: repeats != 0, isWanted: { [id] in loom_sound_holds(id) }) { [data, repeats, id] sound in
+            if let sound {
+                loom_start_samples(id, sound.samples, sound.samples.count, UInt32(sound.channels), UInt32(sound.sampleRate), repeats)
+            } else if repeats != 0 {
+                loom_sound_stop(id)
+            } else {
+                loom_start_bytes(id, [UInt8](data), data.count)
+            }
+        }
+        return true
     }
 
     @discardableResult

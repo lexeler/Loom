@@ -27,9 +27,7 @@ struct LoomTextFindScope {
         guard list.isLazy, !list.isInactiveAlternative, list.layoutParent?.kind == .list, !list.isLazyGrid,
               !runtime.hasLazyRowResources else { return false }
         return isShown(list, in: runtime.root) { element in
-            let style = element.style
-            return !style.hasNonShapeEffects && (!style.clip || element.kind.isScroll)
-                && style.scale == 1 && style.scaleX == 1 && style.scaleY == 1 && style.rotation == 0
+            !element.style.movesFindText && (!element.style.clip || element.kind.isScroll)
         }
     }
 
@@ -42,4 +40,8 @@ struct LoomTextFindScope {
         }
         return false
     }
+}
+
+extension ElementStyle {
+    var movesFindText: Bool { hasNonShapeEffects || scale != 1 || scaleX != 1 || scaleY != 1 || rotation != 0 }
 }

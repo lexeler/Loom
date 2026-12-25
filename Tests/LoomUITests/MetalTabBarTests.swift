@@ -701,10 +701,33 @@ final class MetalTabBarTests: XCTestCase {
         XCTAssertEqual(floored.parameters(canvas: CGSize(width: 10, height: 10), scale: 2, gamma: 2.2)[74], 1)
     }
 
+    func testTheFringesLeavePixelsAloneWhoseCenterIsOutsideTheLens() {
+        let half = CGFloat(0.5)
+        let lens = GlassTabLens(rect: CGRect(x: 10 + half * 0.6, y: 4, width: 90, height: 60 + half * 0.4), size: CGSize(width: 90, height: 60), optics: 1, progress: 1)
+        XCTAssertEqual(GlassTabLens.wholePixels(lens.rect, scale: 2), [21, 8, 201, 128])
+        XCTAssertEqual(lens.missedEdges(scale: 2, origin: [0, 0], size: [400, 200]), [[20, 7, 1, 122], [201, 7, 1, 122], [20, 7, 182, 1], [20, 128, 182, 1]])
+        XCTAssertEqual(lens.missedEdges(scale: 2, origin: [21, 8], size: [180, 120]), [])
+    }
+
     func testTheLensBendsOnlyWholePixelsInsideItself() {
         let tabs = GlassTabLens(rect: CGRect(x: 10, y: 4, width: 90, height: 60), size: CGSize(width: 90, height: 60), optics: 1, progress: 1)
         XCTAssertEqual(tabs.backdrop(canvas: [400, 80], scale: 2)?.parameters(scale: 2).last, 1)
         XCTAssertEqual(tabs.icons(canvas: [400, 80], scale: 2).first?.parameters(scale: 2).last, 0)
+    }
+
+    func testThePictureWithoutThePressKeepsTheRim() throws {
+        guard LoomShaders.isAvailable, let pipelines = LoomMetalGlassPipelines.shared else { throw XCTSkip("Metal glass pipelines unavailable") }
+        let plan = LoomMetalGlassGroup.Plan(try XCTUnwrap(GlassProgramBuilder.lensPlan(rect: CGRect(x: 20, y: 20, width: 93, height: 70), canvas: [200, 120], scale: 2)))
+        let side = LoomMetalGlassPipelines.surfaceDescriptor(plan.width, plan.height)
+        let backdrop = try XCTUnwrap(pipelines.device.makeTexture(descriptor: side))
+        let gray = [UInt8](repeating: 120, count: plan.width * plan.height * 4)
+        backdrop.replace(region: MTLRegionMake2D(0, 0, plan.width, plan.height), mipmapLevel: 0, withBytes: gray, bytesPerRow: plan.width * 4)
+        for keepsRim in [true, false] {
+            let unpressed = try XCTUnwrap(pipelines.device.makeTexture(descriptor: side))
+            let whole = try XCTUnwrap(pipelines.render(plan, backdrop: backdrop, overlay: nil, keepComposite: true,
+                                                       content: { pipelines.copy($0, from: $1, to: unpressed) }, rimmed: keepsRim ? { unpressed } : nil, finish: { _, _ in true }))
+            XCTAssertEqual(try bytes(LoomShaders.readBack(whole)).data == bytes(LoomShaders.readBack(unpressed)).data, keepsRim)
+        }
     }
 
     func testTheGlassPartsAddUpToTheWholeGlass() throws {

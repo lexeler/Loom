@@ -18,6 +18,12 @@ final class GPUIMirrorSpaceTests: XCTestCase {
         }
     }
 
+    private func assertEqual(_ a: CGAffineTransform, _ b: CGAffineTransform, line: UInt = #line) {
+        for (x, y) in [(a.a, b.a), (a.b, b.b), (a.c, b.c), (a.d, b.d), (a.tx, b.tx), (a.ty, b.ty)] {
+            XCTAssertEqual(x, y, accuracy: 1e-9, line: line)
+        }
+    }
+
     func testAPlainLayerIsPlacedByItsAnchor() {
         let space = GPUIMirrorSpace(local: CGAffineTransform(scaleX: 2, y: 2), clip: .zero)
         let child = space.child(layer(), of: GPUILayerGeometry())
@@ -42,9 +48,25 @@ final class GPUIMirrorSpaceTests: XCTestCase {
             container.isTransformLayer = true
             let below = GPUIMirrorSpace(clip: .zero).child(container, of: GPUILayerGeometry()).space
             XCTAssertNotNil(below.projection)
-            let projected = below.child(own, of: GPUILayerGeometry()).space.local
-            for (x, y) in [(affine.a, projected.a), (affine.b, projected.b), (affine.c, projected.c), (affine.d, projected.d), (affine.tx, projected.tx), (affine.ty, projected.ty)] {
-                XCTAssertEqual(x, y, accuracy: 1e-9)
+            assertEqual(affine, below.child(own, of: GPUILayerGeometry()).space.local)
+        }
+    }
+
+    func testAPlainLayerIsPlacedLikeOneInAProjectedSpace() {
+        var container = GPUILayerGeometry()
+        container.isTransformLayer = true
+        for (flipped, flips) in [(true, false), (true, true), (false, false), (false, true)] {
+            let outer = GPUIMirrorSpace(local: CGAffineTransform(a: 1.5, b: 0.5, c: -0.25, d: 2, tx: 7, ty: -3), surface: CGAffineTransform(translationX: 4, y: 9),
+                                        clip: CGRect(x: 1, y: 2, width: 30, height: 40), flipped: flipped)
+            let own = layer { $0.bounds.origin = CGPoint(x: 5, y: -8); $0.anchor = CGPoint(x: 0.2, y: 0.7); $0.isFlipped = flips }
+            let plain = outer.child(own, of: GPUILayerGeometry()).space
+            let projected = outer.child(container, of: GPUILayerGeometry()).space.child(own, of: GPUILayerGeometry()).space
+            assertEqual(plain.local, projected.local)
+            for space in [plain, projected] {
+                XCTAssertEqual(space.surface, outer.surface)
+                XCTAssertEqual(space.clip, outer.clip)
+                XCTAssertEqual(space.flipped, flipped != flips)
+                XCTAssertNil(space.projection)
             }
         }
     }

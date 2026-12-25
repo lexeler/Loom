@@ -1,7 +1,6 @@
 use crate::effects::Packet;
 use gpui::{
-    Background, ContentMask, FillOptions, FillRule, PaintedPath, PathStyle, ScaledPixels, point, px,
-    rgba,
+    ContentMask, FillOptions, FillRule, PaintedPath, PathStyle, ScaledPixels, point, px, rgba,
 };
 use std::rc::Rc;
 use tiny_skia_path::{
@@ -657,12 +656,7 @@ pub(crate) fn outline(
     Some(Some((path, rule)))
 }
 
-fn fill(
-    path: &Path,
-    fill_rule: FillRule,
-    mask: ContentMask<ScaledPixels>,
-    background: Background,
-) -> Option<PaintedPath> {
+fn fill(path: &Path, fill_rule: FillRule) -> Option<gpui::Path> {
     let mut builder =
         gpui::PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule }));
     let at = |p: Point| point(px(p.x), px(p.y));
@@ -675,21 +669,23 @@ fn fill(
             PathSegment::Close => builder.close(),
         }
     }
+    builder.build().ok()
+}
+
+/// Builds the shape of an outline, or None if it leaves the range of numbers.
+pub(crate) fn shape(
+    (path, fill_rule): Outline,
+    [a, b, c, d, tx, ty]: [f32; 6],
+) -> Option<gpui::Path> {
+    let path = path.transform(Transform::from_row(a, b, c, d, tx, ty))?;
+    fill(&path, fill_rule)
+}
+
+pub(crate) fn paint(shape: gpui::Path, color: u32, mask: ContentMask<ScaledPixels>) -> PaintedPath {
     let clip = ContentMask {
         bounds: mask.bounds.map(|v| px(v.0)),
     };
-    Some(PaintedPath::new(builder.build().ok()?, 1., clip, background))
-}
-
-/// Builds the tiles of an outline, or None if it leaves the range of numbers.
-pub(crate) fn build(
-    (path, fill_rule): Outline,
-    color: u32,
-    [a, b, c, d, tx, ty]: [f32; 6],
-    mask: ContentMask<ScaledPixels>,
-) -> Option<PaintedPath> {
-    let path = path.transform(Transform::from_row(a, b, c, d, tx, ty))?;
-    fill(&path, fill_rule, mask, rgba(color).into())
+    PaintedPath::new(shape, 1., clip, rgba(color).into())
 }
 
 #[cfg(test)]

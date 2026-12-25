@@ -1,3 +1,4 @@
+import CLoomHost
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -8,9 +9,11 @@ struct GlyphEdges: Equatable {
     var start: Int
     var backwards = false
     var glyphs = 1
+    var emoji = false
 
     mutating func join(_ other: GlyphEdges) {
         glyphs += other.glyphs
+        emoji = emoji || other.emoji
         guard other.right > other.left else { return }
         (left, right) = right > left ? (min(left, other.left), max(right, other.right)) : (other.left, other.right)
     }
@@ -52,6 +55,8 @@ struct LaidText {
 }
 
 struct TextQueries {
+    static let emojiFont = "ColorEmoji"
+
     private struct Piece {
         let line: Int
         let bytes: Range<Int>
@@ -78,6 +83,13 @@ struct TextQueries {
         self.init(lay: { type.laid($0, style: $1, lineFont: $2, maxWidth: $3, lineLimit: $4) })
     }
 
+    private static let unhosted = DispatchQueue(label: "loom.desktop.unhosted-text")
+    private static let unhostedType = try? makeUnhosted()
+
+    private static func makeUnhosted() throws -> Typesetter {
+        try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
+    }
+
     static let install: Void = {
         typealias Query = (TextQueries, [Value]) -> Value
         let queries: [String: Query] = [
@@ -88,8 +100,21 @@ struct TextQueries {
         for (name, query) in queries {
             let known = LoomStandardLibrary.environmentQueries[name]
             LoomStandardLibrary.environmentQueries[name] = { args, environment in
-                guard let type = (environment as? Environment)?.type else { return known?(args, environment) ?? .null }
-                return query(TextQueries(type), args)
+                if let type = (environment as? Environment)?.type { return query(TextQueries(type), args) }
+                if let answer = known?(args, environment), answer != .null { return answer }
+                func answer(_ type: Typesetter) -> Value {
+                    let measures = ["text.measure", "text.size", "text.drawingSize"].contains(name)
+                    return (measures ? LoomTextMeasure.hostMeasurement(name, args, layout: type) : nil) ?? query(TextQueries(type), args)
+                }
+                if loom_ink_begin() {
+                    defer { loom_ink_end() }
+                    return (try? makeUnhosted()).map(answer) ?? .null
+                }
+                return unhosted.sync {
+                    guard let type = unhostedType else { return .null }
+                    defer { type.sweep() }
+                    return answer(type)
+                }
             }
         }
     }()
@@ -202,7 +227,7 @@ struct TextQueries {
                     "text": .string(text), "index": .int(unit), "length": .int(token ? 0 : text.utf16.count), "line": .int(piece.line),
                     "x": .double(edges.left), "caret": .double(edges.backwards ? edges.right : edges.left), "caretEnd": .double(edges.backwards ? edges.left : edges.right),
                     "width": .double(edges.right - edges.left), "top": .double(Double(piece.line) * block.height), "baseline": .double(block.baselines[piece.line]),
-                    "truncation": .bool(token), "font": .string(face.family), "size": .double(face.size), "glyphs": .int(edges.glyphs), "glyphIndex": .int(index),
+                    "truncation": .bool(token), "font": .string(edges.emoji ? Self.emojiFont : face.family), "size": .double(face.size), "glyphs": .int(edges.glyphs), "glyphIndex": .int(index),
                     "lineAscent": .double(block.ascent), "lineDescent": .double(block.descent),
                 ]))
                 index += edges.glyphs

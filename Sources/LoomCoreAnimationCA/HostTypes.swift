@@ -346,9 +346,7 @@ public enum LoomMotionPreferences {
 public extension LoomHost {
     var appKitView: NSView? { self as? NSView }
 
-    internal var drawsSystemMaterial: Bool { self is NSVisualEffectView }
-
-    func move(to frame: CGRect, duration: TimeInterval, timing: CAMediaTimingFunction, implicitly: Bool = false, completion: (() -> Void)? = nil) {
+    func move(to frame: CGRect, duration: TimeInterval, timing: CAMediaTimingFunction, completion: (() -> Void)? = nil) {
         guard duration > 0, let view = appKitView else {
             self.frame = frame
             completion?()
@@ -357,7 +355,6 @@ public extension LoomHost {
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
             context.timingFunction = timing
-            if implicitly { context.allowsImplicitAnimation = true }
             view.animator().frame = frame
         }, completionHandler: completion)
     }
@@ -434,6 +431,7 @@ package extension NSView {
 
 public extension LoomHostLayer {
     var appKitLayer: CALayer? { self as? CALayer }
+    var owningHost: LoomHost? { appKitLayer.flatMap { sequence(first: $0, next: \.superlayer).lazy.compactMap { $0.delegate as? NSView }.first } }
 }
 
 public extension Element {
@@ -592,6 +590,12 @@ extension CALayer {
         if let blur = delegate as? NSVisualEffectView { return .blur(withinWindow: blur.blendingMode == .withinWindow) }
         if #available(macOS 26.0, *), let glass = delegate as? NSGlassEffectView { return .glass(cornerRadius: glass.cornerRadius) }
         return nil
+    }
+
+    package var hostGlass: (content: CALayer?, tint: CGColor?)? {
+        guard #available(macOS 26.0, *) else { return nil }
+        if let glass = delegate as? NSGlassEffectView { return (glass.contentView?.layer, glass.tintColor?.cgColor) }
+        return (delegate as? NSGlassEffectContainerView).map { ($0.contentView?.layer, nil) }
     }
 
     package var hostWindowBackground: CGColor {

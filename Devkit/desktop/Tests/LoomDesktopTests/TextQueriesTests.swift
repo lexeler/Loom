@@ -89,6 +89,15 @@ final class TextQueriesTests: XCTestCase {
         }
     }
 
+    func testAColorEmojiNamesItsFontAndLettersKeepTheirs() throws {
+        prepareDesktopText()
+        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)))
+        let list = queries.clusters(["a🐱🐶b", 50]), fonts = column(list, "font").compactMap(\.asString)
+        XCTAssertEqual(column(list, "text"), ["a", "🐱", "🐶", "b"])
+        XCTAssertEqual(fonts.map { $0.contains("ColorEmoji") }, [false, true, true, false])
+        XCTAssertEqual(fonts.first, fonts.last)
+    }
+
     func testQueriesRejectMoreSpansThanTheRendererCanRead() {
         let input = Value.list(Array(repeating: ["text": "a"], count: LoomSpans.maxSpans + 1))
         let text = queries(Grid(ranges: [0..<1]))
@@ -267,6 +276,23 @@ final class TextQueriesTests: XCTestCase {
             let values = try XCTUnwrap(shown[id])
             XCTAssertEqual(values.count, expected.count, id)
             for (value, wanted) in zip(values, expected) { XCTAssertEqual(value, wanted, accuracy: 1e-4, id) }
+        }
+    }
+
+    func testADocumentWithoutAScreenMeasuresItsTextToo() throws {
+        prepareDesktopText()
+        let source = """
+        import text
+        state size = [0, 0, 0]
+        on measure(words, width) { size = text.measure(words, 13, width) }
+        Rect()
+        """
+        let document = try LoomCompiler.compile(source), hosted = try Screen(document: document, title: "", size: CGSize(width: 10, height: 10), state: [:]), alone = LoomRuntime(document: document, libraries: .standard, trust: .app)
+        for arguments: [Value] in [["One line", 400], ["Several words that need more than one line", 90]] {
+            hosted.runtime.handle("measure", arguments)
+            alone.handle("measure", arguments)
+            XCTAssertEqual(alone.value(of: "size"), hosted.runtime.value(of: "size"))
+            XCTAssertGreaterThan(alone.value(of: "size")?.asList?.last?.asInt ?? 0, 0)
         }
     }
 

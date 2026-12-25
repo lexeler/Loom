@@ -115,7 +115,7 @@ extension Painter {
 
     func bodyMask(_ e: Element, _ bounds: CGRect) -> ElementMask? {
         guard let bodies, case let .body(outline)? = bodies.softBody(of: e)?.form, let placed = bodies.placement(of: e) else { return nil }
-        let x = e.frame.midX + placed.shift.x, y = e.frame.midY + placed.shift.y
+        let x = e.layerFrame.midX + placed.shift.x, y = e.layerFrame.midY + placed.shift.y
         return .outline(outline.map { CGPoint(x: bounds.midX + $0.x - x, y: bounds.midY + $0.y - y) })
     }
 }

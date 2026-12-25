@@ -33,6 +33,7 @@ The built-in functions every document can call without an import: collections, n
 - `symbolAvailable(name)` is true when the SF Symbol exists on this Mac (always false before macOS 11; in LoomDesktop, when `--icons` or `--media` has a picture of that name or, on macOS, the system has the symbol), so a document can show other content where it is missing: `if symbolAvailable("lock.shield.fill") { Image("lock.shield.fill").symbol(size: 15) } else { Text("On") }`.
 - `imageSize(name)` is `[width, height]` in points of the image the host draws for a theme or host image name at its natural size (what an unframed `Image(name)` measures), or `nil` when the host does not know it; `loom shot` and `loom test` answer from the exported theme images.
 - `utf16(text)` (`length`) is the length in UTF-16 units (`utf16("😀a")` is 3), as a host counts a length limit; it is not an index for `substring`.
+- `keyLabel(text)` writes the key symbols in `text` the way the computer names its keys: `keyLabel("⇧⌘F")` is `⇧⌘F` on a Mac and `Ctrl+Shift+F` on Linux and Windows, and a sentence keeps its words (`keyLabel("Send with ⌘ + Enter")` is `Send with Ctrl + Enter`). Menu items don't need it: their `key` is written this way already.
 - Whitespace and Unicode scalars: `splitWhitespace(text)` splits at runs of Unicode whitespace (tabs, newlines, no-break and ideographic spaces, as Swift `Character.isWhitespace`) and drops empty pieces, so `lower(join(splitWhitespace(query), " "))` collapses a typed search query. `trim` strips the same characters only at the ends.
   `codepoints(text)` lists the Unicode scalar values (`codepoints("👍🏽")` is `[128077, 127997]`) and `fromCodepoints(values)` builds the string back, or `nil` for a value that is not a scalar.
 - Emoji: `emojiStripSkinTone(e)` removes skin tone modifiers (U+1F3FB…U+1F3FF) and U+FE0F. `emojiNormalize(e)` adds U+FE0F after scalars that default to text presentation (`emojiNormalize("❤")` is `"❤️"`).
@@ -65,8 +66,16 @@ Functions can also use method syntax, for example `names.unique().join(", ")`.
 To trim what is not a letter, mark or number from both ends: `regexExtract(text, "[\\p{L}\\p{M}\\p{N}]((.|\\n|\\r)*[\\p{L}\\p{M}\\p{N}])?") ?? ""`.
 A regex searches for a substring unless anchored. Extraction includes empty matches.
 For example, `regexFindAll("receipt", "$")` returns `[""]` with one match at the end.
-It supports literals, dot,
-character classes and ranges, grouping, alternation, `^$`, `?*+`, and escapes such as `\\d`.
+
+| In a pattern | |
+|---|---|
+| Supported | Literals; `.` for all but `\\n` and `\\r`; classes and ranges, as in `[a-z_]` and `[^0-9]`; groups `(…)`; alternatives with a vertical bar; `^` and `$` for the very start and end; `?`, `*`, `+`, `{2}`, `{2,}`, `{2,5}` |
+| Escapes | `\\d`, `\\D`, `\\w`, `\\W`, `\\s`, `\\S`; `\\b`, `\\B`; `\\p{L}`, `\\p{M}`, `\\p{N}` and the same with `\\P`; `\\n`, `\\r`, `\\t`; a backslash before a sign of this list and before `-`. |
+| Not supported | Groups without a capture `(?:…)` or with a name, flags such as `(?i)`, lookaround, back references, lazy `a+?` and possessive `a++`, `\\D`, `\\W`, `\\S` and `\\P` in a class, and any other backslash, such as `\\/`. For any character write a group of `.`, `\\n` and `\\r`, as in the example above. |
+| Plain characters | `[a-d&&b-c]` and `[:digit:]`, which other engines read as an intersection and as a name. |
+
+The compiler warns about a constant pattern that is not supported and names the reason. A pattern that is put together at run time gives `nil`.
+
 `\\b` matches a position between a word and a non-word scalar; `\\B` matches
 any other position. Word scalars are the same ASCII letters, digits and underscore
 as `\\w`. Outside the input counts as non-word, so `\\B` matches an empty input.
@@ -82,7 +91,7 @@ input limit is 4,096 UTF-8 bytes. The product of their lengths plus one per
 operand is limited to 65,536. Counted patterns also pay for expansion under both
 limits: charge each repetition at least its written size, counting each optional
 copy with a `?` and an open tail with `*` or `+`. Groups can nest up to 16 levels.
-Backreferences and lookaround are not supported. Collection functions share the normal expression
+Collection functions share the normal expression
 budget, and string results are limited to 1 MiB.
 
 ## Locale and localization
@@ -125,6 +134,7 @@ Locale-dependent calls use the rendering environment and run when evaluated.
 These builtins read the environment's locale and time zone (`loomLocale`, `loomTimeZone`), so a host that sets them to the app language gets the app's formatting, and tests that pass a fixed environment get fixed output. A trailing `locale` argument
 (an identifier such as `"ru"`) or `zone` argument (an IANA name) overrides them for one call. The command-line tools take them from `LOOM_LOCALE` and `LOOM_TIMEZONE` when set; each process reads them once. Every function returns `nil` for a bad argument.
 The system clock functions `format.time` and `format.dateTime` use the machine’s clock preferences. For reproducible CLI shots set `LOOM_CLOCK_LOCALE` and `TZ` alongside the document locale and time zone.
+Without these variables Linux takes the locale from `LC_ALL`, `LC_TIME` and `LANG`, and `format.number` and chart axes from `LC_ALL`, `LC_NUMERIC` and `LANG`. Windows takes the regional format of the user.
 
 - `formatDate(ts, template, locale?, zone?)`: `"full"` is the locale's full date with the weekday (`Wednesday, 11 February 2026`). Besides the named styles, any other string made of ICU date-template letters is a template localized for the locale (`setLocalizedDateFormatFromTemplate`): `formatDate(ts, "d MMM yyyy")` is `15 Mar 2024`
   in British English and `15 мар. 2024 г.` in Russian.

@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomGeometry
 
 public enum LoomImageTransform {
     public static func slice(_ mode: String) -> NSEdgeInsets? {
@@ -60,5 +61,12 @@ public enum LoomImageTransform {
         case 8: return (0, -1, 1, 0, 0, height)
         default: return (1, 0, 0, 1, 0, 0)
         }
+    }
+
+    public static func undoOrientation(rawValue: UInt32, of image: LoomPixelImage) -> LoomPixelImage? {
+        let t = inverseOrientationTransform(rawValue: rawValue, width: Double(image.width), height: Double(image.height))
+        let transform = CGAffineTransform(a: CGFloat(t.a), b: CGFloat(t.b), c: CGFloat(t.c), d: CGFloat(t.d), tx: CGFloat(t.tx), ty: CGFloat(t.ty))
+        let bounds = CGRect(origin: .zero, size: image.pixelSize).applying(transform)
+        return redrawn(image, width: Int(bounds.width), height: Int(bounds.height), transform: transform.concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)))
     }
 }

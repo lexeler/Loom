@@ -378,6 +378,38 @@ final class KeyboardFocusTests: XCTestCase {
         XCTAssertEqual(events, [])
     }
 
+    func testAnOpenMenuOfAnEmbeddedScreenTakesTheKeysBeforeItsFocusedControl() throws {
+        var copied: [String] = []
+        let copy = Screen.copy
+        defer { Screen.copy = copy }
+        Screen.copy = {
+            copied.append($0)
+            return true
+        }
+        let window = try open("Media(\"screen:child\").fillWidth().fillHeight()")
+        let child = try open("ZStack(alignment: .topLeading) { VStack(spacing: 0, alignment: .leading) { Button(\"Press\") { emit(\"pressed\") }.id(\"button\").frame(width: 200, height: 40); Text(\"Copyable\").onLink { }.id(\"text\") } }.fillWidth().fillHeight()")
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+        _ = press(child, "tab")
+        XCTAssertEqual(focusedID(child), "button")
+        let text = try XCTUnwrap(child.hit(CGPoint(x: 10, y: 45)) { $0.style.id == "text" }?.element)
+        let point = CGPoint(x: text.frame.minX + 10, y: text.frame.midY)
+        for key in ["enter", "space"] {
+            window.down(point, button: 1, clicks: 1, modifiers: 0)
+            XCTAssertNotNil(child.openMenu)
+            XCTAssertEqual(press(window, key), [], key)
+            XCTAssertNotNil(child.openMenu, key)
+            XCTAssertEqual(press(window, "escape"), [])
+            XCTAssertNil(child.openMenu, key)
+            XCTAssertEqual(focusedID(child), "button", key)
+        }
+        window.down(point, button: 1, clicks: 1, modifiers: 0)
+        XCTAssertEqual(press(window, "down", "enter"), [])
+        XCTAssertEqual(copied, ["Copyable"])
+        XCTAssertNil(child.openMenu)
+        XCTAssertEqual(press(window, "enter"), ["pressed"])
+    }
+
     func testTheEditMenuOpensUnderTheCaretInAnEmbeddedScreenToo() throws {
         prepareDesktopText()
         let size = CGSize(width: 400, height: 600)

@@ -1,5 +1,52 @@
 #include "loom_host.h"
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <poll.h>
+#include <pthread.h>
+#include <stddef.h>
+#include <sys/epoll.h>
+#include <unistd.h>
+
+int _dispatch_get_main_queue_handle_4CF(void);
+
+static int main_queue_watcher = -1;
+
+static void *watch_main_queue(void *context) {
+    struct epoll_event event;
+    while (1) {
+        if (epoll_wait(main_queue_watcher, &event, 1, -1) > 0) {
+            loom_host_signal();
+        }
+    }
+    return context;
+}
+
+bool loom_host_watch_main_queue(void) {
+    if (main_queue_watcher >= 0) {
+        return true;
+    }
+    int watcher = epoll_create1(EPOLL_CLOEXEC);
+    if (watcher < 0) {
+        return false;
+    }
+    struct epoll_event wake = {.events = EPOLLIN | EPOLLET};
+    pthread_t thread;
+    main_queue_watcher = watcher;
+    if (epoll_ctl(watcher, EPOLL_CTL_ADD, _dispatch_get_main_queue_handle_4CF(), &wake) != 0 || pthread_create(&thread, NULL, watch_main_queue, NULL) != 0) {
+        main_queue_watcher = -1;
+        close(watcher);
+        return false;
+    }
+    pthread_detach(thread);
+    return true;
+}
+
+bool loom_host_main_queue_waits(void) {
+    struct pollfd queue = {.fd = _dispatch_get_main_queue_handle_4CF(), .events = POLLIN};
+    return poll(&queue, 1, 0) > 0;
+}
+#endif
+
 #ifdef __ANDROID__
 void loom_specks(LoomSpecks specks) {
     for (size_t i = 0; i < specks.length; i++) {
@@ -20,7 +67,7 @@ bool loom_group_end(uint32_t kind, float opacity) { return false; }
 void loom_blend(uint32_t mode, bool linear) { }
 bool loom_glass_supported(void) { return 0; }
 bool loom_glass(LoomGlassProgram program) { return 0; }
-LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, float scale, float x, float y, bool light) { return (LoomLabelMask){0}; }
+LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float scale, float x, float y, bool light) { return (LoomLabelMask){0}; }
 bool loom_label_mask_read(LoomMaskBuffer pixels) { return 0; }
 void loom_shader_argument(float x, float y, float z, float w) { }
 bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity) { return 1; }
@@ -45,12 +92,14 @@ uint32_t loom_image_from(LoomPixels bgra, uint32_t width) { return 0; }
 LoomDerivedImage loom_image_derive(LoomPixels bgra, uint32_t width) { return (LoomDerivedImage){0, 0}; }
 bool loom_image_derived_exists(LoomDerivedImage image) { return false; }
 void loom_image_close_derived(LoomDerivedImage image) { }
-bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, uint32_t tint, float opacity) { return 0; }
+bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, uint32_t tint, float opacity, float grows) { return 0; }
 bool loom_image_blur(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float vx, float vy, float vw, float vh, float tl, float tr, float br, float bl, float sigma, uint32_t tint, float opacity) { return 0; }
 bool loom_pattern_paint(uint32_t id, uint32_t mode, bool linear, float x, float y, float w, float h, float tx, float ty, float tw, float th, uint32_t columns, float tl, float tr, float br, float bl, float opacity) { return 0; }
 bool loom_backdrop(float x, float y, float w, float h, float tl, float tr, float br, float bl, LoomBackdrop look, LoomLevels levels) { return 0; }
 void loom_blur_begin(void) { }
 bool loom_blur_end(float sigma) { return 0; }
+bool loom_still_begin(float sigma, float w, float h, float scale, float x, float y) { return 0; }
+bool loom_still_end(float sigma, float scale, float x, float y, float opacity) { return 0; }
 void loom_round_begin(void) { }
 void loom_round_end(float x, float y, float w, float h, float tl, float tr, float br, float bl, bool smooth) { }
 void loom_shade_begin(void) { }
@@ -59,6 +108,7 @@ void loom_snapshot_begin(void) { }
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h) { return 0; }
 bool loom_turn_begin(void) { return 0; }
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl) { }
+void loom_turn_depth(float p, float q, float r) { }
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity) { return 0; }
 void loom_reveal_begin(void) { }
 bool loom_reveal_end(float w, float h, float radius, bool inverted, float a, float b, float c, float d, float x, float y) { return 0; }
@@ -83,6 +133,7 @@ void loom_host_copy(const char *_Nonnull text) { }
 void loom_host_open_url(const char *_Nonnull url) { }
 bool loom_access_active(void) { return 0; }
 uint32_t loom_access_frame(void) { return 0; }
+bool loom_access_screen_reader(void) { return 0; }
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help) { }
 void loom_access_action(const char *_Nonnull name) { }
 void loom_access_run(LoomAccessRun run) { }

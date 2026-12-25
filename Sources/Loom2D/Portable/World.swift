@@ -1203,7 +1203,7 @@ public final class P2World {
                 var s = sm[i].firstShape
                 while s != -1 {
                     let shape = sh[s]
-                    if !shape.fat.contains(Self.shapeAABB(shape, xf, polygons, Int(s))) { moved = 1; break }
+                    if !shape.fat.contains(Self.shapeAABB(shape, xf, polygons, Int(s)).inflated(p2SpeculativeDistance)) { moved = 1; break }
                     s = shape.next
                 }
                 results[k] = moved
@@ -1239,7 +1239,7 @@ public final class P2World {
         var s = world.sims[body].firstShape
         while s != -1 {
             let box = Self.shapeAABB(shapes[s], xf, world.polygons, Int(s))
-            if !shapes[s].fat.contains(box) {
+            if !shapes[s].fat.contains(box.inflated(p2SpeculativeDistance)) {
                 var fat = box.inflated(p2AABBMargin)
                 fat.lower += vmin(d, .zero)
                 fat.upper += vmax(d, .zero)
@@ -1315,7 +1315,7 @@ public final class P2World {
             let tMin = results[k]
             if tMin < 1 {
                 let s0 = world.sims[body]
-                world.sims[Int(body)].q = nlerpRotation(s0.q0, s0.q, tMin)
+                world.sims[Int(body)].q = evenRotation(s0.q0, s0.q, tMin)
                 world.sims[Int(body)].c = s0.c0 + (s0.c - s0.c0) * tMin
             }
             updateBodyAABBs(body, world)
@@ -1330,19 +1330,24 @@ public final class P2World {
         let dCenter = length(sim.c - sim.c0)
         var extent: Float = 0
         for i in 0..<Int(shape.count) { extent = max(extent, length(v[i] - sim.localCenter)) }
-        let bound = dCenter + dAngle * (extent + rA)
+        let turning = dAngle * (extent + rA), bound = dCenter + turning
         guard bound > 1e-9 else { return 1 }
-        var t: Float = 0
-        for iter in 0..<30 {
-            let q = nlerpRotation(sim.q0, sim.q, t)
+        var t: Float = 0, size: Float = 1, core = v
+        for _ in 0..<30 {
+            let q = evenRotation(sim.q0, sim.q, t)
             let c = sim.c0 + (sim.c - sim.c0) * t
             let xf = P2Transform(p: c - rotate(q, sim.localCenter), q: q)
-            let d = P2Distance.distance(v.transformed(xf), Int(shape.count), obstacle, Int(other.count)).distance - rA - rB
+            let near = P2Distance.distance(core.transformed(xf), Int(shape.count), obstacle, Int(other.count))
+            let d = near.distance - rA * size - rB
             if d <= target + tolerance {
-                if iter == 0 { return 1 }
-                return t
+                if t > 0 { return t }
+                if size < 0.02 { return 1 }
+                size *= 0.7
+                core = v.shrunk(to: size, count: Int(shape.count))
+                continue
             }
-            t += (d - target) / bound
+            let approach = size == 1 ? bound : max(0, dot(sim.c - sim.c0, near.pB - near.pA)) / near.distance + turning
+            t += (d - target) / approach
             if t >= tMax { return 1 }
         }
         return t

@@ -132,22 +132,24 @@ final class Renderer {
         }
     }
     weak var liftHost: CALayer?
-    var presentations: [ObjectIdentifier: LoomHostedPresentation] = [:]
+    var presentations: [ObjectIdentifier: LoomHostedPresentation] = [:] { didSet { noteRoutes() } }
     var presentationRoutesChanged = false
     private var activePresentation: LoomPresentationHost?
-    var raised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRaisedRoutes() } }
+    var raised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
     var raisedHost: (() -> CALayer?)?
     var raisedClipsToRoot = true
-    var lowered: [ObjectIdentifier: LoomRaisedAnchor] = [:]
+    var lowered: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
     var loweredHost: (() -> CALayer?)?
     var raisedScrollHost: ((Element) -> CALayer?)?
-    var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRaisedRoutes() } }
+    var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
     var scrollRaisedHost: ((Element) -> CALayer?)?
-    var overMedia = LoomOverMediaMarks() { didSet { noteRaisedRoutes() } }
+    var overMedia = LoomOverMediaMarks() { didSet { noteRoutes() } }
     private var routesRaised = false
+    private(set) var hostsLeaveTheirTree = false
 
-    private func noteRaisedRoutes() {
+    private func noteRoutes() {
         routesRaised = !raised.isEmpty || !scrollRaised.isEmpty || !overMedia.isEmpty
+        hostsLeaveTheirTree = !raised.isEmpty || !lowered.isEmpty || !presentations.isEmpty
     }
     var liftsOverMedia = false
     let followHub = LoomFollowHub()
@@ -168,15 +170,20 @@ final class Renderer {
     var walkedControls = Set<ObjectIdentifier>()
     private static let defaultNativeKinds: Set<NodeKind> = [.searchField, .tokenField]
     var nativeKinds = Renderer.defaultNativeKinds {
-        didSet { plainViews.host(nativeKinds) }
+        didSet {
+            var views = plainViews
+            views.host(nativeKinds)
+            plainViews = views
+        }
     }
     private var plainViews = LoomPlainViews(hosting: Renderer.defaultNativeKinds)
 
     @inline(__always) private func hostsNative(_ kind: NodeKind) -> Bool { plainViews.hosts(kind) }
 
-    var composer: LoomTransformComposer? {
+    var composer: LoomTransformComposer?
+    var pluginsMoveGlass = false {
         didSet {
-            guard (composer == nil) != (oldValue == nil) else { return }
+            guard pluginsMoveGlass != oldValue else { return }
             for group in liveGlassGroups.values where group.blends { group.membershipDirty = true }
         }
     }
@@ -335,6 +342,8 @@ final class Renderer {
     let inlineMediaLayers = NSHashTable<TextLayer>.weakObjects()
     private(set) var playingHosts: [LoomLayer] = []
     private var retiringHosts: [ObjectIdentifier: [LoomLayer]] = [:]
+    private var retiringLayers: [ObjectIdentifier: (layer: LoomLayer, masks: RetiringMasks, group: ExitGroup)] = [:]
+    private var exitGroups: [ExitGroup: [ObjectIdentifier]] = [:]
     let dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
     let activeHosts = NSHashTable<LoomLayer>.weakObjects()
     var activeSlack: HostedPlaybackSlack?
@@ -692,7 +701,6 @@ final class Renderer {
     }
 
     private func recycle(_ l: LoomLayer) {
-        l.retirements += 1
         l.themeBits = []
         if pausedLayers.count > 0 { unpause(within: l) }
         if !viewportImages.isEmpty, takeViewportImage(ObjectIdentifier(l)) != nil { Renderer.resetViewport(l) }
@@ -700,6 +708,10 @@ final class Renderer {
         let kind = l.owner?.kind
         if let gap = reorderGap, gap.superlayer === l { gap.removeFromSuperlayer() }
         l.removeFromSuperlayer()
+        if !retiringLayers.isEmpty {
+            retiringLayers[ObjectIdentifier(l)] = nil
+            for child in l.contentHost.sublayers ?? [] where retiringLayers[ObjectIdentifier(child)] != nil { child.removeFromSuperlayer() }
+        }
         let sliced = l.slicedImageMask
         if sliced != nil || (l.modelHasMask && l.mask is LoomCaptureMask.Placeholder) {
             LoomCaptureMask.setRequest(nil, on: l)
@@ -1010,54 +1022,66 @@ final class Renderer {
         return nil
     }
 
-    static func softScaleAnimation(from: CGFloat, to: CGFloat, duration: Double) -> CABasicAnimation {
-        let s = CASpringAnimation(keyPath: "transform.scale")
-        s.mass = 3
-        s.stiffness = 1000
-        s.damping = 500
-        s.duration = 0.5
-        s.timingFunction = CAMediaTimingFunction(name: .linear)
-        s.speed = Float(0.5 / duration)
-        s.fromValue = from
-        s.toValue = to
-        return s
-    }
-
     static func scale(of l: CALayer) -> CGFloat {
         let t = l.transform, size = (t.m11 * t.m11 + t.m12 * t.m12 + t.m13 * t.m13).squareRoot()
         let volume = t.m11 * (t.m22 * t.m33 - t.m23 * t.m32) - t.m12 * (t.m21 * t.m33 - t.m23 * t.m31) + t.m13 * (t.m21 * t.m32 - t.m22 * t.m31)
         return volume < 0 ? -size : size
     }
 
-    static func scaleAnimation(from: CGFloat, to: CGFloat, spring: Bool, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
-        let a: CABasicAnimation
-        if spring {
-            let s = CASpringAnimation(keyPath: "transform.scale")
-            s.mass = 5
-            s.stiffness = 900
-            s.damping = 88
-            s.duration = s.settlingDuration
-            s.speed = Float(s.settlingDuration / duration)
-            a = s
-        } else {
-            a = CABasicAnimation(keyPath: "transform.scale")
-            a.duration = duration
-            a.timingFunction = timing
-        }
-        a.fromValue = from
-        a.toValue = to
-        return a
-    }
-
     private typealias RetiringMasks = [(owner: LoomLayer, mask: LoomSlicedImageMask)]
 
-    private func finishRetirementInFrame(_ layer: LoomLayer, masks: RetiringMasks) -> () -> Void {
-        let retirement = layer.retirements
-        let finish = {
-            guard layer.retirements == retirement else { return }
-            self.finishRetirement(layer, masks: masks)
+    private struct ExitGroup: Hashable {
+        let render: Int
+        let duration: Double
+    }
+
+    func finishRetirements(where lost: (LoomLayer) -> Bool = { _ in true }) {
+        for retiring in retiringLayers.values where lost(retiring.layer) { finishRetirement(of: retiring.layer) }
+    }
+
+    private func finishRetirement(of layer: LoomLayer) {
+        guard let retiring = retiringLayers.removeValue(forKey: ObjectIdentifier(layer)) else { return }
+        finishRetirement(layer, masks: retiring.masks)
+    }
+
+    private func finishRetirement(_ layer: LoomLayer, masks: RetiringMasks, after exit: CAAnimation?) {
+        let id = ObjectIdentifier(layer), group = ExitGroup(render: renders &+ scopedRenders, duration: exit.map { $0.duration / Double($0.speed) } ?? 0)
+        retiringLayers[id] = (layer, masks, group)
+        if exitGroups[group]?.append(id) == nil {
+            exitGroups[group] = [id]
+            let shown = LoomLayerWindow.of(root)?.isVisible == true
+            finishExits(of: group, after: shown ? LoomFrameCommit.timeLeft(on: layer, keys: ["retire"]) ?? group.duration : 0, again: !shown)
         }
-        return { if !LoomFrameCommit.inNextFrame(finish) { finish() } }
+    }
+
+    private func finishExits(of group: ExitGroup, after delay: Double, again: Bool) {
+        guard !holdsExits else { return }
+        LoomFrameCommit.after(delay) { [weak self] in self?.finishExits(of: group, again: again) }
+    }
+
+    private func finishExits(of group: ExitGroup, again: Bool) {
+        let ids = exitGroups.removeValue(forKey: group) ?? []
+        for (index, id) in ids.enumerated() {
+            guard let retiring = retiringLayers[id], retiring.group == group else { continue }
+            if let left = timeLeft(of: retiring.layer, in: group, again: again) {
+                exitGroups[group] = Array(ids[index...])
+                return finishExits(of: group, after: left, again: true)
+            }
+            finishRetirement(of: retiring.layer)
+        }
+        LoomFrameCommit.shaderContentsChanged?()
+    }
+
+    private func timeLeft(of layer: LoomLayer, in group: ExitGroup, again: Bool) -> Double? {
+        if let begin = layer.animation(forKey: "retire")?.beginTime, begin > 0, begin + group.duration <= layer.convertTime(LoomHostClock.now, from: nil) { return nil }
+        return LoomFrameCommit.timeLeft(on: layer, keys: ["retire"], again: again)
+    }
+
+    private var holdsExits: Bool {
+        #if DEBUG || LOOM_TEST_CLOCK
+        if let clock = (hostView as? LoomView)?.frameClock { return clock.manual && !clock.driven }
+        #endif
+        return false
     }
 
     private func finishRetirement(_ layer: LoomLayer, masks: RetiringMasks) {
@@ -1116,34 +1140,22 @@ final class Renderer {
             let move = LoomSlide.position(from: .zero, to: offset, spring: spring, duration: duration, timing: timing)
             move.fillMode = .forwards
             move.isRemovedOnCompletion = false
-            CATransaction.begin()
-            CATransaction.setCompletionBlock(finishRetirementInFrame(l, masks: masks))
-            l.add(move, forKey: slide.fade ? "retireSlide" : "retire")
-            if slide.fade {
-                l.add(Renderer.sideOpacity(from: l.presentation()?.opacity ?? l.opacity, to: 0, curve: nil, duration: duration, timing: LoomSlide.fadeTiming(spring: spring, timing: timing)), forKey: "retire")
+            let fade = slide.fade ? Renderer.sideOpacity(from: l.presentation()?.opacity ?? l.opacity, to: 0, curve: nil, duration: duration, timing: LoomSlide.fadeTiming(spring: spring, timing: timing)) : nil
+            l.add(move, forKey: fade == nil ? "retire" : "retireSlide")
+            if let fade {
+                l.add(fade, forKey: "retire")
                 l.opacity = 0
             }
             l.animating = false
-            CATransaction.commit()
+            finishRetirement(l, masks: masks, after: fade ?? move)
             return
         }
-        let soft = LoomSideMotion.isSoft(side.name)
         let shown = l.presentation() ?? l
-        let o = soft ? LoomNativeMotion.softFade(from: shown.opacity, to: 0) : Renderer.sideOpacity(from: shown.opacity, to: 0, curve: side.curve, duration: duration, timing: timing)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock(finishRetirementInFrame(l, masks: masks))
-        l.add(o, forKey: "retire")
-        let name = side.name
-        if name == "softShrink" || name == "nativeSoftShrink" {
-            let scale = Renderer.softScaleAnimation(from: Renderer.scale(of: shown), to: (side.scale ?? 0.1) * Renderer.scale(of: l), duration: duration)
-            scale.fillMode = .forwards
-            scale.isRemovedOnCompletion = false
-            l.add(scale, forKey: "retireScale")
-        } else if name == "shrink" || name == "springShrink" {
-            let scale = Renderer.scaleAnimation(from: Renderer.scale(of: shown), to: (side.scale ?? 0.2) * Renderer.scale(of: l), spring: name == "springShrink", duration: duration, timing: timing)
-            scale.fillMode = .forwards
-            scale.isRemovedOnCompletion = false
-            l.add(scale, forKey: "retireScale")
+        var fade: CAAnimation?
+        for track in LoomEntranceTrack.leaving(side, duration: duration, opacity: CGFloat(shown.opacity), scale: Renderer.scale(of: shown), own: Renderer.scale(of: l)) {
+            let exit = Renderer.entrance(track, timing: timing)
+            l.add(exit, forKey: track.property == .scale ? "retireScale" : "retire")
+            if track.property == .opacity { fade = exit }
         }
         if let shift = side.offset, shift != .zero {
             let drift = CABasicAnimation(keyPath: "position")
@@ -1159,7 +1171,7 @@ final class Renderer {
         exitBlur(l, side: side, duration: duration, timing: timing)
         l.animating = false
         l.opacity = 0
-        CATransaction.commit()
+        finishRetirement(l, masks: masks, after: fade)
     }
 
     private static let listMoveEntrance = "loom.listMove.enter"
@@ -1226,7 +1238,7 @@ final class Renderer {
         guard !clips.isEmpty else { return }
         for l in clips { l.masksToBounds = true }
         let held = clips.map { GhostClip(layer: $0) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+        LoomFrameCommit.after(duration) {
             for clip in held { clip.layer?.masksToBounds = false }
         }
     }
@@ -1296,12 +1308,15 @@ final class Renderer {
         ghost.bounds = CGRect(origin: .zero, size: size)
         ghost.position = center
         addResidual(ghost, from: from, to: center, oldSize: oldSize, newSize: size, curve: structuralCurve)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak ghost] in ghost?.removeFromSuperlayer() }
         ghost.add(Renderer.ghostFade(from: ghost.opacity, to: 0, during: morph.leaves, duration: animation), forKey: "ghostRetire")
         ghost.opacity = 0
         l.add(Renderer.ghostFade(from: 0, to: l.opacity, during: morph.arrives, duration: animation), forKey: "ghostAppear")
-        CATransaction.commit()
+        if !holdsExits {
+            LoomFrameCommit.afterAnimations(on: ghost, keys: ["ghostRetire"]) { [weak ghost, weak l] in
+                if ghost?.timingTracks(for: ["ghostRetire"]).first?.speed == 0 { l?.removeAnimation(forKey: "ghostAppear") }
+                ghost?.retireFromSuperlayer()
+            }
+        }
         CATransaction.commit()
     }
 
@@ -1406,11 +1421,11 @@ final class Renderer {
                 if quietAppears { l.zPosition = -1 }
                 fade = linear
             }
-            CATransaction.setCompletionBlock(finishRetirementInFrame(l, masks: masks))
             l.add(fade, forKey: "retire")
             l.animating = false
             l.opacity = 0
             CATransaction.commit()
+            finishRetirement(l, masks: masks, after: fade)
         }
     }
 
@@ -1754,7 +1769,7 @@ final class Renderer {
     var repaintsTextAlone = true
 
     private var placesTextsAlone: Bool {
-        repaintsTextAlone && !tracking && composer == nil && !routesRaised && lowered.isEmpty && presentations.isEmpty && activePresentation == nil
+        repaintsTextAlone && !tracking && composer == nil && !routesRaised && !hostsLeaveTheirTree && activePresentation == nil
             && rowShifts.isEmpty && pinOffsets.isEmpty && rowMotionOrigins.isEmpty && contentResiduals.isEmpty && slideCurve == nil && !holdsRowPlacement
     }
 
@@ -2064,6 +2079,20 @@ final class Renderer {
         l.add(a, forKey: "loom.slide.\(slideSerial)")
     }
 
+    private func slideDeclared(_ l: LoomLayer, to center: CGPoint, shift: CGFloat) -> Bool {
+        guard let curve = l.curve, curve.delay == 0, !l.mayMove, !l.animatesFromModel, !l.pixelSteps, l.animatedImageMask == nil else { return false }
+        let running = l.animation(forKey: "position")
+        let keepsRunning = running.map { ($0 as? CAPropertyAnimation)?.isAdditive == true } ?? true
+        let followsRow = l.position.x == center.x && abs(l.position.y + shift - center.y) < 0.0001
+        if !followsRow || !keepsRunning {
+            let shown = l.displayed.position
+            let offset = CGPoint(x: shown.x - center.x, y: shown.y + shift - center.y)
+            l.add(curve.animation(keyPath: "position", from: NSValue(point: offset), to: NSValue(point: .zero), additive: true), forKey: "position")
+        }
+        withoutLayerActions { l.position = center }
+        return true
+    }
+
     func isLifted(_ e: Element) -> Bool {
         guard let g = lifted else { return false }
         var p: Element? = e
@@ -2112,7 +2141,7 @@ final class Renderer {
                 walk(e, host: foreground, offset: local, forced: forced, visible: nil, revisit: revisit)
                 return
             }
-        } else if !presentations.isEmpty,
+        } else if hostsLeaveTheirTree,
            let presentation = presentations[ObjectIdentifier(e)], presentation.element === e,
            let presentationHost = presentation.host, let target = presentationHost.layer {
             presentation.originalLayer = host
@@ -2129,7 +2158,7 @@ final class Renderer {
         }
         let extended = e.hasExtendedStyle
         if activePresentation == nil,
-           (extended && (e.style.belowNatives || e.style.aboveNatives)) || (!lowered.isEmpty && lowered[ObjectIdentifier(e)] != nil)
+           (extended && (e.style.belowNatives || e.style.aboveNatives)) || (hostsLeaveTheirTree && lowered[ObjectIdentifier(e)] != nil)
             || (routesRaised && (raised[ObjectIdentifier(e)] != nil || scrollRaised[ObjectIdentifier(e)] != nil || overMedia[ObjectIdentifier(e)]?.element === e)),
            routeRaised(e, host: host, offset: offset, forced: forced, visible: visible, revisit: revisit, shallow: shallow) { return }
         if e.style.hidden {
@@ -2467,7 +2496,7 @@ final class Renderer {
                 if slide, let curve = slideCurve { slideAdditively(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, curve: curve) }
                 if settleGeometry {
                     withoutLayerActions { l.position = center }
-                } else {
+                } else if !(animate && rowLevel && !e.isLazyGridCell && !created && !holdsRowPlacement && !recordsGlassMotion && slideDeclared(l, to: center, shift: shift)) {
                     l.position = center
                 }
                 if e.hitFlags & LoomView.hitPosed != 0 { LoomView.noteEscape(e) }
@@ -2562,7 +2591,7 @@ final class Renderer {
                 scrollLift = (childVisible?.minY ?? e.scrollOffset.y) - (pinOffsets.isEmpty ? e.scrollOffset.y : pinOffset(id) ?? e.scrollOffset.y)
                 scrollMoving = compensateShifts && (navigating || s.hasResiduals)
             }
-            if e.kind == .textField || e.kind == .timePicker || e.kind == .codeField || e.kind == .keyEntry || (nativeKinds.contains(e.kind) && l.hosted == nil) {
+            if e.kind == .textField || e.kind == .timePicker || e.kind == .codeField || e.kind == .keyEntry || (hostsNative(e.kind) && l.hosted == nil) {
                 let id = ObjectIdentifier(e)
                 controls[id] = e
                 noteWalkedControl(id)
@@ -2647,7 +2676,7 @@ final class Renderer {
     private func skipsRevisit(_ e: Element, forced: Bool, revisit: Bool, cull: Bool) -> Bool {
         revisit && !forced && !cull && e.walkStatic && !e.touched && e.dirty.rawValue == 0 && Renderer.skipsUnchangedRevisits
             && !rowLevel && composer == nil && activePresentation == nil && lifted == nil && !walkingLifted && !walkingPin && !pinning && !pagers
-            && !routesRaised && lowered.isEmpty && presentations.isEmpty
+            && !routesRaised && !hostsLeaveTheirTree
     }
 
     private func rests(_ e: Element) -> Bool {

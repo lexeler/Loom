@@ -17,9 +17,9 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 - A `shader` block is written in **Loom shader**, a safe subset of Metal Shading Language (below), or in full Metal. The compiler tries Loom shader first. A block outside it needs `app` trust; below it the block is a compile error at the first construct outside the subset.
 - Full Metal needs `app` trust at compile time and at render time, and so does a call to a name that is neither a built-in nor a block of the document.
 - A shader that goes over its budget three frames in a row is switched off and the plain view is shown.
-- With no Metal device, or an unknown name at run time, the view is drawn plain. The exception is `.layerEffect("identity", passes:)` with only `blur` passes: without Metal it is blurred on the CPU off the main thread, with the same `within`, `edge` and `linear` results.
-- On LoomDesktop (Linux and Windows) Loom shader blocks run on the CPU, as a `MetalView` (at most 1,024 pixels a side, fewer when costly) or as an effect over a view.
-- There, a `LOOM_MATERIAL` in Loom shader shades the CPU scene renderer once per vertex and the colours are blended across each triangle, so keep the colour detail in the geometry.
+- Without a Metal device, or with an unknown name, the view is plain, except `.layerEffect("identity", passes:)` with only `blur` passes: it is blurred on the CPU off the main thread with equal `within`, `edge` and `linear`.
+- On LoomDesktop (Linux and Windows) Loom shader blocks run on the CPU, as a view effect or a `MetalView` (at most 1,024 pixels a side, fewer when costly) with `passes:` and `textures:` from images, noise and numbers.
+- There, a `LOOM_MATERIAL` in Loom shader shades every pixel of the CPU scene renderer, or blocks of pixels when costly.
 
 ## Built-in shaders
 
@@ -68,23 +68,23 @@ Text("Premium").padding(8).background("accent").cornerRadius(8).colorEffect("glo
 - `position` is in points from the top-left corner. `u.size` is the view size in points, `u.time` the seconds since the shader started (it advances only with `animated: true`), `u.scale` the backing scale.
 - `u.args[i]` is argument `i` as a `float4`: a number is `(v, 0, 0, 0)`, a list `(a, b, c, d)`, and a colour token is straight RGBA. `loom_color(u.args[i])` premultiplies it. `loom_arg(u, i, fallback)` reads a number, using the fallback for 0.
 - Return premultiplied colours. A block may hold helper functions and several macros; only the one named like the block is callable from Loom.
-- A host can also register shaders from a `.metal` file in a Swift package (`LoomShaders.register(bundle: .module)`), written with the same macros from `LoomShaderHeader.metal`. They work in documents rendered at app trust.
+- A host can also register shaders from a `.metal` file in a Swift package (`LoomShaders.register(bundle: .module)`), written with the same macros from `LoomShaderHeader.metal`. They work in documents rendered at app trust, on Apple systems only.
 
 ## Loom shader
 
-Loom shader is the part of Metal Shading Language that also compiles to WGSL (GPUI on Linux) and can be checked to be safe, so a document of any trust may carry it and it draws the same on every renderer. The examples above are all Loom shader. The compiler checks it and generates the Metal and WGSL itself; it never passes the text through.
+Loom shader is the part of Metal Shading Language that also compiles to WGSL (GPUI on Linux) and can be checked to be safe, so a document of any trust may carry it and draws the same on every renderer. The examples above are all Loom shader. The compiler checks it and generates the Metal and WGSL itself; it never passes the text through.
 
 | Allowed | Notes |
 |---|---|
 | `float`, `half`, `int`, `uint`, `bool`, their 2–4 vectors, `float2x2`/`float3x3`/`float4x4` | `half` types compute as `float` |
 | Local and `constant` arrays of up to 256 values: `const float stops[3] = {0, 0.5, 1};` | Indexes are clamped to the array |
 | Helper functions declared before use, taking values and returning one | No recursion, no `void`, no `&`/`thread`/`device` parameters; a parameter of type `LoomShaderInputs`, `LoomContent`, `LoomInstance`, `LoomSurface` or `constant LoomUniforms &` passes that value through |
-| `if`/`else`, `? :`, `for (int i = A; i < B; i++)` with constant `A`, `B` and step, `break`, `continue`, `return` | A loop runs at most 1,024 times and nested loops 65,536 in all; for a bound known only at run time loop to a constant maximum and `break` |
-| Arithmetic, comparisons, `&&` `\|\|` `!`, integer `%` `&` `\|` `^` `~` `<<` `>>`, swizzles (`.xyz`, `.rgba`, assigned as `c.rg = …`) | Integer division by zero gives the dividend, shifts use the low 5 bits |
-| `abs sign floor ceil round trunc fract sqrt rsqrt exp exp2 log log2 sin cos tan asin acos atan atan2 sinh cosh tanh pow fmod mod min max clamp saturate mix step smoothstep fma length distance dot cross normalize reflect refract faceforward radians degrees transpose determinant fwidth dfdx dfdy select` | `mod` is floor-based like GLSL, `fmod` truncates like C |
+| `if`/`else`, `? :`, `for (int i = a; i < b; i++)` with a constant step, `break`, `continue`, `return` | A loop runs at most 1,024 times and nested loops 65,536 in all. A bound known only at run time stops at 1,024; give it a maximum, as in `i < min(n, 32)`, because the cost of the shader is counted from the longest run |
+| Arithmetic, comparisons, `&&` `\|\|` `!`, on vectors for each component, integer `%` `&` `\|` `^` `~` `<<` `>>`, swizzles (`.xyz`, `.rgba`, assigned as `c.rg = …`) | Integer division by zero gives the dividend, shifts use the low 5 bits |
+| `abs sign floor ceil round trunc fract sqrt rsqrt exp exp2 log log2 sin cos tan asin acos atan atan2 sinh cosh tanh pow fmod mod min max clamp saturate mix step smoothstep fma length distance dot cross normalize reflect refract faceforward radians degrees transpose determinant fwidth dfdx dfdy select any all` | `mod` is floor-based like GLSL, `fmod` truncates like C |
 | `u.size`, `u.time`, `u.scale`, `u.targetSize`, `u.args[i]`, `loom_color(…)`, `loom_arg(u, i, fallback)`, `inputs.sample0/1(uv[, lod])`, `inputs.source(p)`, `layer.sample(p)`, `instance.…`, `surface.…`, `M_PI_F` | As in the tables above |
 
-Anything else is outside the subset: `#include` and `#define`, pointers and references, `device` and `threadgroup` memory, structs, `while`, `switch`, `discard_fragment`, `as_type`, Metal library calls not in the list, and textures other than the bound inputs. Below `app` trust the compiler names the first one and its line.
+Anything else is outside the subset: `#include` and `#define`, pointers and references, `device` and `threadgroup` memory, structs, `while`, `switch`, `discard_fragment`, `as_type`, Metal library calls not in the list, and textures other than the bound inputs.
 
 ## What the compiler checks
 
@@ -96,7 +96,7 @@ Anything else is outside the subset: `#include` and `#define`, pointers and refe
 
 ## How it ships
 
-- `loomc` compiles the blocks ahead of time with `xcrun metal` and `metallib` and embeds the library in the `.loomb`, so a document shipped this way compiles nothing at run time.
+- `loomc` compiles the blocks ahead of time with `xcrun metal` and `metallib` and embeds the library in the `.loomb`, so a shipped document compiles nothing at run time.
 - A document that carries only source (an app-trust development override) compiles it at load through Metal's out-of-process compiler. The view is plain until the library is ready.
 - Each document has its own library, so two documents may use the same shader name.
 - A host prelude may declare `shader` blocks next to its components, so several screens share one shader. A document gets the blocks of the prelude core and of the families it loads (a family loads when the document mentions one of its names), checked at the document's trust; its own block of the same name replaces the prelude's.
@@ -315,7 +315,7 @@ ZStack {
 | `surface.local`, `surface.localNormal` | Position and unit normal in the mesh's own coordinates, before the node's transform |
 | `surface.localView` | Unit vector from the surface to the camera in the mesh's coordinates |
 | `surface.model` | The node's transform without translation, as a `float3x3` from mesh to world coordinates |
-| `u.camera`, `u.light` | Camera position; direction towards the directional light (`w`: intensity) |
+| `u.camera`, `u.light` | Camera position; direction towards the directional light (`w`: 1 when the scene casts shadows, otherwise 0) |
 | `u.time`, `u.scale`, `u.viewport` | Scene clock, backing scale, drawable pixels |
 | `u.args[i]`, `loom_arg(u, i, fallback)`, `inputs.sample0/1(uv)` | As in other shaders |
 

@@ -19,9 +19,36 @@ extension LoomTextMetrics {
     public static func lineHeight(_ spec: FontSpec) -> CGFloat {
         TextSystem.backend.lineHeight(spec, palette: LoomTheme.light)
     }
+
+    public static func lineFrames(_ text: LoomRichText, font spec: FontSpec, width: CGFloat, lineLimit: Int? = nil) -> [CGRect] {
+        guard let string = LoomSpanShaper.attributed(text, font: spec, color: nil, theme: .light, resolvesInk: false) else { return [] }
+        return TextSystem.shapeAttributedParagraph(LoomCoreTextBackend.Label(input: string.text), width: width, lineLimit: lineLimit).lines.map(\.frame)
+    }
+
+    #if LOOM_PORTABLE
+    public static func containerSize(_ text: String, font spec: FontSpec, width: CGFloat = .greatestFiniteMagnitude) -> CGSize {
+        LoomTypesetter.Text(text, font: font(spec)).containerSize(width: width)
+    }
+
+    public static func singleLineHeight(_ spec: FontSpec) -> CGFloat {
+        TextSystem.singleLineHeight(for: font(spec))
+    }
+
+    public static func lineFrames(_ text: String, font spec: FontSpec, width: CGFloat, lineLimit: Int? = nil) -> [CGRect] {
+        lineFrames(LoomRichText(string: text, runs: []), font: spec, width: width, lineLimit: lineLimit)
+    }
+    #endif
 }
 
 extension TextSystem {
+
+    #if LOOM_PORTABLE
+    public static func singleLineHeight(for font: LoomFont) -> CGFloat {
+        let height = LoomTextBaseline.lineHeight(font)
+        return height + LoomTextBaseline.spacing(lineHeight: height)
+    }
+    #endif
+
     private static let backendLock = NSLock()
     private static var activeBackend: LoomTextBackend = LoomCoreTextBackend.shared
 

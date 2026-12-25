@@ -206,7 +206,6 @@ class LoomLayer: LoomMotionLayer {
     var hasEffectSublayers = false
     var hasRipples = false
     var mayMove = false
-    var retirements = 0
     var hasFilters = false
     var pressTransform: CATransform3D?
     private(set) var modelOpacity: Float = 1
@@ -1693,6 +1692,7 @@ final class TextLayer: LoomLayer {
     }
 
     private func startMorph(from old: TextBox?, to new: TextBox?, color newColor: CGColor, inset newInset: Insets, align newAlign: Align) -> Bool {
+        let drawn = morph?.drawn
         dropMorph()
         guard let old, let new, let shown, !hasTiles, !TextLayer.reducesMotion(), superlayer != nil, bounds.width > 0, bounds.height > 0,
               selection == nil, emoji.isEmpty, dust.isEmpty, revealing == nil, roll == nil, shader == nil, letters == nil, glyphs == nil, !revealed else { return false }
@@ -1700,7 +1700,7 @@ final class TextLayer: LoomLayer {
         let shift = moving ? CGPoint.zero : CGPoint(x: shown.origin.x - frame.minX, y: shown.origin.y - frame.minY)
         let from = TextMorph.Side(box: old, color: color, bounds: CGRect(origin: .zero, size: shown.size), inset: inset, align: align)
         let to = TextMorph.Side(box: new, color: newColor, bounds: CGRect(origin: .zero, size: bounds.size), inset: newInset, align: newAlign)
-        guard let m = TextMorph.make(from: from, to: to, shift: shift, scale: contentsScale, space: rasterSpace, curve: animating ? curve : nil) else { return false }
+        guard let m = TextMorph.make(from: from, to: to, shift: shift, scale: contentsScale, space: rasterSpace, curve: animating ? curve : nil, drawn: drawn) else { return false }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dropLive()
@@ -2557,6 +2557,7 @@ final class ImageLayer: LoomLayer {
     }
 
     static let cache = LoomImageCache<RenderKey>(byteLimit: 16 << 20, countLimit: 512)
+    static let placeholders = LoomImageCache<RenderKey>(byteLimit: 1 << 20, countLimit: 128)
 
     static func colorKey(_ c: CGColor) -> UInt64 {
         var v: UInt64 = 0
@@ -2957,10 +2958,10 @@ final class ImageLayer: LoomLayer {
             } else {
                 let themed = theme.images?(name).map { image in symbolFallback == nil ? image : ImageLayer.tinted(image, color) ?? image }
                 ImageLayer.noteThemed(name, themed != nil)
-                let resolved: (image: CGImage?, found: Bool) = themed.map { ($0, true) } ?? (!theme.symbolsOnly && LoomImageNames.isWatched(name) ? (nil, true) : ImageLayer.resolve(name, size: size, color: color, scale: scale, weight: k.weight, symbolSize: k.symbolSize, symbolRaster: k.symbolRaster, symbolsOnly: theme.symbolsOnly, hidesMissingSymbol: k.hidesMissingSymbol, original: k.original, icons: theme.icons))
+                let resolved: (image: CGImage?, found: Bool) = themed.map { ($0, true) } ?? (!theme.symbolsOnly && LoomImageNames.isWatched(name) ? (nil, true) : (ImageLayer.placeholders.get(base).map { ($0, false) } ?? ImageLayer.resolve(name, size: size, color: color, scale: scale, weight: k.weight, symbolSize: k.symbolSize, symbolRaster: k.symbolRaster, symbolsOnly: theme.symbolsOnly, hidesMissingSymbol: k.hidesMissingSymbol, original: k.original, icons: theme.icons)))
                 plain = resolved.image.map { image in k.gray ? LoomLinearGray.image(image) : image }.map { image in space.map { LoomRasterSpace.drawn(image, space: $0) } ?? image }.map { image in LoomImageTransform.nine(mode).flatMap { ImageLayer.nine(image, insets: $0, size: size, scale: scale) } ?? image }
                 found = resolved.found
-                if found { ImageLayer.cache.set(base, plain) }
+                if found { ImageLayer.cache.set(base, plain) } else { ImageLayer.placeholders.set(base, resolved.image) }
             }
             image = tint.flatMap { tint in plain.flatMap { ImageLayer.tinted($0, tint, grey: k.greyTint) } } ?? plain
             if tint != nil, found { ImageLayer.cache.set(k, image) }
@@ -3824,7 +3825,8 @@ final class ScrollLayer: LoomLayer {
     var glideBehind: CGFloat = 0
     var glideReach: CGFloat = 0
     private var appliedOffset = CGPoint.zero
-    private var appliedContentSize = CGSize.zero
+    private(set) var appliedContentSize = CGSize.zero
+    var indicatorGlide: [CGFloat]?
     var contentStamp = LoomFollowStamp.none
     var minimalRevealActive = false
     weak var pendingRevealFlash: LoomHostLayer?
@@ -3914,8 +3916,8 @@ final class ScrollLayer: LoomLayer {
                 style?.bottom.map { max(scrollerInsets.bottom, chromeInsets.bottom) + $0 } ?? scrollerInsets.bottom)
     }
 
-    func knobRect(offset: CGFloat, contentSize: CGSize) -> CGRect {
-        let s = max(1, contentsScale)
+    func knobRect(offset: CGFloat, contentSize: CGSize, rounded: Bool = true) -> CGRect {
+        let s = rounded ? max(1, contentsScale) : 1024
         let h = bounds.height
         guard contentSize.height > h else { return .zero }
         let maxY = contentSize.height - h
@@ -3984,6 +3986,7 @@ final class ScrollLayer: LoomLayer {
     }
 
     var counterKeys: Set<String> = []
+    var pinnedCounterLayers = false
 
     struct Navigation {
         let bottom: Bool
@@ -4073,7 +4076,10 @@ final class ScrollLayer: LoomLayer {
         guard counter else { return }
         if counterKeys.count > 32 { counterKeys = counterKeys.filter { content.animation(forKey: $0) != nil } }
         counterKeys.insert(key)
-        for sub in content.sublayers ?? [] where sub.zPosition == 1 { ScrollLayer.counter(a, key: key, on: sub) }
+        for sub in content.sublayers ?? [] where sub.zPosition == 1 {
+            ScrollLayer.counter(a, key: key, on: sub)
+            pinnedCounterLayers = true
+        }
     }
 
     static func counter(_ a: CAAnimation, key: String, on layer: CALayer) {
@@ -4099,19 +4105,26 @@ final class ScrollLayer: LoomLayer {
             glidePins.removeAll { pin in unpinned.contains { $0 === pin } }
             for l in layers where !glidePins.contains(where: { $0 === l }) { glidePins.append(l) }
         }
+        guard !counterKeys.isEmpty || pinnedCounterLayers else { return }
         for l in unpinned {
             for key in l.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.pinPrefix) { l.removeAnimation(forKey: key) }
         }
-        guard !counterKeys.isEmpty || !unpinned.isEmpty || layers.contains(where: { ($0.animationKeys() ?? []).contains { $0.hasPrefix(ScrollLayer.pinPrefix) } }) else { return }
         let keys = counterKeys.filter { content.animation(forKey: $0) != nil }
         counterKeys = keys
+        var anyPinned = false
         for l in layers {
             let have = Set(l.animationKeys() ?? [])
             for key in have where key.hasPrefix(ScrollLayer.pinPrefix) && !keys.contains(String(key.dropFirst(ScrollLayer.pinPrefix.count))) { l.removeAnimation(forKey: key) }
-            for key in keys where !have.contains(ScrollLayer.pinPrefix + key) {
-                if let a = content.animation(forKey: key) { ScrollLayer.counter(a, key: key, on: l) }
+            for key in keys {
+                if have.contains(ScrollLayer.pinPrefix + key) {
+                    anyPinned = true
+                } else if let a = content.animation(forKey: key) {
+                    ScrollLayer.counter(a, key: key, on: l)
+                    anyPinned = true
+                }
             }
         }
+        pinnedCounterLayers = anyPinned || pinnedCounterLayers && !keys.isEmpty
     }
 
     func presentedRect(offset: CGPoint, size: CGSize) -> CGRect {
@@ -4153,13 +4166,17 @@ final class ScrollLayer: LoomLayer {
         glideReach = 0
         glideBehind = 0
         clearGlideLead()
+        dropIndicatorGlide()
         for key in content.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.residualPrefix) || key.hasPrefix(LoomRevealMotion.key) {
             content.removeAnimation(forKey: key)
             mirror?.removeAnimation(forKey: key)
             followHub?.note(self)
         }
-        for sub in content.sublayers ?? [] where sub.zPosition == 1 {
-            for key in sub.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.pinPrefix) { sub.removeAnimation(forKey: key) }
+        if pinnedCounterLayers {
+            for sub in content.sublayers ?? [] where sub.zPosition == 1 {
+                for key in sub.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.pinPrefix) { sub.removeAnimation(forKey: key) }
+            }
+            pinnedCounterLayers = false
         }
         trail = nil
         if glided { glideChanged?() }

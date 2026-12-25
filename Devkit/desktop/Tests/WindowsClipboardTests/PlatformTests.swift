@@ -1,9 +1,7 @@
 #if LOOM_PLATFORM_SERVICES
 import Foundation
 import PlatformServices
-#if os(Windows)
 import PlatformWindows
-#endif
 import XCTest
 @testable import WindowsClipboard
 
@@ -101,6 +99,16 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(board.types, [.string])
         XCTAssertEqual(board.string(forType: .string), "another app")
         XCTAssertTrue(board.copy("replacement"))
+        XCTAssertNil(board.data(forType: .png))
+    }
+
+    func testAPlainBitmapIsReadAsPNG() throws {
+        let owner = FakeOwner(), pixels = Data([255, 0, 0, 255, 0, 0, 0, 255])
+        owner.offers[.bitmap] = try Array(XCTUnwrap(WindowsClipboardCodec.encodeDIB(width: 2, height: 1, premultipliedRGBA: pixels)))
+        let board = WindowsPlatform(owner).pasteboard
+        XCTAssertEqual(board.availableType(from: [.string, .png]), .png)
+        XCTAssertEqual(board.data(forType: .png)?.prefix(8), Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+        owner.offers[.bitmap] = [1, 2, 3]
         XCTAssertNil(board.data(forType: .png))
     }
 

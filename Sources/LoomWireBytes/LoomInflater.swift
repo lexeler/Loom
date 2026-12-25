@@ -154,7 +154,11 @@ public struct LoomInflater {
     private static func word(_ bytes: Span<UInt8>, _ start: Int) -> UInt64 {
         precondition(start >= 0 && start < bytes.count - 7)
         var word: UInt64 = 0
-        for index in 0..<8 { word |= UInt64(bytes[start &+ index]) &<< UInt64(index &* 8) }
+        var index = 0
+        while index < 8 {
+            word |= UInt64(bytes[start &+ index]) &<< UInt64(index &* 8)
+            index &+= 1
+        }
         return word
     }
 
@@ -177,9 +181,11 @@ public struct LoomInflater {
         var weighted: UInt32 = 0
         if #available(macOS 10.14.4, *) {
             let bytes = part.span
-            for index in bytes.indices {
+            var index = 0
+            while index < bytes.count {
                 sum &+= UInt32(bytes[index])
                 weighted &+= UInt32(bytes[index]) &* UInt32(truncatingIfNeeded: bytes.count &- index)
+                index &+= 1
             }
         } else {
             for (index, byte) in part.enumerated() {
@@ -226,7 +232,11 @@ public struct LoomInflater {
     @inline(__always)
     private static func crc(_ table: Span<UInt32>, _ word: UInt64, _ farthest: Int) -> UInt32 {
         var value: UInt32 = 0
-        for place in 0..<8 { value ^= table[(farthest &- place) &* 256 &+ Int(truncatingIfNeeded: word &>> UInt64(place &* 8)) & 0xFF] }
+        var place = 0
+        while place < 8 {
+            value ^= table[(farthest &- place) &* 256 &+ Int(truncatingIfNeeded: word &>> UInt64(place &* 8)) & 0xFF]
+            place &+= 1
+        }
         return value
     }
 
@@ -467,7 +477,11 @@ public struct LoomInflater {
     @inline(__always)
     private static func put(_ word: UInt64, _ output: inout MutableSpan<UInt8>, _ place: Int) {
         precondition(place >= 0 && place < output.count - 7)
-        for index in 0..<8 { output[place &+ index] = UInt8(truncatingIfNeeded: word &>> UInt64(index &* 8)) }
+        var index = 0
+        while index < 8 {
+            output[place &+ index] = UInt8(truncatingIfNeeded: word &>> UInt64(index &* 8))
+            index &+= 1
+        }
     }
 
     private mutating func write(_ entry: UInt32, _ distances: Table) -> Bool {

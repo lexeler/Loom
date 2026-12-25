@@ -6,4 +6,6 @@ state placeholder = ""
 state color = "text"
 state size = 13
 
-TextField(placeholder, text: $query).font(size: size).foreground(color).fillWidth().fillHeight().accessibilityLabel(placeholder).id("query")
+ZStack(alignment: .topLeading) {
+  TextField(placeholder, text: $query).font(size: size).foreground(color).fillWidth().frame(height: size + 4).accessibilityLabel(placeholder).id("query")
+}.fillWidth().fillHeight()

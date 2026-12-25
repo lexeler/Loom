@@ -74,39 +74,57 @@ public enum MetalGlassPathSDF {
     }
 
     public static func intersections(_ s: [Float], stoppingAt limit: Int) -> Int? {
-        let n = s.count / 4
-        func range(_ axis: Int) -> (low: [Float], high: [Float], overlap: Float) {
-            let low = (0..<n).map { min(s[$0 * 4 + axis], s[$0 * 4 + axis + 2]) }, high = (0..<n).map { max(s[$0 * 4 + axis], s[$0 * 4 + axis + 2]) }
-            let extent = (high.max() ?? 0) - (low.min() ?? 0)
-            return (low, high, extent > 0 ? zip(low, high).reduce(0) { $0 + $1.1 - $1.0 } / extent : .infinity)
-        }
-        let across = range(0), down = range(1)
-        let (sweep, other) = across.overlap < down.overlap ? (across, down) : (down, across)
-        let low = sweep.low, high = sweep.high, left = other.low, right = other.high
-        let order = (0..<n).sorted { low[$0] < low[$1] }
+        let across = overlap(s, axis: 0), down = overlap(s, axis: 1)
+        let sorted = across < down ? sweep(s, axis: 0) : sweep(s, axis: 1)
         var found = 0, pairs = 0
-        for k in 0..<n {
-            let i = order[k]
-            var m = k + 1
-            while m < n, low[order[m]] <= high[i] {
-                let j = order[m]
-                m += 1
-                pairs += 1
-                if pairs > pairLimit { return nil }
-                if left[j] > right[i] || right[j] < left[i] { continue }
-                let rx = s[i * 4 + 2] - s[i * 4], ry = s[i * 4 + 3] - s[i * 4 + 1]
-                let sx = s[j * 4 + 2] - s[j * 4], sy = s[j * 4 + 3] - s[j * 4 + 1]
-                let d = rx * sy - ry * sx
+        for k in sorted.indices {
+            let a = sorted[k], start = SIMD2(s[a.index], s[a.index + 1]), r = SIMD2(s[a.index + 2], s[a.index + 3]) - start
+            var next = k + 1
+            while next < sorted.count, sorted[next].low <= a.high {
+                let b = sorted[next]
+                next += 1
+                if b.left > a.right || b.right < a.left { continue }
+                let from = SIMD2(s[b.index], s[b.index + 1]), side = SIMD2(s[b.index + 2], s[b.index + 3]) - from
+                let d = r.x * side.y - r.y * side.x
                 if d == 0 { continue }
-                let qx = s[j * 4] - s[i * 4], qy = s[j * 4 + 1] - s[i * 4 + 1]
-                let t = (qx * sy - qy * sx) / d, u = (qx * ry - qy * rx) / d
+                let q = from - start
+                let t = (q.x * side.y - q.y * side.x) / d, u = (q.x * r.y - q.y * r.x) / d
                 if t > 1e-4, t < 1 - 1e-4, u > 1e-4, u < 1 - 1e-4 {
                     found += 1
                     if found > limit { return nil }
                 }
             }
+            pairs += next - k - 1
+            if pairs > pairLimit { return nil }
         }
         return found
+    }
+
+    private struct Span {
+        let low: Float, high: Float, left: Float, right: Float
+        let index: Int
+    }
+
+    private static func overlap(_ s: [Float], axis: Int) -> Float {
+        var first = Float.infinity, last = -Float.infinity, total: Float = 0
+        for i in stride(from: axis, to: s.count / 4 * 4, by: 4) {
+            let low = min(s[i], s[i + 2]), high = max(s[i], s[i + 2])
+            first = min(first, low)
+            last = max(last, high)
+            total = total + high - low
+        }
+        return last > first ? total / (last - first) : .infinity
+    }
+
+    private static func sweep(_ s: [Float], axis: Int) -> [Span] {
+        var spans: [Span] = []
+        spans.reserveCapacity(s.count / 4)
+        for i in stride(from: 0, to: s.count / 4 * 4, by: 4) {
+            let a = s[i + axis], b = s[i + axis + 2], c = s[i + 1 - axis], d = s[i + 3 - axis]
+            spans.append(Span(low: min(a, b), high: max(a, b), left: min(c, d), right: max(c, d), index: i))
+        }
+        spans.sort { $0.low < $1.low }
+        return spans
     }
 
     public static func usable(_ values: [Double]) -> Bool { values.allSatisfy { abs($0) <= coordinateLimit } }
@@ -120,50 +138,88 @@ public enum MetalGlassPathSDF {
     public static func affordable(width: Int, height: Int, segments: Int) -> Bool { width * height * segments <= workLimit }
 
     public static func segments(_ steps: [Step], tolerance: Double = 0.02, limit: Int = segmentLimit) -> [Float]? {
-        var out: [Float] = []
-        var start = [0.0, 0.0], at: [Double]?
-        func line(to p: [Double]) -> Bool {
-            guard usable(p), out.count < limit * 4 else { return false }
-            if let from = at, p != from { out += [Float(from[0]), Float(from[1]), Float(p[0]), Float(p[1])] }
-            at = p
-            return true
-        }
-        func bend(_ a: [Double], _ b: [Double], _ c: [Double]) -> Double { hypot(a[0] - 2 * b[0] + c[0], a[1] - 2 * b[1] + c[1]) }
-        func curve(_ deviation: Double, _ point: (Double) -> [Double]) -> Bool {
-            let count = (deviation / tolerance).squareRoot().rounded(.up)
-            guard count <= Double(limit) else { return false }
-            let n = max(1, Int(count))
-            return (1...n).allSatisfy { line(to: point(Double($0) / Double(n))) }
-        }
+        var outline = Outline(tolerance: tolerance, limit: limit)
         for step in steps {
-            var drawn = true
+            let drawn: Bool
             switch step {
-            case let .move(p):
-                if at != nil { drawn = line(to: start) }
-                drawn = drawn && usable(p)
-                start = p
-                at = p
-            case let .line(p):
-                if at != nil { drawn = line(to: p) }
-            case let .quad(b, c):
-                guard let a = at else { continue }
-                drawn = usable(b + c) && curve(bend(a, b, c) / 4) { t in
-                    let u = 1 - t, p = u * u, q = 2 * u * t, r = t * t
-                    return [0, 1].map { p * a[$0] + q * b[$0] + r * c[$0] }
-                }
-            case let .cubic(b, c, d):
-                guard let a = at else { continue }
-                drawn = usable(b + c + d) && curve(max(bend(a, b, c), bend(b, c, d)) * 0.75) { t in
-                    let u = 1 - t, p = u * u * u, q = 3 * u * u * t, r = 3 * u * t * t, s = t * t * t
-                    return [0, 1].map { p * a[$0] + q * b[$0] + r * c[$0] + s * d[$0] }
-                }
-            case .close:
-                if at != nil { drawn = line(to: start) }
+            case let .move(p): drawn = outline.move(to: Outline.point(p))
+            case let .line(p): drawn = outline.at == nil || outline.line(to: Outline.point(p))
+            case let .quad(b, c): drawn = outline.quad(Outline.point(b), Outline.point(c))
+            case let .cubic(b, c, d): drawn = outline.cubic(Outline.point(b), Outline.point(c), Outline.point(d))
+            case .close: drawn = outline.close()
             }
             if !drawn { return nil }
         }
-        if at != nil, !line(to: start) { return nil }
-        return out.isEmpty ? nil : out
+        return outline.close() && !outline.segments.isEmpty ? outline.segments : nil
+    }
+
+    private struct Outline {
+        typealias Point = SIMD2<Double>
+        let tolerance: Double
+        let limit: Int
+        private(set) var segments: [Float] = []
+        private(set) var at: Point?
+        private var start = Point.zero
+
+        init(tolerance: Double, limit: Int) {
+            self.tolerance = tolerance
+            self.limit = limit
+        }
+
+        static func point(_ p: [Double]) -> Point { Point(p[0], p[1]) }
+
+        private func usable(_ p: Point) -> Bool { abs(p.x) <= coordinateLimit && abs(p.y) <= coordinateLimit }
+
+        mutating func move(to p: Point) -> Bool {
+            guard close(), usable(p) else { return false }
+            start = p
+            at = p
+            return true
+        }
+
+        mutating func close() -> Bool { at == nil || line(to: start) }
+
+        mutating func line(to p: Point) -> Bool {
+            guard usable(p), segments.count < limit * 4 else { return false }
+            if let from = at, p != from {
+                segments.append(Float(from.x))
+                segments.append(Float(from.y))
+                segments.append(Float(p.x))
+                segments.append(Float(p.y))
+            }
+            at = p
+            return true
+        }
+
+        private func bend(_ a: Point, _ b: Point, _ c: Point) -> Double { hypot(a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y) }
+
+        private func pieces(_ deviation: Double) -> Int? {
+            let count = (deviation / tolerance).squareRoot().rounded(.up)
+            return count <= Double(limit) ? max(1, Int(count)) : nil
+        }
+
+        mutating func quad(_ b: Point, _ c: Point) -> Bool {
+            guard let a = at else { return true }
+            guard usable(b), usable(c), let n = pieces(bend(a, b, c) / 4) else { return false }
+            for i in 1...n {
+                let t = Double(i) / Double(n), u = 1 - t, p = u * u, q = 2 * u * t, r = t * t
+                let sum: Point = p * a + q * b
+                guard line(to: sum + r * c) else { return false }
+            }
+            return true
+        }
+
+        mutating func cubic(_ b: Point, _ c: Point, _ d: Point) -> Bool {
+            guard let a = at else { return true }
+            guard usable(b), usable(c), usable(d), let n = pieces(max(bend(a, b, c), bend(b, c, d)) * 0.75) else { return false }
+            for i in 1...n {
+                let t = Double(i) / Double(n), u = 1 - t
+                let p = u * u * u, q = 3 * u * u * t, r = 3 * u * t * t, s = t * t * t
+                let first: Point = p * a + q * b, second: Point = first + r * c
+                guard line(to: second + s * d) else { return false }
+            }
+            return true
+        }
     }
 
     public static func jumps(width: Int, height: Int) -> [Int] {

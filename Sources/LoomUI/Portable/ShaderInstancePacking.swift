@@ -21,10 +21,9 @@ class LoomShaderAtlas {
     final func cell(index: Int, glyph: String?) -> LoomAtlasCell? {
         if let glyph { return glyphCells[glyph] }
         if !orderedCells.isEmpty { return index < orderedCells.count ? orderedCells[index] : nil }
-        guard columns > 1 || rows > 1 else { return nil }
-        let c = index % columns, r = (index / columns) % rows
-        let w = 1 / Float(columns), h = 1 / Float(rows)
-        return LoomAtlasCell(uv: [Float(c) * w, Float(r) * h, w, h], size: (0, 0), offset: (0, 0))
+        guard columns > 1 || rows > 1, let grid = LoomShaderInstanceGrid(columns: columns, rows: rows) else { return nil }
+        let rect = grid.rect(at: index)
+        return LoomAtlasCell(uv: [rect.x, rect.y, rect.z, rect.w], size: (0, 0), offset: (0, 0))
     }
 }
 

@@ -71,6 +71,7 @@ struct Canvas {
     var frame: Affine?
     var isFlat = false
     var fade = 1.0
+    var isExact = false
     var mixing: Element?
     var viewport: Affine?
     #if os(Android)
@@ -95,6 +96,12 @@ struct Canvas {
     func scrolled(_ offset: CGPoint, slid: CGPoint) -> Affine {
         func snapped(_ length: Double, _ scale: Double) -> Double { scale > 0 && t.isStraight ? (length * scale).rounded() / scale : length }
         return t.moved(-snapped(offset.x.native, t.a * scale) - slid.x.native, -snapped(offset.y.native, t.d * scale) - slid.y.native)
+    }
+
+    func moved(_ place: Affine) -> Canvas {
+        var canvas = self
+        canvas.t = place.then(t)
+        return canvas
     }
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
@@ -133,6 +140,7 @@ struct Canvas {
         func round(_ v: Double) -> Double { (abs(v) - 0.5).rounded(.up) * (v < 0 ? -1 : 1) }
         func edges(_ low: Double, _ high: Double) -> (Double, Double) {
             let low = Double(Float(low) * Float(scale)), high = Double(Float(high) * Float(scale)), from = round(low), to = round(high)
+            if isExact { return (low, max(low, high)) }
             return from == to && (0.49..<1).contains(high - low) ? (low.rounded(.down), low.rounded(.down) + 1) : (from, max(from, to))
         }
         let (left, right) = edges(area.left, area.right), (top, bottom) = edges(area.top, area.bottom)
@@ -241,7 +249,7 @@ struct Canvas {
         }
         let ink = (ink ?? .clear).faded(alpha)
         let dashed = border > 0 && dash.contains { $0 > 0 }
-        guard t.isStraight && !dashed else {
+        guard t.isStraight && !dashed && !isExact else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
                 if let g { gradient(g) }
@@ -303,7 +311,7 @@ struct Canvas {
         if let g { gradient(g) }
         blend?.apply()
         if c.isSmooth { loom_smooth_corners(true) }
-        loom_quad(Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed, Float(border), borderInk.packed)
+        loom_quad(Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed, Float(border), border > 0 ? borderInk.packed : 0)
     }
 
     private func quad(_ r: CGRect, _ c: Radii, _ ink: Ink, _ g: Gradient? = nil, _ border: Double = 0, _ borderInk: Ink = .clear) {
@@ -557,7 +565,7 @@ struct Canvas {
     }
 
     func mixed(_ e: Element, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
-        guard supportsBlendCapture, loom_glass_supported(), t.isStraight, !isFlat, loom_fade_begin() else { return false }
+        guard supportsBlendCapture, loom_fade_begin() else { return false }
         var canvas = self
         (canvas.alpha, canvas.fade, canvas.mixing) = (1, fade * alpha, e)
         return loom_mix_end(blend.mode, blend.linear, body(canvas) ? Float(alpha) : 0)
@@ -569,6 +577,13 @@ struct Canvas {
             let p = t.line(x + block.lead(line, width: width, align: align), y + block.baselines[line], width: block.widths[line], rise: rise)
             guard p.scale > 0 else { continue }
             loom_text_paint(block.id, UInt32(line), Float(p.x), Float(p.y), Float(p.scale), Float(alpha), tint != nil, ink)
+        }
+    }
+
+    func struckText(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink?, lines: Range<Int>? = nil) {
+        text(block, x: x, y: y, width: width, align: align, tint: tint, lines: lines)
+        for strike in block.strikes {
+            fill(strike.rect.offsetBy(dx: x + block.lead(strike.line, width: width, align: align), dy: y), tint ?? strike.ink)
         }
     }
 
@@ -596,7 +611,7 @@ struct Canvas {
         let ink = tint?.packed ?? 0, unseen = tint != nil && ink & 0xff == 0
         if c.isSmooth { loom_smooth_corners(true) }
         let drawn = loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
-                                     Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha))
+                                     Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha), Float(max(1, 1 / t.magnitude)))
         if c.isSmooth { loom_smooth_corners(false) }
         return drawn || unseen
     }

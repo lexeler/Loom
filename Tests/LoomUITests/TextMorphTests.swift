@@ -164,13 +164,49 @@ final class TextMorphTests: XCTestCase {
         let l = try layer(v)
         v.runtime.set("t", .string("Alpha gamma"))
         v.updateNow()
-        XCTAssertNotNil(l.morph)
+        XCTAssertNil(try XCTUnwrap(l.morph?.container.animation(forKey: "morph.clock")).delegate)
         let deadline = Date().addingTimeInterval(5)
         while l.morph != nil && Date() < deadline {
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
         XCTAssertNil(l.morph)
         XCTAssertTrue(l.hasGlyphs)
+    }
+
+    func testAMorphNeedsNoCommitOfItsOwn() throws {
+        TextLayer.reducesMotion = { false }
+        let v = try view("Alpha beta")
+        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = v
+        defer { window.close() }
+        var morphs = 0
+        XCTAssertEqual(FrameCommitTests.commitsBetweenFrames(of: v, frames: 160) { frame in
+            if frame % 80 == 0 { v.runtime.set("t", .string(frame == 0 ? "Alpha gamma" : "Alpha beta")) }
+            if frame % 80 == 1, (try? self.layer(v))?.morph != nil { morphs += 1 }
+        }, 0)
+        XCTAssertGreaterThan(morphs, 0)
+        XCTAssertNil(try layer(v).morph)
+    }
+
+    func testAMorphEndsInsideTheNextFrameWhileFramesRun() throws {
+        TextLayer.reducesMotion = { false }
+        let v = try view("Alpha beta")
+        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = v
+        defer { window.close() }
+        window.orderFrontRegardless()
+        let l = try layer(v)
+        LoomFrameCommit.beginFrames()
+        defer { LoomFrameCommit.endFrames() }
+        v.runtime.set("t", .string("Alpha gamma"))
+        v.updateNow()
+        CATransaction.flush()
+        RunLoop.current.run(until: Date().addingTimeInterval(try XCTUnwrap(l.morph).total + 0.2))
+        XCTAssertNotNil(l.morph, "the morph ended outside a frame")
+        LoomFrameCommit.frame(bracket: true) {}
+        XCTAssertNil(l.morph)
     }
 
     func testAReplayedMorphEndsOnTheSceneClock() throws {
@@ -325,6 +361,31 @@ final class TextMorphTests: XCTestCase {
         XCTAssertFalse(first === second)
         XCTAssertTrue(first.ended)
         XCTAssertNil(first.container.superlayer)
+    }
+
+    private func shows(_ image: CGImage, in layer: CALayer) -> Bool {
+        layer.contents.map { CFEqual($0 as CFTypeRef, image) } == true || layer.sublayers?.contains { shows(image, in: $0) } == true
+    }
+
+    func testANewTextDuringAMorphReusesTheDrawnLettersOnlyWhileTheyMatch() throws {
+        let v = try view("Version one")
+        let l = try layer(v)
+        v.runtime.set("t", .string("Version two"))
+        v.updateNow()
+        let drawn = try XCTUnwrap(l.morph?.drawn)
+        v.runtime.set("t", .string("Version three"))
+        v.updateNow()
+        let next = try XCTUnwrap(l.morph)
+        XCTAssertTrue(shows(drawn.atlas.image, in: next.container))
+        let side = drawn.side
+        XCTAssertTrue(drawn.matches(side, scale: drawn.scale, space: drawn.space))
+        XCTAssertFalse(drawn.matches(side, scale: drawn.scale + 1, space: drawn.space))
+        let tinted = TextMorph.Side(box: side.box, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1), bounds: side.bounds, inset: side.inset, align: side.align)
+        XCTAssertFalse(drawn.matches(tinted, scale: drawn.scale, space: drawn.space))
+        let resized = TextMorph.Side(box: side.box, color: side.color, bounds: side.bounds.insetBy(dx: 1, dy: 0), inset: side.inset, align: side.align)
+        XCTAssertFalse(drawn.matches(resized, scale: drawn.scale, space: drawn.space))
+        side.box.inkVersion += 1
+        XCTAssertFalse(drawn.matches(side, scale: drawn.scale, space: drawn.space))
     }
 
     private func hostLayout(_ text: String, width: CGFloat = 200) throws -> LoomHostTextLayout {

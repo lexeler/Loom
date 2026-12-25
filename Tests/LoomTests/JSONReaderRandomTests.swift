@@ -132,6 +132,28 @@ final class JSONReaderRandomTests: XCTestCase {
         XCTAssertNil(LoomJSON.parse("1e400"))
     }
 
+    func testDecimalFastPathPreservesBitsAndIntegerKinds() throws {
+        let tokens = ["0.0", "-0.0", "1.25", "0.000000000000000001", "0.0000000000000000001",
+                      "9007199254740991.0", "9007199254740992.0", "9007199254740993.0",
+                      "123456789012345.67", "9999999999999999999.9", "1.25e-3", "-1.0E+3"]
+        for token in tokens {
+            let expected = try XCTUnwrap(Double(token))
+            guard case let .double(actual)? = LoomJSON.decodeUTF8(Data(token.utf8), maxBytes: 128, maxNodes: 1, strict: true) else {
+                XCTFail(token)
+                continue
+            }
+            XCTAssertEqual(actual.bitPattern, expected.bitPattern, token)
+            XCTAssertEqual(LoomJSON.parse(token)?.asDouble, expected, token)
+        }
+        XCTAssertEqual(LoomJSON.parse("42.000"), .int(42))
+        XCTAssertEqual(LoomJSON.parse("-0.000"), .int(0))
+        XCTAssertEqual(LoomJSON.parse("9223372036854775807.0"), .int(Int.max))
+        XCTAssertEqual(LoomJSON.parse("-9223372036854775808.0"), .int(Int.min))
+        for token in ["0.", "1.e2", "1.2e", "01.2", "-.5"] {
+            XCTAssertNil(LoomJSON.parse(token), token)
+        }
+    }
+
     func testCutTextIsRejected() {
         var random = Random(state: 14)
         for _ in 0..<40 {

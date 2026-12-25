@@ -122,7 +122,7 @@ Several plugins can run in one view, so a view can be a Loom2D body, sit in a `P
 
 ## LoomDesktop
 
-LoomDesktop on Linux and Windows has no Metal: `SceneDriver3D` runs the same scene model and `SceneRaster3D` draws it on the CPU, with four samples per pixel.
+LoomDesktop draws without Metal, on macOS too: `SceneDriver3D` runs the same scene model and `SceneRaster3D` draws it on the CPU, with four samples per pixel.
 
 - Drawn: `Mesh`, `Voxels`, `Model` and `Terrain` with the `lambert`, `unlit` and `pbr` materials, all lights, fog and the three cameras. `on tick`, `on key`, `on tap3d` and `on hover3d` run.
 - The first directional light, or the default sun, casts shadows. The 1024² map uses the same camera fit, normal offset, edge fade and four filtered comparisons as Metal. `shadows`, `shadowStrength`, `shadowAmbient`, the light's `shadow`, `.castShadow` and `.receiveShadow` apply. Linear scenes skip the map.
@@ -146,7 +146,8 @@ LoomDesktop on Linux and Windows has no Metal: `SceneDriver3D` runs the same sce
 - The renderer skips `Particles3D`, tilt-shift and `Panel3D(.layers)`.
 - Linear scenes (`RasterGloss3D.swift`) follow the shader of `LinearScene3D.swift`: the same lights, clear coat and `fill`, models in their bind pose, no fog, shadows, terrain or panels. The four samples of a pixel are averaged in linear light. In an ordinary scene `.gloss` is `pbr`, as with Metal.
 - The pictures of `.gloss` are read like sprite images and count towards the same limits. Wrap, filter, offset, scale and `slide` apply, and `trilinear` blends between reduced copies. A surface is drawn when its pictures are there. A scene with a `slide` keeps asking for frames, as on macOS, and draws only those in which a picture moved.
-- Shader materials draw as `lambert`. `idleFps` is ignored. Ordinary non-linear scenes support `vignette`, with the same corner-darkening formula as Metal and no changes to alpha.
+- A `LOOM_MATERIAL` in Loom shader runs for every pixel with the inputs of the Metal fragment. `fwidth`, `dfdx` and `dfdy` return 0. The work of a frame is limited, counted from the program and the area of the node on the screen: a costly node gets one color for 2 × 2 pixels, up to 16 × 16. Beyond that it runs once per vertex, and if even that is too much, it draws as `lambert`. Materials in full Metal always draw as `lambert`.
+- `idleFps` is ignored. Ordinary non-linear scenes support `vignette`, with the same corner-darkening formula as Metal and no changes to alpha.
 - A picture is at most 2048 px on its longest side.
 
 ## Demos and tests

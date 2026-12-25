@@ -45,7 +45,7 @@ extern "C" fn on_finished(id: u32, done: bool) {
     send(id, Event::Finished(done));
 }
 
-fn has_encoder(subtype: Result<HSTRING>) -> bool {
+pub(super) fn has_encoder(subtype: Result<HSTRING>) -> bool {
     ensure_apartment();
     CodecQuery::new()
         .and_then(|query| {
@@ -57,14 +57,14 @@ fn has_encoder(subtype: Result<HSTRING>) -> bool {
         .is_ok_and(|count| count > 0)
 }
 
-struct Run {
+pub(super) struct Run {
     id: u32,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     events: Receiver<Event>,
 }
 
 impl Run {
-    fn new(name: &str, format: LoomVideoFormat) -> Self {
+    pub(super) fn new(name: &str, format: LoomVideoFormat) -> Self {
         let path =
             std::env::temp_dir().join(format!("loom-video-{}-{name}.mp4", std::process::id()));
         let _ = fs::remove_file(&path);
@@ -90,7 +90,7 @@ impl Run {
         self.events.recv_timeout(Duration::from_secs(60)).unwrap()
     }
 
-    fn frames(&self, times: &[i64], end: i64, picture: impl Fn(usize) -> Vec<u8>) {
+    pub(super) fn frames(&self, times: &[i64], end: i64, picture: impl Fn(usize) -> Vec<u8>) {
         for (index, &time) in times.iter().enumerate() {
             assert_eq!(self.event(), Event::Wanted);
             let next = times.get(index + 1).copied().unwrap_or(end);
@@ -98,7 +98,7 @@ impl Run {
         }
     }
 
-    fn finish(&self) -> bool {
+    pub(super) fn finish(&self) -> bool {
         assert_eq!(self.event(), Event::Wanted);
         loom_video_end(self.id);
         self.event() == Event::Finished(true)
@@ -111,7 +111,7 @@ impl Drop for Run {
     }
 }
 
-fn format(rate: u32, rate_base: u32, key_interval: u32) -> LoomVideoFormat {
+pub(super) fn format(rate: u32, rate_base: u32, key_interval: u32) -> LoomVideoFormat {
     LoomVideoFormat {
         width: SIDE,
         height: SIDE,
@@ -127,7 +127,7 @@ fn quarters(index: usize) -> Vec<u8> {
     quarters_of(SIDE, SIDE, index)
 }
 
-fn quarters_of(width: u32, height: u32, index: usize) -> Vec<u8> {
+pub(super) fn quarters_of(width: u32, height: u32, index: usize) -> Vec<u8> {
     let moving = if index.is_multiple_of(2) {
         [255, 255, 255, 255]
     } else {
@@ -179,7 +179,7 @@ fn table(file: &[u8], name: &[u8; 4], columns: usize) -> Vec<Vec<u32>> {
     words.chunks_exact(columns).map(<[u32]>::to_vec).collect()
 }
 
-fn frame_count(path: &Path) -> u32 {
+pub(super) fn frame_count(path: &Path) -> u32 {
     table(&fs::read(path).unwrap(), b"stts", 2)
         .iter()
         .map(|entry| entry[0])

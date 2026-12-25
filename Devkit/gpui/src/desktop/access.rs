@@ -1,6 +1,6 @@
 mod text;
 
-use super::{panes, window::settle};
+use super::{panes, screen_reader, window::settle};
 use gpui::{
     A11ySubtreeBuilder, AccessibleAction, App, Bounds, Div, Element, ElementId, GlobalElementId,
     InspectorElementId, LayoutId, Pixels, Role, Stateful, Toggled, Window,
@@ -243,6 +243,7 @@ const UPDATE_PERIOD: f64 = 0.1;
 struct Tree {
     active: bool,
     updating: bool,
+    screen_reader: bool,
     updated: Option<f64>,
     frames: u32,
     scale: f64,
@@ -256,8 +257,13 @@ struct Tree {
 }
 
 impl Tree {
-    fn begin(&mut self, active: bool, scale: f64, now: f64) {
-        let continues = active && self.active && self.scale == scale;
+    fn begin(&mut self, active: bool, screen_reader: bool, scale: f64, now: f64) {
+        let screen_reader = active && screen_reader;
+        let continues = active
+            && self.active
+            && self.scale == scale
+            && self.screen_reader == screen_reader;
+        self.screen_reader = screen_reader;
         let recent = self.updated.is_some_and(|at| (0. ..UPDATE_PERIOD).contains(&(now - at)));
         self.updating = active && !(continues && recent);
         if self.updating {
@@ -266,6 +272,15 @@ impl Tree {
         if self.updating || !active {
             self.begin_frame(active, scale);
         }
+    }
+
+    fn forget(&mut self) {
+        self.updated = None;
+        self.screen_reader = false;
+        self.current.clear();
+        self.shown.clear();
+        self.ids.clear();
+        self.run_ids.clear();
     }
 
     fn next_update(&self, now: f64) -> Option<f64> {
@@ -393,7 +408,19 @@ pub(super) fn set_active_for_test(active: bool) {
 pub fn begin(window: &Window, now: f64) {
     let active = window.is_a11y_active();
     let scale = f64::from(window.scale_factor());
-    TREE.with_borrow_mut(|tree| tree.begin(active, scale, now));
+    if active {
+        screen_reader::watch();
+    }
+    let screen_reader = screen_reader::is_running();
+    TREE.with_borrow_mut(|tree| tree.begin(active, screen_reader, scale, now));
+}
+
+pub fn withdraw(window: &mut Window, cx: &mut App) {
+    if window.is_a11y_active() {
+        TREE.with_borrow_mut(Tree::forget);
+        window.refresh();
+        window.draw(cx).clear(cx);
+    }
 }
 
 pub fn next_update(now: f64) -> Option<f64> {
@@ -670,6 +697,11 @@ pub fn loom_access_active() -> bool {
 #[ffi_export]
 pub fn loom_access_frame() -> u32 {
     TREE.with_borrow(|tree| tree.frames)
+}
+
+#[ffi_export]
+pub fn loom_access_screen_reader() -> bool {
+    TREE.with_borrow(|tree| tree.screen_reader)
 }
 
 #[ffi_export]
@@ -1017,7 +1049,7 @@ mod tests {
         let mut described = vec![];
         for frame in 0..=25 {
             let now = f64::from(frame) / 100.;
-            tree.begin(true, 2., now);
+            tree.begin(true, false, 2., now);
             if tree.updating {
                 assert!(tree.current.nodes.is_empty());
                 assert_eq!(tree.next_update(now), None);
@@ -1031,14 +1063,30 @@ mod tests {
         assert_eq!(described, [0, 10, 20]);
         assert_eq!(tree.frames, 3, "a frame that changes nothing is not counted");
 
-        tree.begin(true, 1., 0.26);
+        tree.begin(true, false, 1., 0.26);
         assert!(tree.updating, "a new scale moves every element");
-        tree.begin(false, 1., 0.27);
+        tree.begin(false, false, 1., 0.27);
         assert!(!tree.updating && tree.current.nodes.is_empty());
         assert_eq!(tree.next_update(0.27), None);
         assert_eq!(tree.frames, 5, "a frame without a reader is counted");
-        tree.begin(true, 1., 0.28);
+        tree.begin(true, false, 1., 0.28);
         assert!(tree.updating, "a tool that has just connected waits for nothing");
+
+        tree.begin(true, true, 1., 0.29);
+        assert!(tree.updating && tree.screen_reader, "a screen reader that starts waits for nothing");
+        tree.begin(true, true, 1., 0.3);
+        assert!(!tree.updating && tree.screen_reader);
+        tree.current.push_node((7, 0), sample_info(4, 0), "amber leaf", "", "");
+        tree.begin(true, false, 1., 0.31);
+        assert!(tree.updating && !tree.screen_reader && tree.current.nodes.is_empty());
+        tree.begin(false, true, 1., 0.32);
+        assert!(!tree.screen_reader, "without a tool nothing is read");
+
+        tree.begin(true, true, 1., 0.33);
+        tree.current.push_node((7, 0), sample_info(4, 0), "amber leaf", "", "");
+        tree.shown.copy_from(&tree.current);
+        tree.forget();
+        assert!(tree.current.nodes.is_empty() && tree.shown.nodes.is_empty() && !tree.screen_reader);
     }
 
     #[test]

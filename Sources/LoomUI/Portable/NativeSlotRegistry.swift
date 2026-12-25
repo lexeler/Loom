@@ -7,16 +7,39 @@ public final class LoomNativeSlotRegistry {
         var control: LoomNativeControl?
         var host: LoomHost?
         var frame = CGRect.zero
+        private var playing: Bool? = false
 
         init(_ element: Element) { self.element = element }
+
+        func adopt(_ control: LoomNativeControl) {
+            self.control = control
+            playing = nil
+        }
+
+        func takePlayback(from previous: Slot) {
+            if previous.control === control {
+                playing = previous.playing
+                previous.playing = false
+            } else {
+                previous.setPlaying(false)
+            }
+        }
+
+        func setPlaying(_ value: Bool) {
+            guard playing != value else { return }
+            playing = value
+            (control as? LoomNativePlaybackControl)?.setPlayable(value)
+        }
     }
 
     private weak var parent: LoomHost?
     private let factory: LoomNativeControlFactory
     private let attach: (LoomHost, LoomHost) -> Void
     private let onChange: (Element, Value) -> Void
+    var onPlaybackEvent: ((Element, Value) -> Void)?
     private var slots: [ObjectIdentifier: Slot] = [:]
     private var owners: [ObjectIdentifier: Slot] = [:]
+    private var adopted: [String: LoomNativeControl] = [:]
 
     public init(host: LoomHost, factory: @escaping LoomNativeControlFactory,
                 attach: @escaping (_ parent: LoomHost, _ child: LoomHost) -> Void,
@@ -28,7 +51,7 @@ public final class LoomNativeSlotRegistry {
     }
 
     deinit {
-        for slot in slots.values { slot.host?.removeFromSuperview() }
+        for slot in slots.values { detach(slot) }
     }
 
     @discardableResult
@@ -40,15 +63,33 @@ public final class LoomNativeSlotRegistry {
         slot.frame = frame
         if existing == nil {
             slots[id] = slot
-            slot.control = factory(element) { [weak self, weak slot] value in
-                guard let self, let slot, self.slots[id] === slot else { return }
-                self.onChange(slot.element, value)
+            if let control = adopted.removeValue(forKey: element.style.id) {
+                slot.adopt(control)
+            } else {
+                slot.control = factory(element) { [weak self, weak slot] value in
+                    guard let self, let slot, self.slots[id] === slot else { return }
+                    self.onChange(slot.element, value)
+                }
             }
             if slot.control == nil, slots[id] === slot { slots.removeValue(forKey: id) }
         }
         guard let control = slot.control, synchronizeHost(of: slot, id: id, in: parent) else { return nil }
         control.update(element, theme: theme, animated: existing != nil && animated)
-        guard synchronizeHost(of: slot, id: id, in: parent), let host = slot.host else { return nil }
+        guard synchronizeHost(of: slot, id: id, in: parent) else { return nil }
+        return place(slot, id: id)
+    }
+
+    func isPlaced(_ element: Element, at frame: CGRect) -> Bool { slots[ObjectIdentifier(element)].map { $0.frame == frame } ?? true }
+
+    func move(_ element: Element, to frame: CGRect) {
+        let id = ObjectIdentifier(element)
+        guard let slot = slots[id], slot.frame != frame else { return }
+        slot.frame = frame
+        _ = place(slot, id: id)
+    }
+
+    private func place(_ slot: Slot, id: ObjectIdentifier) -> LoomNativeControl? {
+        guard let control = slot.control, let host = slot.host else { return nil }
         let requested = slot.frame
         let placement = control.frame(for: requested)
         guard slots[id] === slot, slot.host === host, control.mountHost === host else { return nil }
@@ -69,8 +110,19 @@ public final class LoomNativeSlotRegistry {
             if slot.host == nil {
                 let host = control.mountHost
                 let key = ObjectIdentifier(host)
-                owners.updateValue(slot, forKey: key)?.host = nil
                 slot.host = host
+                if let previous = owners.updateValue(slot, forKey: key) {
+                    previous.host = nil
+                    slot.takePlayback(from: previous)
+                    guard slot.host === host else { return false }
+                }
+                if let onPlaybackEvent, let player = control as? LoomMediaPlaybackControl {
+                    player.onPlaybackEvent = { [weak slot] event in
+                        guard let slot, let host = slot.host, slot.control?.mountHost === host else { return }
+                        onPlaybackEvent(slot.element, event)
+                    }
+                    guard slot.host === host else { return false }
+                }
                 attach(parent, host)
                 if owners[key] == nil { host.removeFromSuperview() }
             }
@@ -78,10 +130,47 @@ public final class LoomNativeSlotRegistry {
         return slots[id] === slot && slot.host === control.mountHost
     }
 
+    func syncPlayback(_ playable: (Element, LoomHost, LoomNativePlaybackControl) -> Bool) {
+        for slot in owners.values {
+            guard let player = slot.control as? LoomNativePlaybackControl,
+                  let host = slot.host, player.mountHost === host else { continue }
+            slot.setPlaying(playable(slot.element, host, player))
+        }
+    }
+
+    func clipsToScrollViewport(_ element: Element) -> Bool { slots[ObjectIdentifier(element)]?.control?.clipsToScrollViewport == true }
+
     public func host(of element: Element) -> LoomHost? { slots[ObjectIdentifier(element)]?.host }
+    func element(of host: LoomHost) -> Element? { owners[ObjectIdentifier(host)]?.element }
+
+    func focusTarget(of element: Element) -> LoomFocusTarget? {
+        guard let slot = slots[ObjectIdentifier(element)], let host = slot.host,
+              let input = slot.control as? LoomFocusProvider, input.mountHost === host else { return nil }
+        return input.focusTarget
+    }
+
+    public func control(of element: Element) -> LoomNativeControl? { slots[ObjectIdentifier(element)]?.control }
+
+    public func adopt(_ control: LoomNativeControl, forElementId id: String, _ element: Element?) {
+        adopted[id] = control
+        guard let element, let slot = slots[ObjectIdentifier(element)] else { return }
+        guard slot.control !== control else { return adopted[id] = nil }
+        unmount(element)
+    }
 
     public func unmount(_ element: Element) {
         if let slot = slots.removeValue(forKey: ObjectIdentifier(element)) { detach(slot) }
+    }
+
+    public func release(_ element: Element) -> LoomHost? {
+        guard let slot = slots.removeValue(forKey: ObjectIdentifier(element)), let host = slot.host else { return nil }
+        slot.host = nil
+        owners.removeValue(forKey: ObjectIdentifier(host))
+        return host
+    }
+
+    func hitPolicy(for host: LoomHost) -> LoomNativeHitPolicy {
+        owners[ObjectIdentifier(host)]?.control?.hitPolicy ?? .view
     }
 
     private func detach(_ slot: Slot) {
@@ -89,5 +178,6 @@ public final class LoomNativeSlotRegistry {
         slot.host = nil
         owners.removeValue(forKey: ObjectIdentifier(host))
         host.removeFromSuperview()
+        if slot.host == nil { slot.setPlaying(false) }
     }
 }

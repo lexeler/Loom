@@ -165,19 +165,35 @@ extension Painter {
     }
 
     private func paint(_ pattern: WallpaperPattern, _ c: Canvas, _ bounds: CGRect, _ frame: CGRect, _ radii: Radii) {
-        guard let art = images.art(pattern.name), !images.loading(pattern.name), let size = images.size(pattern.name) else { return }
+        guard let (id, size) = picture(of: pattern, in: frame.size) else { return }
         let tiles = pattern.tiles(size, in: frame)
         guard let first = tiles.first else { return }
         guard pattern.blends else {
             c.clipping(bounds, radii) { clipped in
-                for tile in tiles { draw(pattern.name, clipped, tile, Radii(), mode: "stretch", current: Ink(0, 0, 0), tint: nil) }
+                for tile in tiles {
+                    if images.hostHandles(pattern.name), let id { _ = clipped.image(id, tile, picture: tile, Radii(), time: time, tint: nil) } else {
+                        draw(pattern.name, clipped, tile, Radii(), mode: "stretch", current: Ink(0, 0, 0), tint: nil)
+                    }
+                }
             }
             return
         }
-        guard case let .bitmap(id, _) = art, let blend = WallpaperPattern.blend else {
+        guard let id, let blend = WallpaperPattern.blend else {
             Log.note("no blending for the vector pattern \(pattern.name)")
             return
         }
         c.pattern(id, blend, bounds, tile: first, columns: tiles.count, radii, opacity: pattern.opacity)
+    }
+
+    private func picture(of pattern: WallpaperPattern, in frame: CGSize) -> (id: UInt32?, size: CGSize)? {
+        if images.hostHandles(pattern.name) {
+            spoil()
+            guard let shown = images.host?(pattern.name, pattern.size ?? frame) else { return nil }
+            if let next = shown.next { expect(next) }
+            return (shown.id, shown.size)
+        }
+        guard let art = images.art(pattern.name), !images.loading(pattern.name), let size = images.size(pattern.name) else { return nil }
+        guard case let .bitmap(id, _) = art else { return (nil, size) }
+        return (id, size)
     }
 }

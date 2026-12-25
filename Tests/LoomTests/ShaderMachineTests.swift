@@ -7,6 +7,25 @@ final class ShaderMachineTests: XCTestCase {
         try LoomShaderMachine(try LoomShaderLanguage.compile(source, name: "s"))
     }
 
+    func testTheCostCountsEveryStatementAndCall() throws {
+        func cost(_ body: String) throws -> Double { try machine("static float4 keep(float4 v) { return v; } LOOM_FILL(s) { float4 a = 1, b = 0; bool on = true; \(body) return half4(a); }").cost }
+        let empty = try cost(""), line = "a = b; b = a; if (on) { a = b; } "
+        XCTAssertGreaterThanOrEqual(try cost(line) - empty, 16)
+        XCTAssertGreaterThanOrEqual(try cost("for (int i = 0; i < 1000; i++) { \(line) }") - empty, 16_000)
+        XCTAssertGreaterThanOrEqual(try cost("for (int i = 0; i < 1000; i++) { a = keep(b); }") - empty, 10_000)
+        let identity = "float4x4 m = float4x4(float4(1, 0, 0, 0), float4(0, 1, 0, 0), float4(0, 0, 1, 0), float4(0, 0, 0, 1)); ", made = try cost(identity)
+        XCTAssertGreaterThanOrEqual(try cost(identity + "m = m * m;") - made, 64)
+        XCTAssertGreaterThanOrEqual(try cost(identity + "a.x = determinant(m);") - made, 100)
+    }
+
+    func testTheDeterminantOfFourColumns() throws {
+        let m = try machine("LOOM_FILL(s) { return half4(determinant(float4x4(u.args[0], u.args[1], u.args[2], u.args[3]))); }")
+        for (columns, expected) in [([[1, 2, 3, 4], [5, 6, 7, 8], [2, 6, 4, 8], [3, 1, 1, 2]], 72), ([[2, 0, 0, 0], [0, 3, 0, 0], [0, 0, 4, 0], [0, 0, 0, 5]], 120), ([[0, 1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], -1)] as [([[Float]], Float)] {
+            for (i, column) in columns.enumerated() { m.setArgument(i, SIMD4(column)) }
+            XCTAssertEqual(m.run().x, expected, accuracy: 0.001)
+        }
+    }
+
     func testControlFlowCallsAndArrays() throws {
         let m = try machine("""
         constant float weights[4] = {1, 2, 3, 4};
@@ -29,6 +48,65 @@ final class ShaderMachineTests: XCTestCase {
         m.set(.position, SIMD4(5, 6, 0, 0))
         m.setArgument(1, SIMD4(0, 0.5, 0, 0))
         XCTAssertEqual(m.run(), SIMD4(8, 42, 10, 5.5))
+    }
+
+    func testWorkCountsLoopsCallsAndTheCostlierBranch() throws {
+        func work(_ source: String) throws -> Double { try LoomShaderLanguage.compile(source, name: "s").work }
+        func loop(_ count: Int, _ body: String) -> String {
+            "LOOM_FILL(s) { float sum = 0; for (int i = 0; i < \(count); i++) { \(body) } return half4(sum); }"
+        }
+        let one = try work(loop(1, "sum += 1;")), ten = try work(loop(10, "sum += 1;")), more = try work(loop(100, "sum += 1;"))
+        XCTAssertGreaterThan(ten, one)
+        XCTAssertEqual(more - ten, 10 * (ten - one), accuracy: 0.001)
+        let inside = "if (sum > 1.0) { sum += sin(sum) * cos(sum); } else { sum += 1; }"
+        XCTAssertEqual(try work(loop(8, inside)), try work(loop(8, inside.replacingOccurrences(of: "sum += 1;", with: "sum += 2 * sum;"))))
+        let called = "static float wave(float x) { float sum = 0; for (int i = 0; i < 1000; i++) { sum += sin(x); } return sum; }\n"
+        XCTAssertGreaterThan(try work(called + loop(1000, "sum += wave(sum);")), 1e6)
+    }
+
+    func testOpenLoopsStopAtTheirBoundOrTheLimit() throws {
+        let cases: [(String, [(Float, Float)])] = [
+            ("for (int i = 0; i < n; i++) { a += 1; }", [(0, 0), (-3, 0), (5, 5), (1024, 1024), (5000, 1024)]),
+            ("for (int i = -n; i <= n; i++) { if (i == 0) { continue; } a += 1; }", [(0, 0), (4, 8), (-1, 0)]),
+            ("for (int i = n; i > 0; i -= 3) { a += float(i); }", [(10, 22), (0, 0)]),
+            ("for (int i = 0; i < 20 && a < float(n); i += 2) { a += float(i); }", [(5, 6), (1000, 90)]),
+            ("for (uint i = 7u; i < uint(n); i++) { if (i == 9u) { break; } a += float(i); }", [(8, 7), (100, 15), (3, 0)]),
+            ("for (int i = 0; i < min(n, 6); i++) { for (int k = i; k < min(n, 90); k++) { a += 1; } }", [(3, 6), (6, 21)]),
+            ("int r = n > 4 ? -1 : 4; for (int y = -r; y <= r; y++) { for (int x = -r; x <= r; x++) { a += 1; } }", [(3, 81), (9, 0)]),
+            ("for (int i = 0; i < 9; i++) { for (int k = 0; k < i + 1; k++) { a += 1; } }", [(0, 45)]),
+            ("int i = 4; for (int i = 0; i < 5 - i; i++) { a += 1; }", [(0, 3)]),
+        ]
+        for (loop, values) in cases {
+            let m = try machine("LOOM_FILL(s) { float a = 0; int n = int(u.args[0].x); \(loop) return half4(a); }")
+            for (n, expected) in values {
+                m.setArgument(0, SIMD4(n, 0, 0, 0))
+                XCTAssertEqual(m.run().x, expected, "\(loop) \(n)")
+            }
+        }
+    }
+
+    func testVectorsAreComparedByComponent() throws {
+        let cases: [(String, SIMD4<Float>)] = [
+            ("float4(any(p < 0.0) ? 1 : 0, all(p < 9.0) ? 1 : 0, any(p.xy > p.yx) ? 1 : 0, all(p == p) ? 1 : 0)", SIMD4(1, 1, 1, 1)),
+            ("float4(any(p > 9.0) ? 1 : 0, all(p >= 0.0) ? 1 : 0, all(p.xy != p.xy) ? 1 : 0, any(!(p < 9.0)) ? 1 : 0)", SIMD4(0, 0, 0, 0)),
+            ("select(p, -p, p < 0.0)", SIMD4(3, 2, 7, 0.5)),
+            ("select(p, 1.0, p > 2.5 || p < -1.0)", SIMD4(1, 2, 1, 0.5)),
+            ("select(p, float4(8), p.x > p.y && true)", SIMD4(8, 8, 8, 8)),
+            ("float4(uint4(17, 18, 19, 20) % 5u)", SIMD4(2, 3, 4, 0)),
+            ("float4(7 - int4(1, 2, 3, 4) * 2)", SIMD4(5, 3, 1, -1)),
+            ("float4(int4(3) << 2)", SIMD4(12, 12, 12, 12)),
+            ("float4(int4(-7, 7, -8, 5) % 5)", SIMD4(-2, 2, -3, 0)),
+            ("float4(-17 % int4(5, -5, 3, 17))", SIMD4(-2, -2, -2, 0)),
+            ("select(float4(1), float4(2), p / 0.0 * 0.0 == p / 0.0 * 0.0)", SIMD4(1, 1, 1, 1)),
+            ("select(float4(1), float4(2), p / 0.0 * 0.0 != p)", SIMD4(2, 2, 2, 2)),
+            ("float4(any(p / 0.0 * 0.0 < 1.0) ? 1 : 0, all(!(p / 0.0 * 0.0 >= 1.0)) ? 1 : 0, 0, 0)", SIMD4(0, 1, 0, 0)),
+            ("float4(any(int2(position) % 2 == 1) ? 1 : 0, all(int2(position) % 2 == 1) ? 1 : 0, any(true) ? 1 : 0, all(false) ? 1 : 0)", SIMD4(1, 0, 1, 0)),
+        ]
+        for (value, expected) in cases {
+            let m = try machine("LOOM_FILL(s) { float4 p = float4(3, 2, -7, 0.5); return half4(\(value)); }")
+            m.set(.position, SIMD4(5, 6, 0, 0))
+            XCTAssertEqual(m.run(), expected, value)
+        }
     }
 
     func testIntegersWrapLikeTheGPU() throws {

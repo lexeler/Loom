@@ -61,7 +61,8 @@ final class ResourceTests: XCTestCase {
     func testWindowsListsTheProgramWhileItKeepsTheDisplayOn() throws {
         let application = WindowsApplication(host: WindowsHostApplication(base: Platform.current.application, makeStatusItem: nil, appearance: nil, taskbar: nil))
         let name = ProcessInfo.processInfo.processName
-        XCTAssertFalse(try powerRequests().contains(name))
+        let existing = try powerRequests()
+        XCTAssertFalse(existing.contains(name))
         let requests = try ["video", "call"].map { try XCTUnwrap(application.keepDisplayAwake(reason: $0)) }
         requests[0].cancel()
         let listed = try powerRequests()

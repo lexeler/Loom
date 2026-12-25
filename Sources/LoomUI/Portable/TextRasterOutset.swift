@@ -16,7 +16,7 @@ enum TextRasterOutset {
     }
 }
 
-private extension LoomBackgroundFigure {
+extension LoomBackgroundFigure {
     var rects: [CGRect] {
         switch self {
         case let .rounded(rect, _), let .pill(rect): return [rect]

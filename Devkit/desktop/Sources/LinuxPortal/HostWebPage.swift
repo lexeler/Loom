@@ -1,0 +1,303 @@
+import CLoomHost
+import Foundation
+import PlatformLinux
+import PlatformServices
+
+public struct HostWebOption {
+    public let title: String
+    public let isEnabled: Bool
+    public let isHeader: Bool
+    public let isChecked: Bool
+
+    init(_ values: [String: Any]) {
+        title = values["title"] as? String ?? ""
+        isEnabled = values["enabled"] as? Bool ?? true
+        isHeader = values["header"] as? Bool ?? false
+        isChecked = values["checked"] as? Bool ?? false
+    }
+}
+
+public struct HostWebField: Equatable {
+    public let caret: CGRect
+    public let fontSize: Double
+    public let ink: [Double]
+    public let paper: [Double]
+    public let isSecret: Bool
+
+    init(_ values: [String: Any]) {
+        func number(_ name: String) -> Double { (values[name] as? NSNumber)?.doubleValue ?? 0 }
+        func color(_ name: String, _ fallback: [Double]) -> [Double] {
+            let text = values[name] as? String ?? "", parts = text.split { !"0123456789.".contains($0) }.compactMap { Double($0) }
+            guard text.hasPrefix("rgb"), parts.count >= 3 else { return fallback }
+            return parts.prefix(3).map { $0 / 255 } + [parts.count > 3 ? parts[3] : 1]
+        }
+        caret = CGRect(x: number("x"), y: number("y"), width: 1, height: number("height"))
+        fontSize = number("size")
+        ink = color("color", [0, 0, 0, 1])
+        paper = color("fill", [1, 1, 1, 1])
+        isSecret = values["secret"] as? Bool ?? false
+    }
+}
+
+public protocol HostWebPane: PlatformHost {
+    var page: HostWebPage? { get set }
+    func offer(_ options: [HostWebOption], over area: CGRect, chosen: @escaping (Int?) -> Void)
+    func withdrawOptions()
+}
+
+private final class HostWebHistoryItem: PlatformWebHistoryItem {
+    let number: Int
+    init(_ number: Int) { self.number = number }
+}
+
+public final class HostWebPage: LinuxWebPage {
+    private struct Place: Equatable {
+        let width: Int
+        let height: Int
+        let scale: Double
+    }
+
+    private static let step = 40.0
+
+    public private(set) var picture: UInt32?
+    public private(set) var cursor: UInt32 = 0
+    public private(set) var field: HostWebField?
+    public private(set) var composed = ""
+    private(set) var id: UInt32 = 0
+    let pane: HostWebPane?
+    private weak var client: LinuxWebPageClient?
+    private var items: (back: [HostWebHistoryItem], forward: [HostWebHistoryItem]) = ([], [])
+    private var answers: [Int: (Result<Any?, PlatformWebScriptError>) -> Void] = [:]
+    private var lastCall = 0
+    private var place: Place?
+    private var scale = 1.0
+    private var heldButton: UInt32?
+
+    init(_ options: [String: Any], pane: HostWebPane?, client: LinuxWebPageClient) {
+        (self.pane, self.client) = (pane, client)
+        id = HostWebEngine.shared.open(self, options)
+        pane?.page = self
+    }
+
+    @discardableResult
+    func send(_ action: String, _ values: [String: Any] = [:]) -> Bool { HostWebEngine.shared.send(action, page: id, values) }
+
+    public func show(in _: UInt32, area: CGRect, clip _: CGRect) {
+        guard let width = pane?.bounds.width, width > 0 else { return }
+        let next = Place(width: Int(area.width.rounded()), height: Int(area.height.rounded()), scale: Double(area.width / width))
+        guard next != place, next.width > 0, next.height > 0 else { return }
+        place = next
+        scale = next.scale
+        send("size", ["width": next.width, "height": next.height, "scale": next.scale])
+    }
+
+    public func hide() {
+        guard place != nil else { return }
+        place = nil
+        send("hide")
+    }
+
+    public func sizeChanged() { client?.receive(.resized) }
+    public func windowChanged() { client?.receive(.window(pane?.hostWindow)) }
+
+    func draw() {
+        let shown = picture ?? loom_image_create()
+        picture = shown
+        if loom_webkit_show(id, shown) { loom_host_redraw() }
+        send("shown")
+    }
+
+    func receive(_ event: String, _ values: [String: Any]) {
+        switch event {
+        case "cursor": cursor = ["link": 1, "text": 2][values["shape"] as? String ?? ""] ?? 0
+        case "field":
+            field = (values["field"] as? [String: Any]).map(HostWebField.init)
+            if field == nil { composed = "" }
+            loom_host_redraw()
+        case "options": offer(values)
+        case "copied": loom_host_copy(values["text"] as? String ?? "")
+        case "answer": answer(values)
+        case "crashed": end()
+        default:
+            if event == "history" { change(history: values) }
+            self.event(event, values).map { client?.receive($0) }
+        }
+    }
+
+    private func offer(_ values: [String: Any]) {
+        let options = (values["entries"] as? [[String: Any]] ?? []).map(HostWebOption.init)
+        guard !options.isEmpty, let pane else {
+            pane?.withdrawOptions()
+            if !options.isEmpty { send("choose") }
+            return
+        }
+        func side(_ name: String) -> Double { ((values[name] as? NSNumber)?.doubleValue ?? 0) / scale }
+        loom_webkit_hold(id, true)
+        pane.offer(options, over: CGRect(x: side("x"), y: side("y"), width: side("width"), height: side("height"))) { [weak self, id] index in
+            loom_webkit_hold(id, false)
+            self?.send("choose", index.map { ["index": $0] } ?? [:])
+        }
+    }
+
+    public func compose(_ text: String) {
+        composed = text
+        loom_host_redraw()
+    }
+
+    public func commit(_ text: String) {
+        compose("")
+        if !text.isEmpty { send("commit", ["text": text]) }
+    }
+
+    public func insert(_ text: String) {
+        compose("")
+        if !text.isEmpty { send("insert", ["text": text]) }
+    }
+
+    public func mouse(_ kind: UInt32, at point: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) {
+        let buttons: [UInt32] = [1, 3, 2, 8]
+        if kind == 1 { heldButton = Int(button) < buttons.count ? buttons[Int(button)] : 1 }
+        var values: [String: Any] = ["kind": Int(kind), "x": Double(point.x) * scale, "y": Double(point.y) * scale, "clicks": Int(clicks), "modifiers": Int(modifiers & 15)]
+        values["button"] = Int(heldButton ?? 1)
+        values["held"] = heldButton != nil
+        send("pointer", values)
+        if kind == 2 { heldButton = nil }
+    }
+
+    public func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) {
+        send("wheel", ["x": Double(point.x) * scale, "y": Double(point.y) * scale, "dx": -dx * scale / Self.step, "dy": -dy * scale / Self.step, "modifiers": Int(modifiers & 15)])
+    }
+
+    public func focus(step: Int32 = 0) {
+        loom_webkit_focus(id) { page, flags, name, text in
+            HostWebEngine.shared.type(page, flags: flags, name: String(cString: name), text: String(cString: text))
+        }
+        send("focus", ["value": true])
+        guard step != 0 else { return }
+        for down in [true, false] { send("key", ["key": "tab", "text": "", "modifiers": step < 0 ? 1 : 0, "down": down]) }
+    }
+
+    public func unfocus() {
+        loom_webkit_focus(id, nil)
+        composed = ""
+        send("focus", ["value": false])
+    }
+
+    func key(_ name: String, text: String, flags: UInt32) {
+        let isDown = flags & 16 != 0
+        if isDown, text.isEmpty, name.count == 1, flags & 14 == 0 { return }
+        if isDown, !text.isEmpty, !composed.isEmpty { compose("") }
+        if flags & 15 == 2, ["c", "v", "x"].contains(name) {
+            guard isDown else { return }
+            if name != "v" { send("copy", ["cuts": name == "x"]) } else if !text.isEmpty { send("insert", ["text": text]) }
+            return
+        }
+        send("key", ["key": name, "text": text, "modifiers": Int(flags & 15), "down": isDown])
+    }
+
+    func end() {
+        (field, composed) = (nil, "")
+        pane?.withdrawOptions()
+        failAnswers()
+        client?.receive(.crashed)
+    }
+
+    public func close() {
+        guard id != 0 else { return }
+        client = nil
+        pane?.withdrawOptions()
+        HostWebEngine.shared.close(id)
+        id = 0
+        pane?.page = nil
+        pane?.removeFromSuperview()
+        if let picture { loom_image_close(picture) }
+        picture = nil
+        failAnswers()
+    }
+
+    public var host: PlatformHost? { pane }
+    public var history: (back: [PlatformWebHistoryItem], forward: [PlatformWebHistoryItem]) { (items.back, items.forward) }
+
+    public func load(_ url: URL, prefersCache: Bool) {
+        if !send("load", ["url": url.absoluteString, "cached": prefersCache]) { HostMainQueue.async { [weak self] in self?.client?.receive(.crashed) } }
+    }
+
+    public func reload() { send("reload") }
+    public func stop() { send("stop") }
+    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem { send("go", ["item": item.number]) } }
+    public func run(_ script: String, completion: @escaping (Any?) -> Void) { ask("run", ["script": script]) { completion((try? $0.get()) ?? nil) } }
+
+    public func call(_ function: String, arguments: [String: Any], isolated: Bool, completion: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
+        ask("call", ["function": function, "arguments": arguments, "isolated": isolated], completion)
+    }
+
+    public func find(_ text: String, backwards: Bool, completion: @escaping (Bool) -> Void) {
+        ask("find", ["text": text, "backwards": backwards]) { completion(((try? $0.get()) ?? nil) as? Bool ?? false) }
+    }
+
+    public func setBackground(_ color: PlatformColor) {
+        let parts = color.components.map(Double.init)
+        send("background", ["color": parts.count < 4 ? Array(repeating: parts.first ?? 0, count: 3) + [parts.last ?? 1] : Array(parts.prefix(4))])
+    }
+
+    private func ask(_ action: String, _ values: [String: Any], _ answer: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
+        lastCall += 1
+        answers[lastCall] = answer
+        if !send(action, values.merging(["call": lastCall]) { $1 }) { answers.removeValue(forKey: lastCall)?(.failure(PlatformWebScriptError("The page didn't answer."))) }
+    }
+
+    private func answer(_ values: [String: Any]) {
+        guard let call = values["call"] as? Int, let answer = answers.removeValue(forKey: call) else { return }
+        if let error = values["error"] as? String { return answer(.failure(PlatformWebScriptError(error))) }
+        answer(.success(values["value"].flatMap { $0 is NSNull ? nil : $0 }))
+    }
+
+    private func failAnswers() {
+        let waiting = answers.values
+        answers = [:]
+        for answer in waiting { answer(.failure(PlatformWebScriptError("The page didn't answer."))) }
+    }
+
+    private func change(history values: [String: Any]) {
+        let known = Dictionary((items.back + items.forward).map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
+        func list(_ name: String) -> [HostWebHistoryItem] { (values[name] as? [Int] ?? []).map { known[$0] ?? HostWebHistoryItem($0) } }
+        items = (list("back"), list("forward"))
+    }
+
+    private func reply<Answer>(_ values: [String: Any], _ value: @escaping (Answer) -> Any) -> (Answer) -> Void {
+        let question = values["question"] as? Int ?? 0
+        return { [weak self] in self?.send("answer", ["question": question, "value": value($0)]) }
+    }
+
+    private func event(_ name: String, _ values: [String: Any]) -> LinuxWebEvent? {
+        let text = values["text"] as? String ?? "", address = values["url"] as? String ?? ""
+        switch name {
+        case "address": return .address(address)
+        case "decide": return .navigation(LinuxWebNavigation(url: address, isLink: values["link"] as? Bool ?? false, isNewWindow: values["window"] as? Bool ?? false), reply(values) { $0 })
+        case "started": return .load(.started)
+        case "redirected": return .load(.redirected)
+        case "committed": return .load(.committed)
+        case "finished": return .load(.finished)
+        case "failed":
+            let reasons: [String: PlatformWebLoadError] = ["cancelled": .cancelled, "interrupted": .interrupted, "hostNotFound": .hostNotFound, "fileNotFound": .fileNotFound]
+            return .failed(reasons[values["reason"] as? String ?? ""] ?? .other)
+        case "title": return .title(text)
+        case "progress": return (values["value"] as? Double).map { .progress($0) }
+        case "history": return .history
+        case "message": return .message(body: values["body"], isMainFrame: values["main"] as? Bool ?? false, origin: values["origin"] as? String)
+        case "window": return .newWindow(address)
+        case "closed": return .closed
+        case "alert":
+            let answer: (Bool) -> Void = reply(values) { $0 }
+            return .alert(text) { answer(true) }
+        case "confirm": return .confirm(text, reply(values) { $0 })
+        case "files": return .chooseFiles(multiple: values["multiple"] as? Bool ?? false, reply(values) { $0?.map(\.absoluteString) ?? [] })
+        case "capture": return .capture((values["kind"] as? Int).flatMap(PlatformWebCapture.init) ?? .cameraAndMicrophone, reply(values) { $0 })
+        case "resource":
+            return .resource(address, reply(values) { response in
+                response.map { ["status": $0.status, "headers": $0.headers, "body": $0.body.base64EncodedString()] as [String: Any] } ?? [:]
+            })
+        default: return nil
+        }
+    }
+}

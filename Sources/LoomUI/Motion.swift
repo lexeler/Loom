@@ -712,10 +712,13 @@ final class LoomPixelStepAction: NSObject, CAAction {
 }
 
 public extension ContainedViewLayoutTransition {
-    func updateFrame(layer: CALayer, frame: CGRect) {
+    var curve: LoomCurve? {
+        guard isAnimated else { return nil }
         let kind: LoomCurve.Kind = timingFunction == .spring ? .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5) : .timing(timingFunction.rawValue)
-        LoomCurve.place(layer, in: frame, curve: isAnimated ? LoomCurve(kind: kind, duration: duration, delay: 0) : nil)
+        return LoomCurve(kind: kind, duration: duration, delay: 0)
     }
+
+    func updateFrame(layer: CALayer, frame: CGRect) { LoomCurve.place(layer, in: frame, curve: curve) }
 
     func updateAlpha(layer: CALayer, alpha: CGFloat, completion: ((Bool) -> Void)? = nil) {
         let previous = layer.presentation()?.opacity ?? layer.opacity

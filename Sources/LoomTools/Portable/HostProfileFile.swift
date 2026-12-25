@@ -10,9 +10,45 @@ public struct LoomHostProfileFile: Codable {
     public var docs: [String: String]?
     public var libraries: [String]
     public var icons: String?
+    public var contracts: String?
+    public var referencePrelude: String?
+
+    private struct ContractCatalog: Decodable {
+        private enum Keys: String, CodingKey { case version, contracts }
+        private struct Entry: Decodable {
+            private enum Keys: String, CodingKey { case component }
+            var contract: LoomComponentContract
+
+            init(from decoder: Decoder) throws {
+                contract = try LoomComponentContract(from: decoder)
+                let fields = try decoder.container(keyedBy: Keys.self)
+                if let name = try fields.decodeIfPresent(String.self, forKey: .component) { contract.name = name }
+            }
+        }
+
+        let contracts: [String: LoomComponentContract]
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Keys.self)
+            if let version = try? fields.decode(Int.self, forKey: .version) {
+                guard version == 1 else { throw LoomToolError("Unsupported contract catalog version \(version)") }
+                contracts = try fields.decode([String: Entry].self, forKey: .contracts).mapValues(\.contract)
+            } else {
+                contracts = try [String: LoomComponentContract](from: decoder)
+            }
+        }
+    }
+
+    static func loadContracts(_ url: URL) throws -> [String: LoomComponentContract] {
+        var catalog = try LoomPortableJSON.decode(ContractCatalog.self, file: url).contracts
+        for (key, item) in catalog where item.name.isEmpty {
+            catalog[key]?.name = key
+        }
+        return catalog
+    }
 
     public static func load(_ directory: URL) throws -> LoomHostProfile {
-        let root = directory.standardizedFileURL
+        let root = directory.standardizedFile
         let file = try LoomPortableJSON.decode(Self.self, file: root.appendingPathComponent(fileName))
         let prelude = try file.prelude.map { try String(contentsOf: resolve($0, in: root), encoding: .utf8) }
         let docs = try file.preludeDocs.map { try String(contentsOf: resolve($0, in: root), encoding: .utf8) }
@@ -32,9 +68,18 @@ public struct LoomHostProfileFile: Codable {
             guard table.count <= LoomVectorTable.maxIconSetEntries else { throw LoomToolError("Too many icons") }
             return data
         }
-        return LoomHostProfile(name: file.name, prelude: { prelude }, preludeDocs: { docs }, docs: topics, libraries: {
+        var profile = LoomHostProfile(name: file.name, prelude: { prelude }, preludeDocs: { docs }, docs: topics, libraries: {
             LoomLibraries.standard.merged(with: LoomLibraries(declared))
         }, iconTable: icons)
+        if let path = file.contracts {
+            profile.previewContracts = try loadContracts(resolve(path, in: root))
+            profile.contractNames = Set(profile.previewContracts.keys)
+        }
+        if let path = file.referencePrelude {
+            let reference = try String(contentsOf: resolve(path, in: root), encoding: .utf8)
+            profile.referencePrelude = { reference }
+        }
+        return profile
     }
 
     static func isTopicName(_ topic: String) -> Bool {
@@ -45,25 +90,26 @@ public struct LoomHostProfileFile: Codable {
         let fm = FileManager.default
         let librariesDirectory = directory.appendingPathComponent("libraries", isDirectory: true)
         try fm.createDirectory(at: librariesDirectory, withIntermediateDirectories: true)
+        let options: Data.WritingOptions = directory.allowsAtomicWrites ? .atomic : []
         let standard = Set(LoomLibraries.standard.libraries.keys)
         let libraries = profile.libraries().libraries.values.filter { !standard.contains($0.name) }.sorted { $0.name < $1.name }
         var paths: [String] = []
         for library in libraries {
             let path = "libraries/\(library.name).json"
-            try LoomLibraryManifest.data(library).write(to: directory.appendingPathComponent(path), options: .atomic)
+            try LoomLibraryManifest.data(library).write(to: directory.appendingPathComponent(path), options: options)
             paths.append(path)
         }
         var file = LoomHostProfileFile(name: profile.name, prelude: nil, preludeDocs: nil, docs: nil, libraries: paths)
         if let icons = profile.iconTable {
-            try icons.write(to: directory.appendingPathComponent("icons.lvt"), options: .atomic)
+            try icons.write(to: directory.appendingPathComponent("icons.lvt"), options: options)
             file.icons = "icons.lvt"
         }
         if let prelude = profile.prelude {
-            try Data(prelude.utf8).write(to: directory.appendingPathComponent("prelude.loom"), options: .atomic)
+            try Data(prelude.utf8).write(to: directory.appendingPathComponent("prelude.loom"), options: options)
             file.prelude = "prelude.loom"
         }
         if let docs = profile.preludeDocs {
-            try Data(docs.utf8).write(to: directory.appendingPathComponent("prelude.md"), options: .atomic)
+            try Data(docs.utf8).write(to: directory.appendingPathComponent("prelude.md"), options: options)
             file.preludeDocs = "prelude.md"
         }
         var topics: [String: String] = [:]
@@ -71,13 +117,22 @@ public struct LoomHostProfileFile: Codable {
             guard let text = profile.doc(topic) else { continue }
             let path = "docs/\(topic).md"
             try fm.createDirectory(at: directory.appendingPathComponent("docs", isDirectory: true), withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: directory.appendingPathComponent(path), options: .atomic)
+            try Data(text.utf8).write(to: directory.appendingPathComponent(path), options: options)
             topics[topic] = path
         }
         file.docs = topics.isEmpty ? nil : topics
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(file).write(to: directory.appendingPathComponent(fileName), options: .atomic)
+        if !profile.previewContracts.isEmpty {
+            let data = try encoder.encode(profile.previewContracts)
+            try data.write(to: directory.appendingPathComponent("contracts.json"), options: options)
+            file.contracts = "contracts.json"
+        }
+        if let reference = profile.referencePrelude?() {
+            try Data(reference.utf8).write(to: directory.appendingPathComponent("reference.loom"), options: options)
+            file.referencePrelude = "reference.loom"
+        }
+        try encoder.encode(file).write(to: directory.appendingPathComponent(fileName), options: options)
     }
 
     private static func resolve(_ path: String, in root: URL) throws -> URL {
@@ -85,8 +140,8 @@ public struct LoomHostProfileFile: Codable {
         guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("\\"), !isDrivePath else {
             throw LoomToolError("\(path) is outside the profile")
         }
-        let resolvedRoot = root.standardizedFileURL.resolvingSymlinksInPath()
-        let url = root.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedRoot = root.resolvedFile
+        let url = root.appendingPathComponent(path).resolvedFile
         let rootComponents = resolvedRoot.pathComponents
         let urlComponents = url.pathComponents
         guard urlComponents.count > rootComponents.count,

@@ -68,17 +68,29 @@ final class Particles {
         var length: Double
     }
 
+    private struct Birth {
+        var number = Int.min
+        var life = 0.0, xSpeed = 0.0, ySpeed = 0.0
+        var x = 0.0, y = 0.0, reach = 0.0
+        var spin = 0.0, scale = 0.0
+        var ink = Ink.clear
+    }
+
     private struct Cell {
         var spec: LoomParticleCell
         var explicitInk: Ink?
+        var births: [Birth] = []
         var longest: Double { spec.lifetime + spec.lifetimeRange }
     }
+
+    private enum Form { case point, line, box, circle }
 
     static let most = 1500.0
     static let frame = 1.0 / 60
     private static let cells = 16
     private static let longest = 600.0
     static let bursts = 64
+    private static let mostKept = 4096
 
     private(set) var sparks: [Spark] = []
     private(set) var ranges: [Range<Int>] = []
@@ -100,6 +112,7 @@ final class Particles {
     private var runs: [Run] = []
     private var sources: [(at: Double, source: LoomParticles.Area)] = []
     var remembered: (runs: Int, sources: Int) { (runs.count, sources.count) }
+    private var options: (value: Value, image: String, shape: Value)?
     private var shape = Value.null
     private var paletteColors: [String: Ink] = [:]
     private var dark = false
@@ -110,7 +123,7 @@ final class Particles {
     private var clock = PausableTime()
     private var seed: UInt64 = 0
     private var duration: Double?
-    private var form = "point", mode = "volume"
+    private var form = Form.point, mode = "volume"
 
     static func of(_ e: Element) -> Particles {
         let particles = e.renderObject as? Particles ?? Particles()
@@ -154,38 +167,60 @@ final class Particles {
         duration = LoomParticles.duration(v).map { min($0, Self.longest) }
         let rate = LoomParticles.rateScale(cells.map(\.spec), limit: Self.most) { duration ?? $0.lifetime + $0.lifetimeRange }
         for i in cells.indices { cells[i].spec.birthRate *= rate }
-        form = LoomParticles.field(v, "shape")?.text ?? "point"
+        switch LoomParticles.field(v, "shape")?.text {
+        case "line": form = .line
+        case "rectangle", "cuboid": form = .box
+        case "circle", "sphere": form = .circle
+        default: form = .point
+        }
         mode = LoomParticles.field(v, "mode")?.text ?? "volume"
         seed = Self.seed(e)
     }
 
-    private func place(_ r: inout Random, in area: LoomParticles.Area) -> CGPoint {
-        func point(_ x: Double, _ y: Double) -> CGPoint {
-            CGPoint(x: area.center.x + CGFloat(x) * area.size.width, y: area.center.y + CGFloat(y) * area.size.height)
-        }
+    private func place(_ r: inout Random) -> (x: Double, y: Double, reach: Double) {
         switch form {
-        case "line":
-            return point(mode == "points" ? (r.next() < 0.5 ? -0.5 : 0.5) : r.next() - 0.5, 0)
-        case "rectangle", "cuboid":
+        case .point: return (0, 0, 0)
+        case .line: return (mode == "points" ? (r.next() < 0.5 ? -0.5 : 0.5) : r.next() - 0.5, 0, 0)
+        case .box:
             switch mode {
-            case "points": return point(r.next() < 0.5 ? -0.5 : 0.5, r.next() < 0.5 ? -0.5 : 0.5)
+            case "points": return (r.next() < 0.5 ? -0.5 : 0.5, r.next() < 0.5 ? -0.5 : 0.5, 0)
             case "outline":
                 let t = r.next() * 4, u = t - t.rounded(.down) - 0.5
                 switch Int(t) {
-                case 0: return point(u, -0.5)
-                case 1: return point(0.5, u)
-                case 2: return point(-u, 0.5)
-                default: return point(-0.5, -u)
+                case 0: return (u, -0.5, 0)
+                case 1: return (0.5, u, 0)
+                case 2: return (-u, 0.5, 0)
+                default: return (-0.5, -u, 0)
                 }
-            default: return point(r.next() - 0.5, r.next() - 0.5)
+            default: return (r.next() - 0.5, r.next() - 0.5, 0)
             }
-        case "circle", "sphere":
+        case .circle:
             let angle = mode == "points" ? (r.next() * 4).rounded(.down) * .pi / 2 : r.next() * 2 * .pi
-            let fraction = mode == "points" || mode == "outline" ? 1 : r.next().squareRoot()
-            return area.circle(angle: CGFloat(angle), fraction: CGFloat(fraction))
-        default:
-            return area.center
+            return (cos(angle), sin(angle), mode == "points" || mode == "outline" ? 1 : r.next().squareRoot())
         }
+    }
+
+    private func birth(_ number: Int, of index: Int, _ spec: LoomParticleCell, _ base: Ink) -> Birth {
+        var r = Random(seed, index, number), birth = Birth(number: number)
+        birth.life = max(0.01, spec.lifetime + spec.lifetimeRange * r.signed())
+        let speed = spec.velocity + spec.velocityRange * r.signed(), angle = spec.direction + spec.emissionRange * r.signed()
+        (birth.xSpeed, birth.ySpeed) = (cos(angle) * speed, sin(angle) * speed)
+        (birth.x, birth.y, birth.reach) = place(&r)
+        birth.spin = spec.spin + spec.spinRange * r.signed()
+        birth.scale = spec.scale + spec.scaleRange * r.signed()
+        guard keys.isEmpty else { return birth }
+        func unit(_ d: Double) -> Double { min(max(d, 0), 1) }
+        let spread = spec.colorRange
+        birth.ink = Ink(unit(base.r + spread * r.signed()), unit(base.g + spread * r.signed()), unit(base.b + spread * r.signed()), base.a + spec.alphaRange * r.signed())
+        return birth
+    }
+
+    private func recolour() {
+        tinted = cells.map { cell in
+            let inks = keys.isEmpty ? [cell.explicitInk ?? foregroundInk] : keys.map(\.ink)
+            return keys.isEmpty && cell.spec.colorRange != 0 || inks.contains { $0.opaque(1) != Ink(1, 1, 1) }
+        }
+        for i in cells.indices { cells[i].births = [] }
     }
 
     private func move(to source: LoomParticles.Area, at elapsed: Double, longest: Double) {
@@ -242,11 +277,17 @@ final class Particles {
     func update(_ e: Element, _ palette: Palette, _ time: Double, in size: CGSize, limit: Int? = nil, active: Bool = true, seen: Bool = true, turn: Int = 0) -> Bool {
         sparks.removeAll(keepingCapacity: true)
         ranges.removeAll(keepingCapacity: true)
-        tinted.removeAll(keepingCapacity: true)
-        let v = e.style.particles, now: Value = .list([LoomParticles.unplaced(v), .string(Self.image(e))])
+        let v = e.style.particles, image = Self.image(e), now: Value
+        if let options, options.value == v, options.image == image {
+            now = options.shape
+        } else {
+            now = .list([LoomParticles.unplaced(v), .string(image)])
+            options = (v, image, now)
+        }
         let native = LoomParticles.usesSpriteKit(e)
+        if native { tinted.removeAll(keepingCapacity: true) }
         #if os(Linux) || os(Windows)
-        if native, !Self.image(e).hasSuffix(".sks"), LoomParticles.field(v, "image")?.text.hasSuffix(".sks") != true {
+        if native, !image.hasSuffix(".sks"), LoomParticles.field(v, "image")?.text.hasSuffix(".sks") != true {
             guard time.isFinite else { return false }
             isSprite = true
             return updateSprite(e, palette, time, size, now, limit: limit ?? Int(Self.most), active: active && seen, turn: turn)
@@ -268,6 +309,9 @@ final class Particles {
         let color = e.style.foreground
         if (rebuild || color != foreground), cells.contains(where: { $0.explicitInk == nil && keys.isEmpty }) {
             foregroundInk = palette.ink(color, "white")
+            recolour()
+        } else if rebuild {
+            recolour()
         }
         shape = now
         paletteColors = palette.colors
@@ -291,46 +335,59 @@ final class Particles {
         let elapsed = runs.last.map { $0.base + min($0.length, time - $0.from) } ?? 0
         move(to: LoomParticles.area(v, in: size), at: elapsed, longest: longest)
         var alive = false
-        for (index, cell) in cells.enumerated() {
-            let spec = cell.spec, baseInk = cell.explicitInk ?? foregroundInk, inks = keys.isEmpty ? [baseInk] : keys.map(\.ink)
-            tinted.append(keys.isEmpty && spec.colorRange != 0 || inks.contains { $0.opaque(1) != Ink(1, 1, 1) })
-            let first = sparks.count
-            var position = 0
-            for run in runs where spec.birthRate > 0 {
-                let end = min(run.length, time - run.from), begin = max(0, time - run.from - cell.longest)
-                guard end >= begin else { continue }
-                let low = Int(((run.base + begin) * spec.birthRate).rounded(.up)), high = Int(((run.base + end) * spec.birthRate).rounded(.down))
-                guard low <= high else { continue }
-                for number in low...high {
-                    guard sparks.count < Int(Self.most) else { break }
-                    let birth = Double(number) / spec.birthRate
-                    let born = birth - run.base
-                    let age = time - run.from - born
-                    var r = Random(seed, index, number)
-                    let life = max(0.01, spec.lifetime + spec.lifetimeRange * r.signed())
-                    guard born < run.length, age >= 0, age < life else { continue }
-                    alive = true
-                    let speed = spec.velocity + spec.velocityRange * r.signed(), angle = spec.direction + spec.emissionRange * r.signed()
-                    while position + 1 < sources.count, sources[position + 1].at <= birth { position += 1 }
-                    let spot = place(&r, in: sources[position].source)
-                    let turn = (spec.spin + spec.spinRange * r.signed()) * age
-                    let scale = spec.scale + spec.scaleRange * r.signed() + spec.scaleSpeed * age
-                    var ink = Self.sample(keys, age / life)
-                    if keys.isEmpty {
-                        func unit(_ d: Double) -> Double { min(max(d, 0), 1) }
-                        let spread = spec.colorRange
-                        ink = Ink(unit(baseInk.r + spread * r.signed()), unit(baseInk.g + spread * r.signed()), unit(baseInk.b + spread * r.signed()),
-                                  unit(baseInk.a + spec.alphaRange * r.signed() + spec.alphaSpeed * age))
-                    }
-                    guard scale > 0, ink.a > 0.001 else { continue }
-                    sparks.append(Spark(x: Double(spot.x) + cos(angle) * speed * age + spec.xAcceleration * age * age / 2,
-                                        y: Double(spot.y) + sin(angle) * speed * age + spec.yAcceleration * age * age / 2, scale: scale, turn: turn, ink: ink))
-                }
-            }
-            ranges.append(first..<sparks.count)
-        }
+        for index in cells.indices { alive = emit(index, at: time) || alive }
         let emitting = playing && cells.contains { $0.spec.birthRate > 0 } && runs.last.map { time < $0.from + $0.length } == true
         return active && (emitting || alive)
+    }
+
+    private func emit(_ index: Int, at time: Double) -> Bool {
+        let spec = cells[index].spec, longest = cells[index].longest, base = cells[index].explicitInk ?? foregroundInk, sources = sources
+        var births: [Birth] = [], sparks: [Spark] = []
+        swap(&births, &cells[index].births)
+        swap(&sparks, &self.sparks)
+        defer {
+            swap(&births, &cells[index].births)
+            swap(&sparks, &self.sparks)
+        }
+        let first = sparks.count
+        var position = 0, oldest: Int?, alive = false
+        for run in runs where spec.birthRate > 0 {
+            let end = min(run.length, time - run.from), begin = max(0, time - run.from - longest)
+            guard end >= begin else { continue }
+            let low = Int(((run.base + begin) * spec.birthRate).rounded(.up)), high = Int(((run.base + end) * spec.birthRate).rounded(.down))
+            guard low <= high else { continue }
+            let kept = min(high - (oldest ?? low) + 1, Self.mostKept)
+            oldest = oldest ?? low
+            if births.count < kept { births = [Birth](repeating: Birth(), count: 1 << (Int.bitWidth - (kept - 1).leadingZeroBitCount)) }
+            for number in low...high {
+                guard sparks.count < Int(Self.most) else { break }
+                let birth = Double(number) / spec.birthRate
+                let born = birth - run.base
+                let age = time - run.from - born
+                guard born < run.length, age >= 0 else { continue }
+                let slot = number & (births.count - 1)
+                if births[slot].number != number { births[slot] = self.birth(number, of: index, spec, base) }
+                let spark = births[slot]
+                guard age < spark.life else { continue }
+                alive = true
+                while position + 1 < sources.count, sources[position + 1].at <= birth { position += 1 }
+                let scale = spark.scale + spec.scaleSpeed * age
+                let ink = keys.isEmpty ? spark.ink.opaque(min(max(spark.ink.a + spec.alphaSpeed * age, 0), 1)) : Self.sample(keys, age / spark.life)
+                guard scale > 0, ink.a > 0.001 else { continue }
+                let area = sources[position].source, spot: CGPoint
+                switch form {
+                case .point: spot = area.center
+                case .line, .box: spot = CGPoint(x: area.center.x + CGFloat(spark.x) * area.size.width, y: area.center.y + CGFloat(spark.y) * area.size.height)
+                case .circle:
+                    let radius = area.size.width / 2 * CGFloat(spark.reach)
+                    spot = CGPoint(x: area.center.x + CGFloat(spark.x) * radius, y: area.center.y + CGFloat(spark.y) * radius)
+                }
+                sparks.append(Spark(x: Double(spot.x) + spark.xSpeed * age + spec.xAcceleration * age * age / 2,
+                                    y: Double(spot.y) + spark.ySpeed * age + spec.yAcceleration * age * age / 2, scale: scale, turn: spark.spin * age, ink: ink))
+            }
+        }
+        ranges.append(first..<sparks.count)
+        return alive
     }
 }
 

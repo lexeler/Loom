@@ -8,15 +8,16 @@ struct P3Proxy {
     private let p0: V3
     private let p1: V3
     private let p2: V3
+    private let size: Float
 
     var count: Int { Int(vertexCount) }
 
     init(point: V3, radius: Float) {
-        verts = nil; vertexCount = 1; p0 = point; p1 = point; p2 = point; self.radius = radius
+        verts = nil; vertexCount = 1; p0 = point; p1 = point; p2 = point; size = 1; self.radius = radius
     }
 
     init(segment a: V3, _ b: V3, radius: Float) {
-        verts = nil; vertexCount = 2; p0 = a; p1 = b; p2 = b; self.radius = radius
+        verts = nil; vertexCount = 2; p0 = a; p1 = b; p2 = b; size = 1; self.radius = radius
     }
 
     init(triangle a: V3, _ b: V3, _ c: V3) {
@@ -25,6 +26,7 @@ struct P3Proxy {
         p0 = a
         p1 = b
         p2 = c
+        size = 1
         radius = 0
     }
 
@@ -34,20 +36,22 @@ struct P3Proxy {
         p0 = halfExtents
         p1 = .zero
         p2 = .zero
+        size = 1
         radius = 0
     }
 
-    init(verts: P3Rows<V3>, count: Int, radius: Float) {
+    init(verts: P3Rows<V3>, count: Int, radius: Float, size: Float = 1, shift: V3 = .zero) {
         self.verts = verts
         vertexCount = Int32(count)
         self.radius = radius
-        p0 = .zero
+        p0 = shift
         p1 = .zero
         p2 = .zero
+        self.size = size
     }
 
     @inline(__always) func vertex(_ i: Int) -> V3 {
-        if let v = verts { return v[i] }
+        if let v = verts { return p0 + size * v[i] }
         if vertexCount == 8 {
             return V3(i & 4 == 0 ? -p0.x : p0.x, i & 2 == 0 ? -p0.y : p0.y, i & 1 == 0 ? -p0.z : p0.z)
         }
@@ -168,34 +172,34 @@ struct P3Simplex {
     }
 
     mutating func solve3() {
-        let a = v0.w, b = v1.w, c = v2.w
+        let a = SIMD3<Double>(v0.w), b = SIMD3<Double>(v1.w), c = SIMD3<Double>(v2.w)
         let ab = b - a, ac = c - a, ap = -a
-        let d1 = dot3(ab, ap), d2 = dot3(ac, ap)
+        let d1 = simd_dot(ab, ap), d2 = simd_dot(ac, ap)
         if d1 <= 0 && d2 <= 0 { v0.a = 1; count = 1; return }
         let bp = -b
-        let d3 = dot3(ab, bp), d4 = dot3(ac, bp)
+        let d3 = simd_dot(ab, bp), d4 = simd_dot(ac, bp)
         if d3 >= 0 && d4 <= d3 { v0 = v1; v0.a = 1; count = 1; return }
         let vc = d1 * d4 - d3 * d2
         if vc <= 0 && d1 >= 0 && d3 <= 0 {
             let s = d1 / (d1 - d3)
-            v0.a = 1 - s; v1.a = s; count = 2; return
+            v0.a = Float(1 - s); v1.a = Float(s); count = 2; return
         }
         let cp = -c
-        let d5 = dot3(ab, cp), d6 = dot3(ac, cp)
+        let d5 = simd_dot(ab, cp), d6 = simd_dot(ac, cp)
         if d6 >= 0 && d5 <= d6 { v0 = v2; v0.a = 1; count = 1; return }
         let vb = d5 * d2 - d1 * d6
         if vb <= 0 && d2 >= 0 && d6 <= 0 {
             let s = d2 / (d2 - d6)
-            v1 = v2; v0.a = 1 - s; v1.a = s; count = 2; return
+            v1 = v2; v0.a = Float(1 - s); v1.a = Float(s); count = 2; return
         }
         let va = d3 * d6 - d5 * d4
         if va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0 {
             let s = (d4 - d3) / ((d4 - d3) + (d5 - d6))
-            v0 = v1; v1 = v2; v0.a = 1 - s; v1.a = s; count = 2; return
+            v0 = v1; v1 = v2; v0.a = Float(1 - s); v1.a = Float(s); count = 2; return
         }
         let denom = 1 / (va + vb + vc)
         let s = vb * denom, t = vc * denom
-        v0.a = 1 - s - t; v1.a = s; v2.a = t
+        v0.a = Float(1 - s - t); v1.a = Float(s); v2.a = Float(t)
     }
 
     mutating func solve4() -> Bool {

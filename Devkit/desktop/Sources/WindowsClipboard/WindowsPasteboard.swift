@@ -1,6 +1,7 @@
 #if LOOM_PLATFORM_SERVICES
 import Foundation
 import PlatformServices
+import PlatformWindows
 
 final class WindowsPasteboard: PlatformPasteboard {
     typealias Kind = PlatformPasteboardType
@@ -28,7 +29,7 @@ final class WindowsPasteboard: PlatformPasteboard {
                 offer.text = load(.text).flatMap(WindowsFormat.string)?.replacingOccurrences(of: "\r\n", with: "\n")
                 offer.link = load(.url).flatMap(WindowsFormat.string).flatMap(WindowsFormat.url)
             }
-            if kinds.contains(.png) { offer.hasPNG = load(.png) != nil }
+            if kinds.contains(.png) { offer.hasPNG = board.holds(.png) || board.holds(.bitmap) }
             if kinds.contains(Self.telegramText) { offer.hasTelegramText = load(.telegramText) != nil }
             if kinds.contains(.concealed) { offer.isConcealed = load(.concealed) != nil }
             return body(offer)
@@ -91,7 +92,7 @@ final class WindowsPasteboard: PlatformPasteboard {
     }
 
     func data(forType type: Kind) -> Data? {
-        if type == .png { return board.png }
+        if type == .png { return board.png ?? board.read(.bitmap).flatMap { WindowsClipboardCodec.decodeDIBToPNG(Data($0)) } }
         if type == Self.telegramText { return board.read(.telegramText).map { Data($0) } }
         if type == .fileNames, let filePaths {
             return try? PropertyListSerialization.data(fromPropertyList: filePaths, format: .binary, options: 0)

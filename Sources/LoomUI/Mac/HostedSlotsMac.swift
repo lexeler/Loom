@@ -193,8 +193,6 @@ extension Renderer {
         }
     }
 
-    var hostsLeaveTheirTree: Bool { !raised.isEmpty || !lowered.isEmpty || !presentations.isEmpty }
-
     func noteHostGeometry(_ e: Element, _ l: LoomLayer, fresh: Bool) {
         guard !playingHosts.isEmpty || hostsLeaveTheirTree else { return }
         if !hostsLeaveTheirTree, e.children.isEmpty || (fresh && !e.children.contains { $0.rendered }) {

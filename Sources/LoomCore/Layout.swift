@@ -1121,14 +1121,15 @@ public final class LayoutEngine {
                 h = max(h, ch)
             }
             if place {
+                let priorMaxX = max(0, oldContentWidth - previousWidth)
+                let stretched = e.elasticOffsets ? min(0, e.scrollOffset.x) + max(0, e.scrollOffset.x - priorMaxX) : 0
                 e.contentSize = CGSize(width: x + e.storedStyle.padding.horizontal, height: (inner.height.isFinite ? inner.height : h) + e.storedStyle.padding.vertical)
                 let maxX = max(0, e.contentSize.width - e.frame.width)
                 if mirrored {
-                    let oldMaxX = max(0, oldContentWidth - previousWidth)
-                    e.scrollOffset.x = oldContentWidth == 0 ? maxX : e.scrollOffset.x + (maxX - oldMaxX)
+                    e.scrollOffset.x = oldContentWidth == 0 ? maxX : e.scrollOffset.x + (maxX - priorMaxX)
                 }
                 reveal(e, maxX: maxX, keeping: keep)
-                e.scrollOffset.x = min(max(0, e.scrollOffset.x), maxX)
+                e.scrollOffset.x = stretched != 0 ? stretched + (stretched > 0 ? maxX : 0) : min(max(0, e.scrollOffset.x), maxX)
                 e.scrollOffset.y = 0
             }
             return CGSize(width: inner.width.isFinite ? inner.width : x, height: inner.height.isFinite ? inner.height : h)
@@ -1427,6 +1428,10 @@ public final class LayoutEngine {
         return f
     }
 
+    private static func hasUnbuiltRows(_ e: Element) -> Bool {
+        e.isLazy && e.children.count < e.rowCount || e.children.contains(where: hasUnbuiltRows)
+    }
+
     private func reveal(_ e: Element, maxX: CGFloat, keeping target: Element?) {
         let id = e.style.text
         let content = e.contentSize.width
@@ -1436,15 +1441,21 @@ public final class LayoutEngine {
             return
         }
         let viewport = e.frame.width
-        if last.id == id, last.width == content {
+        if last.id == id, last.width == content || (settlesRows && !revealedStrips.contains(ObjectIdentifier(e))) {
+            e.revealed = (id, content)
             if let target {
                 let f = revealFrame(target, in: e)
                 e.scrollOffset.x = min(f.minX, max(e.scrollOffset.x, f.maxX - viewport))
             }
             return
         }
-        guard viewport > 0, let target = LayoutEngine.descendant(of: e, id: id) else { return }
+        guard viewport > 0 else { return }
+        guard let target = LayoutEngine.descendant(of: e, id: id) else {
+            if let lastID = last.id, !lastID.isEmpty, lastID != id || !LayoutEngine.hasUnbuiltRows(e) { e.revealed = ("", content) }
+            return
+        }
         e.revealed = (id, content)
+        revealedStrips.insert(ObjectIdentifier(e))
         guard content >= viewport else { return }
         let f = revealFrame(target, in: e)
         let visible = e.scrollOffset.x
@@ -1452,7 +1463,7 @@ public final class LayoutEngine {
         if e.storedStyle.justify == "center" {
             offset = min(max(f.midX - viewport / 2, 0), maxX)
             guard offset != visible else { return }
-            if last.id != nil { e.revealAnimationFrom = visible }
+            if last.id != nil, !settlesRows || last.id != id { e.revealAnimationFrom = visible }
         } else {
             if f.minX >= visible - 0.5 && f.maxX <= visible + viewport + 0.5 { return }
             var x = f.minX
@@ -1980,6 +1991,12 @@ public final class LayoutEngine {
                 if offsets.count != n { offsets = [CGFloat](repeating: 0, count: n) }
                 if heights.count != n { heights = [CGFloat](repeating: 0, count: n) }
                 var estimated = st.estimatedRowHeight
+                for row in rows where estimated == 0 {
+                    for rc in row?.layoutChildren ?? [] {
+                        let s = size(rc, proposal)
+                        estimated += horizontal ? s.width : s.height
+                    }
+                }
                 for i in 0..<n {
                     if !first { y += spacing }
                     first = false
@@ -1989,7 +2006,6 @@ public final class LayoutEngine {
                         for rc in row.layoutChildren { put(rc) }
                         let h = y - start
                         heights[i] = LayoutEngine.stored(h)
-                        if estimated == 0 { estimated = h }
                     } else {
                         let h = heights[i]
                         y += LayoutEngine.measured(h) ? h : (estimated > 0 ? estimated : 44)
@@ -2093,6 +2109,10 @@ public final class LayoutEngine {
     }
 
     public internal(set) var listWalks = 0
+    package var settlesRows = false {
+        didSet { if !settlesRows { revealedStrips.removeAll() } }
+    }
+    private var revealedStrips = Set<ObjectIdentifier>()
     private var storedRowsResized = false
     public var rowsResized: Bool {
         get { storedRowsResized }

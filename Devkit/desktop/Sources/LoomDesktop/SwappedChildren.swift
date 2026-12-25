@@ -34,7 +34,7 @@ final class SwappedChildren {
                 entered = children.filter { !known.contains(ObjectIdentifier($0)) }
             }
         }
-        shown = children.map { ($0, $0.frame.origin) }
+        shown = children.map { ($0, $0.layerFrame.origin) }
     }
 
     private static func gather(_ e: Element, into children: inout [Element]) {

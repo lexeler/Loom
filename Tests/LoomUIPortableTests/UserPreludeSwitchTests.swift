@@ -35,7 +35,7 @@ extension UserPreludeTests {
             XCTAssertNil(active)
             var revealed = false
             LoomAppearance.change {
-                #if canImport(QuartzCore)
+                #if !LOOM_PORTABLE
                 XCTAssertTrue(CATransaction.disableActions())
                 #endif
                 active = next

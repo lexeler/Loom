@@ -87,7 +87,8 @@ final class SegmentsTests: XCTestCase {
         XCTAssertEqual(try picks(".padding(leading: 40, trailing: 20)", rightToLeft: true, at: [286, 264, 184, 182, 104, 102, 24, 18]), ["none", "0", "0", "1", "1", "2", "2", "none"])
         let (screen, segments) = try open("ZStack { Segments(titles: [\"One\", \"Two\"], selected: 0).padding(leading: 30, top: 8, bottom: 2) }")
         XCTAssertEqual(segments.frame.size, CGSize(width: 172, height: 50))
-        XCTAssertEqual(screen.segmentFrames(of: segments), [CGRect(x: 33, y: 11, width: 68, height: 34), CGRect(x: 101, y: 11, width: 68, height: 34)])
+        let shown = screen.segmentFrames(of: segments).map { screen.layer(segments).bounds($0).offsetBy(dx: -segments.frame.minX, dy: -segments.frame.minY) }
+        XCTAssertEqual(shown, [CGRect(x: 33, y: 11, width: 68, height: 34), CGRect(x: 101, y: 11, width: 68, height: 34)])
     }
 
     func testOverlappingSlotsAreAsWideAsTheirTitles() throws {

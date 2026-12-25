@@ -122,7 +122,7 @@ final class AudioMixerTests: XCTestCase {
         session.play(tone(seconds: 0.4))
         _ = render(0.2)
         session.setUserPaused(true)
-        XCTAssertEqual(level(render(1).left), 0)
+        XCTAssertEqual(level(Array(render(1).left[LoomAudioMixer.rampFrames...])), 0)
         session.setUserPaused(false)
         XCTAssertGreaterThan(level(render(0.15).left), 0.3)
         _ = render(0.1)
@@ -179,27 +179,29 @@ final class AudioMixerTests: XCTestCase {
         var left: LoomAudioRamp
         var right: LoomAudioRamp
         var base = 0
-        var fraction = 0.0
+        var fraction = 0
 
         private func frame(_ index: Int) -> SIMD2<Float> {
-            guard loop || (0..<(clip.sourceFrames - start)).contains(index) else { return .zero }
-            let at = (start + max(0, index)) % clip.sourceFrames
+            guard index >= -start, loop || index < clip.sourceFrames - start else { return .zero }
+            let at = (start + index) % clip.sourceFrames
             guard case let .floats(samples) = clip.storage else { return .zero }
-            let left = samples[at], right = samples[(clip.channels - 1) * clip.sourceFrames + at]
-            return kind == .spatial && clip.channels > 1 ? SIMD2(repeating: (left + right) * 0.5) : SIMD2(left, right)
+            return SIMD2(samples[at], samples[(clip.channels - 1) * clip.sourceFrames + at])
         }
 
         mutating func next() -> SIMD2<Float> {
             guard loop || start + base < clip.sourceFrames else { return .zero }
-            let (a, b, c, d) = (frame(base - 1), frame(base), frame(base + 1), frame(base + 2))
-            let t = Float(fraction)
-            let first = (c - a) * 0.5
-            let second = a - b * 2.5 + c * 2 - d * 0.5
-            let third = (d - a) * 0.5 + (b - c) * 1.5
-            fraction += Double(clip.sourceRate) / LoomAudioEngine.sampleRate * rate
-            base += Int(fraction)
-            fraction -= Double(Int(fraction))
-            return (((third * t + second) * t + first) * t + b) * SIMD2(left.next(), right.next())
+            let step = Double(clip.sourceRate) / LoomAudioEngine.sampleRate * rate
+            var value = frame(base)
+            if step != 1 {
+                let filter = LoomAudioFilter.filter(for: step)
+                let window = ((base - filter.half + 1)...(base + filter.half)).map(frame)
+                value = filter.value(window.map(\.x), window.map(\.y), isStereo: true, at: filter.half - 1, fraction)
+            }
+            if kind == .spatial, clip.channels > 1 { value = SIMD2(repeating: (value.x + value.y) * 0.5) }
+            fraction += Int(step * Double(LoomAudioFilter.whole))
+            base += fraction / LoomAudioFilter.whole
+            fraction %= LoomAudioFilter.whole
+            return value * SIMD2(left.next(), right.next())
         }
     }
 

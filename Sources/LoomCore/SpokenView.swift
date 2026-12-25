@@ -24,7 +24,7 @@ public extension LoomAccessibilityReader {
             name(text(of: e, parsed: parsed))
             if explicit != .null, role.holdsState { view.isOn = explicit.isTruthy } else { view.value = given }
         case .toggle:
-            name(e.children.first.map { text(of: $0) } ?? "")
+            name(e.children.first.map { $0.style.accessibilityRole == "sensitive" && !readsSensitive ? "" : text(of: $0) } ?? "")
             (view.isOn, view.value) = (shownChoice(e), explicit.asString)
         case .image where !style.checkmark.isEmpty:
             (view.isOn, view.value) = (style.value != 0, explicit.asString)

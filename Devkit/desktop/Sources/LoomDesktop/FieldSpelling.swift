@@ -6,23 +6,25 @@ import LoomSpelling
 import LoomUI
 
 struct FieldSpelling {
-    static let mostLetters = 512
+    static let mostLetters = 4_096
     static let longestTurn: UInt64 = 4_000_000
 
     private(set) var marks: [Range<Int>] = []
     private(set) var text = ""
     private var letters: [UInt16] = []
     private var session = LoomTextCheckingSession()
-    private var pending: Range<Int>?
+    private var pending = IndexSet()
     private var selection = 0..<0
     private var revision: Int?
     private var isComposing = false
 
-    var isPending: Bool { pending != nil }
+    var isPending: Bool { !pending.isEmpty }
 
-    func needsUpdate(_ checker: LoomSpellingChecker) -> Bool { isPending || revision != checker.revision }
+    func waits(in seen: Range<Int>) -> Bool { pending.intersects(integersIn: seen) }
 
-    mutating func update(_ edit: LoomTextEdit, _ checker: LoomSpellingChecker, isLeft: Bool = false) {
+    func needsUpdate(_ checker: LoomSpellingChecker, seen: Range<Int>) -> Bool { revision != checker.revision || waits(in: seen) }
+
+    mutating func update(_ edit: LoomTextEdit, _ checker: LoomSpellingChecker, seen: Range<Int> = 0..<Int.max, isLeft: Bool = false) {
         follow(edit.text)
         guard edit.marked == nil else {
             isComposing = true
@@ -33,18 +35,20 @@ struct FieldSpelling {
         if revision != checker.revision {
             revision = checker.revision
             session.skippedRange = nil
-            pending = letters.isEmpty ? nil : letters.indices
+            pending = IndexSet(integersIn: letters.indices)
         } else if isLeft || selection != edit.selection {
             let caret = NSRange(isLeft ? letters.count + 1..<letters.count + 1 : edit.selection)
             if let skipped = session.takeRecheckSkippedRange(selection: caret).flatMap({ Range($0) }) { add(skipped) }
         }
         selection = edit.selection
-        check(typingAt: types ? edit.caret : nil, checker)
+        check(seen, typingAt: types ? edit.caret : nil, checker)
     }
 
     func mark(at offset: Int) -> Range<Int>? { marks.first { $0.lowerBound <= offset && offset <= $0.upperBound } }
 
-    private mutating func add(_ range: Range<Int>) { pending = pending.map { min($0.lowerBound, range.lowerBound)..<max($0.upperBound, range.upperBound) } ?? range }
+    private mutating func add(_ range: Range<Int>) {
+        pending.insert(integersIn: range.isEmpty ? max(0, range.lowerBound - 1)..<min(letters.count, range.upperBound + 1) : range)
+    }
 
     private mutating func follow(_ new: String) {
         guard text != new || text.utf16.count != new.utf16.count else { return }
@@ -59,7 +63,8 @@ struct FieldSpelling {
             range.upperBound < start ? range : range.lowerBound > last ? range.lowerBound + delta..<range.upperBound + delta : nil
         }
         marks = marks.compactMap(untouched)
-        pending = pending.map { min($0.lowerBound, start)..<max($0.upperBound, last) + delta }
+        pending.remove(integersIn: start..<last)
+        if delta != 0 { pending.shift(startingAt: last, by: delta) }
         add(start..<letters.count - end)
         if let skipped = session.skippedRange.flatMap({ Range($0) }) {
             session.skippedRange = nil
@@ -67,14 +72,13 @@ struct FieldSpelling {
         }
     }
 
-    private mutating func check(typingAt caret: Int?, _ checker: LoomSpellingChecker) {
-        guard let wanted = pending else { return }
-        pending = nil
+    private mutating func check(_ seen: Range<Int>, typingAt caret: Int?, _ checker: LoomSpellingChecker) {
+        let waiting = pending.intersection(IndexSet(integersIn: seen.clamped(to: letters.indices)))
+        guard let wanted = waiting.rangeView.first else { return }
         var range = LoomSpellingWord.surroundings(of: wanted, in: letters)
         if range.count > Self.mostLetters {
-            let cut = LoomSpellingWord.surroundings(of: range.lowerBound + Self.mostLetters..<range.lowerBound + Self.mostLetters, in: letters).upperBound
-            if cut < range.upperBound { pending = cut..<range.upperBound }
-            range = range.lowerBound..<cut
+            let cut = range.lowerBound + Self.mostLetters
+            range = range.lowerBound..<LoomSpellingWord.surroundings(of: cut..<cut, in: letters).upperBound
         }
         let words = LoomSpellingWord.words(in: letters, range)
         let typed = caret.flatMap { caret in words.first { $0.range.lowerBound <= caret && caret <= $0.range.upperBound } }
@@ -83,10 +87,10 @@ struct FieldSpelling {
         for word in words where word != typed {
             found += checker.misspellings(among: [word])
             guard DispatchTime.now().uptimeNanoseconds - start > Self.longestTurn, word.range.upperBound < range.upperBound else { continue }
-            pending = word.range.upperBound..<(pending?.upperBound ?? range.upperBound)
             range = range.lowerBound..<word.range.upperBound
             break
         }
+        pending.remove(integersIn: range)
         let flags = session.classifyResults(found.map { .spelling(NSRange($0)) }, activeCaret: nil, textLength: letters.count).compactMap { Range($0.range) }
         if let typed { session.skippedRange = NSRange(typed.range) }
         marks = (marks.filter { !$0.overlaps(range) } + flags).sorted { $0.lowerBound < $1.lowerBound }
@@ -98,10 +102,14 @@ extension Field {
 }
 
 extension FieldLayout {
-    private var visible: Range<Int> {
-        let row = block.height, above = Double(area.minY) - row * 2, below = Double(area.maxY) + row * 2
-        let first = above < top ? 0 : spot(CGPoint(x: Double(area.minX), y: above)).offset
-        return first..<max(first, below >= top + row * Double(block.lines) ? .max : spot(CGPoint(x: Double(area.minX), y: below)).offset)
+    var visible: Range<Int> {
+        guard !edit.text.isEmpty else { return 0..<0 }
+        let text = edit.text, bytes = text.utf8.count
+        let row = max(1, block.height), last = block.lines - 1
+        func line(_ y: CGFloat, _ more: Double) -> Int { Int(max(0, min(Double(last), (Double(y) - top) / row + more))) }
+        func offset(_ byte: Int) -> Int { text.utf8.index(text.startIndex, offsetBy: max(0, min(bytes, byte - prefix))).utf16Offset(in: text) }
+        let first = line(area.minY, -2), end = line(area.maxY, 2)
+        return (first == 0 ? 0 : offset(block.start(first)))..<(end >= last ? edit.length : offset(block.end(end)))
     }
 
     func dots(under marks: [Range<Int>]) -> [CGRect] {
@@ -120,16 +128,17 @@ extension Painter {
         guard let speller = Screen.speller, Field.checksSpelling(e) else { return }
         let last = leftFields.first { $0.element === e && $0.spelling.text == (active?.edit.text ?? texts.text(e)) }
         guard let field = active ?? last else { return }
+        let seen = layout.visible
         if let active {
             if let last {
                 active.spelling = last.spelling
                 leftFields.removeAll { $0 === last }
             }
-            active.spelling.update(active.edit, speller)
-        } else if field.spelling.needsUpdate(speller) {
-            field.spelling.update(field.edit, speller, isLeft: true)
+            active.spelling.update(active.edit, speller, seen: seen)
+        } else if field.spelling.needsUpdate(speller, seen: seen) {
+            field.spelling.update(field.edit, speller, seen: seen, isLeft: true)
         }
-        if field.spelling.isPending, field.edit.marked == nil { again(1.0 / 60) }
+        if field.spelling.waits(in: seen), field.edit.marked == nil { again(1.0 / 60) }
         let marks = field.spelling.marks
         guard !marks.isEmpty else { return }
         let ink = palette.isDark ? Self.misspelled.dark : Self.misspelled.light
@@ -138,7 +147,7 @@ extension Painter {
 
     func leave(_ field: Field) {
         guard let speller = Screen.speller, let e = field.element, Field.checksSpelling(e) else { return }
-        field.spelling.update(field.edit, speller, isLeft: true)
+        field.spelling.update(field.edit, speller, seen: 0..<0, isLeft: true)
         leftFields.removeAll { $0.element == nil || $0.element === e }
         leftFields.append(field)
     }

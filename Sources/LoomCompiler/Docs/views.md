@@ -2,7 +2,7 @@
 
 Every view in one index with the topic that documents it, then text, images, shapes, SVG drawings and hosted content. Read the index to find a view.
 
-[Index](#index) · [Text and images](#text-and-images) · [Shapes and drawings](#shapes-and-drawings) · [Hosted content](#hosted-content)
+[Index](#index) · [Text and images](#text-and-images) · [Shapes and drawings](#shapes-and-drawings) · [Hosted content](#hosted-content) · [SVG support](#svg-support)
 
 ## Index
 
@@ -90,7 +90,7 @@ Give it a `.frame`. Each path is fitted by its own bounding box, so paths that m
 `Svg("icon.svg")`, `Svg("""<svg viewBox="0 0 24 24">…</svg>""")`
 
 A vector drawing compiled from SVG when the document compiles: inline text starting with `<`, or a file next to the `.loom` source (relative, no `..`). Its size is the SVG's `width`/`height`, else its `viewBox`; a frame with only a width or a height keeps the aspect ratio. `.color(.token)` is SVG `currentColor`, so icons follow the theme; `tint(.token)` recolours the whole drawing.
-The compiler appends shapes and clip paths to the drawing’s shared coordinate and command buffers. Paths, basic shapes, groups, `use`, transforms, gradients and clip paths are drawn; scripts, external references, `text`, filters, masks and animations are ignored with a warning. The full list and the limits are in the `metrics` topic, SVG support.
+The compiler appends shapes and clip paths to the drawing’s shared coordinate and command buffers. Paths, basic shapes, groups, `use`, transforms, gradients, patterns, clip paths and simple masks are drawn; scripts, external references, `text`, filters and animations are ignored with a warning. The full list and the limits are under [SVG support](#svg-support).
 
 ### MetalView
 
@@ -113,3 +113,26 @@ Bytes the host supplies at run time (Lottie JSON it downloaded) use `Media("lott
 `Particles("fire.sks")`, `Particles(birthRate: 30, …)`
 
 A particle emitter filling its frame; the arguments are those of `particles(…)` (the `surface` topic). Give it a `.frame`.
+
+## SVG support
+
+`Svg(…)` takes literal SVG (`<…>`) or a relative path without `..`, resolved beside the `.loom` file by `loomc` or by the host (default: main bundle).
+Each drawing is validated and compiled once per `.loomb`. A one-axis `frame`, even in percent, keeps its aspect ratio.
+
+- **Drawn:** `path` (the whole grammar;
+  arcs become cubics), `rect` (with `rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, nested `svg` and `symbol` through `use`, `use`/`defs` (local `#id` references), `transform` (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), `transform-origin`, `viewBox`, `preserveAspectRatio`, `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`,
+  `stroke-miterlimit`, `stroke-dasharray`, `stroke-dashoffset`, `pathLength`, `paint-order`, `fill-rule`, `clip-rule`, `opacity`, `fill-opacity`, `stroke-opacity`, `color`/`currentColor`, `display`, `visibility`, `linearGradient` and `radialGradient` (`gradientUnits`, `gradientTransform`, `spreadMethod`, focal points, stops with `stop-opacity`, `href` inheritance, `color-interpolation`,
+  `transform-origin`),
+  `clipPath` (both units, also clipped itself) and the same properties inside `style="…"` and `<style>` sheets. Colours: hex, `rgb()`/`rgba()`, `hsl()`/`hsla()` and the CSS names. Lengths take `px`, `pt`, `pc`, `Q`, `mm`, `cm`, `in`, `em`, `ex`, `rem` and `%`.
+- **Markers.** Set `marker-start`, `marker-mid`, `marker-end` or `marker` to `url(#id)`. `orient` accepts angles, `auto` and `auto-start-reverse`. `context-fill` and `context-stroke` take the solid paints of the marked shape, and inside `use` those of the `use`. Gradient context paints and markers under `objectBoundingBox` clips are skipped with a warning.
+- **Patterns** fill a shape with copies of their content, clipped to the shape: units, `viewBox`, `patternTransform` and `href` as in SVG. A pattern on a stroke, under an `objectBoundingBox` clip, or with more tiles than the element limit has room for is skipped with a warning, and the fallback color is drawn.
+  A tile counts as one element and one more for each shape in it, so a pattern of one shape can have about 12,000 tiles in an app document, 500 in an untrusted one and 60 in a skin icon. A patterned shape and a mask take one clip path each. If a drawing only passes a limit because of its patterns and masks, all of them are skipped with a warning.
+- **Masks** are drawn if they are made of filled shapes with one even brightness, which become a clip and an opacity, with black shapes on top that cut holes (at most 12, untrusted 6, in a skin icon 3), or of one shape with a gradient over one shape with a solid color, which gets the faded gradient. Other masks, and masks with a part that is ignored itself, are skipped with a warning.
+- **Ignored with a compile warning:** `script` (never run), `on…` event attributes, external references (`href`/`url()` outside the document), `foreignObject`, `image`, `filter`, `text`, CSS variables, SMIL animations, `mix-blend-mode`, `background-color`, `clip-path` shapes such as `circle()`, `clip-path` on one of several clip shapes.
+  XML entities, character references and the entities that the document declares are expanded; what they add counts towards the limit of the SVG's size. External entities are never loaded.
+- **`<style>` selectors:** type, `*`, `.class`, `#id`, `[name]`, `[name=value]` and `:root`, joined by a space or `>`. Others, `transform` and `@media` conditions warn.
+- **`switch`:** draws the first supported child with no `requiredExtensions` whose `systemLanguage` names English. Elsewhere an element with a `systemLanguage` that doesn't is left out.
+- **Size.** Without a `viewBox` a missing width is 300 and a missing height 150, as in browsers. A drawing that reaches outside warns.
+- **Limits.** App and user documents: 50,000 elements, 1,000,000 path points, 256 stops per gradient, nesting 48, `use` depth 8, 8 MB of SVG. Untrusted: 2,000 elements, 40,000 points, 32 stops, nesting 24, `use` depth 4, 256 KB. Expanded `use` copies count as elements. Decoding a `.loomb` checks these limits and every index, range and number again.
+- **Rendering.** Layer mode uses one CAShapeLayer per fill or stroke and a masked CAGradientLayer per gradient. Views share a bounded Core Graphics bitmap cache keyed by size, scale, `currentColor` and tint. Memory pressure purges it.
+  Flattened rows draw `Svg` into their bitmap. `tint(.token)` recolours the whole drawing.

@@ -16,15 +16,26 @@ public struct LoomAnimationTimingTrack: Equatable, Sendable {
         self.startTime = startTime
         self.duration = duration
     }
+
+    package static func end(of tracks: [LoomAnimationTimingTrack], now: Double) -> Double? {
+        var end = now
+        for track in tracks {
+            guard track.repeatCount == 0, track.repeatDuration == 0, !track.autoreverses, track.speed > 0 else { return nil }
+            end = max(end, (track.startTime ?? now) + track.duration / track.speed)
+        }
+        return end
+    }
 }
 
 public struct LoomFrameCommitScheduler {
     public struct TimedWork {
         public let due: Double
+        public let needed: () -> Bool
         public let work: () -> Void
 
-        public init(due: Double, work: @escaping () -> Void) {
+        public init(due: Double, if needed: @escaping () -> Bool = { true }, work: @escaping () -> Void) {
             self.due = due
+            self.needed = needed
             self.work = work
         }
     }
@@ -105,23 +116,11 @@ public struct LoomFrameCommitScheduler {
         return true
     }
 
-    public mutating func scheduleAfterAnimations(now: Double, tracks: [LoomAnimationTimingTrack], _ work: @escaping () -> Void) -> Bool {
-        guard frames > 0 else { return false }
-        var due = now
-        for track in tracks {
-            guard track.repeatCount == 0, track.repeatDuration == 0, !track.autoreverses, track.speed > 0 else { return false }
-            let start = track.startTime ?? now
-            due = max(due, start + track.duration / track.speed)
-        }
-        timedWork.append(TimedWork(due: due, work: work))
-        return true
-    }
-
-    public mutating func scheduleInNextFrame(now: Double, _ work: @escaping () -> Void) -> Bool {
+    public mutating func scheduleInNextFrame(now: Double, if needed: @escaping () -> Bool = { true }, _ work: @escaping () -> Void) -> Bool {
         guard frames > 0 else { return false }
         var index = timedWork.endIndex
         while index > timedWork.startIndex, timedWork[index - 1].due > now { index -= 1 }
-        timedWork.insert(TimedWork(due: now, work: work), at: index)
+        timedWork.insert(TimedWork(due: now, if: needed, work: work), at: index)
         return true
     }
 
@@ -134,7 +133,7 @@ public struct LoomFrameCommitScheduler {
         var due: [() -> Void] = []
         timedWork.removeAll { item in
             guard item.due <= now else { return false }
-            due.append(item.work)
+            due.append { if item.needed() { item.work() } }
             return true
         }
         return due

@@ -195,4 +195,16 @@ final class LazyRowWindowTests: XCTestCase {
         let spaced = try self.list("ScrollView { List(spacing: 10) { for n in range(9) key n { Rect().frame(width: 200, height: n % 2 == 0 ? 20 : 0) } } }")
         XCTAssertEqual(LoomRowSearch.firstShown(in: spaced, from: 19.8, height: 200) { $0.locals.last }?.offset, 40, "a row without a height is not on screen")
     }
+
+    func testClampedPrefetchWindowStaysInsideKeptWindow() {
+        let needed = LoomRowWindow(top: 2000, viewport: 1000, padding: 0.25)
+        var ahead = LoomRowWindow(top: 2000, visibleTop: 1400, viewport: 1000, padding: 1.5)
+        ahead.cover(from: 2000, to: 4200, origin: 0, margin: 0.25)
+        let keep = needed.kept(viewports: 1.5, slack: 0)
+        ahead.clamp(lower: keep.lower, upper: keep.upper)
+        XCTAssertGreaterThanOrEqual(ahead.lower, keep.lower)
+        XCTAssertLessThanOrEqual(ahead.upper, keep.upper)
+        XCTAssertLessThanOrEqual(ahead.lower, needed.lower)
+        XCTAssertGreaterThanOrEqual(ahead.upper, needed.upper)
+    }
 }

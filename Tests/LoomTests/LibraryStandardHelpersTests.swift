@@ -172,8 +172,9 @@ final class LibraryStandardHelpersTests: XCTestCase {
         XCTAssertEqual(libs.callPure("format.percent", [.double(.infinity)]), .null)
 
         let expectedGrouping = NumberFormatter()
-        expectedGrouping.locale = Locale.current
+        expectedGrouping.locale = SystemLocale.numbers
         expectedGrouping.numberStyle = .decimal
+        LoomLocaleFormatters.applyGrouping(to: expectedGrouping, locale: SystemLocale.numbers)
         for sample in [0.0, -1_234_567.0, 42.4, 42.5, -42.5, 987_654_321_012.0] {
             let expected = expectedGrouping.string(from: NSNumber(value: Int64(sample.rounded()))) ?? String(Int64(sample.rounded()))
             XCTAssertEqual(libs.callPure("format.number", [.double(sample)]), .string(expected))
@@ -242,6 +243,16 @@ final class LibraryStandardHelpersTests: XCTestCase {
         XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("1\u{1F3FD}")]), .string("1\u{1F3FD}"))
     }
 
+    func testWithoutEmojiRemovesThePartAlternationMarkAndNewEmoji() {
+        XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("A\u{303D}\u{FE0F}B\u{1FAEB}C\u{1FAF9}\u{1F3FD}D")]), .string("ABCD"))
+        XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("A\u{303D}B")]), .string("A\u{303D}B"))
+    }
+
+    func testWithoutEmojiRemovesJoinedEmojiWithoutVariationSelectors() {
+        XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("A\u{1F9D4}\u{200D}\u{2642}B\u{1F469}\u{1F3FD}\u{200D}\u{2695}C")]), .string("ABC"))
+        XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("A\u{2642}B\u{2764}C")]), .string("A\u{2642}B\u{2764}C"))
+    }
+
     func testTimeAndDateFormattingHelpersAndThreadSafety() {
         let ts = 1_700_000_000.0
         let utcParts = libs.callPure("time.dateParts", [.double(ts), .bool(true)])
@@ -274,7 +285,7 @@ final class LibraryStandardHelpersTests: XCTestCase {
 
         let expectedDateTime = {
             let f = DateFormatter()
-            f.locale = .autoupdatingCurrent
+            f.locale = SystemLocale.dates
             f.timeZone = .autoupdatingCurrent
             f.doesRelativeDateFormatting = true
             f.dateStyle = .medium
@@ -283,7 +294,7 @@ final class LibraryStandardHelpersTests: XCTestCase {
         }()
         let expectedTime = {
             let f = DateFormatter()
-            f.locale = .autoupdatingCurrent
+            f.locale = SystemLocale.dates
             f.timeZone = .autoupdatingCurrent
             f.dateStyle = .none
             f.timeStyle = .short
@@ -310,6 +321,59 @@ final class LibraryStandardHelpersTests: XCTestCase {
             }
         }
         XCTAssertEqual(mismatches, 0)
+    }
+
+    func testDayStartsAreThoseOfTheCalendarAroundZoneChanges() throws {
+        let previous = ProcessInfo.processInfo.environment["TZ"]
+        func use(_ zone: String?) {
+            if let zone { setenv("TZ", zone, 1) } else { unsetenv("TZ") }
+            NSTimeZone.resetSystemTimeZone()
+        }
+        defer { use(previous) }
+        func dayStart(_ year: Int, _ month: Int, _ day: Int) -> Value {
+            libs.callPure("time.dayStart", [.int(year), .int(month), .int(day)])
+        }
+        let years: [String: [Int]] = [
+            "UTC": [1, 4, 1500, 1581, 1582, 1583, 1700, 1900, 1969, 1970, 2000, 2023, 2024, 2100, 9999],
+            "Europe/Berlin": [1582, 1893, 1945, 2026],
+            "America/New_York": [1583, 1883, 2026, 9999],
+            "Africa/Monrovia": [1919, 1972],
+            "Africa/Cairo": [2010, 2014],
+            "America/Havana": [2024],
+            "America/Sao_Paulo": [2017],
+            "Asia/Beirut": [2022],
+            "Asia/Manila": [1844],
+            "Australia/Lord_Howe": [2026],
+            "Pacific/Apia": [1892, 2011],
+            "Pacific/Kiritimati": [1994, 1995, 2026],
+        ]
+        for (name, years) in years {
+            use(name)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try XCTUnwrap(TimeZone(identifier: name))
+            var differences: [String] = []
+            for year in years {
+                for month in 1...12 {
+                    for day in 1...31 {
+                        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day)))
+                        let expected: Value = calendar.component(.day, from: date) == day ? .int(Int(calendar.startOfDay(for: date).timeIntervalSince1970)) : .null
+                        if dayStart(year, month, day) != expected { differences.append("\(year)-\(month)-\(day)") }
+                    }
+                }
+            }
+            XCTAssertEqual(differences, [], name)
+        }
+        for (year, month, day) in [(0, 1, 1), (10000, 1, 1), (2026, 0, 1), (2026, 13, 1), (2026, 1, 0), (2026, 1, 32)] {
+            XCTAssertEqual(dayStart(year, month, day), .null)
+        }
+        use("America/Sao_Paulo")
+        XCTAssertEqual(dayStart(2017, 10, 15), .int(1_508_036_400))
+        use("America/Havana")
+        XCTAssertEqual(dayStart(2024, 11, 3), .int(1_730_606_400))
+        use("Pacific/Apia")
+        XCTAssertEqual(dayStart(2011, 12, 30), .null)
+        use("Asia/Tokyo")
+        XCTAssertEqual(dayStart(2026, 1, 1), .int(1_767_193_200))
     }
 
     #if !canImport(Darwin)

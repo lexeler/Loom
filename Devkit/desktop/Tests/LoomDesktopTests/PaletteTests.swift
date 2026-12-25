@@ -1,11 +1,35 @@
 @testable import LoomDesktop
 import LoomCore
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 
 final class PaletteTests: XCTestCase {
     private func packed(_ text: String) throws -> UInt32? {
         try Palette(file: nil, name: "Day").ink(ColorRef(string: text))?.packed
     }
+
+    #if os(macOS)
+    func testSystemColoursAreThoseOfTheMac() throws {
+        for (theme, name) in [("Day", NSAppearance.Name.aqua), ("Night", .darkAqua)] {
+            let palette = try Palette(file: nil, name: theme)
+            for (token, color) in [("systemBlue", NSColor.systemBlue), ("systemTeal", .systemTeal), ("systemOrange", .systemOrange), ("systemYellow", .systemYellow)] {
+                var shown: NSColor?
+                try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance { shown = color.usingColorSpace(.sRGB) }
+                let rgb = try XCTUnwrap(shown), ink = Ink(Double(rgb.redComponent), Double(rgb.greenComponent), Double(rgb.blueComponent))
+                XCTAssertEqual(palette.ink(.token(token))?.packed, ink.packed, "\(token) in \(theme)")
+            }
+        }
+    }
+
+    func testAThemeFileReplacesASystemColour() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(##"{"Mine": {"colors": {"systemOrange": "#102030"}, "fonts": {}, "isDark": false}}"##.utf8).write(to: file)
+        XCTAssertEqual(try Palette(file: file, name: "Mine").ink(.token("systemOrange"))?.packed, 0x1020_30ff)
+    }
+    #endif
 
     func testShadesScaleTheBrightnessOfTheirToken() throws {
         XCTAssertEqual(try packed("red.darker"), 0xd932_29ff)

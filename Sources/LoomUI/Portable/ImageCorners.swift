@@ -91,29 +91,42 @@ enum LoomImageCorners {
         }
         for (corner, mask) in shades {
             guard let place = corner.placement(side: mask.side, width: width, height: height) else { continue }
+            #if LOOM_PORTABLE
+            if #available(macOS 26, *) {
+                var bytes = pixels.mutableSpan
+                multiply(&bytes, rowBytes: rowBytes, by: mask, at: place)
+                continue
+            }
+            #else
             if #available(macOS 10.14.4, *) {
                 var bytes = pixels.mutableSpan
-                for row in place.rows {
-                    let target = (place.y + row) * rowBytes + place.x * 4, source = row * mask.rowBytes
-                    for column in place.columns {
-                        let alpha = mask.bytes[source + column * 4 + 3]
-                        if alpha == 255 { continue }
-                        let i = target + column * 4
-                        bytes[i] = multiplied(bytes[i], alpha)
-                        bytes[i + 1] = multiplied(bytes[i + 1], alpha)
-                        bytes[i + 2] = multiplied(bytes[i + 2], alpha)
-                        bytes[i + 3] = multiplied(bytes[i + 3], alpha)
-                    }
+                multiply(&bytes, rowBytes: rowBytes, by: mask, at: place)
+                continue
+            }
+            #endif
+            let base = pixels.startIndex
+            for row in place.rows {
+                let target = (place.y + row) * rowBytes + place.x * 4, source = row * mask.rowBytes
+                for column in place.columns {
+                    let alpha = mask.bytes[source + column * 4 + 3]
+                    for i in (base + target + column * 4) ..< (base + target + column * 4 + 4) { pixels[i] = multiplied(pixels[i], alpha) }
                 }
-            } else {
-                let base = pixels.startIndex
-                for row in place.rows {
-                    let target = (place.y + row) * rowBytes + place.x * 4, source = row * mask.rowBytes
-                    for column in place.columns {
-                        let alpha = mask.bytes[source + column * 4 + 3]
-                        for i in (base + target + column * 4) ..< (base + target + column * 4 + 4) { pixels[i] = multiplied(pixels[i], alpha) }
-                    }
-                }
+            }
+        }
+    }
+
+    @available(macOS 10.14.4, *)
+    private static func multiply(_ bytes: inout MutableSpan<UInt8>, rowBytes: Int, by mask: LoomImageCornerMask, at place: (x: Int, y: Int, columns: Range<Int>, rows: Range<Int>)) {
+        for row in place.rows {
+            let target = (place.y + row) * rowBytes + place.x * 4, source = row * mask.rowBytes
+            for column in place.columns {
+                let alpha = mask.bytes[source + column * 4 + 3]
+                if alpha == 255 { continue }
+                let i = target + column * 4
+                bytes[i] = multiplied(bytes[i], alpha)
+                bytes[i + 1] = multiplied(bytes[i + 1], alpha)
+                bytes[i + 2] = multiplied(bytes[i + 2], alpha)
+                bytes[i + 3] = multiplied(bytes[i + 3], alpha)
             }
         }
     }

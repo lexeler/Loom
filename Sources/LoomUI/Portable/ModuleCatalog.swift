@@ -25,6 +25,7 @@ public final class LoomSourceCatalog {
     private var imports: [String: [String]] = [:]
     private var reverse: [String: [String]]?
     private var lockReasons: [String: String]?
+    private var unread: Set<String> = []
     private var check: Validate?
     private var version = 0
     private static let lockedScreenLock = NSLock()
@@ -54,7 +55,7 @@ public final class LoomSourceCatalog {
     public func update(screens next: [String: URL], validate: Validate? = nil) {
         var found: [String: URL] = [:]
         var ambiguous: Set<String> = []
-        let folders = Set(next.values.map { $0.deletingLastPathComponent().standardizedFileURL })
+        let folders = Set(next.values.map { $0.deletingLastPathComponent().standardizedFile })
         for folder in folders {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             for name in names where name.hasSuffix(".loom") && !name.hasPrefix(".") && !name.hasSuffix(".default.loom") && !name.hasSuffix(".test.loom") && !name.hasSuffix(".mock.loom") {
@@ -76,6 +77,7 @@ public final class LoomSourceCatalog {
             imports = [:]
             reverse = nil
             lockReasons = nil
+            unread = []
             version += 1
         }
         check = validate
@@ -120,7 +122,7 @@ public final class LoomSourceCatalog {
 
     public func source(of id: String) -> LoomServedSource? {
         guard let url = url(of: id) else { return nil }
-        let file = url.standardizedFileURL.resolvingSymlinksInPath()
+        let file = url.resolvedFile
         guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), info.isRegularFile == true,
               let size = info.fileSize, size <= LoomRuntimeLimits.sourceBytes, let data = try? Data(contentsOf: file) else { return nil }
         if let validate {
@@ -130,9 +132,16 @@ public final class LoomSourceCatalog {
         return LoomServedSource(id: id, text: text, url: file)
     }
 
+    private static func lines(of source: String, startingWith first: UInt8) -> [Substring] {
+        source.utf8.split(whereSeparator: (10...13).contains).flatMap { line -> [Substring] in
+            guard line.first(where: { $0 != 32 && $0 != 9 }) == first || line.contains(where: { $0 >= 128 }) else { return [] }
+            return Substring(line).split(whereSeparator: \.isNewline)
+        }
+    }
+
     public static func localImports(in source: String) -> [String] {
         var found: [String] = []
-        for line in source.split(whereSeparator: \.isNewline) {
+        for line in lines(of: source, startingWith: UInt8(ascii: "i")) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix("import "), let open = trimmed.range(of: "\"./") else { continue }
             let rest = trimmed[open.upperBound...]
@@ -149,16 +158,22 @@ public final class LoomSourceCatalog {
 
     public func directImports(of id: String) -> [String] {
         lock.lock()
+        let started = version
         if let cached = imports[id] {
             lock.unlock()
             return cached
         }
         lock.unlock()
-        guard let served = source(of: id) else { return [] }
+        guard let served = source(of: id) else {
+            lock.lock()
+            if version == started, screens[id] != nil || modules[id] != nil { unread.insert(id) }
+            lock.unlock()
+            return []
+        }
         let found = LoomSourceCatalog.localImports(in: served.text)
         let known = found.filter { isModule($0) }
         lock.lock()
-        imports[id] = known
+        if version == started { imports[id] = known }
         lock.unlock()
         return known
     }
@@ -178,22 +193,31 @@ public final class LoomSourceCatalog {
 
     public func importers() -> [String: [String]] {
         lock.lock()
+        let missing = unread
+        lock.unlock()
+        let arrived = missing.contains { source(of: $0) != nil }
+        lock.lock()
+        if arrived {
+            reverse = nil
+            lockReasons = nil
+            unread = []
+            version += 1
+        }
         if let reverse {
             lock.unlock()
             return reverse
         }
         let ids = screens.keys.sorted()
+        let started = version
         lock.unlock()
         var built: [String: [String]] = [:]
-        var visited = Set(ids)
         for screen in ids {
             for module in closure(of: screen) {
                 built[module, default: []].append(screen)
-                visited.insert(module)
             }
         }
         lock.lock()
-        if visited.allSatisfy({ imports[$0] != nil }) { reverse = built }
+        if version == started { reverse = built }
         lock.unlock()
         return built
     }
@@ -203,7 +227,9 @@ public final class LoomSourceCatalog {
     }
 
     public func lockReason(of module: String) -> String? {
+        let table = importers()
         lock.lock()
+        let started = version
         if let cached = lockReasons {
             lock.unlock()
             return cached[module]
@@ -212,28 +238,35 @@ public final class LoomSourceCatalog {
         let lockedScreen = LoomSourceCatalog.lockedScreen
         var reasons: [String: String] = [:]
         var sensitive: [String: Bool] = [:]
-        for (id, screens) in importers() {
+        var missing: Set<String> = []
+        for (id, screens) in table {
             for screen in screens {
                 if lockedScreen?(screen) == true {
                     reasons[id] = "\(id) is part of \(screen), a locked screen, and can't be changed"
                     break
                 }
-                let isSensitive = sensitive[screen] ?? (source(of: screen).map { LoomSourceCatalog.isSensitive($0.text) } ?? false)
-                sensitive[screen] = isSensitive
-                if isSensitive {
+                if sensitive[screen] == nil {
+                    let served = source(of: screen)
+                    if served == nil { missing.insert(screen) }
+                    sensitive[screen] = served.map { LoomSourceCatalog.isSensitive($0.text) } ?? false
+                }
+                if sensitive[screen] == true {
                     reasons[id] = "\(id) is part of \(screen), a sensitive screen, and can't be changed"
                     break
                 }
             }
         }
         lock.lock()
-        if reverse != nil { lockReasons = reasons }
+        if reverse == table, version == started {
+            lockReasons = reasons
+            unread.formUnion(missing)
+        }
         lock.unlock()
         return reasons[module]
     }
 
     public static func isSensitive(_ source: String) -> Bool {
-        source.split(whereSeparator: \.isNewline).contains { line in
+        lines(of: source, startingWith: UInt8(ascii: "m")).contains { line in
             let compact = line.replacingOccurrences(of: " ", with: "")
             return compact.hasPrefix("metasensitive=") && !compact.hasPrefix("metasensitive=false")
         }

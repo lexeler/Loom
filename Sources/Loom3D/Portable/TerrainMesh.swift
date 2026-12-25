@@ -25,7 +25,10 @@ struct TerrainTile {
             samples.append(contentsOf: heights[(row + first)...(row + last)])
             if x.upperBound == grid.width { samples.append(heights[row + grid.width]) }
         }
-        if grid.blocks { for i in samples.indices { samples[i] = grid.elevation(samples[i]) } }
+        if grid.blocks {
+            let step = grid.step
+            for i in samples.indices { samples[i] = (samples[i] / step).rounded() * step }
+        }
         halo = samples
     }
 
@@ -130,11 +133,11 @@ struct TerrainTile {
     private struct Palette {
         private(set) var words: [UInt32] = []
         private var indices: [UInt32: UInt32] = [:]
-        private var last: (height: UInt32, index: UInt32)?
+        private var recent = [UInt64](repeating: .max, count: 64)
 
         mutating func index(of height: Float, _ grid: TerrainGrid) -> UInt32 {
-            let bits = height.bitPattern
-            if let last, last.height == bits { return last.index }
+            let bits = height.bitPattern, slot = Int((bits &* 0x9E37_79B1) >> 26), known = recent[slot]
+            if known >> 32 == UInt64(bits) { return UInt32(truncatingIfNeeded: known) }
             let index = indices[bits] ?? UInt32(indices.count)
             if words.count == Int(index) * 3 {
                 indices[bits] = index
@@ -142,7 +145,7 @@ struct TerrainTile {
                 words.append(grid.color(height, up: 1))
                 words.append(grid.color(height, up: 0))
             }
-            last = (bits, index)
+            recent[slot] = UInt64(bits) << 32 | UInt64(index)
             return index
         }
     }
@@ -156,6 +159,7 @@ struct TerrainTile {
         }
         let side = TerrainGrid.chunkSide + 1
         var words: [UInt32] = []
+        words.reserveCapacity(2 * side + 2 + quads.count * 2)
         for i in 0..<side { words.append(grid.point(x.lowerBound + i, 0, 0).x.bitPattern) }
         for j in 0..<side { words.append(grid.point(0, 0, z.lowerBound + j).z.bitPattern) }
         let ao = Self.aoBytes
@@ -276,15 +280,16 @@ struct TerrainTile {
         return columns
     }
 
+    @inline(__always)
     private static func level(_ a: Bool, _ b: Bool, _ diagonal: Bool) -> UInt8 {
-        if a && b { return 0 }
-        return 3 - (a ? 1 : 0) - (b ? 1 : 0) - (diagonal ? 1 : 0)
+        a && b ? 0 : 3 &- (a ? 1 : 0) &- (b ? 1 : 0) &- (diagonal ? 1 : 0)
     }
 
     private func quads() -> [Quad] {
         let width = x.count, columns = columns
         var quads: [Quad] = [], tops: [Float] = [], keys: [UInt8] = []
         tops.reserveCapacity(width * z.count)
+        quads.reserveCapacity(width * z.count)
         keys.reserveCapacity(width * z.count)
         for j in z {
             let row = (j - z.lowerBound + 1) * stride + 1 - x.lowerBound
@@ -293,6 +298,10 @@ struct TerrainTile {
                 let back = columns[at - stride], backLeft = columns[at - stride - 1], backRight = columns[at - stride + 1]
                 let front = columns[at + stride], frontLeft = columns[at + stride - 1], frontRight = columns[at + stride + 1]
                 tops.append(h)
+                if left == h, right == h, back == h, front == h, backLeft == h, backRight == h, frontLeft == h, frontRight == h {
+                    keys.append(0xFF)
+                    continue
+                }
                 keys.append(Self.level(left > h, back > h, backLeft > h) | Self.level(left > h, front > h, frontLeft > h) << 2
                     | Self.level(right > h, front > h, frontRight > h) << 4 | Self.level(right > h, back > h, backRight > h) << 6)
                 if let levels = Self.wall(h, left, frontLeft, backLeft) {
@@ -317,6 +326,7 @@ struct TerrainTile {
         return quads
     }
 
+    @inline(__always)
     private static func wall(_ h: Float, _ low: Float, _ from: Float, _ to: Float) -> UInt8? {
         guard low < h, low.isFinite else { return nil }
         return level(from >= h, false, from > h) | level(to >= h, false, to > h) << 2 | level(to > low, true, to >= low) << 4 | level(from > low, true, from >= low) << 6

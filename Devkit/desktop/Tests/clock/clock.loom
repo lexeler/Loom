@@ -1,0 +1,15 @@
+import time
+
+state ticks = 0 from time.tick(100)
+state now = 0 from time.now(100)
+
+VStack {
+    Text("\(ticks) \(now)")
+}
+.onAppear {
+    await time.sleep(300)
+    emit("slept")
+    emit("openWindow", "second")
+}
+.onChange(of: ticks) { emit("tick", ticks) }
+.onChange(of: now) { emit("now", now) }

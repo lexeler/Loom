@@ -2,6 +2,7 @@
 import CLoomHost
 import Foundation
 import HostInput
+import PlatformServices
 import PlatformWindows
 
 struct SharedContent {
@@ -9,7 +10,7 @@ struct SharedContent {
     var text: [String] = []
     var files: [String] = []
 
-    init(_ items: [WindowsSharePayloadItem]) {
+    init(_ items: [DesktopSharePayloadItem]) {
         for item in items {
             switch item {
             case let .text(string): text.append(string)
@@ -27,10 +28,10 @@ struct SharedContent {
     }
 }
 
-final class HostShare: WindowsShareTransport {
+final class HostShare: DesktopShareTransport {
     private static let replies = HostReplies<Bool>()
 
-    func showShareUI(_ request: WindowsShareRequest, for window: AnyObject, completion: @escaping (Bool) -> Void) {
+    func showShareUI(_ request: DesktopShareRequest, for window: AnyObject, completion: @escaping (Bool) -> Void) {
         let content = SharedContent(request.items)
         let id = Self.replies.add(completion)
         let shown = !content.title.isEmpty && loom_share_show(id, (window as? WindowsParentWindow)?.windowHandle ?? 0, content.title,

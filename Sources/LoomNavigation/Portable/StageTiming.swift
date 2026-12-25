@@ -41,5 +41,10 @@ public struct LoomStageTiming: Hashable {
 }
 
 public typealias ContainedViewLayoutTransition = LoomLayoutTransition<LoomStageCurve>
+
+public extension ContainedViewLayoutTransition {
+    var curve: LoomAnimationTiming? { isAnimated ? LoomAnimationTiming(kind: timingFunction.kind, duration: duration, delay: 0) : nil }
+}
+
 typealias LoomStageTransaction = LoomLayerTransactions<LoomImmediateTransaction>
 #endif

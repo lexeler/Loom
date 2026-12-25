@@ -1329,7 +1329,8 @@ fragment float4 gc_vibrant_off_frag(GCOut in [[stage_in]], constant float* P [[b
 fragment float4 gc_soften_frag(GCOut in [[stage_in]], constant float* B [[buffer(2)]], texture2d<float> src [[texture(0)]]) {
     float2 p = in.position.xy, step = float2(B[4], B[5]);
     float2 low = max(float2(B[0], B[1]), 0.0), high = min(float2(B[2], B[3]), float2(src.get_width(), src.get_height()));
-    if (any(p < low) || any(p >= high)) return src.read(uint2(p));
+    if (any(p < low - 1.0) || any(p >= high + 1.0)) return src.read(uint2(p));
+    p = clamp(p, low + 0.5, high - 0.5);
     int reach = int(ceil(B[6] * 3.0));
     float4 sum = float4(0.0);
     float total = 0.0;
@@ -1495,6 +1496,11 @@ fragment float4 gc_displace_native_frag(GCOut in [[stage_in]], float4 dst [[colo
     half4 c = half4(snap.sample(sl, lg_sub_origin(at, in.org.xy))) * z;
     float4 c8 = rint(saturate(float4(c)) * 255.0) / 255.0;
     float k = clip.read(uint2(in.position.xy)).a;
+    if (D[7] > 0.0) {
+        float2 stretch = shape_disp_scale(U), span = float2(D[2] - D[0], D[3] - D[1]) / stretch;
+        float2 corner = 0.5 * min(span.x, span.y) * stretch;
+        if (all(px < float2(D[0], D[1]) + corner || px >= float2(D[2], D[3]) - corner)) k *= float(z);
+    }
     return dst * (1.0 - k * c8.a) + k * c8;
 }
 
@@ -1563,6 +1569,11 @@ fragment float4 gc_displace_native_frag_tex(GCOut in [[stage_in]], texture2d<flo
     half4 c = half4(snap.sample(sl, lg_sub_origin(at, in.org.xy))) * z;
     float4 c8 = rint(saturate(float4(c)) * 255.0) / 255.0;
     float k = clip.read(uint2(in.position.xy)).a;
+    if (D[7] > 0.0) {
+        float2 stretch = shape_disp_scale(U), span = float2(D[2] - D[0], D[3] - D[1]) / stretch;
+        float2 corner = 0.5 * min(span.x, span.y) * stretch;
+        if (all(px < float2(D[0], D[1]) + corner || px >= float2(D[2], D[3]) - corner)) k *= float(z);
+    }
     return dst * (1.0 - k * c8.a) + k * c8;
 }
 

@@ -178,7 +178,8 @@ extension RasterFrame3D {
             (surface.culls, surface.flipsBack, surface.casts, surface.receives, surface.texture) = (false, true, false, node.receiveShadow, panels.count)
             (surface.asciiStyle, surface.asciiSet) = (node.asciiStyle & 7, asciiSets?.index(node) ?? 0)
             let c = panel.world.columns, x = F3(c.0.x, c.0.y, c.0.z) / 2, y = F3(c.1.x, c.1.y, c.1.z) / 2, middle = F3(c.3.x, c.3.y, c.3.z)
-            let corners = [middle - x - y, middle + x - y, middle + x + y, middle - x + y]
+            let left: F3 = middle - x, right: F3 = middle + x
+            let corners = [left - y, right - y, right + y, left + y]
             if node.castShadow, let shadow = light.shadow {
                 shadow.cast(corners[0], corners[1], corners[2], culls: false)
                 shadow.cast(corners[0], corners[2], corners[3], culls: false)

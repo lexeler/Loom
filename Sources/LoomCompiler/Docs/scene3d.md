@@ -28,7 +28,7 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 ### Scene3D
 
 - `Scene3D(camera:, background:, fog: [near, far], fogColor:, shadows: true, paused: false) { … }` is a 3D scene drawn by Metal. The host must link Loom3D (`Loom3D.install()`); without it, or without a Metal device, it is an empty view.
-  It needs a size (`.frame`, or the space its stack gives it). LoomDesktop on Linux and Windows draws it on the CPU ([limits](../../../docs/loom3d.md)).
+  It needs a size (`.frame`, or the space its stack gives it). LoomDesktop draws it on the CPU ([limits](../../../docs/loom3d.md)).
   Its children are 3D nodes (`Mesh`, `Light`, `Voxels`, `Terrain`, `Model`, `GlyphGrass`, `Emitter3D`, `Group`, `Panel3D`), `for`, `if` and components; they get no layout and no layers (except the views inside a `Panel3D`). The scene's arguments are its `scene3d` property, and each node's arguments and 3D modifiers are one `node3d` record.
 - Shadows: the directional light's shadow map (1024²) is fitted to the ground the camera sees, with 3 × 3 taps and an offset along the normal. `shadowStrength: 0.65` is the share of direct light a shadow removes and `shadowAmbient: 1` the share of ambient light kept in shade (lower it for clearly darker shade).
   Skinned models also darken the ground at their feet and block point lights as soft capsules (`contactShadows: false` turns that off).
@@ -127,7 +127,7 @@ Scene3D(camera: .follow("farmer", offset: [0, 4, 7])) {
 
 - UI inside 3D: `Panel3D(width: 3) { any views }` places ordinary Loom views in the scene.
   The panel's box is laid out like a `ZStack` with a proposed width of 320 points (give it `.frame(width:)` for another), every 2D modifier styles that box, and `.position`, `.rotation`, `.scale`, `.move`, `.spin`, `.visible`, `.tag` and `.animation` place it like any node (its centre is the node's origin, facing +z).
-  `width:` is the panel's width in world units (default: 100 points per unit). Mode, width and depth are its `panel3d` property. Two modes (LoomDesktop on Linux and Windows draws only `.texture`):
+  `width:` is the panel's width in world units (default: 100 points per unit). Mode, width and depth are its `panel3d` property. Two modes (LoomDesktop draws only `.texture`):
   - `Panel3D(.layers)` (the default) keeps the views as real layers with a perspective transform from the camera, so text stays sharp and taps, hover, focus and VoiceOver work as everywhere else; Core Animation draws the panel over or under the whole Metal scene. `depth: .auto` (default) puts it under the scene when a node's box is between the camera and its centre;
     `.front` and `.back` force a side. Panels are ordered among themselves by distance. A panel is never cut by a mesh, takes no shadows or fog, and is hidden while a corner is behind the camera; text magnified past 1:1 on screen softens.
   - `Panel3D(.texture)` draws the views into a texture on a quad of the scene: it is depth-tested, lit (`.material(.unlit)` turns that off), casts and receives shadows, and fogs like a mesh. The texture is redrawn when its views change, while they animate (up to 0.45 s) and once when an image or text in it loads.

@@ -28,7 +28,7 @@ public enum LoomStandardLibrary {
         LoomFunction("drawingSize", ["text", "font"], parameterTypes: ["string", "any"], optional: 1, returnType: "[number]", example: "text.drawingSize(title, 13)", summary: "Unconstrained native drawing bounds [width, height] for a plain string including trailing spaces, with the same font record as text.measure."),
         LoomFunction("measure", ["text", "font", "maxWidth", "lineLimit"], parameterTypes: ["any", "any", "number", "int"], optional: 3, returnType: "[number]", example: "text.measure(title, [\"size\": 13, \"weight\": \"medium\"], 300)", summary: "The size of text shaped by CoreText as [width, height, lineCount], equal to TextSystem.shapeAttributedText for the same string and font: lines wrap at maxWidth (default unlimited), the last of lineLimit lines is truncated with an ellipsis, width is the widest line rounded up and height is lines × (floor(ascent + descent) + 12 % spacing). font is a size or a record [\"size\": 13, \"weight\": \"medium\", \"design\": \"rounded\", \"monospaced\": false, \"digits\": false, \"features\": [\"cv09\"], \"name\": \"PostScript name\", \"kern\": 0.9] (system font unless name is set, default 13 regular; kern adds that many points after every character, like CoreText kerning). text may also be a list of spans [[\"text\": \"12\", \"weight\": \"semibold\", \"size\": 15], [\"text\": \".5\", \"size\": 12]] shaped as one paragraph, each span's size, weight, design, monospaced (mono), digits, features, name, kern or font record overriding font; line height then comes from the first span's font, as TextSystem.shapeAttributedText. Empty text is [0, 0, 0]. Works the same in the app, loom shot and test blocks. Font records also take style, the name of a host font style (as .font(\"style\") draws it: the theme's native font for that style, its style.weight variant when weight is given, the theme size otherwise), measured with the font the renderer uses and measured again when the theme's fonts change; markdown (\"medium\", \"bold\" or \"links\"), which measures the text as .markdown(mode) draws it, links as their text and **bold** in that weight; and truncation (\"middle\" or \"start\") for the last of lineLimit lines. In a view, a list of spans measured with a font record that has \"rendered\": true and no name is laid out by the renderer exactly as Text(spans:) with the matching font modifiers draws it (inline custom emoji, italic, quotes, spoilers; line height from the base font)."),
         LoomFunction("size", ["text", "font", "maxWidth", "lineLimit"], parameterTypes: ["any", "any", "number", "int"], optional: 3, returnType: "[number]", example: "text.size(\"End-to-end Encrypted\", 13)", summary: "text.measure without rounding the width: [width, height, lineCount] where width is the widest line's fractional typographic width, the width the native string size gives for the same string and font (kern included). For layouts that legacy code computed from the unrounded size, such as floor((size.width + 104) * 1.2)."),
-        LoomFunction("clusters", ["text", "font", "maxWidth", "lineLimit"], parameterTypes: ["any", "any", "number", "int"], optional: 3, returnType: "[record]", example: "text.clusters(name, [\"size\": 15, \"weight\": \"semibold\"], 260, 1)", summary: "Every grapheme cluster of text shaped like text.measure, in visual order per line, as [\"text\", \"index\", \"length\", \"line\", \"x\", \"caret\", \"caretEnd\", \"width\", \"top\", \"baseline\", \"truncation\", \"font\", \"size\", \"glyphs\", \"glyphIndex\", \"lineAscent\", \"lineDescent\"]: x and width are the cluster's pen position and advance, caret the line's caret offset before the cluster (CTLineGetOffsetForStringIndex, which leaves out the kerning between the cluster and the one before it, as legacy code that placed each character at its caret offset did), caretEnd the caret offset after it (on a truncated line the offset where the hidden text starts, before the ellipsis kerning; x + width for the ellipsis), top and baseline its line's offsets from the top, font and size the run's font (a fallback or emoji font where CoreText chose one), glyphs how many glyphs it drew and glyphIndex the visual index of its first glyph on the line. A ligature is one cluster with all its characters; the ellipsis of a truncated last line is a cluster with truncation true. For animating each character on its own track."),
+        LoomFunction("clusters", ["text", "font", "maxWidth", "lineLimit"], parameterTypes: ["any", "any", "number", "int"], optional: 3, returnType: "[record]", example: "text.clusters(name, [\"size\": 15, \"weight\": \"semibold\"], 260, 1)", summary: "Every grapheme cluster of text shaped like text.measure, in visual order per line, as [\"text\", \"index\", \"length\", \"line\", \"x\", \"caret\", \"caretEnd\", \"width\", \"top\", \"baseline\", \"truncation\", \"font\", \"size\", \"glyphs\", \"glyphIndex\", \"lineAscent\", \"lineDescent\"]: x and width are the cluster's pen position and advance, caret the line's caret offset before the cluster (CTLineGetOffsetForStringIndex, which leaves out the kerning between the cluster and the one before it, as legacy code that placed each character at its caret offset did), caretEnd the caret offset after it (on a truncated line the offset where the hidden text starts, before the ellipsis kerning; x + width for the ellipsis), top and baseline its line's offsets from the top, font and size the run's font (a fallback font where the system chose one, with ColorEmoji in its name for a color emoji), glyphs how many glyphs it drew and glyphIndex the visual index of its first glyph on the line. A ligature is one cluster with all its characters; the ellipsis of a truncated last line is a cluster with truncation true. For animating each character on its own track."),
         LoomFunction("frames", ["text", "font", "maxWidth", "lineLimit"], parameterTypes: ["any", "any", "number", "int"], optional: 3, returnType: "[record]?", example: "text.frames(caption, 13, 320, 2)", summary: "Rounded width, baseline y and height of each line, including truncation on the last allowed line. Accepts strings or spans up to 16,384 UTF-16 units."),
         LoomFunction("containerSize", ["text", "font", "maxWidth"], parameterTypes: ["string", "any", "number"], optional: 2, returnType: "[number]?", example: "text.containerSize(title, 13)", summary: "The used width and height in a native text container including line padding. A positive maxWidth constrains the width. Returns nil over 16,384 UTF-16 units."),
         LoomFunction("lines", ["text", "font", "maxWidth"], parameterTypes: ["any", "any", "number"], optional: 2, returnType: "[record]?", example: "text.lines(caption, [\"size\": 15, \"weight\": \"medium\"], 320)", summary: "The lines text wraps into at maxWidth, each as [\"text\", \"index\", \"length\", \"width\", \"baseline\", \"ink\"]: text with its trailing space, index and length in UTF-16, width the typographic width without trailing spaces, baseline how far below the top of a one-line Text of that font the baseline sits, and ink the image bounds of what the line draws as [x, y, width, height] (x from the pen origin, y down from the baseline; emoji included), nil for a blank line. For centring and stacking lines by what they draw. text may be a list of spans, as in text.measure. nil for text over 16,384 UTF-16 units."),
@@ -280,11 +280,6 @@ public enum LoomStandardLibrary {
 
     private static let formatLock = NSLock()
     private static let utcTimeZone = TimeZone(secondsFromGMT: 0) ?? .current
-    private static let utcCalendar: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = utcTimeZone
-        return calendar
-    }()
     private static var cachedLocalTimeZone: TimeZone = .current
     private static var localCalendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -292,23 +287,33 @@ public enum LoomStandardLibrary {
         return calendar
     }()
 
-    static let grouping: NumberFormatter = {
+    private static let groupedIntegers = LocaleIntegerText(grouping)
+
+    static let grouping = groupingFormatter(locale: LoomEnvironmentDefaults.numberLocale)
+
+    static func groupingFormatter(locale: Locale) -> NumberFormatter {
         let f = NumberFormatter()
-        f.locale = LoomEnvironmentDefaults.locale
+        f.locale = locale
         f.numberStyle = .decimal
-        LoomLocaleFormatters.applyGrouping(to: f, locale: LoomEnvironmentDefaults.locale)
+        LoomLocaleFormatters.applyGrouping(to: f, locale: locale)
         return f
-    }()
+    }
 
     static let dateTimeFormatter = clockFormatter(includeDate: true)
     static let timeFormatter = clockFormatter(includeDate: false)
 
-    static func clockFormatter(includeDate: Bool, environment: [String: String] = ProcessInfo.processInfo.environment) -> DateFormatter {
+    #if canImport(ObjectiveC)
+    static let clockLocale = Locale.autoupdatingCurrent
+    #else
+    static let clockLocale = SystemLocale.dates
+    #endif
+
+    static func clockFormatter(includeDate: Bool, environment: [String: String] = ProcessInfo.processInfo.environment, locale: Locale? = nil) -> DateFormatter {
         let f = DateFormatter()
         if let locale = environment["LOOM_CLOCK_LOCALE"], !locale.isEmpty {
             f.locale = Locale(identifier: locale)
         } else {
-            f.locale = .autoupdatingCurrent
+            f.locale = locale ?? clockLocale
         }
         f.timeZone = .autoupdatingCurrent
         f.doesRelativeDateFormatting = includeDate
@@ -471,11 +476,19 @@ public enum LoomStandardLibrary {
     private static func formatNumber(_ value: Int64) -> String {
         formatLock.lock()
         defer { formatLock.unlock() }
+        if value.magnitude <= LocaleIntegerText.largest, let text = groupedIntegers?.text(Int(value)) { return text }
         return grouping.string(from: LoomFormatters.exactNumber(value)) ?? String(value)
     }
 
     private static func localDayStart(year: Int, month: Int, day: Int) -> Int? {
         guard (1...9999).contains(year), (1...12).contains(month), (1...31).contains(day) else { return nil }
+        if year > 1582 {
+            guard let days = LoomDate.gregorianDays(year: year, month: month, day: day) else { return nil }
+            let midnight = days * 86400
+            let zone = TimeZone.current
+            let offset = zone.secondsFromGMT(for: Date(timeIntervalSince1970: Double(midnight - 86400)))
+            if offset == zone.secondsFromGMT(for: Date(timeIntervalSince1970: Double(midnight + 86400))) { return midnight - offset }
+        }
         formatLock.lock()
         defer { formatLock.unlock() }
         let tz = TimeZone.current
@@ -488,33 +501,11 @@ public enum LoomStandardLibrary {
         return Int(localCalendar.startOfDay(for: date).timeIntervalSince1970)
     }
 
+    private static let datePartsShape = LoomShape.builder(["year", "month", "day", "hour", "minute", "second", "weekday", "tzOffset"])
+
     private static func formatDateParts(_ date: Date, utc: Bool) -> Value {
-        let components: DateComponents
-        let offset: Int
-        formatLock.lock()
-        if utc {
-            components = utcCalendar.dateComponents([.year, .month, .day, .hour, .minute, .second, .weekday], from: date)
-            offset = 0
-        } else {
-            let tz = TimeZone.current
-            if cachedLocalTimeZone != tz {
-                cachedLocalTimeZone = tz
-                localCalendar.timeZone = tz
-            }
-            components = localCalendar.dateComponents([.year, .month, .day, .hour, .minute, .second, .weekday], from: date)
-            offset = tz.secondsFromGMT(for: date)
-        }
-        formatLock.unlock()
-        return .record([
-            "year": .int(components.year ?? 1970),
-            "month": .int(components.month ?? 1),
-            "day": .int(components.day ?? 1),
-            "hour": .int(components.hour ?? 0),
-            "minute": .int(components.minute ?? 0),
-            "second": .int(components.second ?? 0),
-            "weekday": .int(components.weekday ?? 1),
-            "tzOffset": .int(offset),
-        ])
+        let p = LoomLocaleFormatters.parts(of: date, timeZone: utc ? utcTimeZone : .current)
+        return datePartsShape.make(.int(p.year), .int(p.month), .int(p.day), .int(p.hour), .int(p.minute), .int(p.second), .int(p.weekday), .int(p.offset))
     }
 
     private static func formatBytes(_ n: Double) -> String {
@@ -634,6 +625,7 @@ public enum LoomStandardLibrary {
     static func isOnlyEmoji(_ character: Character) -> Bool {
         var needsVariationSelector = false
         var takesSkinTone = false
+        var isJoined = false
         for scalar in character.unicodeScalars {
             if needsVariationSelector {
                 guard scalar.value == 0xFE0F || takesSkinTone && scalar.properties.isEmojiModifier else { return false }
@@ -642,10 +634,11 @@ public enum LoomStandardLibrary {
             }
             takesSkinTone = scalar.properties.isEmojiModifierBase
             if !isEmojiScalar(scalar) && mayBeEmojiScalar(scalar) {
-                needsVariationSelector = true
+                needsVariationSelector = !isJoined
             } else if !isEmojiScalar(scalar) && scalar.value != 0x200D {
                 return false
             }
+            isJoined = scalar.value == 0x200D
         }
         return !needsVariationSelector
     }
@@ -653,7 +646,7 @@ public enum LoomStandardLibrary {
     static func isEmojiScalar(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isEmoji && scalar.properties.isEmojiPresentation { return true }
         switch scalar.value {
-        case 0x1F600...0x1F64F, 0x1F300...0x1F5FF, 0x1F680...0x1F6FF, 0x1F1E6...0x1F1FF, 0xE0020...0xE007F, 0xFE00...0xFE0F, 0x1F900...0x1F9FF, 0x1F018...0x1F0F5, 0x1F200...0x1F270, 9100...9300, 8400...8447, 0x1F004, 0x1F18E, 0x1F191...0x1F19A, 0x1F5E8, 0x1FA70...0x1FA73, 0x1FA78...0x1FA7A, 0x1FA80...0x1FA82, 0x1FA90...0x1FA95, 0x1F382, 0x1FAF1, 0x1FAF2:
+        case 0x1F600...0x1F64F, 0x1F300...0x1F5FF, 0x1F680...0x1F6FF, 0x1F1E6...0x1F1FF, 0xE0020...0xE007F, 0xFE00...0xFE0F, 0x1F900...0x1F9FF, 0x1F018...0x1F0F5, 0x1F200...0x1F270, 9100...9300, 8400...8447, 0x1F004, 0x1F18E, 0x1F191...0x1F19A, 0x1F5E8, 0x1FA70...0x1FAFF, 0x1F382:
             return true
         case 0x2603, 0x265F, 0x267E, 0x2692, 0x26C4, 0x26C8, 0x26CE, 0x26CF, 0x26D1...0x26D3, 0x26E9, 0x26F0...0x26F9, 0x2705, 0x270A, 0x270B, 0x2728, 0x274E, 0x2753...0x2755, 0x274C, 0x2795...0x2797, 0x27B0, 0x27BF:
             return true
@@ -666,7 +659,7 @@ public enum LoomStandardLibrary {
         switch scalar.value {
         case 0x2A, 0x23, 0x30...0x39, 0xA9, 0xAE, 0x2600...0x26FF, 0x2700...0x27BF, 0x1F100...0x1F1FF:
             return true
-        case 0x203C, 0x2049, 0x2122, 0x2194...0x2199, 0x21A9, 0x21AA, 0x2139, 0x2328, 0x231A, 0x231B, 0x24C2, 0x25AA, 0x25AB, 0x25B6, 0x25FB...0x25FE, 0x25C0, 0x2934, 0x2935, 0x2B05...0x2B07, 0x2B1B...0x2B1E, 0x2B50, 0x2B55, 0x3030, 0x3297, 0x3299:
+        case 0x203C, 0x2049, 0x2122, 0x2194...0x2199, 0x21A9, 0x21AA, 0x2139, 0x2328, 0x231A, 0x231B, 0x24C2, 0x25AA, 0x25AB, 0x25B6, 0x25FB...0x25FE, 0x25C0, 0x2934, 0x2935, 0x2B05...0x2B07, 0x2B1B...0x2B1E, 0x2B50, 0x2B55, 0x3030, 0x303D, 0x3297, 0x3299:
             return true
         default:
             return false
@@ -730,19 +723,21 @@ public enum LoomStandardLibrary {
                 emit(.null)
                 return {}
             }
-            emit(reader.loomThemeKey)
-            return reader.loomObserveTheme { [weak reader] in
+            let cancel = reader.loomObserveTheme { [weak reader] in
                 guard let reader else { return }
                 emit(reader.loomThemeKey)
             }
+            emit(reader.loomThemeKey)
+            return cancel
         }
         l.implementSource("theme.scale") { _, call, emit in
             guard let reader = call.renderer as? LoomThemeReader else { return {} }
-            emit(reader.loomBackingScale)
-            return reader.loomObserveTheme { [weak reader] in
+            let cancel = reader.loomObserveTheme { [weak reader] in
                 guard let reader else { return }
                 emit(reader.loomBackingScale)
             }
+            emit(reader.loomBackingScale)
+            return cancel
         }
         l.implementSource("theme.components") { args, call, emit in
             let color = args.first ?? .null
@@ -750,11 +745,12 @@ public enum LoomStandardLibrary {
                 emit(.null)
                 return {}
             }
-            emit(reader.loomColorComponents(color))
-            return reader.loomObserveTheme { [weak reader] in
+            let cancel = reader.loomObserveTheme { [weak reader] in
                 guard let reader else { return }
                 emit(reader.loomColorComponents(color))
             }
+            emit(reader.loomColorComponents(color))
+            return cancel
         }
         l.implementSource("motion.reduced") { _, _, emit in
             emit(.bool(reduceMotion))

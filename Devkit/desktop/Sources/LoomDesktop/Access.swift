@@ -96,7 +96,7 @@ struct Access {
             if range != nil { flags |= 1 << 8 }
             if focused { flags |= 1 << 10 }
             if speaks { flags |= 1 << 14 }
-            if Field.secret(element) { flags |= 1 << 15 }
+            if role == .secret || Field.secret(element) { flags |= 1 << 15 }
             return flags
         }
 
@@ -119,6 +119,9 @@ struct Access {
     var focus: Element?
     let texts: FieldTexts
     let strings: [String: String]
+    var readsSensitive = false
+    var hidesText = false
+    var leavesOut: (Element) -> Bool = { _ in false }
     let place: (Element) -> Affine
     let embedded: (Element) -> Screen?
     private let parsed = Parsed()
@@ -128,16 +131,45 @@ struct Access {
         var text: LoomAccessibilityText?
     }
 
-    func nodes(_ root: Element) -> [Node] {
+    func nodes(_ root: Element, in area: CGRect? = nil) -> [Node] {
         var found: [Node] = []
-        visit(root, &found)
+        visit(root, in: area ?? bounds(root), &found)
         prefix(&found)
         return found
     }
 
-    private func visit(_ e: Element, _ found: inout [Node]) {
+    static func joinHosts(_ nodes: inout [Node]) {
+        func belongs(_ node: Node, to screen: Screen) -> Bool { node.screen.map { sequence(first: $0, next: \.parent).contains { $0 === screen } } == true }
+        var screens: [Screen] = []
+        for case let screen? in nodes.lazy.map(\.screen) where screens.last !== screen { screens.append(screen) }
+        for child in screens.reversed() {
+            guard let host = child.accessHost().screen, host !== child, nodes.contains(where: { belongs($0, to: host) }) else { continue }
+            let own = nodes.filter { belongs($0, to: child) }
+            nodes.removeAll { belongs($0, to: child) }
+            nodes.insert(contentsOf: own, at: (nodes.lastIndex { belongs($0, to: host) } ?? nodes.count - 1) + 1)
+        }
+    }
+
+    private static func clips(_ e: Element) -> Bool { e.kind.isScroll || e.style.clip }
+
+    private func isWithheld(_ e: Element) -> Bool { e.style.accessibilityRole == "sensitive" && !readsSensitive }
+
+    private func bounds(_ e: Element) -> CGRect { place(e).bounds(CGRect(origin: .zero, size: e.layerFrame.size)) }
+
+    private func cut(_ node: inout Node, to area: CGRect) {
+        let isTrusted = screen.runtime.trust == .app
+        if isTrusted, node.element.kind == .segments, node.role == .radioButton { return }
+        let visible = node.frame.intersection(area)
+        if visible.isNull || visible.isEmpty {
+            node.frame = .zero
+        } else if !isTrusted || !node.element.style.accessibilityUnclippedFrame {
+            node.frame = visible
+        }
+    }
+
+    private func visit(_ e: Element, in area: CGRect, _ found: inout [Node]) {
         let s = e.style
-        if s.hidden || s.accessibilityRole == "none" || s.accessibilityRole == "sensitive" { return }
+        if s.hidden || s.accessibilityRole == "none" || isWithheld(e) || leavesOut(e) { return }
         let start = found.count
         defer {
             if s.busy {
@@ -145,39 +177,56 @@ struct Access {
                 for i in start..<found.count { found[i] = found[i].waiting(loading) }
             }
         }
-        if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes()) }
-        if e.kind == .segments { return found.append(contentsOf: segments(e)) }
-        if e.kind == .timePicker { return found.append(contentsOf: timeFields(e)) }
-        if e.kind == .codeField { return found.append(contentsOf: codeCells(e)) }
-        if e.kind == .tokenField { found.append(contentsOf: tokens(e)) }
+        let inside = Self.clips(e) ? area.intersection(bounds(e)) : area
+        func add(_ nodes: [Node]) {
+            for var node in nodes {
+                cut(&node, to: area)
+                found.append(node)
+            }
+        }
+        if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes(readsSensitive: readsSensitive, in: area.intersection(bounds(e)))) }
+        if hidesText, Field.takes(e) || [.text, .segments, .timePicker, .codeField, .tokenField].contains(e.kind) { return add(secret(e)) }
+        if e.kind == .segments { return add(segments(e)) }
+        if e.kind == .timePicker { return add(timeFields(e)) }
+        if e.kind == .codeField { return add(codeCells(e)) }
+        if e.kind == .tokenField { add(tokens(e)) }
         if let role = shownRole(e) {
             var node = describe(e, role)
             let text = styledText(e)
-            node.frame = e.kind == .tokenField ? shown(type.tokens(e).input, in: e) : place(e).bounds(CGRect(origin: .zero, size: e.frame.size))
+            node.frame = e.kind == .tokenField ? shown(type.tokens(e).input, in: e) : bounds(e)
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
             node.allowed.formUnion(allowed(e))
             node.text = [.field, .area, .search].contains(node.role) ? fieldText(e) : nil
             if node.text != nil, !s.disabled { node.allowed.insert(.select) }
             node.names = screen.rowMoves(e).map(\.name) + Self.names(e).map(\.name) + Self.swipes(e).map(\.title) + screen.chartSteps(e).map(\.name)
+            if hidesText { (node.value, node.range) = ("", nil) }
             node.link = e.singleLink(in: text)
             if node.link != nil, !s.disabled { node.allowed.insert(.press) }
-            found.append(node)
-            if node.link == nil, text?.links.isEmpty == false { found.append(contentsOf: links(e)) }
+            add([node])
+            if node.link == nil, text?.links.isEmpty == false { add(links(e)) }
             guard Self.exposesChildren(e) else {
-                guard let focus, LoomFocusTraversal.speaks(focus, inside: e, readsSensitive: false) else { return }
+                guard let focus, LoomFocusTraversal.speaks(focus, inside: e, readsSensitive: readsSensitive) else { return }
                 let first = found.count
-                visit(focus, &found)
+                let around = sequence(first: focus, next: \.parent).dropFirst().prefix { $0 !== e }.filter(Self.clips)
+                visit(focus, in: around.reduce(inside) { $0.intersection(bounds($1)) }, &found)
                 for i in first..<found.count where found[i].label.isEmpty && found[i].role != .button { found[i].label = node.label }
                 return
             }
         }
         if e.isPager {
             let pages = e.layoutChildren
-            if !pages.isEmpty { visit(pages[e.selectedPage], &found) }
+            if !pages.isEmpty { visit(pages[e.selectedPage], in: inside, &found) }
             return
         }
-        for c in e.children where e.hostsChosenAlternative(c) { visit(c, &found) }
+        for c in e.children where e.hostsChosenAlternative(c) { visit(c, in: inside, &found) }
+    }
+
+    private func secret(_ e: Element) -> [Node] {
+        guard e.kind != .text || role(of: e) != nil else { return [] }
+        let s = e.style
+        return [Node(element: e, screen: screen, role: .secret, frame: bounds(e), label: s.accessibilityLabel.isEmpty ? s.placeholder : s.accessibilityLabel, help: s.accessibilityHelp, enabled: !s.disabled,
+                     focused: field?.element === e, allowed: allowed(e).subtracting(.edit))]
     }
 
     private static func exposesChildren(_ e: Element) -> Bool {
@@ -256,7 +305,7 @@ struct Access {
                  on: index == picked, allowed: s.disabled ? [.reveal] : [.press, menu, .reveal])
         }
         guard !s.accessibilityLabel.isEmpty else { return buttons }
-        return [Node(element: e, screen: screen, part: UInt32(options.count), role: .radioGroup, frame: pose.bounds(CGRect(origin: .zero, size: e.frame.size)), label: s.accessibilityLabel,
+        return [Node(element: e, screen: screen, part: UInt32(options.count), role: .radioGroup, frame: pose.bounds(CGRect(origin: .zero, size: e.layerFrame.size)), label: s.accessibilityLabel,
                      value: picked.map { options[$0].title } ?? "", help: s.accessibilityHelp, enabled: !s.disabled, allowed: .reveal)] + buttons
     }
 
@@ -277,11 +326,10 @@ struct Access {
 
 extension Access: LoomAccessibilityReader {
     var hasAdjustables: Bool { true }
-    var readsSensitive: Bool { false }
     func pressAction(for e: Element) -> Int32? { e.style.onAccessibilityPress ?? e.style.onTap }
     func isReadable(_ e: Element) -> Bool { embedded(e) != nil || shownRole(e) != nil }
     func offersTextActions(_ e: Element) -> Bool { false }
-    func secretText(_ e: Element) -> String? { nil }
+    func secretText(_ e: Element) -> String? { type.secret(e.style) }
     func readsParts(of e: Element) -> Bool { !Self.exposesChildren(e) }
     func shownChoice(_ e: Element) -> Bool { screen.painter.toggleChoice(e) ?? (e.style.value != 0) }
     func shownStep(_ e: Element, count _: Int) -> Int { screen.shownStep(e) }
