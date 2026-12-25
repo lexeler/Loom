@@ -469,9 +469,9 @@ static inline ptrdiff_t loom_microphone_copy(uint32_t id, uint8_t *_Nonnull data
 }
 void loom_microphone_close(uint32_t id);
 uint32_t loom_sound_open(float volume);
-void loom_sound_start(uint32_t id, LoomSoundBytes bytes);
-static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, size_t length) {
-    loom_sound_start(id, (LoomSoundBytes){data, length});
+void loom_sound_start(uint32_t id, LoomSoundBytes bytes, int32_t repeats);
+static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, size_t length, int32_t repeats) {
+    loom_sound_start(id, (LoomSoundBytes){data, length}, repeats);
 }
 #endif
 #endif
