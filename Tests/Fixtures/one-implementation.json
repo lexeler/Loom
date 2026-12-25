@@ -84,6 +84,7 @@
     "PlacedPane.swift": "views that draw into a window themselves",
     "PortableFill.swift": "shader fills on the CPU",
     "Pose.swift": "place and opacity of a moving part",
+    "QueueShaper.swift": "text shaping of the host off the main thread",
     "RenderWindow.swift": "what the drawing needs from its window",
     "RoundedClip.swift": "rounded clips",
     "RowReplay.swift": "replays drawn rows",
