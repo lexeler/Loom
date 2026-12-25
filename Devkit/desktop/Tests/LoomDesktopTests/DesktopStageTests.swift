@@ -2704,10 +2704,15 @@ final class DesktopStageTests: XCTestCase {
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
         view.media = { element, _ in element.style.image == "card" ? LoomHostedControl(LoomHostView()) : nil }
         try show(view)
-        let image = try XCTUnwrap(view.snapshotImage(scale: 1))
-        func ink(_ y: Int) -> UInt8 { image.pixels[y * image.bytesPerRow + 40 * 4 + 3] }
-        XCTAssertEqual(ink(20), 0)
-        XCTAssertGreaterThan(ink(60), 0)
+        func ink() throws -> [UInt8] {
+            let image = try XCTUnwrap(view.snapshotImage(scale: 1))
+            return [20, 60].map { image.pixels[$0 * image.bytesPerRow + 40 * 4 + 3] }
+        }
+        XCTAssertEqual(try ink(), [0, 0])
+        try XCTUnwrap(view.surface as? Screen).images.host = nil
+        let alone = try ink()
+        XCTAssertEqual(alone[0], 0)
+        XCTAssertGreaterThan(alone[1], 0)
         XCTAssertEqual(view.runtime.root.children.first.map(view.hostsContent), true)
         XCTAssertEqual(view.runtime.root.children.last.map(view.hostsContent), false)
     }
@@ -3880,6 +3885,7 @@ final class DesktopStageTests: XCTestCase {
             let view = LoomView(document: try LoomCompiler.compile("Media(\"field\").fillWidth().fillHeight()"), frame: CGRect(x: 0, y: 0, width: 32, height: 16), media: { _, _ in control.map { LoomViewSlot($0) } }, trust: .app)
             view.backgroundToken = "clear"
             view.updateNow()
+            (view.surface as? Screen)?.images.host = nil
             (view.surface as? Screen)?.frame(view.frame.size, scale: 1, time: 0)
             return try XCTUnwrap(view.snapshotImage(scale: 1)).pixels
         }

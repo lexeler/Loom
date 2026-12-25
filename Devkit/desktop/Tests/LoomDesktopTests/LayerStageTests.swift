@@ -246,6 +246,39 @@ final class LayerStageTests: XCTestCase {
         XCTAssertEqual(try colors([(300, 90)]), ["green"])
     }
 
+    func testAFilmIsCutByTheCornersOfItsPlayer() throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ffffff").frame(width: 400, height: 300)
+            Media("film").frame(width: 100, height: 80).margin(leading: 100, top: 50)
+            Rect().fill("#00ff00").frame(width: 20, height: 20).margin(leading: 140, top: 80)
+        }
+        """
+        let film = Film(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+        let player = SimpleLayer(), picture = SimpleLayer(), bounds = CGRect(x: 0, y: 0, width: 100, height: 80)
+        (player.frame, picture.frame) = (bounds, bounds)
+        picture.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
+        player.addSublayer(picture)
+        film.layer.addSublayer(player)
+        page.hostedLayers = { $0.kind == .media ? film : nil }
+        try show(page)
+        let corners = [(102, 52), (197, 52), (102, 127), (197, 127)], inside = [(150, 90), (125, 65)]
+        XCTAssertEqual(try colors(corners + inside), ["blue", "blue", "blue", "blue", "green", "blue"])
+        let mask = LoomEffects.shapeLayer(scale: 1)
+        mask.frame = bounds
+        mask.path = LoomImageOptions(topLeft: 30, topRight: 0, bottomLeft: 12, bottomRight: 30).cornerPath(in: bounds)
+        player.mask = mask
+        draw()
+        XCTAssertEqual(try colors(corners + inside), ["clear", "blue", "clear", "clear", "green", "blue"])
+        XCTAssertEqual(try colors([(106, 56), (108, 121)]), ["clear", "blue"])
+        (player.mask, player.cornerRadius, player.masksToBounds) = (nil, 30, true)
+        draw()
+        XCTAssertEqual(try colors(corners + inside), ["clear", "clear", "clear", "clear", "green", "blue"])
+        player.masksToBounds = false
+        draw()
+        XCTAssertEqual(try colors(corners), ["blue", "blue", "blue", "blue"])
+    }
+
     func testAMirroredRevealClipsAViewAndItsDocument() throws {
         let frames = LoomKeyframes(values: ["maskWidth": [40, 200], "maskHeight": [40, 160], "maskRadius": [20, 0]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear"))
         let points = [(190, 130), (210, 130), (181, 111), (150, 130), (145, 85), (105, 55)]
