@@ -757,7 +757,8 @@ private final class DesktopTestScreen: LoomTestScreen {
                 }
             },
             diagnostics: diagnostics,
-            profiler: profiler
+            profiler: profiler,
+            keepsSizeSlots: true
         )
         screen = try Screen(settings, state: initialState, fixture: fixture)
         if let texts { screen.environment.strings = texts.merging(screen.environment.strings) { $1 } }
