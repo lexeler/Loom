@@ -140,6 +140,30 @@ final class LayerStageTests: XCTestCase {
         XCTAssertEqual(drawn[3][2], 0, "the corner doesn't show the content")
     }
 
+    func testAGrowingMenuPanelIsDrawnSmallerWithRounderCorners() throws {
+        let content = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 100)), clock = LoomHostMotion.now, start = LoomHostClock.now
+        var time = 0.0
+        LoomHostMotion.now = { start + time }
+        defer { LoomHostMotion.now = clock }
+        content.backgroundColor = red
+        let panel = LoomMenuPanel(content: content, backdrop: .veil, dark: false, fill: .white, cornerRadius: 9)
+        panel.frame.origin = CGPoint(x: 60, y: 60)
+        try show(panel)
+        panel.animateShow(anchor: .zero)
+        for next in [0.03, 0.1, 0.2, 0.4] {
+            time = next
+            draw()
+            let shape = LoomMenuBubble.frame(at: time, restingRadius: 9, size: panel.bounds.size), scale = Double(shape?.scale ?? 1), radius = Double(shape?.radius ?? 9)
+            let top = 160 - 100 * scale, pictures = shown("picture")
+            let expected: [[String: Double]] = [["x": 60, "y": top, "clipWidth": 200 * scale, "clipHeight": 100 * scale, "scaleX": scale, "scaleY": scale, "radius": radius * scale, "opacity": panel.shownOpacity],
+                                                ["x": 60 - 0.5 * scale, "y": top - 0.5 * scale, "pictureWidth": 201 * scale, "pictureHeight": 101 * scale],
+                                                ["pictureWidth": (200 + 2 * Double(LoomMenuShadowLayer.inset)) * scale]]
+            for (record, numbers) in zip([shown("fill").last, pictures.last, pictures.first], expected) {
+                for (key, number) in numbers { XCTAssertEqual(try XCTUnwrap(record?[key]?.asDouble), number, accuracy: 1e-6, "\(key) at \(time)") }
+            }
+        }
+    }
+
     func testAFlippedLayerPlacesItsSublayersFromTheBottom() throws {
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 60, height: 60)), child = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 60, height: 10))
         child.backgroundColor = red
@@ -619,6 +643,53 @@ final class LayerStageTests: XCTestCase {
             XCTAssertEqual(try colors([(145, 85), (152, 92), (165, 105), (200, 130)]), ["clear", "clear", "red", "red"])
             pass(2)
             XCTAssertEqual(try colors([(110, 60), (115, 65), (130, 80)]), ["clear", "clear", "red"])
+        }
+    }
+
+    func testAPointOverScaledViewsIsMovedToWhereTheyAreDrawn() throws {
+        let page = try page(), inner = LoomHostView(frame: CGRect(x: 140, y: 0, width: 60, height: 60))
+        page.addSubview(inner)
+        try playing(page, still(["scaleX": 1.5, "scaleY": 1.25])) { pass in
+            inner.applyKeyframes(still(["scale": 0.5]), LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)
+            pass(0)
+            XCTAssertEqual([CGPoint(x: 110, y: 60), CGPoint(x: 250, y: 60)].map { stage.drawn($0, held: false) }, [CGPoint(x: 65, y: 42.5), CGPoint(x: 290, y: 55)])
+            for point in [CGPoint(x: 65, y: 42.5), CGPoint(x: 140, y: 155)] { XCTAssertNotNil(stage.screen.child(point), "the document takes the pointer where it is drawn: \(point)") }
+            Desktop.screen = nil
+            XCTAssertEqual(stage.drawn(CGPoint(x: 110, y: 60), held: false), CGPoint(x: 110, y: 60), "something else covers the page")
+        }
+        let turned = try self.page()
+        turned.frameCenterRotation = 90
+        try playing(turned, still(["scale": 0.5])) { pass in
+            pass(0)
+            XCTAssertEqual(stage.drawn(CGPoint(x: 170, y: 40), held: false), CGPoint(x: 185, y: 85), "a turned view")
+        }
+    }
+
+    func testAPressKeepsThePointOfItsDocumentOverScaledViews() throws {
+        let document = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 100, height: 100).onTap { emit(\"tap\") }"), context: LoomUIContext(theme: .light, localize: { $0 }),
+                                frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
+        let page = LoomHostView(frame: CGRect(x: 100, y: 50, width: 200, height: 100)), host = LoomPresentationHost(frame: CGRect(x: 100, y: 0, width: 20, height: 20))
+        var taps = 0, views: [LoomHostView] = []
+        document.onEmit = { _, _ in taps += 1 }
+        page.addSubview(document)
+        page.addSubview(host)
+        for (parent, x) in [(document, 0), (page, 20), (host, 0)] as [(LoomHostView, CGFloat)] {
+            let view = LoomHostView(frame: CGRect(x: x, y: 0, width: 20, height: 20))
+            parent.addSubview(view)
+            views.append(view)
+        }
+        try playing(page, still(["opacity": 1])) { pass in
+            for view in views { view.applyKeyframes(still(["scale": 3]), LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil) }
+            pass(0)
+            let painter = try XCTUnwrap(document.surface as? Screen).painter
+            mouse(1, 119, 55, 0, 1, 0)
+            XCTAssertNotNil(painter.pressed, "a view in the document doesn't move the press")
+            mouse(0, 121, 55, 1, 0, 0)
+            XCTAssertNil(painter.leftPress, "a view above the document doesn't move a held pointer")
+            mouse(2, 121, 55, 0, 1, 0)
+            pass(0)
+            XCTAssertEqual(taps, 1)
+            XCTAssertEqual(stage.drawn(CGPoint(x: 205, y: 55), held: false), CGPoint(x: 205, y: 55), "a view in a presented element doesn't move its point")
         }
     }
 

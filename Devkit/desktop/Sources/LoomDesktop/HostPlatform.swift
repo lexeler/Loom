@@ -2,6 +2,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomSpelling
 import LoomUI
 #if LOOM_PLATFORM_SERVICES
 import HostInput
@@ -88,9 +89,12 @@ extension Desktop {
     static func installPlatform(followsSystem _: Bool) {}
     #endif
 
-    static func installSpeller(inBackground: Bool) {
-        Screen.speller = Speller.make(inBackground: inBackground)
-        Screen.speller?.onChange = { for window in windows.values { window.perform { loom_host_redraw() } } }
+    static func installSpeller(_ speller: LoomSpellingChecker) {
+        (Screen.speller, LoomTypesetEditor.speller) = (speller, speller)
+        speller.onChange = {
+            LoomTypesetEditor.checkSpellingAgain()
+            for window in windows.values { window.perform { loom_host_redraw() } }
+        }
     }
 }
 

@@ -620,7 +620,8 @@ enum LoomLayerRaster {
         guard var canvas = LoomLayerCanvas(covering: box(bounds, device)) else { return nil }
         let ink = premultiplied(look.color), outer = Round(bounds, radius: look.radius, corners: look.corners, device)
         let inner = Round(bounds.insetBy(dx: look.width, dy: look.width), radius: max(0, look.radius - look.width), corners: look.corners, device)
-        paint(&canvas, bounds, device) { _, point in ink * (outer.coverage(point) * (1 - inner.coverage(point).x)) }
+        let edge = max(look.radius, look.width) + 1 / scale, hollow = bounds.insetBy(dx: edge, dy: edge)
+        paint(&canvas, bounds, device) { _, point in hollow.contains(point) ? .zero : ink * (outer.coverage(point) * (1 - inner.coverage(point).x)) }
         return canvas.image()
     }
 

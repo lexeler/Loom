@@ -76,7 +76,11 @@ enum Desktop {
         } else {
             let title = screen.title
             main.start(at: options.place.flatMap(WindowPlace.init(contentsOf:)), minimumSize: options.minimumSize)
-            defer { keepPlace(in: options.place) }
+            drivesFrames = true
+            defer {
+                drivesFrames = false
+                keepPlace(in: options.place)
+            }
             return running {
                 #if os(Windows)
                 defer { loom_host_hold_main_queue(true) }
@@ -100,6 +104,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     if let draw = Desktop.draw { return draw(Double(scale)) }
     let now = Desktop.now(at: time)
     Desktop.drawsFrames = true
+    Desktop.stepFrames()
     PointerLock.frame(scale: Double(scale))
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)
     Desktop.arrange(in: size, scale: Double(scale), time: now)
@@ -128,18 +133,19 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     guard let screen = Desktop.screen else { return }
     let selected = Desktop.stage?.isTyping == true ? screen.selectedText : nil
     defer { if kind == 0 || button == 0 { Desktop.stage?.yieldTyping(to: screen, selected: selected) } }
+    let drawn = Desktop.stage?.drawn(p, held: kind == 2 || (kind == 0 && button == 1)) ?? p
     func handle() {
         switch kind {
-        case 0: screen.move(p, held: button == 1, modifiers: modifiers)
+        case 0: screen.move(drawn, held: button == 1, modifiers: modifiers)
         case 1:
-            let moves = button == 0 && Desktop.window.movesByBackground && screen.isBackground(at: p)
-            screen.down(p, button: button, clicks: Int(clicks), modifiers: modifiers)
+            let moves = button == 0 && Desktop.window.movesByBackground && screen.isBackground(at: drawn)
+            screen.down(drawn, button: button, clicks: Int(clicks), modifiers: modifiers)
             PointerLock.current?.start(at: p)
             if moves {
-                screen.up(p, button: button, clicks: Int(clicks), modifiers: modifiers)
+                screen.up(drawn, button: button, clicks: Int(clicks), modifiers: modifiers)
                 loom_host_move_window(clicks)
             }
-        case 2: screen.up(p, button: button, clicks: Int(clicks), modifiers: modifiers)
+        case 2: screen.up(drawn, button: button, clicks: Int(clicks), modifiers: modifiers)
         default: screen.exit()
         }
     }
@@ -159,6 +165,7 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
 
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     defer { RunLoopAlarm.follow() }
+    if kind == 1 { Desktop.stage?.changesModifiers(to: modifiers) }
     if kind == 0, Int(code) < Screen.keys.count {
         let name = Screen.keys[Int(code)]
         defer { Desktop.stage?.forgetOfferedKey() }

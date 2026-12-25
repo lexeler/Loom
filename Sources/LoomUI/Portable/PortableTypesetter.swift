@@ -151,14 +151,22 @@ extension NSMutableAttributedString {
 }
 
 extension LoomCoreTextBackend.Label {
-    private static let directionChanges = CharacterSet.newlines.union(CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
+    private static let directionChanges = CharacterSet(charactersIn: "\u{0B}\u{0C}\u{0D}\u{85}\u{2028}\u{2029}\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}")
+    private static let paragraphChanges = directionChanges.union(.newlines)
 
-    var startsWithLetter: Bool { string.first?.isLetter == true }
+    func paragraphStart(at index: Int) -> Int { (string as NSString).paragraphRange(for: NSRange(location: index, length: 0)).location }
+
+    func startsWithLetter(at index: Int) -> Bool {
+        let text = string as NSString
+        return index < text.length && text.substring(with: text.rangeOfComposedCharacterSequence(at: index)).first?.isLetter == true
+    }
+
     var containsNewline: Bool { string.rangeOfCharacter(from: .newlines) != nil }
-    var isSingleParagraph: Bool { string.rangeOfCharacter(from: Self.directionChanges) == nil }
+    var isSingleParagraph: Bool { string.rangeOfCharacter(from: Self.paragraphChanges) == nil }
+    var keepsDirection: Bool { string.rangeOfCharacter(from: Self.directionChanges) == nil }
     var breaker: LoomTypesetter.Breaker { LoomTypesetter.breaker(storage) }
 
-    func tailBreaker(at start: Int) -> LoomTypesetter.Breaker? { nil }
+    func tailBreaker(at start: Int, paragraphStart: (Int) -> Int) -> LoomTypesetter.Breaker? { nil }
 
     func matches(_ previous: Self, from start: Int, to end: Int) -> Bool {
         guard start < end, end < length, end < previous.length else { return false }

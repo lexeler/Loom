@@ -40,13 +40,13 @@ pub fn loom_screen_reader_changed(running: bool) {
 
 #[cfg(target_os = "windows")]
 mod system {
-    use loom_win32_shell::assistive::{AssistiveWatch, screen_reader_flag};
+    use loom_win32_shell::assistive::{AssistiveWatch, screen_reader_is_running};
     use std::sync::OnceLock;
 
     pub fn start() {
         static WATCH: OnceLock<Option<AssistiveWatch>> = OnceLock::new();
-        if WATCH.get_or_init(|| AssistiveWatch::start(|| super::report(screen_reader_flag()))).is_some() {
-            super::report(screen_reader_flag());
+        if WATCH.get_or_init(|| AssistiveWatch::start(|| super::report(screen_reader_is_running()))).is_some() {
+            super::report(screen_reader_is_running());
         }
     }
 }

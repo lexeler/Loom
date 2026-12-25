@@ -50,13 +50,13 @@ pub fn loom_assistive_announce(window: u64, text: char_p::Ref<'_>) -> bool {
 
 #[cfg(target_os = "windows")]
 mod system {
-    use loom_win32_shell::assistive::{AssistiveWatch, screen_reader_flag};
+    use loom_win32_shell::assistive::{AssistiveWatch, screen_reader_is_running};
     use std::sync::Mutex;
 
     static WATCH: Mutex<Option<AssistiveWatch>> = Mutex::new(None);
 
     pub fn screen_reader() -> bool {
-        screen_reader_flag() || crate::desktop::access::is_active()
+        screen_reader_is_running() || crate::desktop::access::is_active()
     }
 
     pub fn start() -> bool {

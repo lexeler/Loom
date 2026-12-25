@@ -86,6 +86,10 @@ pub fn free() -> u32 {
     OPEN.with_borrow(|open| open.iter().map(|pane| pane.id + 1).max().unwrap_or(0))
 }
 
+pub fn handle(id: u32) -> Option<AnyWindowHandle> {
+    OPEN.with_borrow(|open| open.iter().find(|pane| pane.id == id).map(|pane| pane.window))
+}
+
 pub fn windows() -> Vec<AnyWindowHandle> {
     OPEN.with_borrow(|open| open.iter().map(|pane| pane.window).collect())
 }
@@ -113,6 +117,7 @@ pub fn opened(id: u32, window: &Window) {
 }
 
 pub fn closed(id: u32) {
+    super::stay::closed(id);
     #[cfg(target_os = "windows")]
     super::window_handle::closed(id);
     let (shielded, next) = OPEN.with_borrow_mut(|open| {
@@ -301,6 +306,7 @@ mod tests {
     thread_local! {
         static GOT: RefCell<Vec<Got>> = RefCell::default();
         static ASKS: Cell<Option<u32>> = const { Cell::new(None) };
+        static STEPS: Cell<bool> = const { Cell::new(false) };
     }
 
     fn got(value: Got) {
@@ -309,6 +315,10 @@ mod tests {
 
     extern "C" fn frame(width: f32, _: f32, _: f32, _: f64) {
         got(Got::Frame(current(), width));
+        if STEPS.get() {
+            window::loom_host_redraw();
+            window::loom_host_drawing();
+        }
     }
     extern "C" fn mouse(_: u32, x: f32, _: f32, _: u32, _: u32, _: u32) {
         got(Got::Move(current(), x));
@@ -602,6 +612,18 @@ mod tests {
                 cx.run_until_parked();
             }
             assert!(!loom_host_asks());
+        });
+    }
+
+    #[test]
+    fn a_change_before_the_drawing_reaches_the_other_window() {
+        two(|cx, first, second| {
+            STEPS.set(true);
+            draw(cx, second);
+            STEPS.set(false);
+            GOT.take();
+            cx.update_window(first, |_, window, cx| window.run_next_frame_callbacks(cx)).unwrap();
+            assert!(GOT.take().contains(&Got::Frame(0, 480.)));
         });
     }
 

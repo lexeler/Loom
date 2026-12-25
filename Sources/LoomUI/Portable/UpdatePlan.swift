@@ -8,6 +8,7 @@ extension UpdateResult {
     mutating func merge(_ later: UpdateResult) {
         changed += later.changed
         removed += later.removed
+        formerChildren += later.formerChildren
         lazyRowMoves += later.lazyRowMoves
         needsLayout = needsLayout || later.needsLayout
         animation = max(animation, later.animation)

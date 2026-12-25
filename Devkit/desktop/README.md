@@ -100,7 +100,7 @@ A `meta tabGroup` puts its selected tab under a lens that lifts on a press, foll
 
 ## Wallpaper
 
-`gradient(type: "wallpaper", …)` is drawn from the pixels LoomUI uses, with its phases, `rotation` and `canvas`. A `pattern` is mixed with the colors, or drawn over them in a dark theme, with `invert` and over one color. A vector pattern is not mixed, and on a renderer without effects no pattern is. Not drawn: a wallpaper from the host theme. Without `colors` it is the `card` color.
+`gradient(type: "wallpaper", …)` is drawn from the pixels LoomUI uses, with its phases, `rotation` and `canvas`. A `pattern` is mixed with the colors, or drawn over them in a dark theme, with `invert` and over one color. A vector pattern is not mixed. Without `colors` it is the wallpaper of the host theme, or the `card` color if the theme has none.
 
 ## SVG
 
@@ -217,7 +217,7 @@ Empty ranges draw nothing. Bounds that are not whole numbers or lie outside ±1,
 
 `.transition(...)` plays every kind, curve and offset with the timing of LoomUI, also with Reduce Motion. A removed view is drawn in its old place, or on its way out, until its exit ends, without taking input or space in the layout.
 
-Not played: sides with `blur` or `below`, and views in lazy lists. They appear and go at once. An animated update doesn't fade views without a transition.
+Not played: sides with `blur` or `below`, and views in lazy lists. They appear and go at once. An animated update fades views without a transition, as on the Mac.
 
 ## Telegram screens
 
@@ -268,13 +268,15 @@ It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that 
 
 Copy the folder `zoneinfo` next to your program to give it newer time zone data than Foundation has. Create `LoomHostProgram` before you use a time zone: ICU reads the folder only once.
 
+With `program.staysInTray = true` the close button hides the first window while the program has an icon in the tray, and the program goes on. Everything that activates the program brings the window back at its place: a click on the icon, its menu, a second start. Without an icon, or when the panel that shows it is gone, closing ends the program as before, and a window hidden earlier comes back. Other windows close as usual, and the application's `quit` ends the program. On Wayland, where a program can't take its window away, the window is minimized instead. If the desktop can't do that, or the window is asked to close once more, it closes. On macOS the setting does nothing.
+
 Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. A pinch that no `onMagnify` takes goes to `LoomView.onHostMagnify`, and from there to the views around it. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
 
 A name whose picture arrives later or changes is announced with `LoomImageNames`, as on macOS ([architecture.md](../../docs/architecture.md#images)).
 
 ## Backdrops
 
-`.backdrop(blur:, saturation:, brightness:)`, the materials and `variableBlur` blur what is drawn below the view. `window`, `hudWindow`, `titlebar`, `popover` and `light` use the values in the `effect-metrics` topic. The tones of `dark`, `ultraDark`, `menu` and `selection` come from the system on macOS, so here they are approximate. `variableBlur` fades between the blurred and the sharp picture. `behindWindow` blurs within the window, and `followsWindow` has no inactive look. A turned view gets a panel instead, or nothing with `variableBlur`.
+`.backdrop(blur:, saturation:, brightness:)`, the materials and `variableBlur` blur what is drawn below the view. `window`, `hudWindow`, `titlebar`, `popover` and `light` use the values in the `effect-metrics` topic. The tones of `dark`, `ultraDark`, `menu` and `selection` come from the system on macOS, so here they are approximate. `variableBlur` fades between the blurred and the sharp picture. `behindWindow` blurs within the window, and `followsWindow` has no inactive look. Where nothing can be blurred, as in a turned view, a material is an opaque plate in its own tone under its `tint`, so `dark` and `ultraDark` stay dark in both themes. The plate also stands in for the materials while the system reduces transparency, as on macOS. A plain `blur` gets a panel in a turned view and keeps blurring with reduced transparency, and `variableBlur` gets nothing in a turned view.
 
 On a renderer without effects the host draws what is below the view into a small bitmap, blurs it and keeps it while nothing in it changes. A larger blur uses a smaller bitmap, as on the GPU.
 
@@ -447,7 +449,7 @@ beleive: believe, believed, believer, believes, beehive
 
 `LoomSpelling` reads Hunspell dictionaries, a `.dic` and an `.aff` file with the same name. LoomDesktop has none of its own, and on Windows it needs none. It looks in the folders of `DICPATH`, and on Linux also in `hunspell` and `myspell` of the system's data folders, where packages like `hunspell-en-us` and `hunspell-ru` install them. A field loads a dictionary in the background when the first word in its script is typed. `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` choose the languages, and English words are always right in Latin letters if their dictionary is installed. If the first of your languages in a script, English aside, has no dictionary, the script is not checked at all, because another dictionary would mark your whole text. For a script that none of the languages uses, up to three installed ones count together. Words in a script without a dictionary are left out, and so are Thai, Lao, Khmer, Burmese, Chinese and Japanese, which put no spaces between words. `--verbose` prints the names of the dictionaries that `--spell` used.
 
-Links, addresses, paths, names with `@`, tags, more than 256 letters without a space, words with digits and capital abbreviations of up to five letters are not checked, and neither are secure and secret fields. `--shot` marks words only when `DICPATH` is set (on Windows, a folder without dictionaries there makes it ask Windows), `--fixture` and `--bench` never do. A host sets `Screen.speller` to a `LoomSpellingChecker`. Without one no field is checked.
+Links, addresses, paths, names with `@`, tags, more than 256 letters without a space, words with digits and capital abbreviations of up to five letters are not checked, and neither are secure and secret fields. `--shot` marks words only when `DICPATH` is set (on Windows, a folder without dictionaries there makes it ask Windows), `--fixture` and `--bench` never do. `Desktop.installSpeller` gives a `LoomSpellingChecker` to the fields and to the `LoomTypesetEditor` of a host, which marks words when its `isContinuousSpellCheckingEnabled` is on. Without one nothing is checked.
 
 Not read are `PHONE` tables, `COMPLEXPREFIXES`, the replacement in `CHECKCOMPOUNDPATTERN`, the Hungarian rules in `SYLLABLENUM`, and the ISCII encoding. There is no grammar check and no automatic correction.
 
@@ -500,7 +502,7 @@ The text of a `TextField`, `SearchField` and `TokenField` can be read by charact
 
 A `LoomView` in a host is read by what its host says, as on the Mac: `hostedAccessibilityList` gives rows in place of the document, `hostAccessibilityChildren` chooses what is read inside, and a view whose `hostAccessibilityIsElement` is true speaks the label, value and help it was given. Rows are objects of the program. With PlatformServices they are `PlatformAccessibilityNode`, another program sets `LoomView.readHostAccessibility`. Give the same object for the same row each time: the reader keeps its place by the object, and an action runs only while that object is still in the tree. A view is told apart the same way, a new one never takes the place of one that is gone. A row or view whose role is `sensitive` follows the rule below with everything inside it, one whose role is `none` is never read, and of a secure row or view only the label and the help are read, never its value or what is inside.
 
-A text with `accessibility(role: "sensitive")` and the text of `secretText` are in the tree only while the system says that a screen reader runs: `ScreenReaderEnabled` of `org.a11y.Status` on Linux, the screen reader flag of the system on Windows and VoiceOver on macOS. Another program that reads the tree doesn't get them, and they leave the tree when the screen reader stops, also in a window that is out of sight. NVDA and JAWS set the flag on Windows, but Narrator doesn't, so it doesn't read these texts.
+A text with `accessibility(role: "sensitive")` and the text of `secretText` are in the tree only while the system says that a screen reader runs: `ScreenReaderEnabled` of `org.a11y.Status` on Linux, the screen reader flag of the system or a running Narrator on Windows, and VoiceOver on macOS. Another program that reads the tree doesn't get them, and they leave the tree when the screen reader stops, also in a window that is out of sight. NVDA tells other programs when it sets the flag on Windows. Narrator changes it silently and, by the documentation of Windows, may not set it at all, so LoomDesktop finds Narrator by its mutex `NarratorRunning` and looks again when Narrator writes to its settings in the registry.
 
 The frame of a view is cut by the window, by the scroll views around it and by clips. A view that is out of sight stays in the tree with an empty frame, so a screen reader can still press it or scroll to it. In an app document `accessibilityUnclippedFrame` gives the whole frame of a view that is partly visible, and the buttons of `Segments` always have their whole frames, as in LoomUI.
 
@@ -510,7 +512,7 @@ The Linux check reads and operates a screen through AT-SPI in its own headless s
 python3 Tests/access/linux.py dist/LoomDesktop
 ```
 
-The Windows check does the same through UI Automation. It needs an unlocked desktop and opens a window for a few seconds, but sends no keys or clicks. On Windows 11 24H2 or later it also fails when a console opens with the window:
+The Windows check does the same through UI Automation. It needs an unlocked desktop and opens a window for a few seconds, but sends no keys or clicks. It sets the screen reader flag and then acts as a running Narrator, without its voice, so turn screen readers off first. On Windows 11 24H2 or later it also fails when a console opens with the window:
 
 ```sh
 powershell -ExecutionPolicy Bypass -File Tests\access\windows.ps1 -App dist\LoomDesktop
@@ -586,9 +588,9 @@ On Linux the state comes from the NetworkMonitor portal over the connection of t
 
 ## Windows appearance
 
-`Platform.current.application` reports the light or dark mode for apps and the accent color of Windows. `Platform.current.accessibility` reports reduced motion when "Animation effects" is off, and reduced transparency when "Transparency effects" is off. The Rust host reads them from `UISettings`, and a change in the Windows settings arrives on the main thread. If Windows doesn't answer, the appearance is light, without an accent color or reduced effects. `voiceOverEnabled` reports a running screen reader from `SPI_GETSCREENREADER` and active UI Automation access, updates on `WM_SETTINGCHANGE` and access state changes, and `announce(_:)` speaks through `UiaRaiseNotificationEvent` on the app's own window.
+`Platform.current.application` reports the light or dark mode for apps and the accent color of Windows. `Platform.current.accessibility` reports reduced motion when "Animation effects" is off, and reduced transparency when "Transparency effects" is off. The Rust host reads them from `UISettings`, and a change in the Windows settings arrives on the main thread. If Windows doesn't answer, the appearance is light, without an accent color or reduced effects. `voiceOverEnabled` reports a running screen reader from `SPI_GETSCREENREADER`, a running Narrator and active UI Automation access, updates on `WM_SETTINGCHANGE`, when Narrator starts or stops and on access state changes, and `announce(_:)` speaks through `UiaRaiseNotificationEvent` on the app's own window.
 
-An open window switches between the `Day` and `Night` themes with the system, and `motion.reduced()`, `env.reduceMotion` and `env.reduceTransparency` follow it. While the system reduces transparency, glass is drawn as the flat panel. A theme from `--theme`, `desktop.json` or the mock data stays, and so does `Day` from a theme file without `Night`. `--shot` and `--bench` don't follow the system. `--verbose` prints the settings at startup and after each change.
+An open window switches between the `Day` and `Night` themes with the system, and `motion.reduced()`, `env.reduceMotion` and `env.reduceTransparency` follow it. While the system reduces transparency, glass is drawn as the flat panel and a backdrop material as an opaque plate. A theme from `--theme`, `desktop.json` or the mock data stays, and so does `Day` from a theme file without `Night`. `--shot` and `--bench` don't follow the system. `--verbose` prints the settings at startup and after each change.
 
 ## Windows tray icon
 

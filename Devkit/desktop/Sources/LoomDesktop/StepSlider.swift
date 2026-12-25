@@ -93,9 +93,13 @@ extension Painter {
         var c = canvas
         if mirrored { c.t = Affine.scale(-1, 1).then(.translation(Double(width), 0)).then(canvas.t) }
         func place(_ r: CGRect) -> CGRect { mirrored ? CGRect(x: width - r.maxX, y: r.minY, width: r.width, height: r.height) : r }
-        func write(_ block: TextBlock, _ frame: CGRect, _ ink: Ink) {
+        func write(_ block: TextBlock, _ frame: CGRect, _ ink: Ink, on c: Canvas) {
             let r = place(frame)
             c.text(block, x: Double(r.minX), y: Double(r.minY), width: Double(r.width), align: .start, tint: ink)
+        }
+        func upright(_ draw: (Canvas) -> Void) {
+            let area = c.t.area(CGRect(origin: .zero, size: e.frame.size))
+            guard c.t.isMirrored, c.turned(area, { canvas, _ in draw(canvas) }) else { return draw(c) }
         }
         let thumb = stepThumbs[ObjectIdentifier(e)]?.state
         if thumb?.settle(at: time) != nil { again(1.0 / 60) }
@@ -109,9 +113,10 @@ extension Painter {
         for step in marks {
             c.fill(place(track.dotRect(step)), Radii(Double(LoomStepSliderGeometry.dot) / 2), LoomStepSliderGeometry.isPassed(step, at: position) ? on : off)
         }
-        let text = palette.ink(.token("text"), "text")
-        for (index, block) in markers.enumerated() { write(block, track.markerRect(index, size: block.size), text) }
-        if s.stepsTitled, track.per > 0 {
+        upright { c in
+            let text = palette.ink(.token("text"), "text")
+            for (index, block) in markers.enumerated() { write(block, track.markerRect(index, size: block.size), text, on: c) }
+            guard s.stepsTitled, track.per > 0 else { return }
             let face = palette.face(FontSpec(size: 12)), secondary = palette.ink(.token("secondary"), "secondary")
             var next = 0
             for (step, option) in LoomStepOption.read(s.steps).enumerated() where !option.title.isEmpty || !option.image.isEmpty {
@@ -119,13 +124,13 @@ extension Painter {
                 next = step + track.titleStride
                 let block = type.line(option.title, face, Ink(0, 0, 0))
                 guard track.count > 1 else {
-                    write(block, track.captionRect(size: block.size), secondary)
+                    write(block, track.captionRect(size: block.size), secondary, on: c)
                     continue
                 }
                 let picture: CGSize? = option.image.isEmpty ? nil : images.size(option.image) ?? .zero
                 let frames = track.titleRects(step, title: block.size, image: picture)
                 if let frame = frames.image, !frame.isEmpty { image(e, self.face(e, option.image), c, place(frame), Radii()) }
-                write(block, frames.title, secondary)
+                write(block, frames.title, secondary, on: c)
             }
         }
         if drawGlassStep(e, c, place(knob)) { return }

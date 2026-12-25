@@ -391,7 +391,7 @@ extension Renderer {
         } else if let c = materialTint, c.value == tintValue, c.generation == themeGeneration {
             tint = c.color
         } else {
-            tint = kind == .standard ? LoomTheme.rgb(0, 0.2) : theme.color(ColorRef(tintValue), default: "clear")
+            tint = kind == .standard ? LoomTheme.rgb(0, LoomMaterialRule.standardTintAlpha) : theme.color(ColorRef(tintValue), default: "clear")
             materialTint = (tintValue, themeGeneration, tint)
         }
         m.activeTint = tint

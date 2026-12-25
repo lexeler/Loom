@@ -117,15 +117,27 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
     (bounds, start.minimum, display)
 }
 
+#[cfg(target_os = "linux")]
+pub fn on_screen(frame: Bounds<Pixels>, cx: &App) -> Bounds<Pixels> {
+    let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| display.bounds()).collect();
+    settled(frame, &screens)
+}
+
 pub fn report(window: &Window) {
     if TURNING.get().is_some_and(|(wanted, _)| wanted == window.is_fullscreen()) {
         TURNING.set(None);
     }
-    let Some(changed) = CHANGED.get() else { return };
+    let Some(changed) = CHANGED.get().filter(|_| !super::stay::hides_current()) else { return };
     let place = LoomWindowPlace::of(window.window_bounds());
     if LAST.replace(Some(place)) != Some(place) {
         changed(place);
     }
+}
+
+#[cfg(all(test, feature = "capture"))]
+pub fn forget() {
+    CHANGED.set(None);
+    LAST.set(None);
 }
 
 pub fn turn(window: &Window, asked: Option<bool>) {

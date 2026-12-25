@@ -144,12 +144,17 @@ public final class TextSystem: TextMeasurer {
         let widths: [CGFloat]
 
         // A line breaks the same way when the whole line after it is still the same text.
-        func keptLines(for text: LoomCoreTextBackend.Label) -> Int {
+        func keptLines(for text: LoomCoreTextBackend.Label, paragraphStart: (Int) -> Int) -> Int {
             func start(_ line: Int) -> Int { lines[line].characterRange.location }
             var same = max(1, lines.count - 8)
             guard text.matches(label, from: 0, to: start(same)) else { return 0 }
             while same + 1 < lines.count, text.matches(label, from: start(same), to: start(same + 1)) { same += 1 }
-            return same - 1
+            same -= 1
+            let paragraph = paragraphStart(start(same))
+            if !text.startsWithLetter(at: paragraph) {
+                while same > 0, start(same) > paragraph { same -= 1 }
+            }
+            return same
         }
     }
 
@@ -1418,9 +1423,9 @@ public final class TextSystem: TextMeasurer {
             let breaker: LoomTypesetter.Breaker
             let start: Int
 
-            init(_ label: LoomCoreTextBackend.Label, from start: Int) {
+            init(_ label: LoomCoreTextBackend.Label, from start: Int, paragraphStart: (Int) -> Int) {
                 self.label = label
-                if start > 0, let tail = label.tailBreaker(at: start) {
+                if start > 0, let tail = label.tailBreaker(at: start, paragraphStart: paragraphStart) {
                     (breaker, self.start) = (tail, start)
                 } else {
                     (breaker, self.start) = (label.breaker, 0)
@@ -1723,7 +1728,7 @@ public final class TextSystem: TextMeasurer {
         let string = prepared.string
         let indent = LoomFirstLineIndent(k.firstLineIndent, in: width, fromRight: k.indentsFromRight), firstLineIndent = indent.width
         let exceedsWidth = natural.map { !$0.wrapped && k.firstLineIndent == 0 && k.spans.isNull && k.markdown.isEmpty && $0.size.width > ceil(width) } ?? false
-        func sharedBreaker(from start: Int = 0) -> LoomTypesetter.Breaker {
+        func sharedBreaker(from start: Int = 0, paragraphStart: (Int) -> Int = { _ in 0 }) -> LoomTypesetter.Breaker {
             if let borrowed, borrowed.start <= start { return borrowed.breaker }
             if prepared.sharesTypesetter {
                 lock.lock()
@@ -1734,7 +1739,7 @@ public final class TextSystem: TextMeasurer {
                     return entry.breaker
                 }
             }
-            let entry = TypesetterCache.Entry(string, from: start)
+            let entry = TypesetterCache.Entry(string, from: start, paragraphStart: paragraphStart)
             borrowed = entry
             return entry.breaker
         }
@@ -1778,11 +1783,12 @@ public final class TextSystem: TextMeasurer {
             }
         }
         let length = string.length
+        lazy var isSingleParagraph = string.isSingleParagraph
+        func paragraphStart(at index: Int) -> Int { isSingleParagraph ? 0 : string.paragraphStart(at: index) }
         let reusable = length > 192 && length <= 32_768 && !k.spans.isNull && !k.secret && k.host == nil
             && prepared.limit == Int.max && k.truncation != TextKey.balance && firstLineIndent == 0
             && prepared.quoteRanges.isEmpty && prepared.parsedImages.isEmpty && prepared.parsedEmojis.isEmpty
-            && string.startsWithLetter
-            && string.isSingleParagraph
+            && (isSingleParagraph || string.keepsDirection)
         let isLong = length > 1_024
         var previous: WrappedText?
         var fallbackPrevious: WrappedText?
@@ -1797,7 +1803,7 @@ public final class TextSystem: TextMeasurer {
         var flow = LoomTextFlow<LoomShapedLine>(grid: prepared.grid, width: width, indent: indent)
         func reuseLines(from candidate: WrappedText?) -> Bool {
             guard let candidate, candidate.width == width, candidate.palette == theme.identity, candidate.lines.count >= 4 else { return false }
-            let count = candidate.keptLines(for: string)
+            let count = candidate.keptLines(for: string, paragraphStart: paragraphStart)
             guard count > 0 else { return false }
             flow.reuse(candidate.lines[..<count], widths: candidate.widths, next: candidate.lines[count].characterRange.location)
             return true
@@ -1805,7 +1811,7 @@ public final class TextSystem: TextMeasurer {
         if !reuseLines(from: previous) {
             _ = reuseLines(from: fallbackPrevious)
         }
-        let breaker = sharedBreaker(from: flow.start)
+        let breaker = sharedBreaker(from: flow.start, paragraphStart: paragraphStart)
         let before = prepared.quoteRanges.isEmpty && !prepared.hasImages && before?.string.isEqual(to: string.string) == true ? before : nil
         let mode = LoomCoreTextBackend.truncation(k.truncation)
         let lines: [LoomShapedLine], origins: [CGPoint], size: CGSize, truncated: Bool, truncationSource: LoomShapedLine?

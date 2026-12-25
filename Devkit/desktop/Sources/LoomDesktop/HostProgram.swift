@@ -55,6 +55,9 @@ public final class LoomHostProgram {
     }
     #endif
     public let size: CGSize
+    public var staysInTray = false {
+        didSet { loom_host_stay_in_tray(staysInTray) }
+    }
     private let options: Options
 
     public init(_ arguments: [String], size: CGSize) throws {
@@ -72,7 +75,7 @@ public final class LoomHostProgram {
         Desktop.installPlatform(followsSystem: options.followsSystem)
         if options.shot == nil {
             HostAudio.install()
-            Desktop.installSpeller(inBackground: true)
+            Desktop.installSpeller(Speller.make())
         }
         Desktop.followMainQueue()
         DesktopStage.install()

@@ -563,7 +563,7 @@ final class PortableHostedLayerTests: XCTestCase {
         layer.borderColor = blue
         XCTAssertEqual(try pixel(layer, 38, 1), [0, 0, 255, 255])
         let ring = try XCTUnwrap(LoomPixelGrid(try XCTUnwrap(layer.paintedBorder?.image))), last = ring.width - 1
-        XCTAssertEqual([ring.bytes(0, 0).w, ring.bytes(last, 0).w, ring.bytes(0, last).w, ring.bytes(last, last).w], [0, 255, 255, 0])
+        XCTAssertEqual([ring.bytes(0, 0).w, ring.bytes(last, 0).w, ring.bytes(0, last).w, ring.bytes(last, last).w, ring.bytes(last / 6, last / 6).w, ring.bytes(last / 2, last / 2).w], [0, 255, 255, 0, 255, 0])
     }
 
     func testAGradientRunsBetweenItsPoints() throws {

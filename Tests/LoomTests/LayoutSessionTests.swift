@@ -189,6 +189,20 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertEqual(session.size(maxWidth: 60), CGSize(width: 60, height: 120))
     }
 
+    func testAMeasuredUpdateReportsItsOwnDuration() throws {
+        let document = try LoomCompiler.compile("state on = false\nVStack(spacing: 0) { if on { Rect().frame(height: 20) } }")
+        let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())
+        _ = session.layout(in: CGSize(width: 100, height: 100))
+        var durations: [Double] = []
+        session.flushed = { durations.append($1) }
+        session.runtime.animateNextFlush(0.3)
+        session.runtime.set("on", .bool(true))
+        _ = session.layout(in: CGSize(width: 100, height: 100))
+        session.runtime.set("on", .bool(false))
+        _ = session.size(maxWidth: 100)
+        XCTAssertEqual(durations, [0.3, 0])
+    }
+
     func testSizeFollowsAChangedText() throws {
         let document = try LoomCompiler.compile("state title = \"A\"\nVStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()")
         let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())

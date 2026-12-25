@@ -37,25 +37,38 @@ final class PortableMenuTests: XCTestCase {
     """
     private let window = LoomViewWindow(size: CGSize(width: 600, height: 400))
     private let owner = LoomHostView(frame: CGRect(x: 20, y: 20, width: 100, height: 40))
-    private var picked: [[Int]] = [], closed = 0, held: [LoomMenuPresenter] = []
+    private var picked: [[Int]] = [], closed = 0, held: [LoomMenuPresenter] = [], now = 0.0
 
     override func setUp() {
         super.setUp()
+        now = max(LoomHostClock.now, LoomHostMotion.latest)
+        LoomHostMotion.now = { [unowned self] in self.now }
         window.root.addSubview(owner)
     }
 
     override func tearDown() {
+        LoomMenuPanel.motion = nil
         LoomMenuPresenter.closeAll()
+        pass(1000)
+        LoomHostMotion.now = { LoomHostClock.now }
         super.tearDown()
     }
 
-    private func open(_ entries: [LoomMenuEntry], at point: CGPoint = CGPoint(x: 40, y: 50)) throws -> LoomMenuPresenter {
+    private func pass(_ seconds: Double) {
+        now += seconds
+        LoomHostMotion.advance(to: now)
+    }
+
+    private func open(_ entries: [LoomMenuEntry], at point: CGPoint = CGPoint(x: 40, y: 50), _ backdrop: LoomMenuPanel.Backdrop = .veil, by mode: LoomMenuPresenter.AppearMode = .click,
+                      under top: LoomHostView? = nil) throws -> LoomMenuPresenter {
         let document = try LoomCompiler.compile(Self.source)
-        let menu = LoomMenuPresenter(entries: entries, style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
+        let menu = LoomMenuPresenter(entries: entries, style: .init(backdrop: backdrop, dark: false, fill: .white), appearMode: mode) { items in
             LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["items": items], trust: .app, rendersInitially: false)
         }
         menu.onPick = { [weak self] in self?.picked.append($0) }
         menu.onClose = { [weak self] in self?.closed += 1 }
+        menu.topPanel = top.map { LoomMenuPresenter.TopPanel(view: $0) }
+        _ = window.send(HostEvent(.moved, in: window, at: point))
         menu.show(event: HostEvent(.secondaryDown, in: window, at: point), from: owner)
         held.append(menu)
         return menu
@@ -118,6 +131,90 @@ final class PortableMenuTests: XCTestCase {
         menu.activate(menu.levels[1], row: 2, byMouse: true)
         XCTAssertEqual(picked, [[0, 2]])
         XCTAssertTrue(menu.isClosed)
+    }
+
+    private func check(_ view: LoomHostView, grewTo scale: CGFloat, from point: CGPoint, line: UInt = #line) {
+        let rest = view.convert(view.bounds, to: nil), shown = view.shownFrame.offsetBy(dx: rest.minX - view.frame.minX, dy: rest.minY - view.frame.minY)
+        let origin = CGPoint(x: min(max(point.x, rest.minX), rest.maxX), y: min(max(point.y, rest.minY), rest.maxY))
+        let expected = [origin.x + (rest.minX - origin.x) * scale, origin.y + (rest.minY - origin.y) * scale, rest.width * scale, rest.height * scale]
+        for (number, wanted) in zip([shown.minX, shown.minY, shown.width, shown.height], expected) { XCTAssertEqual(number, wanted, accuracy: 1e-6, "\(shown)", line: line) }
+    }
+
+    func testAMenuGrowsOutOfThePointerAsOnTheMac() throws {
+        for (point, backdrop) in [(CGPoint(x: 40, y: 50), LoomMenuPanel.Backdrop.veil), (CGPoint(x: 300, y: 350), .blur), (CGPoint(x: 590, y: 395), .veil)] {
+            let panel = try open(three, at: point, backdrop).levels[0].surface.panel, start = now
+            for shape in LoomMenuBubble(fromScale: 0.42, restingRadius: 12, size: panel.bounds.size).frames {
+                pass(start + shape.fraction * LoomMenuBubble.duration - now)
+                check(panel, grewTo: shape.scale, from: point)
+                XCTAssertEqual(panel.shownOpacity, Double(shape.opacity), accuracy: 1e-6)
+                let corners = panel.subviews.map(\.shownCornerRadius) + panel.paintedOverlays.dropFirst().map(\.shownCornerRadius)
+                XCTAssertEqual(corners.count, backdrop == .blur ? 5 : 4)
+                for corner in corners.dropLast() { XCTAssertEqual(corner, shape.radius, accuracy: 1e-6) }
+                XCTAssertEqual(try XCTUnwrap(corners.last), shape.radius + 0.5, accuracy: 1e-6)
+            }
+            pass(0.01)
+            XCTAssertEqual(panel.shownFrame, panel.frame)
+            XCTAssertEqual(panel.shownOpacity, 1)
+            XCTAssertEqual(panel.subviews.map(\.shownCornerRadius), panel.subviews.map { _ in 12 })
+        }
+    }
+
+    func testASubmenuGrowsOutOfItsRow() throws {
+        let menu = try open([LoomMenuEntry(title: "Pin"), LoomMenuEntry(title: "Mute", submenu: three)]), content = menu.levels[0].content
+        menu.presentSubmenu(from: menu.levels[0], row: 1)
+        let panel = menu.levels[1].surface.panel, row = content.convert(content.rect(of: try XCTUnwrap(content.element(id: "menu.1"))), to: nil)
+        check(panel, grewTo: 0.55, from: CGPoint(x: 0, y: row.midY))
+        pass(0.1)
+        let shape = try XCTUnwrap(LoomMenuBubble.frame(at: 0.1, fromScale: 0.55, restingRadius: 12, size: panel.bounds.size))
+        check(panel, grewTo: shape.scale, from: CGPoint(x: 0, y: row.midY))
+        pass(0.3)
+        check(panel, grewTo: 1, from: .zero)
+    }
+
+    func testThePanelAboveAMenuSpringsOutOfThePointer() throws {
+        let strip = LoomHostView(frame: CGRect(x: 0, y: 0, width: 260, height: 40)), point = CGPoint(x: 80, y: 150), spring = LoomSpringCurve(mass: 5, stiffness: 900, damping: 88, settlingIn: 0.28)
+        _ = try open(three, at: point, under: strip)
+        let panel = try XCTUnwrap(strip.superview)
+        for step in 0..<28 {
+            let time = Double(step) / 100, fade = LoomTimingCurve(.named("easeOut")).value(at: time / 0.2)
+            check(panel, grewTo: 1 - 0.8 * spring.remaining(at: time), from: CGPoint(x: point.x, y: 1000))
+            XCTAssertEqual(panel.shownOpacity, 0.1 + 0.9 * fade, accuracy: 1e-4)
+            pass(0.01)
+        }
+        pass(0.01)
+        check(panel, grewTo: 1, from: .zero)
+    }
+
+    func testAGrowingMenuTakesThePointerWhereItsRowsRestAndClosesFromWhatIsShown() throws {
+        let menu = try open(three), panel = menu.levels[0].surface.panel, rest = shown(menu)
+        func opacity() -> Double { sequence(first: panel as LoomHostView) { $0.superview }.reduce(1) { $0 * $1.shownOpacity } }
+        pass(0.03)
+        let frame = panel.shownFrame, seen = opacity()
+        XCTAssertLessThan(frame.height, 70)
+        _ = window.send(HostEvent(.moved, in: window, at: CGPoint(x: rest.midX, y: rest.minY + 70)))
+        XCTAssertEqual(menu.levels[0].hovered, 2)
+        menu.close()
+        XCTAssertEqual(panel.shownFrame, frame)
+        XCTAssertEqual(opacity(), seen, accuracy: 1e-6)
+        pass(0.1)
+        XCTAssertGreaterThan(panel.shownFrame.height, frame.height)
+        XCTAssertEqual(opacity(), 0.5, accuracy: 1e-6)
+        pass(0.11)
+        XCTAssertNil(panel.window)
+    }
+
+    func testAMenuOfAButtonAndAMenuOfASkinOnlyFade() throws {
+        let menus: [(LoomMenuPresenter.AppearMode, LoomMenuMotion?, Double, Double)] = [(.hover, nil, 0.1, 0.2), (.click, LoomMenuMotion(show: 0.4, hide: nil), 0, 0.4)]
+        for (mode, motion, start, seconds) in menus {
+            LoomMenuPanel.motion = motion
+            let panel = try open(three, by: mode).levels[0].surface.panel
+            XCTAssertEqual(panel.shownOpacity, start, accuracy: 1e-6)
+            pass(seconds / 2)
+            XCTAssertEqual(panel.shownOpacity, start + (1 - start) * LoomTimingCurve(.named("easeOut")).value(at: 0.5), accuracy: 1e-4)
+            XCTAssertEqual(panel.shownFrame, panel.frame)
+            pass(seconds / 2 + 0.01)
+            XCTAssertEqual(panel.shownOpacity, 1)
+        }
     }
 
     func testLosingTheWindowClosesTheMenu() throws {

@@ -24,8 +24,7 @@ public final class LoomPresentationHost: LoomHostView {
     }
 
     @_spi(LoomDesktop) public func takesForeground(at point: CGPoint) -> Bool {
-        guard let superview, let view = presented?.view else { return false }
-        return hitTest(superview.convert(point, from: nil)) === view
+        presented.map { reachedHit(at: point) === $0.view } ?? false
     }
 
     public override func hitTest(_ point: CGPoint) -> LoomHostView? {

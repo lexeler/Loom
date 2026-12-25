@@ -3296,16 +3296,9 @@ final class Renderer {
     private func appear(_ e: Element, _ l: LoomLayer) {
         if quietAppears || entersUnseen { return }
         let transition = e.style.transition
-        if transition.isEmpty {
-            var parent = e.parent
-            while let element = parent {
-                if element.style.transition == "none" { return }
-                if element.renderObject != nil { break }
-                parent = element.parent
-            }
-        } else if Renderer.isSimpleAppearTransition(transition),
-                  e.style.animation == 0, e.style.animationCurve == nil,
-                  CATransform3DIsIdentity(l.transform) {
+        if Renderer.isSimpleAppearTransition(transition),
+           e.style.animation == 0, e.style.animationCurve == nil,
+           CATransform3DIsIdentity(l.transform) {
             let key = AppearCacheKey(transition: transition, animation: animation, isFlat: l is FlatLayer)
             if let cached = appearCache[key] {
                 for (name, anim) in cached { l.add(anim, forKey: name) }
@@ -3327,9 +3320,8 @@ final class Renderer {
             appearCache[key] = built
             return
         }
-        let side = LoomTransition(transition).enter
+        guard let side = LoomTransition.entering(e, holdsLayer: { $0.renderObject != nil }) else { return }
         let (duration, timing) = Renderer.motion(side, owner: e)
-        if side.name == "none" { return }
         defer {
             appearBlur(l, side: side, duration: duration, timing: timing)
             appearOffset(e, l, side: side, duration: duration, timing: timing)

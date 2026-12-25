@@ -413,14 +413,18 @@ void loom_access_run(LoomAccessRun run);
 void loom_access_character(uint8_t bytes, bool starts_word, float x, float width);
 void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint32_t run, uint32_t character);
 void loom_host_redraw(void);
+void loom_host_drawing(void);
+double loom_host_refresh(void);
 bool loom_host_active(void);
 bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
 void loom_host_activate(void);
 void loom_host_hide(void);
+void loom_host_stay_in_tray(bool wanted);
 void loom_host_attention(void);
 void loom_host_wake(double seconds);
 void loom_host_pace(double seconds);
+void loom_host_link(double seconds);
 void loom_host_shield(bool wanted);
 #ifndef __ANDROID__
 typedef struct { const float *_Nonnull data; size_t length; } LoomAudioSamples;

@@ -245,7 +245,7 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
 
     override var isSpeaking: Bool { Self.speech?.isSpeaking == true }
 
-    override func checkingResults(in range: NSRange, spelling: Bool, grammar: Bool) -> [LoomTextCheckingSession.CheckResult] {
+    override func checkingResults(in range: NSRange, spelling: Bool, grammar: Bool, typingAt _: Int?) -> [LoomTextCheckingSession.CheckResult] {
         var types: NSTextCheckingTypes = 0
         if spelling { types |= NSTextCheckingResult.CheckingType.spelling.rawValue }
         if grammar { types |= NSTextCheckingResult.CheckingType.grammar.rawValue }

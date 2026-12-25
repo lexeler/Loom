@@ -452,14 +452,19 @@ extension LoomCoreTextBackend {
         public var typesetter: CTTypesetter { CTTypesetterCreateWithAttributedString(storage) }
 
         private static let newlines = CFCharacterSetCreateWithBitmapRepresentation(nil, CFCharacterSetCreateBitmapRepresentation(nil, CFCharacterSetGetPredefined(.newline)))!
-        private static let directionChanges = CharacterSet.newlines.union(CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
+        private static let directionChanges = CharacterSet(charactersIn: "\u{0B}\u{0C}\u{0D}\u{85}\u{2028}\u{2029}\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}")
+        private static let paragraphChanges = directionChanges.union(.newlines)
 
-        var startsWithLetter: Bool {
-            guard length > 0 else { return false }
-            let text = CFAttributedStringGetString(storage)!
-            let first = CFStringGetCharacterAtIndex(text, 0)
+        private var characters: NSString { CFAttributedStringGetString(storage)! as NSString }
+
+        func paragraphStart(at index: Int) -> Int { characters.paragraphRange(for: NSRange(location: index, length: 0)).location }
+
+        func startsWithLetter(at index: Int) -> Bool {
+            guard index < length else { return false }
+            let text = characters
+            let first = text.character(at: index)
             if first < 0x80 { return (65...90).contains(first) || (97...122).contains(first) }
-            return string.first?.isLetter == true
+            return text.substring(with: text.rangeOfComposedCharacterSequence(at: index)).first?.isLetter == true
         }
 
         var containsNewline: Bool {
@@ -468,23 +473,30 @@ extension LoomCoreTextBackend {
             return CFStringFindCharacterFromSet(text, Self.newlines, CFRange(location: 0, length: length), [], nil)
         }
 
-        var isSingleParagraph: Bool {
-            let text = CFAttributedStringGetString(storage)!
-            return !CFStringFindCharacterFromSet(text, Self.directionChanges as CFCharacterSet, CFRange(location: 0, length: length), [], nil)
+        var isSingleParagraph: Bool { !contains(Self.paragraphChanges) }
+        var keepsDirection: Bool { !contains(Self.directionChanges) }
+
+        private func contains(_ set: CharacterSet) -> Bool {
+            CFStringFindCharacterFromSet(CFAttributedStringGetString(storage)!, set as CFCharacterSet, CFRange(location: 0, length: length), [], nil)
         }
 
         var breaker: LoomTypesetter.Breaker { LoomTypesetter.Breaker(typesetter, length: length) }
 
-        func tailBreaker(at start: Int) -> LoomTypesetter.Breaker? {
+        func tailBreaker(at start: Int, paragraphStart: (Int) -> Int) -> LoomTypesetter.Breaker? {
             let text = CFAttributedStringGetString(storage)!
             func latin(_ i: Int) -> Bool {
                 let code = CFStringGetCharacterAtIndex(text, i)
                 return (65...90).contains(code) || (97...122).contains(code)
             }
-            guard start > 128, latin(0) else { return nil }
+            guard start > 128 else { return nil }
             var boundary = start - LoomTypesetter.Breaker.tailLead
-            while boundary > 0 && !(latin(boundary) && CFStringGetCharacterAtIndex(text, boundary - 1) == 32) {
-                boundary -= 1
+            let paragraph = paragraphStart(boundary)
+            if latin(paragraph) {
+                while boundary > paragraph && !(latin(boundary) && CFStringGetCharacterAtIndex(text, boundary - 1) == 32) {
+                    boundary -= 1
+                }
+            } else {
+                boundary = paragraph
             }
             return boundary > 0 ? LoomTypesetter.Breaker(tailOf: storage, from: boundary) : nil
         }

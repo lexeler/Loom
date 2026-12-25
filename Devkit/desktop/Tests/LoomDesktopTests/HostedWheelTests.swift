@@ -420,7 +420,7 @@ final class HostedWheelTests: XCTestCase {
         for precise in [false, true] {
             heard = []
             wheel(-20, precise: precise)
-            XCTAssertEqual(heard, ["page", "row"])
+            XCTAssertEqual(heard, ["page"])
         }
     }
 

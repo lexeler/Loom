@@ -74,6 +74,38 @@ final class SharedTypesetterTests: XCTestCase {
         }
     }
 
+    func testEveryGrowthOfSeveralParagraphsMatchesAFullLayout() throws {
+        let starts = ["Words go on. ", "- a point with 12 words ", "3. ", "\u{05E9}\u{05DC}\u{05D5}\u{05DD} ", "\u{1F44D} ", "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442} ", "", "42 "]
+        let words = ["plain words ", "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627} ", "\u{65E5}\u{672C}\u{8A9E} ", "1,234 ", "well-known ", "(\u{05D0}\u{05D1}) "]
+        for width: CGFloat in [180, 420] {
+            let kept = system()
+            var text = ""
+            for step in 0..<240 {
+                if step % 11 == 0 { text += (step == 0 ? "" : "\n") + starts[step / 11 % starts.count] }
+                text += words[(step * 7 + step / 5) % words.count]
+                assertSame(try XCTUnwrap(kept.layout(streamed(text), width: width, generation: nil)), try XCTUnwrap(system().layout(streamed(text), width: width, generation: nil)))
+            }
+        }
+    }
+
+    func testAParagraphKeepsItsLinesOnlyAfterItsDirectionIsKnown() throws {
+        let kept = system()
+        let before = String(repeating: "Words and numbers go on until the line is full. ", count: 12) + "\n"
+        let numbers = String(repeating: "12 34 - 56 ", count: 30)
+        for text in [before + numbers, before + numbers + "\u{05E9}\u{05DC}\u{05D5}\u{05DD}", before + numbers + "\u{05E9}\u{05DC}\u{05D5}\u{05DD} 78"] {
+            assertSame(try XCTUnwrap(kept.layout(streamed(text), width: 300, generation: nil)), try XCTUnwrap(system().layout(streamed(text), width: 300, generation: nil)))
+        }
+    }
+
+    func testAGrowingParagraphKeepsTheLinesOfTheParagraphsBeforeIt() throws {
+        let kept = system()
+        let paragraph = String(repeating: "Words and numbers go on until the line is full. ", count: 6)
+        let text = String(repeating: paragraph + "\n", count: 8) + "- Another"
+        let first = try XCTUnwrap(kept.layout(streamed(text), width: 300, generation: nil))
+        let grown = try XCTUnwrap(kept.layout(streamed(text + " word"), width: 300, generation: nil))
+        XCTAssertGreaterThanOrEqual(zip(first.lines, grown.lines).prefix { $0 === $1 }.count, first.lines.count - 3)
+    }
+
     func testAShorterTailIsNotTakenForAnEarlierStart() throws {
         let kept = system()
         let text = String(repeating: "Words and numbers go on until the line is full. ", count: 40)

@@ -180,6 +180,18 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertEqual(text.usedRect.height, height + 7, accuracy: 0.5)
     }
 
+    func testTheCaretOfAnEmptyLineStandsWhereItsFirstLetterAppears() {
+        editor.editedText.padding = 5
+        editor.editedText.rules = LoomEditorLineRules(line: { proposed, _ in CGRect(x: proposed.minX - 5, y: proposed.minY, width: proposed.width - 5, height: proposed.height) }, before: { _ in 0 }, after: { _ in 0 })
+        for start in ["", "one\n"] {
+            editor.setAttributedText(NSAttributedString(string: start, attributes: editor.typingAttributes))
+            let caret = editor.caretRect(at: start.utf16.count)
+            XCTAssertEqual(caret.minX, 0)
+            editor.insert("M", replacing: NSRange(location: start.utf16.count, length: 0))
+            XCTAssertEqual(editor.caretRect(at: start.utf16.count).origin, caret.origin)
+        }
+    }
+
     func testAPressSelectsAndKeepsTheDragOutsideTheView() {
         editor.setAttributedText(NSAttributedString(string: "one two three", attributes: editor.typingAttributes))
         window.makeFirstResponder(nil)
