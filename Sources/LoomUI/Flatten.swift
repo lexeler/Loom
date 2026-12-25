@@ -450,12 +450,16 @@ struct FlatImageKey: Hashable {
 final class FlatRasterizer {
     static let shared = FlatRasterizer()
     private let queue = DispatchQueue(label: "loom.flat", qos: .userInitiated, attributes: .concurrent)
+    private lazy var afterFrame = LoomAfterFrameWork(queue: queue)
     typealias Job = (FlatLayer, Int, [DrawOp], CGSize, CGFloat, CGColorSpace)
     private var pictures = FlatPictureQueue<Job>()
 
     func beginSync() { pictures.beginFrame() }
 
-    func waitForPending() { queue.sync(flags: .barrier) {} }
+    func waitForPending() {
+        afterFrame.start()
+        queue.sync(flags: .barrier) {}
+    }
 
     func endSync() { endSync(useRasterWorkers: false) }
 
@@ -504,7 +508,7 @@ final class FlatRasterizer {
         }
         let jobs = pictures.takeBatch()
         guard !jobs.isEmpty else { return }
-        queue.async {
+        afterFrame.add {
             let images = LoomParallel.map(jobs.count) { i in
                 return Flattener.draw(jobs[i].2, size: jobs[i].3, scale: jobs[i].4, space: jobs[i].5)
             }

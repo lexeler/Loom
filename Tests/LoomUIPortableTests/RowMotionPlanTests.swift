@@ -72,6 +72,30 @@ final class RowMotionPlanTests: XCTestCase {
         XCTAssertNil(start(.fades))
     }
 
+    func testAStepStartsClipsAndHoldsPartsOnlyWhenThePlanAndTheSizeAskForIt() throws {
+        let policy = try policy("state entryDirectives = map(range(128), i => floor(i / 4) % 2 == 1 ? i % 2 : (floor(i / 8) % 2 == 1 ? 2 : 0))\nstate clippingDirectives = map(range(32), i => i >= 8)")
+        let part = NSObject(), old = CGRect(x: 0, y: 10, width: 50, height: 20), slides = LoomRowMotionPlan(slides: true, resizes: true), clips = LoomRowMotionPlan(slides: true, resizes: true, clips: [7])
+        let grown = CGRect(x: 0, y: 40, width: 50, height: 50), wider = CGRect(x: 0, y: 40, width: 90, height: 20), close = CGRect(x: 0, y: 40, width: 50, height: 20.4)
+        let cases: [(plan: LoomRowMotionPlan, target: CGRect, wasClipping: Bool, start: CGFloat?, clipsFrom: CGFloat?, holdsParts: Bool)] = [
+            (LoomRowMotionPlan(fadeIn: [9]), grown, true, nil, nil, false),
+            (LoomRowMotionPlan(slides: true, clips: [7]), grown, true, 10, nil, true),
+            (LoomRowMotionPlan(resizes: true, clips: [7]), grown, false, nil, 20, false),
+            (slides, grown, false, 10, nil, true), (slides, grown, true, 10, 20, true), (clips, grown, false, 10, 20, true),
+            (clips, wider, true, 10, nil, true), (clips, close, true, 10, nil, false),
+        ]
+        for (index, row) in cases.enumerated() {
+            let captured = LoomRowCapture(frame: old, wasClipping: row.wasClipping, drawnFrames: [:], nativeFrames: [:], inner: [ObjectIdentifier(part): 12])
+            let step = policy.step(of: 7, in: row.plan, captured: captured, target: row.target, hosted: false, down: 1)
+            XCTAssertEqual([step.start?.minY, step.clipsFrom], [row.start, row.clipsFrom], "\(index)")
+            XCTAssertEqual(step.holdsParts, row.holdsParts, "\(index)")
+        }
+        let entering = policy.step(of: 7, in: LoomRowMotionPlan(resizes: true, enterOffset: [7: 30], clips: [7]), captured: nil, target: grown, hosted: false, down: -1)
+        XCTAssertEqual(entering.start, grown.offsetBy(dx: 0, dy: -30))
+        XCTAssertNil(entering.clipsFrom)
+        XCTAssertFalse(entering.holdsParts)
+        XCTAssertEqual(entering.entry, .enters)
+    }
+
     func testCurveNamesOfDocumentsAreNamesCoreAnimationKnows() throws {
         let names = ["linear", "easeIn", "easeOut", "easeInOut", "easeInEaseOut", "default", "bouncy"]
         let known = ["linear", "easeIn", "easeOut", "easeInEaseOut", "easeInEaseOut", "default", "default"]

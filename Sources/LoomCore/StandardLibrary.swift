@@ -2,10 +2,6 @@ import Foundation
 import LoomWireBytes
 
 extension Builtin {
-    static let standardNames = Dictionary(uniqueKeysWithValues: allCases
-        .filter { $0.rawValue >= Builtin.unique.rawValue && !$0.isInternal }
-        .map { (String(describing: $0), $0) })
-
     public var requiresEnvironment: Bool {
         switch self {
         case .l10n, .l10nPlural, .formatNumber, .formatCurrency, .formatDate, .relativeDate, .formatFileSize, .formatDuration, .symbolAvailable, .imageSize, .keyLabel: return true

@@ -1,10 +1,6 @@
 import Foundation
 import LoomCore
 
-#if LOOM_PORTABLE
-public enum LoomModalView {}
-#endif
-
 public protocol LoomMorphHoldObserving: AnyObject {
     func morphHoldDidChange(_ isHeld: Bool)
 }
@@ -34,6 +30,90 @@ extension LoomModalView {
     public enum SheetEdge: String {
         case top, bottom, center
     }
+}
+
+protocol ModalAnchor: AnyObject {
+    var transient: Bool { get }
+}
+
+extension LoomModalView {
+    public struct Style {
+        public var sheet: SheetEdge?
+        var anchor: ModalAnchor?
+        public var dim: LoomColor?
+        public var background: LoomColor?
+        public var border: LoomColor?
+        public var cornerRadius: CGFloat
+        public var inset: CGFloat
+        public var fullScreen: Bool
+        public var visualEffect: Bool
+        public var closable: Bool
+        public var shadow: Bool
+
+        public init(dim: LoomColor? = .loomSRGB(red: 0, green: 0, blue: 0, alpha: 0.6), background: LoomColor? = nil, border: LoomColor? = nil, cornerRadius: CGFloat = LoomModalViewPlan.defaultCornerRadius,
+                    inset: CGFloat = 0, fullScreen: Bool = false, visualEffect: Bool = false, closable: Bool = true, shadow: Bool = true, sheet: SheetEdge? = nil) {
+            (self.sheet, self.dim, self.background, self.border) = (sheet, dim, background, border)
+            (self.cornerRadius, self.inset, self.fullScreen) = (cornerRadius, inset, fullScreen)
+            (self.visualEffect, self.closable, self.shadow) = (visualEffect, closable, shadow)
+        }
+
+        func traits(_ options: Options) -> ModalTraits {
+            ModalTraits(options: options, fullScreen: fullScreen, visualEffect: visualEffect, bordered: border != nil, closable: closable,
+                        dimAlpha: dim?.alpha, sheet: sheet, anchored: anchor != nil, transient: anchor?.transient != false)
+        }
+    }
+
+    public enum Disappear: Equatable {
+        case common
+        case noneDelayed(TimeInterval)
+        case noMorph
+        case scaleToRect(CGRect, LoomPlatformView)
+
+        var request: ModalClosing.Request {
+            switch self {
+            case .common: return .common
+            case .noMorph: return .withoutMorph
+            case let .noneDelayed(delay): return .after(delay)
+            case let .scaleToRect(rect, _): return .flight(to: rect)
+            }
+        }
+
+        var flyingView: LoomPlatformView? {
+            guard case let .scaleToRect(_, view) = self else { return nil }
+            return view
+        }
+    }
+
+    public var options: Options { state.traits.options }
+    public var key: String? { state.key }
+    public var isClosing: Bool { state.isClosing }
+    public var isPresented: Bool { isShown }
+
+    public static func hasModals(in window: LoomPlatformWindow) -> Bool { stack.blocksInput(in: window) }
+    public static func closeAll(in window: LoomPlatformWindow? = nil) { for modal in stack.closable(in: window) { modal.dismiss() } }
+    public static func isOverlayRoot(_ view: LoomPlatformView) -> Bool { isRootOfOverlay(.of(view)) }
+    static func releasePointerLock() { LoomView.releaseActivePointerLock() }
+
+    public func resize(_ size: CGSize, animated: Bool = true) { resizeContent(to: size, animated: animated) }
+
+    public func close(_ disappear: Disappear = .common, completion: (() -> Void)? = nil) {
+        dismiss(disappear.request, flying: disappear.flyingView.map { .of($0) }, completion: completion)
+    }
+
+    func insetContent(by footerHeight: CGFloat) { (content as? LoomView)?.footerInset = footerHeight }
+}
+
+extension ModalViewSurface {
+    var isHiddenOrHasHiddenAncestor: Bool { view?.isHiddenOrHasHiddenAncestor != false }
+    var isExternalOverlayRoot: Bool { view.map { LoomModalView.isExternalOverlayRoot?($0) == true } == true }
+
+    var isHidden: Bool {
+        get { view?.isHidden == true }
+        set { view?.isHidden = newValue }
+    }
+
+    func holdDidChange(_ isHeld: Bool) { (view as? LoomMorphHoldObserving)?.morphHoldDidChange(isHeld) }
+    func convert(_ rect: CGRect, from source: ModalViewSurface) -> CGRect { view?.convert(rect, from: source.view) ?? rect }
 }
 
 struct ModalTraits: Equatable {

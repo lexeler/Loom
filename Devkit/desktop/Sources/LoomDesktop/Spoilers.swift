@@ -95,31 +95,46 @@ struct Dust {
     private static let speck = 10.0 / 9
     private static let reach = 10.0
 
-    let rects: [CGRect]
-    private let rate: Double
+    struct Patch {
+        let rect: CGRect
+        let bounds: CGRect
+        let births: Double
+        let seed: Int
+        var from = -Double.infinity
+        var until = Double.infinity
+
+        func specks(at time: Double, _ draw: (_ x: Double, _ y: Double, _ side: Double, _ alpha: Double) -> Void) {
+            let last = Int((min(time, until) * births).rounded(.down)), first = Int((max(time - 1, from) * births).rounded(.down)) + 1
+            guard first <= last else { return }
+            let place = Area(rect)
+            for number in first...last {
+                var random = Random(seed, number)
+                let age = time - Double(number) / births
+                let x = place.left + random.next() * place.width, y = place.top + random.next() * place.height
+                let angle = random.next() * 2 * .pi, travel = (random.next() * 2 - 1) * Dust.reach * age
+                let alpha = min(1, random.next() + 0.5 + Dust.glow(age))
+                guard alpha > 0 else { continue }
+                draw(x + cos(angle) * travel - Dust.speck / 2, y + sin(angle) * travel - Dust.speck / 2, Dust.speck, alpha)
+            }
+        }
+    }
+
+    let patches: [Patch]
 
     init(_ rects: [CGRect], on canvas: Canvas, in window: CGRect) {
-        self.rects = rects.filter { canvas.place.bounds($0).intersects(window) }.map { $0.insetBy(dx: 2, dy: 2) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
-        let area = self.rects.reduce(0) { $0 + Double($1.width * $1.height) }
-        rate = min(Self.density, Self.most / max(1, area))
+        let rects = rects.filter { canvas.place.bounds($0).intersects(window) }.map { $0.insetBy(dx: 2, dy: 2) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
+        let rate = min(Self.density, Self.most / max(1, rects.reduce(0) { $0 + Double($1.width * $1.height) }))
+        patches = rects.enumerated().map { Patch(rect: $1, bounds: $1.insetBy(dx: -2, dy: -2), births: Double($1.width * $1.height) * rate, seed: $0 + 1) }
+    }
+
+    init(_ patches: [Patch], at time: Double, on canvas: Canvas, in window: CGRect) {
+        self.patches = patches.filter { $0.until > time - 1 && canvas.place.bounds($0.rect).intersects(window) }
     }
 
     func paint(_ c: Canvas, _ ink: Ink, time: Double) {
-        for (index, rect) in rects.enumerated() {
-            let births = Double(rect.width * rect.height) * rate
-            let last = Int((time * births).rounded(.down)), first = Int(((time - 1) * births).rounded(.down)) + 1
-            guard first <= last else { continue }
-            let place = Area(rect), line = Area(rect.insetBy(dx: -2, dy: -2))
-            var specks = Specks(c, ink, within: line)
-            for number in first...last {
-                var random = Random(index + 1, number)
-                let age = time - Double(number) / births
-                let x = place.left + random.next() * place.width, y = place.top + random.next() * place.height
-                let angle = random.next() * 2 * .pi, travel = (random.next() * 2 - 1) * Self.reach * age
-                let alpha = min(1, random.next() + 0.5 + Self.glow(age))
-                guard alpha > 0 else { continue }
-                specks.add(x: x + cos(angle) * travel - Self.speck / 2, y: y + sin(angle) * travel - Self.speck / 2, side: Self.speck, alpha)
-            }
+        for patch in patches {
+            var specks = Specks(c, ink, within: Area(patch.bounds))
+            patch.specks(at: time) { specks.add(x: $0, y: $1, side: $2, $3) }
             specks.paint()
         }
     }

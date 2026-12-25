@@ -930,6 +930,10 @@ public struct LoomClusterText {
         LoomClusterText([Run(text, style: LoomClusterStyle(font: font, color: color))], shaper: shaper).breaker().rest(at: 0)
     }
 
+    func mark(_ text: String, style: LoomClusterStyle) -> LoomClusterLine {
+        LoomClusterText([Run(text, style: style)], shaper: shaper).breaker().rest(at: 0)
+    }
+
     public func style(at location: Int, effectiveRange: inout NSRange) -> LoomClusterStyle? {
         guard let run = runs.firstIndex(where: { NSLocationInRange(location, $0.range) }) else { return nil }
         effectiveRange = runs[run].range

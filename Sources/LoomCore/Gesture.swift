@@ -99,12 +99,10 @@ package extension LoomGestureHost {
         let ended = phase == .ended || phase == .cancelled
         if !ended, phase == .began || !gestures.magnifyResolved {
             gestures.magnifyResolved = true
-            if let active = activePointerTarget({ $0.style.onMagnify != nil }) {
-                gestures.magnifyTarget = active
-            } else {
-                gestures.magnifyTarget = hit(runtime.root, p, { $0.style.onMagnify != nil && !$0.style.disabled })?.0
-                if let t = gestures.magnifyTarget, t.style.yieldsToControls, controlAbove(t, at: p, scrollOnly: false) { gestures.magnifyTarget = nil }
-            }
+            gestures.magnifyTarget = LoomPinchRule.target(
+                active: activePointerTarget { LoomPinchRule.action(.magnify, on: $0) != nil },
+                hit: { hit(runtime.root, p) { LoomPinchRule.action(.magnify, on: $0) != nil && !$0.style.disabled }?.0 },
+                isBelowControl: { controlAbove($0, at: p, scrollOnly: false) })
         }
         let target = gestures.magnifyTarget
         if ended {
@@ -114,7 +112,7 @@ package extension LoomGestureHost {
         guard let e = target, let action = e.style.onMagnify else { return false }
         tracksPointer = true
         let local = localPoint(p, in: e)
-        runtime.perform(action: action, on: e, arguments: [.double(Double(magnification)), .bool(ended), .double(Double(local.x)), .double(Double(local.y)), .bool(phase == .cancelled)])
+        runtime.perform(action: action, on: e, arguments: LoomPinchRule.arguments(Double(magnification), ended: ended, x: Double(local.x), y: Double(local.y), cancelled: phase == .cancelled))
         updateNow()
         tracksPointer = false
         return true
@@ -126,12 +124,10 @@ package extension LoomGestureHost {
         let ended = phase == .ended || phase == .cancelled
         if !ended, phase == .began || !gestures.rotateResolved {
             gestures.rotateResolved = true
-            if let active = activePointerTarget({ $0.style.onRotate != nil }) {
-                gestures.rotateTarget = active
-            } else {
-                gestures.rotateTarget = hit(runtime.root, p, { $0.style.onRotate != nil && !$0.style.disabled })?.0
-                if let t = gestures.rotateTarget, t.style.yieldsToControls, controlAbove(t, at: p, scrollOnly: false) { gestures.rotateTarget = nil }
-            }
+            gestures.rotateTarget = LoomPinchRule.target(
+                active: activePointerTarget { LoomPinchRule.action(.rotate, on: $0) != nil },
+                hit: { hit(runtime.root, p) { LoomPinchRule.action(.rotate, on: $0) != nil && !$0.style.disabled }?.0 },
+                isBelowControl: { controlAbove($0, at: p, scrollOnly: false) })
         }
         let target = gestures.rotateTarget
         if ended {
@@ -141,7 +137,7 @@ package extension LoomGestureHost {
         guard let e = target, let action = e.style.onRotate else { return false }
         tracksPointer = true
         let local = localPoint(p, in: e)
-        runtime.perform(action: action, on: e, arguments: [.double(Double(degrees)), .bool(ended), .double(Double(local.x)), .double(Double(local.y)), .bool(phase == .cancelled)])
+        runtime.perform(action: action, on: e, arguments: LoomPinchRule.arguments(Double(degrees), ended: ended, x: Double(local.x), y: Double(local.y), cancelled: phase == .cancelled))
         updateNow()
         tracksPointer = false
         return true

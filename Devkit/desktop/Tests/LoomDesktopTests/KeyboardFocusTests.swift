@@ -185,9 +185,18 @@ final class KeyboardFocusTests: XCTestCase {
             }
             return found
         }
+        var time = 0.0
+        func settle() {
+            for _ in 0..<2 {
+                time += 1
+                screen.frame(size, scale: 1, time: time)
+            }
+        }
         _ = press(screen, "space")
+        settle()
         XCTAssertEqual(offset(), 76)
         _ = press(screen, "shift+space")
+        settle()
         XCTAssertEqual(offset(), 0)
     }
 

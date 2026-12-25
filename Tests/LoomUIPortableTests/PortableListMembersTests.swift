@@ -187,10 +187,10 @@ final class PortableListMembersTests: XCTestCase {
         kept.view.scroll(kept.list, toOffset: 410, animated: true, duration: 1, timing: .named("linear")) { finished = $0 }
         Self.clock += 0.5
         kept.view.advanceScrolling()
-        XCTAssertEqual(kept.list.scrollOffset.y, 310, accuracy: 0.5)
+        XCTAssertEqual(kept.list.scrollOffset.y, 360, accuracy: 0.5)
         change(kept.view, "rows", numbers([100, 101, 102] + Array(0..<60)))
         kept.view.updateNow(preservingScrollOffsetOf: kept.list)
-        XCTAssertEqual(kept.list.scrollOffset.y, 310, accuracy: 0.5)
+        XCTAssertEqual(kept.list.scrollOffset.y, 360, accuracy: 0.5)
         Self.clock += 0.5
         kept.view.advanceScrolling()
         XCTAssertEqual(kept.list.scrollOffset.y, 410)

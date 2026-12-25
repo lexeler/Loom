@@ -39,4 +39,19 @@ final class FormatLocaleAndZoneTests: XCTestCase {
         }
         #endif
     }
+
+    func testLocalesOfAWrongShapeFormatInsteadOfEndingTheProcess() throws {
+        var names = ["abcdefghijkl", "999999999999", "x-abcdefghijklmnop", "=u-a=", "i2n=0=X.2Z", "u9.anar2aUi--_", "ni01Z.2-a90X9a_X0-r", "und_u_nu@x=a"]
+        #if !canImport(Darwin)
+        names += ["ru_u_nu_h23.UTF-8", "zh_a_ru_latn_u_nu@calendar=buddhist"]
+        #endif
+        for name in names {
+            for call in [#"formatDate(0, "B", "\#(name)", "UTC")"#, #"formatDatePattern(0, "hB", "\#(name)", "UTC")"#, #"formatDate(0, "medium", "\#(name)", "UTC")"#, #"formatPercent(0.5, 0, "\#(name)")"#] {
+                XCTAssertFalse(try eval(call).asString?.isEmpty ?? true, call)
+            }
+        }
+        for name in ["en_US", "zh-Hans_CN", "sr_Latn_RS", "es-419", "en_US_POSIX", "de_DE@calendar=buddhist", "en-US-u-hc-h23", "ru_RU.UTF-8"] {
+            XCTAssertEqual(LoomLocaleFormatters.locale(.string(name), fallback: Locale(identifier: "ja_JP"))?.identifier, Locale(identifier: name).identifier)
+        }
+    }
 }

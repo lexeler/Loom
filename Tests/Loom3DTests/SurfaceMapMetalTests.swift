@@ -30,8 +30,13 @@ final class SurfaceMapMetalTests: XCTestCase {
                 color += mortar ? [150, 145, 135, 255] : [UInt8(150 + tone * 16), UInt8(70 + tone * 10), 60, 255]
                 let dx = (brick(x - 1, y).height - brick(x + 1, y).height) * 1.5, dy = (brick(x, y + 1).height - brick(x, y - 1).height) * 1.5
                 let length = (dx * dx + dy * dy + 1).squareRoot()
-                relief += [dx, dy, 1].map { UInt8((($0 / length * 0.5 + 0.5) * 255).rounded()) } + [255]
-                finish += [UInt8(90 + height * 165), mortar ? 255 : UInt8(70 + tone * 30), tone == 0 && !mortar ? 255 : 0, 255]
+                for slope in [dx, dy, 1] {
+                    let level: Double = (slope / length * 0.5 + 0.5) * 255
+                    relief.append(UInt8(level.rounded()))
+                }
+                relief.append(255)
+                let roughness: UInt8 = mortar ? 255 : UInt8(70 + tone * 30), metal: UInt8 = tone == 0 && !mortar ? 255 : 0
+                finish += [UInt8(90 + height * 165), roughness, metal, 255]
             }
         }
         func png(_ pixels: [UInt8]) throws -> Data { Data(try XCTUnwrap(LoomPortablePNG.encodeRGBA(width: wide, height: high, pixels: pixels))) }

@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 protocol ModalHeldSource: AnyObject {
     var isHidden: Bool { get set }
@@ -7,32 +8,42 @@ protocol ModalHeldSource: AnyObject {
     func holdDidChange(_ isHeld: Bool)
 }
 
-final class ModalSourceHold<Source: ModalHeldSource> {
-    private enum Restoration {
-        case hidden(Bool)
-        case opacity(Float?)
-    }
+private enum ModalRestoration {
+    case hidden(Bool)
+    case opacity(Float?)
+}
 
+private var heldSources = LoomWeakMap<AnyObject, (holds: Int, restoration: ModalRestoration)>()
+
+final class ModalSourceHold<Source: ModalHeldSource> {
     private(set) weak var source: Source?
-    private var restoration: Restoration?
 
     func hold(_ view: Source) {
+        release()
         source = view
+        if let held = heldSources[view] {
+            heldSources[view] = (held.holds + 1, held.restoration)
+            return
+        }
         if view.hostsVisualEffect {
-            restoration = .hidden(view.isHidden)
+            heldSources[view] = (1, .hidden(view.isHidden))
             view.isHidden = true
         } else {
-            restoration = .opacity(view.heldOpacity)
+            heldSources[view] = (1, .opacity(view.heldOpacity))
             view.heldOpacity = 0
         }
         view.holdDidChange(true)
     }
 
     func release() {
-        guard let view = source, let restoration else { return }
+        guard let view = source, let held = heldSources[view] else { return }
         source = nil
-        self.restoration = nil
-        switch restoration {
+        guard held.holds == 1 else {
+            heldSources[view] = (held.holds - 1, held.restoration)
+            return
+        }
+        heldSources[view] = nil
+        switch held.restoration {
         case let .hidden(hidden): view.isHidden = hidden
         case let .opacity(opacity): if let opacity { view.heldOpacity = opacity }
         }

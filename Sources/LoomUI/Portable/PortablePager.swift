@@ -81,7 +81,7 @@ extension LoomView: PagerStage {
 
     func holdsLayout(in page: Element) -> Bool { layoutEngine.holdsLayout(in: page) }
     func layOutHeldChanges() { updateNow() }
-    func applyScroll(_ pager: Element) { LoomHostMotion.requestFrame() }
+    func applyScroll(_ pager: Element) { LoomHostMotion.requestFrame(in: window) }
 
     func firePage(_ pager: Element, position: CGFloat, animated: Bool, flush: Bool) {
         guard let action = pager.style.onPage else { return }

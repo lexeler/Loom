@@ -16,6 +16,7 @@ struct LoomOverMediaMarks {
     private var pruneCount = 256
 
     var isEmpty: Bool { marks.isEmpty }
+    var elements: [Element] { marks.values.compactMap(\.element) }
 
     subscript(id: ObjectIdentifier) -> LoomOverMediaMark? { marks[id] }
 

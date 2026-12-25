@@ -6,10 +6,10 @@ import XCTest
 final class DustTests: XCTestCase {
     func testDustCoversOnlyWhatTheWindowShows() {
         let line = CGRect(x: 10, y: 10, width: 80, height: 16), below = CGRect(x: 10, y: 300, width: 80, height: 16)
-        XCTAssertEqual(Dust([line, below], on: Canvas(), in: CGRect(x: 0, y: 0, width: 100, height: 100)).rects, [line.insetBy(dx: 2, dy: 2)])
+        XCTAssertEqual(Dust([line, below], on: Canvas(), in: CGRect(x: 0, y: 0, width: 100, height: 100)).patches.map(\.rect), [line.insetBy(dx: 2, dy: 2)])
         var canvas = Canvas()
         canvas.t = Affine.translation(0, 500)
-        XCTAssertEqual(Dust([line, below], on: canvas, in: CGRect(x: 0, y: 500, width: 100, height: 100)).rects, [line.insetBy(dx: 2, dy: 2)])
+        XCTAssertEqual(Dust([line, below], on: canvas, in: CGRect(x: 0, y: 500, width: 100, height: 100)).patches.map(\.rect), [line.insetBy(dx: 2, dy: 2)])
     }
 
     private let size = CGSize(width: 300, height: 100), middle = CGPoint(x: 150, y: 50)

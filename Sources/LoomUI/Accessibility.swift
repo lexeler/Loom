@@ -45,7 +45,7 @@ extension LoomView: LoomAccessibilityHost {
 
 extension LoomView {
     func adjust(_ e: Element?, up: Bool) -> Bool {
-        guard let e, isAdjustable(e), !e.style.hidden, let action = e.style.onAccessibilityAdjust else { return false }
+        guard let e, takesAccessibilityAdjust(e), !e.style.hidden, let action = e.style.onAccessibilityAdjust else { return false }
         runtime.perform(action: action, on: e, arguments: [.bool(up)])
         updateNow()
         return true

@@ -104,7 +104,7 @@ final class Field {
         self.since = since
         let draft = texts.search(element)
         synced = draft?.binding.text ?? (KeyEntry.holds(element) ? "" : texts.text(element))
-        editor = LoomFieldEditor(text: draft?.text ?? synced, multiline: Self.takesLines(element), limit: Self.limit(element), sessionID: UInt64(session))
+        editor = LoomFieldEditor(text: draft?.text ?? synced, multiline: LoomFieldStep.takesLines(element), limit: Self.limit(element), sessionID: UInt64(session))
         editor.edit.allow = element.style.allow
     }
 
@@ -117,7 +117,6 @@ final class Field {
     static func multiline(_ e: Element) -> Bool { e.kind == .textField && e.style.lineLimit > 1 }
     static func wraps(_ e: Element, empty: Bool) -> Bool { multiline(e) || empty && wrapsPlaceholder(e) }
     static func wrapsPlaceholder(_ e: Element) -> Bool { e.kind == .textField && e.style.placeholderLines != 1 && !e.style.placeholder.isEmpty }
-    static func takesLines(_ e: Element) -> Bool { multiline(e) && !e.style.secure }
     static let margin = 5.0
     static func bare(_ e: Element) -> Bool { e.kind == .textField && [nil, .token("clear"), .rgba(0)].contains(e.style.background) }
     static func edge(_ e: Element, _ type: Typesetter) -> CGFloat { e.kind == .textField && !multiline(e) ? type.textFieldInset + 2 : 10 }
@@ -208,7 +207,7 @@ final class Field {
     func sync() -> Bool {
         guard let element, !KeyEntry.holds(element) else { return false }
         edit.limit = Self.limit(element)
-        edit.multiline = Self.takesLines(element)
+        edit.multiline = LoomFieldStep.takesLines(element)
         edit.allow = element.style.allow
         guard FieldTexts.key(element) != nil || element.style.binding != nil && edit.marked == nil else { return false }
         return sync(text: texts.text(element))

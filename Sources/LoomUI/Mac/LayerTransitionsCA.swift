@@ -8,6 +8,7 @@ final class LoomCardFlip {
     static let minimumScale: CGFloat = CGFloat(LoomCardFlipCurve.minimumScale)
     static let maximumShade: CGFloat = CGFloat(LoomCardFlipCurve.maximumShade)
     private static var key = 0
+    private static var hasFlips = false
 
     static func continuousCorners(_ layer: CALayer) -> Bool {
         if #available(macOS 10.15, *) { return layer.cornerCurve == .continuous }
@@ -48,7 +49,8 @@ final class LoomCardFlip {
     }
 
     static func running(on layer: CALayer) -> LoomCardFlip? {
-        objc_getAssociatedObject(layer, &key) as? LoomCardFlip
+        guard hasFlips else { return nil }
+        return objc_getAssociatedObject(layer, &key) as? LoomCardFlip
     }
 
     static func finish(on layer: CALayer) {
@@ -65,6 +67,7 @@ final class LoomCardFlip {
         guard let superlayer = host.superlayer, let index = superlayer.sublayers?.firstIndex(where: { $0 === host }) else { return nil }
         let flip = LoomCardFlip()
         flip.begin(host: host, superlayer: superlayer, index: UInt32(index), snapshot: snapshot, cornerRadius: cornerRadius, continuousCorners: continuousCorners)
+        hasFlips = true
         objc_setAssociatedObject(host, &key, flip, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return flip
     }
@@ -509,18 +512,6 @@ extension LoomBlur {
 }
 
 extension Renderer {
-    func appearOffset(_ e: Element, _ l: LoomLayer, side: LoomTransition.Side, duration: Double, timing: CAMediaTimingFunction) {
-        guard let offset = side.offset, offset != .zero else { return }
-        let spring = side.curve == .spring
-        let move: CAAnimation
-        if !spring, side.duration == nil, let curve = e.style.animationCurve {
-            move = curve.animation(keyPath: "position", from: NSValue(point: offset), to: NSValue(point: .zero), additive: true)
-        } else {
-            move = LoomSlide.position(from: offset, to: .zero, spring: spring, duration: duration, timing: timing)
-        }
-        l.add(move, forKey: "appearOffset")
-    }
-
     func appearBlur(_ l: LoomLayer, side: LoomTransition.Side, duration: Double, timing: CAMediaTimingFunction) {
         guard let radius = side.blurRadius, radius > 0 else { return }
         let model = l.hasFilters ? LoomBlur.radius(l) : 0

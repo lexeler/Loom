@@ -83,7 +83,7 @@ final class CodeDigits {
 
 extension Access {
     func codeCells(_ e: Element) -> [Node] {
-        let s = e.style, entry = screen.painter.digits(e).entry, count = entry.digits.count, pose = place(e), names = LoomCodeFieldNames { strings[$0] }
+        let s = e.style, entry = screen.painter.digits(e).entry, count = entry.digits.count, pose = place(e), names = LoomCodeFieldNames(localized: screen.localized)
         let cells = LoomCodeCells(count: count, in: e.frame.size)
         let group = Node(element: e, screen: screen, role: .group, frame: pose.bounds(CGRect(origin: .zero, size: e.frame.size)), label: s.accessibilityLabel,
                          value: entry.code, help: s.accessibilityHelp, enabled: !s.disabled, allowed: .reveal)

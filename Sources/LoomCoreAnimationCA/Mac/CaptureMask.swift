@@ -53,12 +53,20 @@ public final class LoomCaptureMask: AVSampleBufferDisplayLayer {
         queue.waitUntilAllOperationsAreFinished()
     }
 
+    private static var hasRequests = false
+
     package static func request(on layer: CALayer) -> Request? {
-        objc_getAssociatedObject(layer, &requestKey) as? Request
+        guard hasRequests else { return nil }
+        return objc_getAssociatedObject(layer, &requestKey) as? Request
     }
 
     package static func setRequest(_ request: Request?, on layer: CALayer) {
-        if request == nil, objc_getAssociatedObject(layer, &requestKey) == nil { return }
+        if request == nil {
+            guard hasRequests, objc_getAssociatedObject(layer, &requestKey) != nil else { return }
+            objc_setAssociatedObject(layer, &requestKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            return
+        }
+        hasRequests = true
         objc_setAssociatedObject(layer, &requestKey, request, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 

@@ -95,24 +95,7 @@ public enum LoomPreludeNames {
 
     public static func identifiers(in text: String) -> Set<String> { Set(words(in: text)) }
 
-    package static func words(in text: String) -> [String] {
-        let bytes = Array(text.utf8)
-        var words: [String] = []
-        var recent = [Range<Int>](repeating: 0..<0, count: min(4096, bytes.count / 8 + 1))
-        var index = 0
-        while let start = bytes[index...].firstIndex(where: isIdentifierPart) {
-            let end = bytes[start...].firstIndex { !isIdentifierPart($0) } ?? bytes.count
-            index = end
-            if isDigit(bytes[start]) { continue }
-            let word = bytes[start..<end]
-            let slot = Int(word.reduce(0) { $0 &* 31 &+ UInt($1) } % UInt(recent.count))
-            if bytes[recent[slot]] != word {
-                recent[slot] = start..<end
-                words.append(String(decoding: word, as: UTF8.self))
-            }
-        }
-        return words
-    }
+    package static func words(in text: String) -> [String] { LoomWordScan(text).words().map(\.text) }
 
     private static let keywords: [[UInt8]] = ["component ", "func ", "let ", "type ", "enum "].map { Array($0.utf8) }
 
@@ -127,12 +110,78 @@ public enum LoomPreludeNames {
         (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) || byte == 0x5F
     }
 
-    private static func isDigit(_ byte: UInt8) -> Bool {
+    fileprivate static func isDigit(_ byte: UInt8) -> Bool {
         byte >= 0x30 && byte <= 0x39
     }
 
-    private static func isIdentifierPart(_ byte: UInt8) -> Bool {
+    fileprivate static func isIdentifierPart(_ byte: UInt8) -> Bool {
         isIdentifierStart(byte) || isDigit(byte)
+    }
+}
+
+package struct LoomWord {
+    package let text: String
+    fileprivate let hash: UInt64
+}
+
+package struct LoomWordScan {
+    private let bytes: [UInt8]
+    private var found: [(range: Range<Int>, hash: UInt64)] = []
+
+    package init(_ text: String) {
+        bytes = Array(text.utf8)
+        var recent = [Int](repeating: -1, count: min(4096, bytes.count / 8 + 1))
+        var start = 0
+        var hash: UInt64 = 0
+        for index in 0...bytes.count {
+            if index < bytes.count, LoomPreludeNames.isIdentifierPart(bytes[index]) {
+                hash = LoomWordFilter.hash(hash, bytes[index])
+                continue
+            }
+            if start < index, !LoomPreludeNames.isDigit(bytes[start]) {
+                let slot = Int(hash % UInt64(recent.count))
+                let known = recent[slot]
+                if known < 0 || found[known].hash != hash || bytes[found[known].range] != bytes[start..<index] {
+                    recent[slot] = found.count
+                    found.append((start..<index, hash))
+                }
+            }
+            start = index + 1
+            hash = 0
+        }
+    }
+
+    package func words(in filter: LoomWordFilter? = nil) -> [LoomWord] {
+        found.compactMap { word in
+            if let filter, !filter.mayContain(word.hash) { return nil }
+            return LoomWord(text: String(decoding: bytes[word.range], as: UTF8.self), hash: word.hash)
+        }
+    }
+}
+
+package struct LoomWordFilter {
+    private var bits = [UInt64](repeating: 0, count: 256)
+
+    package init(_ words: some Sequence<String>) {
+        for word in words {
+            let bit = Self.bit(word.utf8.reduce(0, Self.hash))
+            bits[bit >> 6] |= 1 << (bit & 63)
+        }
+    }
+
+    package mutating func formUnion(_ other: LoomWordFilter) {
+        for index in bits.indices { bits[index] |= other.bits[index] }
+    }
+
+    package func mayContain(_ word: LoomWord) -> Bool { mayContain(word.hash) }
+
+    fileprivate static func hash(_ hash: UInt64, _ byte: UInt8) -> UInt64 { hash &* 31 &+ UInt64(byte) }
+
+    private static func bit(_ hash: UInt64) -> Int { Int(truncatingIfNeeded: (hash &* 0x9E37_79B9_7F4A_7C15) >> 50) }
+
+    fileprivate func mayContain(_ hash: UInt64) -> Bool {
+        let bit = Self.bit(hash)
+        return bits[bit >> 6] >> (bit & 63) & 1 != 0
     }
 }
 

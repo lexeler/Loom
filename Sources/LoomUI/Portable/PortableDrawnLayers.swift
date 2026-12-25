@@ -28,15 +28,20 @@ public final class LoomGradientLayer: SimpleLayer {
 
     override var drawsItself: Bool { true }
 
+    var shownLocations: [Double]? {
+        let stops = locations?.map(\.doubleValue)
+        guard case let .numbers(played)? = runs?.pose.plain("locations", over: .numbers(stops ?? [])) else { return stops }
+        return played
+    }
+
     var look: Look {
-        var (colors, stops, start, end) = (colors ?? [], locations?.map(\.doubleValue), startPoint, endPoint)
+        var (colors, start, end) = (colors ?? [], startPoint, endPoint)
         if let pose = runs?.pose {
             if case let .colors(played)? = pose.plain("colors", over: .colors(colors)) { colors = played }
-            if case let .numbers(played)? = pose.plain("locations", over: .numbers(stops ?? [])) { stops = played }
             if case let .point(played)? = pose.plain("startPoint", over: .point(start)) { start = played }
             if case let .point(played)? = pose.plain("endPoint", over: .point(end)) { end = played }
         }
-        return Look(type: type, colors: colors, locations: stops, start: start, end: end, radius: shownCornerRadius, corners: maskedCorners, size: runFrame.size, scale: max(1, contentsScale))
+        return Look(type: type, colors: colors, locations: shownLocations, start: start, end: end, radius: shownCornerRadius, corners: maskedCorners, size: runFrame.size, scale: max(1, contentsScale))
     }
 
     override var drawnContent: (image: LoomPixelImage, frame: CGRect)? {
@@ -98,13 +103,15 @@ public final class LoomShapeLayer: SimpleLayer {
 
     var roundedCut: LoomShapePath.Rounded? {
         guard strokeColor == nil, sublayers?.isEmpty != false, mask == nil, shownOpacity == 1, placedTransform.isIdentity, let look, look.fill?.alpha == 1 else { return nil }
-        return look.path.rounded.map { LoomShapePath.Rounded(rect: $0.rect.offsetBy(dx: runFrame.minX, dy: runFrame.minY), corners: $0.corners) }
+        let scrolled = playedScroll ?? .zero
+        return look.path.rounded.map { LoomShapePath.Rounded(rect: $0.rect.offsetBy(dx: runFrame.minX + scrolled.x, dy: runFrame.minY + scrolled.y), corners: $0.corners) }
     }
 
     override var drawnContent: (image: LoomPixelImage, frame: CGRect)? {
         guard let look else { return nil }
         if drawn?.look != look { drawn = (look, LoomLayerRaster.shape(look)) }
-        return drawn?.content
+        guard let scrolled = playedScroll, let content = drawn?.content else { return drawn?.content }
+        return (content.image, content.frame.offsetBy(dx: scrolled.x, dy: scrolled.y))
     }
 
     override func modelValue(of property: String) -> LoomRunValue? {

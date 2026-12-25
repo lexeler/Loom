@@ -39,7 +39,7 @@ final class TextQueriesTests: XCTestCase {
     private var asked: [(source: Value, width: CGFloat, limit: Int?)] = []
 
     private func queries(_ grid: Grid) -> TextQueries {
-        TextQueries(lay: { source, style, _, width, limit in
+        TextQueries(lay: { source, style, width, limit in
             self.asked.append((source, width, limit))
             let face = Face(family: "Sans", size: Double(style.font.size ?? 13), weight: 400), text = source.asString ?? LoomSpans.plainText(source)
             return text.isEmpty ? nil : LaidText(block: grid, spans: [Span(text: text, face: face)], base: face)
@@ -208,8 +208,13 @@ final class TextQueriesTests: XCTestCase {
     func testFontRecordsAreReadLikeOnMacOS() {
         XCTAssertEqual(TextQueries.plain(.null), 13)
         XCTAssertEqual(TextQueries.plain(["name": "Menlo-Bold", "size": 12]), ["size": 12, "monospaced": true])
-        XCTAssertEqual(TextQueries.flat([["text": "a", "font": 20], ["text": "b", "size": 9, "font": ["size": 11, "weight": "bold"]], ["text": "c", "name": "Menlo"]]),
-                       [["text": "a", "size": 20], ["text": "b", "size": 11, "weight": "bold"], ["text": "c", "mono": true]])
+        XCTAssertEqual(TextQueries.plain(["name": "Menlo", "design": "serif"]), ["monospaced": true])
+        let spans: Value = [["text": "a", "font": 20], ["text": "b", "size": 9, "font": ["size": 11, "weight": "bold"]], ["text": "c", "name": "Menlo"], "d", ["text": "e", "color": "accent"]]
+        XCTAssertEqual(TextQueries.fonts(spans, base: ["size": 12, "name": "Helvetica"]),
+                       [["text": "a", "size": 20], ["text": "b", "size": 11, "weight": "bold"], ["text": "c", "size": 12, "monospaced": true], ["text": "d", "size": 12], ["text": "e", "size": 12]])
+        XCTAssertEqual(TextQueries.fonts(["a", ["text": "b", "name": "Helvetica"]], base: ["size": 12, "name": "Menlo"]),
+                       [["text": "a", "size": 12, "monospaced": true], ["text": "b", "size": 12]])
+        XCTAssertEqual(TextQueries.fonts("a", base: 12), "a")
     }
 
     func testTextSizeKeepsTheFractionalWidthThatTextMeasureRoundsUp() throws {
@@ -341,6 +346,64 @@ final class TextQueriesTests: XCTestCase {
                 if text > 0 { XCTAssertGreaterThan(values[0], values[2] + 4, note) }
             }
         }
+    }
+
+    func testOnlyTheFontOfASpanCountsWhenItIsMeasured() throws {
+        prepareDesktopText()
+        let kinds = [
+            "quote": "\"quote\": [\"id\": \"q\", \"code\": true, \"header\": \"Swift\"]", "code": "\"code\": true", "italic": "\"italic\": true",
+            "image": "\"image\": \"star\"", "emoji": "\"emoji\": \"1\"", "background": "\"background\": \"accent\", \"backgroundPadding\": 12",
+            "pill": "\"background\": \"accent\", \"pill\": true", "record": "\"font\": [\"quote\": [\"id\": \"q\"], \"code\": true]",
+        ]
+        func rows(_ id: String, _ field: String) -> String {
+            let spans = "[[\"text\": \"before \"], [\"text\": \"a sample of text that wraps\"\(field.isEmpty ? "" : ", " + field)], [\"text\": \" after\"]]"
+            return """
+                Text(show(text.measure(\(spans), 13, 120))).id("\(id).measure")
+                Text(show(text.measure(\(spans), ["name": "Menlo", "size": 13], 120))).id("\(id).named")
+                Text(show(text.size(\(spans), ["size": 13, "rendered": true], 120))).id("\(id).size")
+                Text(show(map(text.clusters(\(spans), 13, 120), c => c.x))).id("\(id).clusters")
+                Text(show(map(text.lines(\(spans), 13, 120), l => l.width))).id("\(id).lines")
+                Text(show(map(text.frames(\(spans), 13, 120), f => f.y))).id("\(id).frames")
+            """
+        }
+        let document = try LoomCompiler.compile("""
+        import text
+        func show(v) = join(map(v, n => str(n)), " ")
+        VStack {
+        \((kinds.sorted { $0.key < $1.key } + [(key: "plain", value: "")]).map { "    VStack {\n\(rows($0.key, $0.value))\n    }" }.joined(separator: "\n"))
+        }
+        """, libraries: .standard)
+        let size = CGSize(width: 400, height: 400), screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        var shown: [String: String] = [:]
+        screen.runtime.root.forEachDescendant { if !$0.style.id.isEmpty { shown[$0.style.id] = $0.style.text } }
+        for query in ["measure", "named", "size", "clusters", "lines", "frames"] {
+            let plain = try XCTUnwrap(shown["plain." + query])
+            XCTAssertFalse(plain.isEmpty, query)
+            for kind in kinds.keys { XCTAssertEqual(shown[kind + "." + query], plain, "\(kind) \(query)") }
+        }
+    }
+
+    func testTheDesignOfAMeasuredSpanIsItsOwn() throws {
+        prepareDesktopText()
+        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)), queries = TextQueries(type)
+        for design in ["rounded", "serif", "monospaced"] {
+            var spec = FontSpec(size: 17)
+            spec.design = FontSpec.designCode(.string(design))
+            let face = type.palette.face(spec)
+            for span in [["text": "ab", "size": 17, "design": .string(design)], ["text": "ab", "font": ["size": 17, "design": .string(design)]]] as [Value] {
+                let laid = try XCTUnwrap(queries.laid([[span, " c"], 13], width: .null))
+                XCTAssertEqual(laid.spans.map(\.face), [face, type.palette.face(FontSpec(size: 13))], design)
+                XCTAssertEqual(laid.base, face, design)
+            }
+        }
+    }
+
+    func testMarkdownOfTheFontLeavesMeasuredSpansAsTheyAre() throws {
+        prepareDesktopText()
+        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))), font: Value = ["size": 13, "markdown": "bold"]
+        XCTAssertEqual(queries.laid([["**a** b"], font], width: .null)?.text, "**a** b")
+        XCTAssertEqual(queries.laid(["**a** b", font], width: .null)?.text, "a b")
     }
 
     func testEmptyTextHasNoSize() {

@@ -36,7 +36,8 @@ final class AppearanceSmokeTests: XCTestCase {
 
         try check("dark", "dark, accent 0.25 0.5 1.0 1.0, reduced motion true", events: ["appearance", "motion"])
         try check("repeat", "dark, accent 0.25 0.5 1.0 1.0, reduced motion true", events: [])
-        try check("contrast", "dark, accent 0.25 0.5 1.0 1.0, reduced motion true", events: [])
+        try check("contrast", "dark, accent 0.25 0.5 1.0 1.0, reduced motion true", events: ["motion"])
+        XCTAssertTrue(accessibility.reduceTransparency)
         try check("invalid-accent", "dark, accent none, reduced motion true", events: ["appearance"])
         try check("stop", "dark, accent none, reduced motion true", events: [])
         try check("restart-light", "light, accent none, reduced motion false", events: ["appearance", "motion"])

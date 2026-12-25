@@ -215,6 +215,7 @@ struct LoomEffectSublayers {
 
 extension Renderer {
     func applyEffects(_ l: LoomLayer, _ e: Element, _ s: ElementStyle) {
+        if !s.hasEffects && !s.hasBoxShape && !s.hardEdges && s.mask == .null && l.carriesNoEffects { return }
         var fx = LoomEffectSublayers(l)
         applyGradient(l, e, s, &fx)
         applyPath(l, s, fx.path, animated: l.animating && l.curve != nil && !l.geometryOnly ? l.curve : nil)
@@ -228,7 +229,7 @@ extension Renderer {
         }
         applyBlur(l, s)
         if s.hardEdges && l.edgeAntialiasingMask != [] { l.edgeAntialiasingMask = [] }
-        if l.isDoubleSided == s.hidesBackface { l.isDoubleSided = !s.hidesBackface }
+        if l.modelIsDoubleSided == s.hidesBackface { l.isDoubleSided = !s.hidesBackface }
         applyMask(l, s)
         applyBox(l, e, fx, s)
         if let band = fx.band { finishShimmer(l, s, band) }
@@ -507,26 +508,7 @@ extension Renderer {
 
     private func applyWallpaper(_ l: LoomLayer, _ e: Element, _ s: ElementStyle, _ fx: inout LoomEffectSublayers) -> Bool {
         let existing = fx.wallpaper
-        guard case let .record(g) = s.gradient, g["type"]?.text == "wallpaper" else {
-            existing?.pattern.drop()
-            existing?.removeFromSuperlayer()
-            fx.wallpaper = nil
-            return false
-        }
-        var items: [Value] = []
-        var mode: LoomWallpaperMode?
-        var themePhase = 0
-        switch g["colors"] {
-        case let .list(list)?:
-            items = list
-        case nil, .null?:
-            let current = themeWallpaper()
-            mode = current.mode ?? .color(theme.colors["card"] ?? theme.color(nil, default: "background"))
-            themePhase = current.phase
-        default:
-            break
-        }
-        guard mode != nil || items.count >= 1 || !(g["pattern"]?.text ?? "").isEmpty else {
+        guard case let .record(g) = s.gradient, let plan = LoomWallpaperPlan(g, isDark: theme.isDark, theme: themeWallpaper) else {
             existing?.pattern.drop()
             existing?.removeFromSuperlayer()
             fx.wallpaper = nil
@@ -543,27 +525,6 @@ extension Renderer {
             l.paintHost.insertSublayer(layer, at: 0)
             l.hasEffectSublayers = true
         }
-        var themeColors: [CGColor] = []
-        var image: CGImage?
-        var patternSize = CGSize.zero
-        var rotation = LoomEffects.number(g["rotation"]) ?? 0
-        var intensityValue = LoomEffects.number(g["intensity"]) ?? 50
-        if let mode {
-            switch mode {
-            case let .color(c):
-                themeColors = [c]
-            case let .gradient(c, r):
-                themeColors = c
-                rotation = r
-            case let .pattern(i, size, c, n, r):
-                themeColors = c
-                image = i
-                patternSize = size
-                intensityValue = n
-                rotation = r
-            }
-        }
-        let count = mode != nil ? themeColors.count : items.count
         let canvas = LoomWallpaperLayout.canvas(g["canvas"], screen: Renderer.screenCanvas)
         if canvas == Renderer.screenCanvas { screenWallpapers.add(e) }
         let frame = canvas.map { CGRect(origin: .zero, size: $0 == Renderer.screenCanvas ? (hostView?.bounds.size ?? root.bounds.size) : $0) } ?? l.bounds
@@ -578,24 +539,24 @@ extension Renderer {
             layer.cornerRadius = l.cornerRadius
             if !layer.masksToBounds { layer.masksToBounds = true }
         }
-        if count >= 3 {
+        if (plan.themeColors?.count ?? plan.items.count) >= 3 {
             layer.linear?.removeFromSuperlayer()
             if layer.backgroundColor != nil { layer.backgroundColor = nil }
             let rgb: [[Float]]
-            if mode != nil {
+            if let themeColors = plan.themeColors {
                 if let cached = themeWallpaperColors, cached.colors == themeColors {
                     rgb = cached.rgb
                 } else {
                     rgb = themeColors.map(LoomWallpaperGradient.rgb)
                     themeWallpaperColors = (themeColors, rgb)
                 }
-            } else if let cached = wallpaperColors, cached.items == items {
+            } else if let cached = wallpaperColors, cached.items == plan.items {
                 rgb = cached.rgb
             } else {
-                rgb = items.map { LoomWallpaperGradient.rgb(theme.color(ColorRef($0), default: "clear")) }
-                wallpaperColors = (items, rgb)
+                rgb = plan.items.map { LoomWallpaperGradient.rgb(theme.color(ColorRef($0), default: plan.fallback)) }
+                wallpaperColors = (plan.items, rgb)
             }
-            LoomWallpaperGradient.apply(layer, rgb: rgb, phase: g["phase"]?.asInt ?? themePhase, duration: min(Double(LoomEffects.number(g["duration"]) ?? 0.5), limits.duration))
+            LoomWallpaperGradient.apply(layer, rgb: rgb, phase: plan.phase, duration: min(Double(LoomEffects.number(g["duration"]) ?? 0.5), limits.duration))
         } else {
             if layer.contents != nil {
                 layer.contents = nil
@@ -603,38 +564,25 @@ extension Renderer {
                 layer.phase = nil
                 layer.pixelSize = .zero
             }
-            let resolved = mode != nil ? themeColors : items.map { theme.color(ColorRef($0), default: "clear") }
+            let resolved = plan.themeColors ?? plan.items.map { theme.color(ColorRef($0), default: plan.fallback) }
             let opaque = resolved.map { $0.copy(alpha: 1) ?? $0 }
             if opaque.count == 2 {
                 if layer.backgroundColor != nil { layer.backgroundColor = nil }
-                LoomWallpaperBackground.applyLinear(layer, top: opaque[0], bottom: opaque[1], rotation: rotation, curve: curve)
+                LoomWallpaperBackground.applyLinear(layer, top: opaque[0], bottom: opaque[1], rotation: plan.rotation, curve: curve)
             } else {
                 layer.linear?.removeFromSuperlayer()
                 if layer.backgroundColor != opaque.first { layer.backgroundColor = opaque.first }
             }
         }
-        if mode == nil {
-            let patternName = g["pattern"]?.text ?? ""
-            image = patternName.isEmpty ? nil : theme.images?(patternName)
-            if image == nil, !patternName.isEmpty, let source = images, source.handles(patternName) {
-                image = layer.sourcePattern(patternName, source: source, size: frame.size, scale: max(1, l.contentsScale))
-            } else {
-                layer.pattern.drop()
-            }
-            if let image = image {
-                patternSize = LoomWallpaperBackground.pointSize(image, scale: l.contentsScale)
-            }
+        let patternName = plan.patternName, pattern = plan.pattern
+        var image = plan.themePicture ?? (patternName.isEmpty ? nil : theme.images?(patternName))
+        if image == nil, !patternName.isEmpty, let source = images, source.handles(patternName) {
+            image = layer.sourcePattern(patternName, source: source, size: frame.size, scale: max(1, l.contentsScale))
         } else {
             layer.pattern.drop()
         }
-        let patternStyle = LoomWallpaperPatternStyle(g, colorCount: count, intensityValue: intensityValue, isDark: theme.isDark)
-        if let explicitSize = patternStyle.explicitSize {
-            patternSize = explicitSize
-        }
-        if !layer.pattern.name.isEmpty {
-            layer.pattern.args = LoomWallpaperPatternArgs(size: patternStyle.explicitSize, tiled: patternStyle.tiled, blend: patternStyle.blend, opacity: patternStyle.opacity, fromBottom: patternStyle.fromBottom)
-        }
-        LoomWallpaperBackground.applyPattern(layer, image: image, size: patternSize, tiled: patternStyle.tiled, blend: patternStyle.blend, opacity: patternStyle.opacity, fromBottom: patternStyle.fromBottom, curve: curve)
+        if !layer.pattern.name.isEmpty { layer.pattern.args = pattern }
+        LoomWallpaperBackground.applyPattern(layer, image: image, size: pattern.size ?? LoomWallpaperBackground.pointSize(image, scale: l.contentsScale), tiled: pattern.tiled, blend: pattern.blend, opacity: pattern.opacity, fromBottom: pattern.fromBottom, curve: curve)
         l.backgroundColor = nil
         return true
     }
@@ -751,7 +699,7 @@ extension Renderer {
     private func themeWallpaper() -> (mode: LoomWallpaperMode?, phase: Int) {
         if let resolved = resolvedWallpaper { return resolved }
         readsThemeWallpaper = true
-        let resolved = theme.wallpaperProvider?() ?? (theme.wallpaper, theme.wallpaperPhase)
+        let resolved = theme.currentWallpaper
         resolvedWallpaper = resolved
         return resolved
     }
@@ -1034,13 +982,14 @@ extension Renderer {
         LoomCaptureMask.setRequest(nil, on: l)
         LoomCardFlip.finish(on: l)
         if !cubes.isEmpty, cubes[ObjectIdentifier(l)] != nil { endCube(l) }
-        if !l.isDoubleSided { l.isDoubleSided = true }
+        if !l.modelIsDoubleSided { l.isDoubleSided = true }
         if l.modelHasMask { recycleCaptureMask(l) }
         l.endShading()
-        if l.hasEffectSublayers || !(l is TextLayer || l is FlatLayer || l is ImageLayer) {
+        if l.hasEffectSublayers {
             for layer in l.sublayers ?? [] where layer is LoomGradientLayer || layer is LoomWallpaperLayer || layer is LoomShimmerLayer || layer is LoomShimmerBandLayer || layer is LoomShimmerOutsideLayer || layer is LoomPathLayer || layer is LoomBoxFillLayer || layer is LoomBorderLayer || layer is LoomVectorLayer {
                 layer.retireFromSuperlayer()
             }
+            l.hasEffectSublayers = false
         }
         if l.hasRipples {
             l.hasRipples = false
@@ -1049,8 +998,10 @@ extension Renderer {
         l.shapedCorners = false
         l.setMaskedCorners(LoomCornerRadii.all)
         l.setCornerCurve(continuous: false)
-        if l.filters != nil { l.filters = nil }
-        l.hasFilters = false
+        if l.hasFilters {
+            l.filters = nil
+            l.hasFilters = false
+        }
         resetSurface(l)
     }
 }

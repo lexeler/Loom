@@ -238,7 +238,7 @@ extension Painter {
         let bubble = PieChartBubble(label: PieChartBubble.label(width: placed.block.size.width, lineHeight: placed.block.size.height))
         let box = bubble.frame(centeredAt: center), radii = Radii(Double(PieChartBubble.cornerRadius)).clamped(bubble.size)
         let look = Backdrop(.record(["material": .string("window"), "tint": .string(PieChartBubble.tint.string)]), palette)
-        if look.map({ c.backdrop($0, box, radii) }) != true { c.fill(box, radii, palette.ink(nil, "card").faded(0.95)) }
+        if let look, !c.backdrop(look, box, radii) { c.fill(box, radii, look.plate) }
         draw(placed, e, c.moved(Double(box.minX + bubble.textPosition.x), Double(box.minY + bubble.textPosition.y), opacity: 1))
     }
 }

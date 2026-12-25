@@ -166,7 +166,6 @@ extension Screen {
             if scrolls || child.passesToHost(local, wheel) {
                 wheelPath.taker = child
                 glideOwner = GlideOwner(screen: child)
-                if scrolls, child.glideOwner != nil, child !== hoveredChild { movesUnderPointer = true }
                 return true
             }
             guard waits || child.passesThroughNonInteractive || child.declines(wheel, at: local) else { return false }
@@ -245,7 +244,6 @@ extension Screen {
         tooltips.dismiss()
         if owner.kind == .screen {
             guard let child = owner.screen, nested.values.contains(where: { $0 === child }) else { return false }
-            if child !== hoveredChild { movesUnderPointer = true }
             return child.glide(child.local(p), dx: dx, dy: dy)
         }
         if owner.kind == .host { return hostWheel?(p, HostWheel(dx: dx, dy: dy, momentum: owner.last == nil ? .began : .changed)) == true }

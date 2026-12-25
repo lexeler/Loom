@@ -22,8 +22,8 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     init(width: CGFloat = 0, padding: CGFloat = 0) {
         settings = TextEditorTypesetSettings(width: width, padding: padding)
-        #if LOOM_PORTABLE && !canImport(ObjectiveC)
-        let storage = TextEditorStorage()
+        #if LOOM_PORTABLE
+        let storage = TextEditorStorage.empty()
         self.storage = storage
         storage.onChange = { [weak self] in self?.follow($0, length: $1, characters: $2) }
         #else

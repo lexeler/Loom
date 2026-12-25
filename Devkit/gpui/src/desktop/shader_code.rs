@@ -3,7 +3,7 @@ use super::{
     shader::{Arguments, Color},
     shader_texture::Texture,
 };
-use std::{array::from_fn, mem::take};
+use std::{array::from_fn, mem::take, sync::atomic::{AtomicU64, Ordering::Relaxed}};
 
 const VERSION: u32 = 1;
 const MAX_WORDS: usize = 1 << 20;
@@ -86,7 +86,7 @@ struct Step {
 enum Part {
     Plain(Step),
     Branch { test: usize, yes: Vec<Part>, no: Vec<Part> },
-    Loop { slot: usize, start: i32, count: u32, step: i32, body: Vec<Part> },
+    Loop { slot: usize, start: i32, count: u32, step: i32, body: Vec<Part>, once: u64 },
     Call(usize),
     Exit,
     Skip,
@@ -156,7 +156,7 @@ impl Reader<'_> {
                     cost = cost.saturating_add(once.cost.saturating_mul(u64::from(count)));
                     inner = inner.max(once.levels);
                     let fits = slot >= INPUTS && self.holds(slot, 1) && count <= MAX_ITERATIONS;
-                    fits.then_some(Part::Loop { slot, start, count, step, body })?
+                    fits.then_some(Part::Loop { slot, start, count, step, body, once: once.cost })?
                 }
                 Op::Call => {
                     let index = self.word()? as usize;
@@ -199,6 +199,7 @@ pub struct Program {
     setup: Vec<Part>,
     functions: Vec<Vec<Part>>,
     pub cost: u64,
+    spared: AtomicU64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -223,6 +224,7 @@ struct Machine<'a> {
     program: &'a Program,
     pictures: Pictures<'a>,
     registers: Vec<Lane>,
+    spared: u64,
 }
 
 #[derive(Default)]
@@ -274,7 +276,7 @@ impl Program {
             reader.demands.push(demand);
         }
         let cost = reader.demands.last()?.cost;
-        reader.words.is_empty().then_some(Self { registers, result, width, setup, functions: made, cost })
+        reader.words.is_empty().then_some(Self { registers, result, width, setup, functions: made, cost, spared: AtomicU64::new(0) })
     }
 
     pub fn moves_pixels(&self) -> bool {
@@ -289,8 +291,12 @@ impl Program {
         self.cost.saturating_mul((columns.div_ceil(ACROSS) * rows.div_ceil(LANES / ACROSS)) as u64)
     }
 
+    pub fn work_done(&self, columns: usize, rows: usize) -> f32 {
+        self.work(columns, rows).saturating_sub(self.spared.load(Relaxed)) as f32 / LANES as f32
+    }
+
     fn machine<'a>(&'a self, frame: &Frame, grid: &Grid, pictures: Pictures<'a>) -> Machine<'a> {
-        let mut machine = Machine { program: self, pictures, registers: vec![[0; LANES]; self.registers] };
+        let mut machine = Machine { program: self, pictures, registers: vec![[0; LANES]; self.registers], spared: 0 };
         let target: [f32; 2] = from_fn(|i| (frame.size[i] * grid.density[i]).ceil());
         let steady = frame.size.into_iter().chain([frame.time, grid.density[0]]).chain(target).chain(frame.arguments.into_iter().flatten());
         for (register, value) in machine.registers[6..INPUTS].iter_mut().zip(steady) {
@@ -305,12 +311,14 @@ impl Program {
         if out.is_empty() {
             return out;
         }
+        self.spared.store(0, Relaxed);
         let pair = grid.columns * 2;
         in_parts(out.as_chunks_mut().0, pair, self.work(grid.columns, grid.rows) >= PARALLEL_WORK, |first, out| {
             let mut machine = self.machine(frame, grid, pictures);
             for (i, rows) in out.chunks_mut(pair).enumerate() {
                 machine.rows(grid, (first + i) * 2, rows, &each);
             }
+            self.spared.fetch_add(machine.spared, Relaxed);
         });
         out
     }
@@ -392,10 +400,11 @@ impl Machine<'_> {
                     let chosen = self.mask(*test) & active;
                     active = self.block(yes, chosen, loops) | self.block(no, active & !chosen, loops);
                 }
-                Part::Loop { slot, start, count, step, body } => {
+                Part::Loop { slot, start, count, step, body, once } => {
                     let mut own = Loops::default();
                     for i in 0..*count {
                         if active == 0 {
+                            self.spared += u64::from(count - i) * once;
                             break;
                         }
                         self.put(*slot, [start.wrapping_add((i as i32).wrapping_mul(*step)) as u32; LANES], active);
@@ -654,6 +663,16 @@ mod tests {
         assert!(program.work(200, 400) > PARALLEL_WORK);
         let whole = draw(&counting(), 200, 400);
         assert!(whole.iter().enumerate().all(|(i, pixel)| pixel[1] == (i % 200) as u8 && pixel[2] == (i / 200).min(255) as u8));
+    }
+
+    #[test]
+    fn work_done_leaves_out_the_rounds_a_loop_did_not_run() {
+        let program = Program::new(&counting()).unwrap();
+        let [short, long] = [8, 200].map(|columns| {
+            program.draw(&frame(), &grid(columns, 2), Pictures::default(), |_| [0; 4]);
+            program.work_done(columns, 2) * LANES as f32 / program.work(columns, 2) as f32
+        });
+        assert!(0. < short && short < long && long < 1., "{short} {long}");
     }
 
     #[test]

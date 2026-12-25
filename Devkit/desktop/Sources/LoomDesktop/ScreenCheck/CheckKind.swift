@@ -16,7 +16,7 @@ extension CheckKind {
 }
 
 enum CheckKinds {
-    static let all: [any CheckKind.Type] = [RowsJump.self, PictureFlashes.self]
+    static let all: [any CheckKind.Type] = [RowsJump.self, PictureFlashes.self, NeedlessDrawing.self]
 }
 
 struct CheckWork {

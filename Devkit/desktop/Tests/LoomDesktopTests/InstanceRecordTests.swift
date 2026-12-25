@@ -2,6 +2,7 @@
 import CLoomHost
 import LoomCompiler
 import LoomCore
+@_spi(LoomDesktop) import LoomUI
 import XCTest
 
 final class InstanceRecordTests: XCTestCase {
@@ -98,15 +99,80 @@ final class InstanceRecordTests: XCTestCase {
         let texture = try XCTUnwrap(InstanceTexture(width: 2, height: 1, bgra: [0, 0, 128, 128, 255, 0, 0, 255], columns: 2, linear: false))
         func picture(_ arguments: [SIMD4<Float>], _ records: [Value]) throws -> [UInt8] {
             let raster = InstanceRaster(width: 2, height: 1, size: CGSize(width: 2, height: 1), fragment: nil, texture: texture, arguments: arguments, time: 0)
-            for (i, record) in records.enumerated() {
-                let item = try XCTUnwrap(LoomShaderInstanceSpec(record))
-                raster.draw(try XCTUnwrap(InstanceQuad(item, values: item.values, index: i, grid: texture.grid)))
-            }
+            let packed = LoomShaderInstanceSpec.pack(try records.map { try XCTUnwrap(LoomShaderInstanceSpec($0)) }, shown: [], atlas: LoomShaderAtlas(texture.grid))
+            for i in records.indices { raster.draw(try XCTUnwrap(InstanceQuad(packed, at: i))) }
             return InstanceRaster.bgra(raster.color)
         }
         let one: Value = ["x": 0.5, "y": 0.5, "width": 1, "height": 1, "cell": 1], both: Value = ["x": 1, "y": 0.5, "width": 2, "height": 1, "opacity": 0.5]
         XCTAssertEqual(try picture([], [one, both]), [191, 0, 64, 255, 0, 0, 64, 64])
         XCTAssertEqual(try picture([SIMD4(0, 1, 0, 0.5)], [both]), [0, 32, 0, 32, 0, 32, 0, 32])
+    }
+
+    func testEveryPixelMatchesThePlainAlgorithm() throws {
+        let width = 45, height = 34, size = CGSize(width: 30, height: 17), scale = SIMD2<Float>(1.5, 2), side = (width: 6, height: 5)
+        let bgra = (0 ..< side.width * side.height * 4).map { UInt8($0 * 73 % 256) }
+        let code = """
+        shader mixed \"\"\"
+        LOOM_INSTANCE(mixed) {
+            if (instance.uv.x > 0.8) { return half4(instance.args); }
+            return inputs.sample0(instance.cellUV) * half(instance.opacity * position.x / 20) + half4(instance.uv.y, instance.index, instance.cell, 0.2) * 0.1;
+        }
+        \"\"\"
+        Rect()
+        """
+        let info = try XCTUnwrap(LoomShaderCode.shaders(in: try LoomCompiler.compile(code).meta).first), program = try XCTUnwrap(LoomShaderCode.program(info))
+        for linear in [true, false] {
+            let texture = try XCTUnwrap(InstanceTexture(width: side.width, height: side.height, bgra: bgra, columns: 2, linear: linear))
+            func texel(_ x: Float, _ y: Float) -> SIMD4<Float> {
+                let i = (min(side.height - 1, max(0, Int(y))) * side.width + min(side.width - 1, max(0, Int(x)))) * 4
+                return SIMD4(Float(bgra[i + 2]), Float(bgra[i + 1]), Float(bgra[i]), Float(bgra[i + 3])) / 255
+            }
+            func sample(_ uv: SIMD2<Float>) -> SIMD4<Float> {
+                let x = uv.clamped(lowerBound: .zero, upperBound: .one) * SIMD2(Float(side.width), Float(side.height))
+                if !linear { return texel(x.x, x.y) }
+                let from = (x - 0.5).rounded(.down), part = x - 0.5 - from
+                let above = texel(from.x, from.y) * (1 - part.x) + texel(from.x + 1, from.y) * part.x
+                let below = texel(from.x, from.y + 1) * (1 - part.x) + texel(from.x + 1, from.y + 1) * part.x
+                return above * (1 - part.y) + below * part.y
+            }
+            for (shader, tint) in [(true, 0), (false, 0), (false, 0.5)] as [(Bool, Float)] {
+                let single = shader ? try LoomShaderMachine(program) : nil
+                single?.sampler = { _, uv, _ in sample(uv) }
+                let raster = InstanceRaster(width: width, height: height, size: size, fragment: shader ? try LoomShaderMachine(program) : nil, texture: texture,
+                                            arguments: [SIMD4(1, 0.5, 0.25, tint)], time: 0)
+                var plain = [SIMD4<Float>](repeating: .zero, count: width * height)
+                for i in 0 ..< 9 {
+                    let n = Float(i), quad = InstanceQuad(center: SIMD2(n * 3 + 1, 14 - n), size: SIMD2(4 + n, i == 4 ? -6 : 9.25), angle: n * 0.7, opacity: 1 - n / 12, index: i, cell: n,
+                                                          cellRect: texture.grid.rect(at: i % 2), args: SIMD4(i == 5 ? .nan : 2, 0.5, -1, 0.75))
+                    raster.draw(quad)
+                    let c = cos(quad.angle), s = sin(quad.angle)
+                    for y in 0 ..< height {
+                        for x in 0 ..< width {
+                            let point = SIMD2(Float(x) + 0.5, Float(y) + 0.5) / scale, d = point - quad.center
+                            let uv = SIMD2(d.x * c + d.y * s, d.y * c - d.x * s) / quad.size + 0.5
+                            guard uv.x >= 0, uv.x < 1, uv.y >= 0, uv.y < 1 else { continue }
+                            let cell = quad.cellRect.lowHalf + uv * quad.cellRect.highHalf
+                            var v = tint > 0 ? SIMD4(tint, 0.5 * tint, 0.25 * tint, tint) * sample(cell).w * quad.opacity : sample(cell) * quad.opacity
+                            if let single {
+                                single.set(.position, SIMD4(lowHalf: point, highHalf: .zero))
+                                single.set(.instanceUV, SIMD4(lowHalf: uv, highHalf: .zero))
+                                single.set(.instanceCellUV, SIMD4(lowHalf: cell, highHalf: .zero))
+                                single.set(.instanceOpacity, SIMD4(quad.opacity, 0, 0, 0))
+                                single.set(.instanceIndex, SIMD4(n, 0, 0, 0))
+                                single.set(.instanceCell, SIMD4(n, 0, 0, 0))
+                                single.set(.instanceArgs, quad.args)
+                                v = single.run()
+                            }
+                            guard !v.x.isNaN else { continue }
+                            v.clamp(lowerBound: .zero, upperBound: .one)
+                            plain[y * width + x] = (v + plain[y * width + x] * (1 - v.w)).clamped(lowerBound: .zero, upperBound: .one)
+                        }
+                    }
+                }
+                XCTAssertGreaterThan(plain.filter { $0.w > 0 }.count, 300)
+                XCTAssertEqual(raster.color, plain, "shader \(shader), linear \(linear), tint \(tint)")
+            }
+        }
     }
 
     func testBrightColorsClampBeforeTheNextInstanceBlends() throws {

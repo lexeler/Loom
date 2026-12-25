@@ -4,10 +4,12 @@ import LoomCore
 
 extension Screen {
     func segmentFrames(of e: Element) -> [CGRect] { painter.segmentFrames(of: e) }
+    func scrollsTitles(_ e: Element) -> Bool { painter.scrollsTitles(e) }
 
     func pressGlass(_ e: Element, _ p: CGPoint) {
-        guard painter.glass.enabled, ![.segments, .chart, .chartLegend].contains(e.kind), case let .glass(target) = LoomGlassTouchPlan.answer(to: e),
-              let local = local(p, in: target) else { return }
+        guard ![.segments, .chart, .chartLegend].contains(e.kind) else { return }
+        pressOutsideGlass(e, at: p)
+        guard painter.glass.enabled, case let .glass(target) = LoomGlassTouchPlan.answer(to: e), let local = local(p, in: target) else { return }
         let id = ObjectIdentifier(target)
         if let held = painter.swells[id], held.element === target {
             held.press.press(at: local, time: GlassClock.now())
@@ -45,7 +47,13 @@ extension Screen {
         return false
     }
 
+    func dragPress(_ e: Element, to p: CGPoint) {
+        painter.leftPress = pressedHit(e, at: p) == nil ? e : nil
+        dragOutsideGlass(to: p)
+    }
+
     func releaseGlass(_ p: CGPoint, modifiers: UInt32) -> Bool {
+        releaseOutsideGlass()
         if let e = pressingGlass, let held = painter.swells[ObjectIdentifier(e)] {
             held.press.endPress(at: local(p, in: e) ?? held.press.pointer, time: GlassClock.now())
         }
@@ -68,6 +76,7 @@ extension Screen {
 
     func cancelGlass() {
         for child in nested.values { child.cancelGlass() }
+        releaseOutsideGlass()
         if let e = pressingGlass, let held = painter.swells[ObjectIdentifier(e)] {
             held.press.endPress(at: held.press.pointer, time: GlassClock.now())
         }

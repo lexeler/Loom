@@ -13,6 +13,7 @@ extension Desktop {
 
     #if os(macOS)
     private static let requests = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
+        PresentedWindows.shared.settle()
         if loom_host_asks() { loom_host_signal() }
     }
     #endif
@@ -45,6 +46,9 @@ public final class LoomHostProgram {
     public static let arguments: Set<String> = ["--size", "--min-size", "--place", "--scale", "--verbose", "--glass", "--shot", "--element", "--tree", "--click", "--tap", "--menu", "--hover", "--scroll", "--type", "--key",
                                                 "--key-down", "--key-up", "--preedit", "--commit", "--drag", "--drop", "--select", "--swipe", "--pinch", "--wait", "--mouse-down", "--mouse-drag", "--mouse-up"]
     public let size: CGSize
+    public var staysInTray = false {
+        didSet { loom_host_stay_in_tray(staysInTray) }
+    }
     private let options: Options
 
     public init(_ arguments: [String], size: CGSize) throws {
@@ -62,7 +66,7 @@ public final class LoomHostProgram {
         Desktop.installPlatform(followsSystem: options.followsSystem)
         if options.shot == nil {
             HostAudio.install()
-            Desktop.installSpeller(inBackground: true)
+            Desktop.installSpeller(Speller.make())
         }
         Desktop.followMainQueue()
         DesktopStage.install()
@@ -73,6 +77,8 @@ public final class LoomHostProgram {
         let stage = try DesktopStage(window, title: title)
         stage.show()
         if let buttons { Desktop.main.coverTitleBar(buttons: buttons) }
+        PresentedWindows.shared.start(with: stage)
+        defer { PresentedWindows.shared.end() }
         return try Desktop.run(stage.screen, options)
     }
 }

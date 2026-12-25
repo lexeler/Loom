@@ -148,7 +148,7 @@ view.media = { element, changed in LoomNativeContainer.wrapping(CallVideoControl
 - A negative `.scaleX` or `.scaleY` mirrors about the centre, so the frame stays where it is, and turning it back restores the identity. `.cornerRadius` (with its `curve:` and per-corner flags, one radius for the rounded corners) follows the element's `.animation`, and a move or resize springs the container and the library's view together.
 - `hitPolicy`, `frame(for:)`, playback, and the `followsAncestorOpacity`, `followsAncestorMotion` and `clipsToScrollViewport` choices are the wrapped control's; other control protocols are not forwarded. `followsAncestorTransforms` stays off. With `hitPolicy = .none` the container takes no clicks either.
 - The wrapped control is `control` on the container. Don't use it in a view that sets `nativesFollowAncestorScale`, which would mirror a second time.
-- On Linux and Windows the largest radius rounds all four corners, and the radius and the size change at once. `move(to:curve:)` slides the container to its new place.
+- On Linux and Windows the largest radius rounds all four corners, and the radius changes at once. `move(to:curve:)` moves the container and its content to the new place and size.
 
 ## Layer hosts
 

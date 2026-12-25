@@ -40,14 +40,9 @@ public enum LoomCodeFieldKey: Equatable {
 }
 
 public struct LoomCodeFieldNames {
-    private static let key = "VoiceOver.Common.DigitOf"
-
     let digit: String
 
-    public init(localized: (String) -> String?) {
-        let text = localized(Self.key) ?? Self.key
-        digit = text == Self.key ? "Digit %d of %d" : text
-    }
+    public init(localized: (String) -> String?) { digit = LoomAppText("VoiceOver.Common.DigitOf", "Digit %d of %d").text(localized) }
 
     public func cell(_ index: Int, of count: Int) -> String { String(format: digit, index + 1, count) }
 }

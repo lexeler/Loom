@@ -134,6 +134,8 @@ public struct LoomCompletionData {
         self.grantedPermissions = grantedPermissions
     }
 
+    package var cachesDocumentSymbols: Bool { documentSymbolCache != nil }
+
     package mutating func enableDocumentSymbolCaching() {
         documentSymbolCache = LoomDocumentSymbolCache()
     }

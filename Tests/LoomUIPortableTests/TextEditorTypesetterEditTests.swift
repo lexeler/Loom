@@ -119,6 +119,25 @@ final class TextEditorTypesetterEditTests: XCTestCase {
         XCTAssertEqual(laid.flags().map(\.range), [NSRange(location: 0, length: 1), NSRange(location: 5, length: 1)])
     }
 
+    func testRandomFlagsEqualAValueForEachCharacter() {
+        var random = Sample.Random(state: 104_729)
+        for round in 0..<60 {
+            var flags = TextEditorMarks<Int>(), values = Array(repeating: 0, count: 60)
+            for step in 0..<40 {
+                let start = Int.random(in: 0...values.count, using: &random), end = min(values.count, start + Int.random(in: 0...12, using: &random))
+                let range = NSRange(location: start, length: end - start), value = Int.random(in: 0...3, using: &random)
+                switch value {
+                case 0: flags.clear(range)
+                case 3: flags.edit(range, length: 6)
+                default: flags.set(value, in: range)
+                }
+                values.replaceSubrange(start..<end, with: Array(repeating: value % 3, count: value == 3 ? 6 : range.length))
+                XCTAssertEqual(values.indices.map { flags.run(at: $0)?.value ?? 0 }, values, "round \(round) step \(step)")
+                XCTAssertEqual(flags.runs.count, values.indices.filter { values[$0] != 0 && ($0 == 0 || values[$0 - 1] != values[$0]) }.count, "round \(round) step \(step)")
+            }
+        }
+    }
+
     func testMarkedTextIsUnderlinedInTheVisibleLines() throws {
         let laid = TextEditorTypesetterLayout(Sample.plain("abc\ndef\nghi"), width: 200), rects = laid.lines.map(\.rect)
         laid.underline(NSRange(location: 1, length: 4), .marked)

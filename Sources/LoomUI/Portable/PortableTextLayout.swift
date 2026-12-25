@@ -79,7 +79,7 @@ extension LoomCoreTextBackend: LoomTextBackend {
             emojis = shape.embeddedItems.compactMap { attributed.emojis.indices.contains($0.index) ? ($0.range, attributed.emojis[$0.index].id, $0.rect) : nil }
             paragraph = shape
         } else {
-            guard let stacked = label.stacked(width: request.maxWidth, lineLimit: lineLimit, alignment: request.alignment, truncation: Self.truncation(request.truncation), mode: request.lineMode) else { return nil }
+            guard let stacked = label.stacked(width: request.maxWidth, lineLimit: lineLimit, alignment: request.alignment, truncation: Self.truncation(request.truncation), mode: request.lineMode, wrapsBeforeTruncating: request.wrapsBeforeTruncating) else { return nil }
             (lines, origins, size, lineHeight, truncated) = (stacked.lines, stacked.origins, stacked.size, stacked.lineHeight, stacked.truncated)
             let placed = attributed.emojis.filter { $0.range.location >= 0 && $0.range.length > 0 && NSMaxRange($0.range) <= label.length }
             let rects = placed.isEmpty ? [] : LoomEmbeddedText.rects(placed.map(\.range), lines: lines, origins: origins)

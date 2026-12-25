@@ -14,6 +14,21 @@ public struct LoomWallpaperPatternArgs: Equatable {
         self.opacity = opacity
         self.fromBottom = fromBottom
     }
+
+    package init(_ record: LoomRecord, size: CGSize? = nil, colorCount: Int, intensityValue: CGFloat, isDark: Bool) {
+        if case let .list(wh)? = record["patternSize"], wh.count == 2 {
+            self.size = CGSize(width: wh[0].asCoordinate ?? 0, height: wh[1].asCoordinate ?? 0)
+        } else {
+            self.size = size
+        }
+        let invertValue = record["invert"] ?? .null
+        let invert = (invertValue == .null ? isDark : invertValue.isTruthy) || colorCount == 1
+        blend = colorCount > 0 && !invert
+        tiled = colorCount > 1
+        let intensity = Float(abs(intensityValue) / 100)
+        opacity = blend ? intensity : 1
+        fromBottom = colorCount > 0
+    }
 }
 
 public final class LoomWallpaperPattern {

@@ -177,7 +177,7 @@ final class ScrollEventTests: XCTestCase {
 
     func testEveryOffsetOfAScrollIsReportedBeforeItsEnd() throws {
         let moves: [(name: String, offset: Int, move: (Screen) -> Void)] = [
-            ("action", 300, { _ = $0.send("jump") }), ("key", 520, { $0.key("end", modifiers: 0) }), ("layout", 10, { $0.change(0) { $0.set("tall", .bool(false)) } })
+            ("action", 300, { _ = $0.send("jump") }), ("key", 520, { $0.key("end", modifiers: 32) }), ("layout", 10, { $0.change(0) { $0.set("tall", .bool(false)) } })
         ]
         for (name, offset, move) in moves {
             for times in [[0.125, 1], [1]] {

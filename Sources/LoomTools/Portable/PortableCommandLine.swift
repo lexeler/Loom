@@ -245,9 +245,28 @@ public struct LoomPortableCommandLine {
         }
     }
 
+    private static let macOnlyCommands: [String: String] = [
+        "test": "--test", "shot": "--shot", "tree": "--inspect, or --shot with --tree", "query": "--query", "validate": "--validate",
+        "run": "--journal", "profile": "--profile", "budget": "--budget", "record": "--record", "previews": "--previews",
+        "task": "", "bench": ""
+    ]
+
+    private static func macOnlyFailure(_ name: String, option: String, command: String, wantsJSON: Bool) -> Result {
+        let desktop = option.isEmpty ? "" : ". On Linux and Windows use LoomDesktop \(option) from Devkit/desktop"
+        return failureResult(LoomToolError("\(command) \(name) is only in the macOS \(command)\(desktop)"), wantsJSON: wantsJSON, exitCode: 2)
+    }
+
+    private static func isFile(_ url: URL) -> Bool {
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && !directory.boolValue
+    }
+
     public static func run(_ arguments: [String], host: LoomHostProfile = .current, command: String = "loomc", preludeFlags: [String] = ["--host-prelude"], currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)) -> Result {
         guard arguments.count >= 2 else {
             return Result(exitCode: 2, stderr: usage(command: command, preludeFlags: preludeFlags))
+        }
+        if let option = macOnlyCommands[arguments[1]], !isFile(resolvePath(arguments[1], relativeTo: currentDirectory)) {
+            return macOnlyFailure(arguments[1], option: option, command: command, wantsJSON: arguments.contains("--json"))
         }
         switch arguments[1] {
         case "help", "--help", "-h":
@@ -393,12 +412,12 @@ public struct LoomPortableCommandLine {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private static func failureResult(_ error: Error, wantsJSON: Bool) -> Result {
+    private static func failureResult(_ error: Error, wantsJSON: Bool, exitCode: Int32 = 1) -> Result {
         let message = String(describing: error)
         if wantsJSON {
-            return Result(exitCode: 1, stdout: jsonString(["ok": false, "error": message]) + "\n")
+            return Result(exitCode: exitCode, stdout: jsonString(["ok": false, "error": message]) + "\n")
         }
-        return Result(exitCode: 1, stderr: message + "\n")
+        return Result(exitCode: exitCode, stderr: message + "\n")
     }
 
     private static func runNew(_ arguments: [String], command: String, currentDirectory: URL) -> Result {

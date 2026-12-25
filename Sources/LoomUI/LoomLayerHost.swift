@@ -17,6 +17,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     let pipeline: LoomPipeline
     let content = LoomPlaneLayer.make()
     weak var foregroundSlot: LoomLayerHostSlot?
+    weak var contentSlot: LoomLayerHostSlot?
     var renderer: Renderer { pipeline.renderer }
     private var appliedTheme: LoomTheme
     private var requestedTheme: LoomTheme
@@ -302,6 +303,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         let changedIntrinsic = cycle.commit(measured: measured)
         if cycle.isScheduled { updateLater() }
         if changedIntrinsic { onIntrinsicSizeChange?(measured) }
+        contentSlot?.onScrollPathsChange?()
         onUpdate?()
     }
 }

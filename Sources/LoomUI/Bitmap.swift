@@ -351,6 +351,18 @@ public extension CGContext {
     var size: CGSize { CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale) }
     var isHighQuality: Bool { objc_getAssociatedObject(self, &previewKey) == nil }
 
+    func clip(to rect: CGRect, cornerRadius: CGFloat) {
+        let radius = max(0, min(cornerRadius, rect.width / 2, rect.height / 2))
+        addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        clip()
+    }
+
+    func transparencyLayer(_ draw: () -> Void) {
+        beginTransparencyLayer(auxiliaryInfo: nil)
+        draw()
+        endTransparencyLayer()
+    }
+
     func withContext(isHighQuality: Bool = true, _ draw: (CGContext) -> Void) {
         if self.isHighQuality != isHighQuality {
             objc_setAssociatedObject(self, &previewKey, isHighQuality ? nil : true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)

@@ -1,7 +1,30 @@
 import Foundation
 import LoomCore
 
+public struct LoomHostedAccessibilityList {
+    public let isEnabled: () -> Bool
+    public let rows: () -> [Any]
+    public let supplementaryViews: () -> [LoomPlatformView]
+
+    public init(isEnabled: @escaping () -> Bool = { true }, rows: @escaping () -> [Any], supplementaryViews: @escaping () -> [LoomPlatformView] = { [] }) {
+        (self.isEnabled, self.rows, self.supplementaryViews) = (isEnabled, rows, supplementaryViews)
+    }
+}
+
 extension LoomView {
+    private var eligibleHostedAccessibilityList: LoomHostedAccessibilityList? {
+        !usesAppKitAccessibility && trust == .app ? hostedAccessibilityList : nil
+    }
+
+    var hostedListHidesAccessibilityParent: Bool {
+        eligibleHostedAccessibilityList?.isEnabled() == false
+    }
+
+    var activeHostedAccessibilityList: LoomHostedAccessibilityList? {
+        guard let list = eligibleHostedAccessibilityList, list.isEnabled() else { return nil }
+        return list
+    }
+
     @_spi(LoomDesktop) public func wantsAccessibilityRowProxy(_ element: Element) -> Bool {
         trust == .app && usesAccessibilityRowProxy?(element) == true
     }

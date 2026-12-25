@@ -41,6 +41,21 @@ final class KeyframePlaybackTests: XCTestCase {
         XCTAssertTrue(track.staysInstalled)
     }
 
+    func testAClockRunsAsThePlaybackSays() throws {
+        func clock(_ change: @escaping (inout LoomKeyframes) -> Void = { _ in }) throws -> LoomKeyframeClock {
+            var frames = try XCTUnwrap(LoomKeyframes.parse(["opacity": [0, 1], "duration": 2]))
+            change(&frames)
+            return LoomKeyframePlayback(frames, maximumDuration: 10, maximumRepeats: 5, scrubbed: false, now: 101).clock(of: frames, from: 101)
+        }
+        XCTAssertEqual(try clock().progress(at: 102), 0.5)
+        XCTAssertEqual(try clock().end, 103)
+        XCTAssertEqual(try clock { $0.delay = 0.5 }.end, 103.5)
+        XCTAssertEqual(try clock { ($0.since, $0.offset) = (100, 0.5) }.progress(at: 101), 0.75)
+        XCTAssertEqual(try clock { ($0.duration, $0.repeatCount) = (60, .infinity) }.end, 151)
+        XCTAssertEqual(try clock { $0.globalPhase = true }.progress(at: 101), 0.5)
+        XCTAssertEqual(try clock { $0.autoreverse = true }.end, 105)
+    }
+
     func testLimitsApplyToDurationDelayAndRepeats() throws {
         let track = try playback { ($0.duration, $0.delay, $0.repeatCount) = (60, 30, .infinity) }
         XCTAssertEqual(track.duration, 10)

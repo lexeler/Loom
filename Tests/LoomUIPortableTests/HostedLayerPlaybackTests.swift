@@ -76,6 +76,20 @@ final class HostedLayerPlaybackTests: XCTestCase {
         XCTAssertFalse(preview.isPlayable)
     }
 
+    func testAHiddenViewRestsItsHostedLayersUntilItIsShownAgain() throws {
+        let player = Player()
+        let view = try view("Media(\"one\").frame(width: 40, height: 30)") { _ in player }
+        let holder = LoomHostView(frame: window.root.bounds)
+        holder.addSubview(view)
+        window.root.addSubview(holder)
+        view.updateNow()
+        player.changes.removeAll()
+        holder.isHidden = true
+        XCTAssertEqual(player.changes, [false])
+        holder.isHidden = false
+        XCTAssertEqual(player.changes, [false, true])
+    }
+
     func testBackgroundOptInDoesNotBypassTheScrollClipOrThePlaybackSwitch() throws {
         let player = Player()
         player.playsInBackgroundWindow = true

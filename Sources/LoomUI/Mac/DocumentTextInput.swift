@@ -411,16 +411,7 @@ extension LoomView: LoomGestureHost {
     }
 }
 
-extension LoomView: LoomOpeningPressSource {
-    var openingPressWindow: LoomHostWindow? { window }
-    var openingPressInput: LoomInputHost { LoomView.input }
-}
-
 public extension LoomView {
-    static func protectOpeningPress(in window: LoomHostWindow?) {
-        LoomOpeningPress.current(in: window)?.protect()
-    }
-
     func routeCapturedPointer(_ event: NSEvent) -> Bool { routeCapturedPointer(event as LoomInputEvent) }
     func capturesGesture(_ event: NSEvent) -> Bool { capturesGesture(event as LoomInputEvent) }
     func deliverCapturedGesture(_ event: NSEvent) { deliverCapturedGesture(event as LoomInputEvent) }

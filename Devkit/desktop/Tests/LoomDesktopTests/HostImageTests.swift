@@ -15,6 +15,7 @@ final class HostImageTests: XCTestCase {
         super.setUp()
         wasDrawing = Desktop.drawsFrames
         DesktopStage.install()
+        LoomHostMotion.onNeedsWindowFrame = nil
     }
 
     override func tearDown() {

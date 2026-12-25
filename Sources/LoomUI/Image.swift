@@ -95,6 +95,11 @@ public protocol LoomInlineMedia: LoomHostedContent {
     func setPlayable(_ playable: Bool)
 }
 
+extension LoomInlineMedia {
+    var inlineLayer: CALayer? { layer }
+    func enter(_ host: LoomHost?) { hosted(in: host?.appKitView) }
+}
+
 extension LoomCornerRadii {
     init(_ options: LoomImageOptions) {
         self.init()

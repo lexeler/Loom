@@ -36,40 +36,31 @@ final class TimeEntry {
 
     func select(_ next: Int) { _ = state.select(next) }
 
-    func key(_ name: String, back: Bool) {
-        switch name {
-        case "left": select(state.neighbor(right: false))
-        case "right": select(state.neighbor(right: true))
-        case "tab": select(state.neighbor(right: !back))
-        default: break
-        }
+    func key(_ name: String, back: Bool, busy: Bool) -> LoomTimePickerState.Key {
+        let key = LoomTimePickerState.key(name, shift: back, busy: busy, enabled: element?.style.disabled == false)
+        if case let .move(right) = key { _ = state.select(state.neighbor(right: right)) }
+        return key
     }
 
-    func type(_ text: String) -> Value? {
-        guard text.count == 1, let digit = text.first?.wholeNumberValue, digit < 10, let entry = state.type(digit) else { return nil }
-        if entry.advances { select(state.neighbor(right: true)) }
-        return apply(entry.time)
+    func type(_ text: String, busy: Bool) -> Value? {
+        state.typeText(text, busy: busy, enabled: element?.style.disabled == false)?.value
     }
 
-    func adjust(_ part: Int, _ action: Access.Action, to value: Double) -> Value? {
+    func adjust(_ part: Int, _ action: Access.Action, to value: Double, busy: Bool) -> Value? {
+        let enabled = element?.style.disabled == false
         switch action {
-        case .increment: return state.adjust(part, up: true).map(apply)
-        case .decrement: return state.adjust(part, up: false).map(apply)
-        case .edit: return state.enter(value, in: part).map(apply)
+        case .increment: return state.step(part, up: true, busy: busy, enabled: enabled)?.value
+        case .decrement: return state.step(part, up: false, busy: busy, enabled: enabled)?.value
+        case .edit: return state.setField(value, in: part, busy: busy, enabled: enabled)?.value
         default: return nil
         }
-    }
-
-    private func apply(_ time: LoomTimeValue) -> Value {
-        state.apply(time)
-        return time.value
     }
 }
 
 extension Access {
     func timeFields(_ e: Element) -> [Node] {
         let s = e.style, time = LoomTimeValue(s.markers), pose = place(e), active = timeEntry?.element === e ? timeEntry?.index : nil
-        let speech = LoomTimePickerSpeech(time, label: s.accessibilityLabel) { strings[$0] }
+        let speech = LoomTimePickerSpeech(time, label: s.accessibilityLabel, localized: screen.localized)
         let picker = Node(element: e, screen: screen, role: .group, frame: pose.bounds(CGRect(origin: .zero, size: e.frame.size)), label: speech.label,
                           value: speech.value, help: s.accessibilityHelp, enabled: !s.disabled, allowed: .reveal)
         return [picker] + TimeLayout(e, type).fields.enumerated().map { index, field in

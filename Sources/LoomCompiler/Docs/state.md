@@ -226,3 +226,31 @@ If a host suspends sources during a start or cancel callback, that ends the curr
     Text(formatDate(now, "time"))
 
 A source keeps a slot in sync with live data while the screen is open. When an argument's value changes, the source restarts with the new value. Values and queued events from a stopped subscription are discarded. `motion.reduced()`, `time.now(ms)`, `time.tick(…)` and `time.frame()` are engine sources; `loomc docs libraries` lists them all.
+
+### A clock nothing reads
+
+`time.now` and `time.tick` run until the screen closes, unless their last argument, `running`, is false or a tick reaches a limit above 0. When nothing on the screen reads the value, every tick wakes the app for nothing and uses its battery. `loomc check` warns about it:
+
+<!-- fragment -->
+```loom
+import time
+state seconds = 0 from time.tick(1000)
+on save() { if seconds < 60 { emit("saved") } }
+Button("Save") { emit("save") }
+```
+
+Read the time in the action that needs it and remove the state. In an app document `time.media()` measures elapsed time. For the date use your host's current-time function, if it has one.
+
+```loom
+import time
+state opened = 0
+on appear() { opened = time.media() }
+on save() { if time.media() - opened < 60 { emit("saved") } }
+Button("Save") { emit("save") }
+```
+
+Otherwise let the clock run only while it is needed: `time.now(1000, open)`, or `time.tick(1000, 0, 0, open)`, which keeps its count while it is stopped. The arguments go by position and a label is ignored: `time.tick(1000, running: open)` sets the limit.
+
+A view and its actions, `on change` and another source count as reading the clock. So does a handler with a timer or an `await`, and every handler that a timer, an action with an `await` or `.onChange(of:)` calls through `emit`.
+
+A host that reads the state from its own code, or a `.test.loom` file that does, isn't seen. A clock that is right on purpose says so with `true`: `time.now(1000, true)` or `time.tick(1000, 0, 0, true)`.

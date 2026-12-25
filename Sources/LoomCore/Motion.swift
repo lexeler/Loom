@@ -587,3 +587,63 @@ public struct LoomSpringCurve: Hashable {
         return min(limit, max(0, time + step))
     }
 }
+
+extension LoomCurve {
+    public static func matched(styleCurve: LoomCurve?, styleDuration: Double, limit: Double = .infinity, updateCurve: LoomCurve?, updateDuration: Double) -> LoomCurve {
+        if let styleCurve { return styleCurve }
+        if styleDuration > 0 { return LoomCurve(kind: .timing("default"), duration: min(styleDuration, limit), delay: 0) }
+        return updateCurve ?? LoomCurve(kind: .timing("easeOut"), duration: updateDuration, delay: 0)
+    }
+}
+
+public struct LoomMatchedViews<Place> {
+    private typealias Noted = (id: String, link: ElementLink, place: Place)
+
+    private weak var root: Element?
+    private var shown: [Noted] = []
+    private var before: [Noted] = []
+    private var left: [String: Noted] = [:]
+    private var hasLeft = false
+    private var taken: [ObjectIdentifier: ElementLink] = [:]
+
+    public init() {}
+
+    public var isEmpty: Bool { before.isEmpty }
+
+    public mutating func begin(_ root: Element, leaving: Bool) {
+        if !leaving { taken.removeAll(keepingCapacity: true) }
+        self.root = root
+        swap(&shown, &before)
+        shown.removeAll(keepingCapacity: true)
+        left.removeAll(keepingCapacity: true); hasLeft = false
+    }
+
+    public mutating func note(_ e: Element, _ place: Place) { shown.append((id: e.style.matchedGeometry, link: e.link, place: place)) }
+
+    public mutating func addLeft(_ e: Element, _ place: Place) { if !e.style.matchedGeometry.isEmpty { before.append((id: e.style.matchedGeometry, link: e.link, place: place)) } }
+
+    public mutating func take(_ id: String) -> Place? {
+        guard !id.isEmpty, !before.isEmpty else { return nil }
+        if !hasLeft {
+            hasLeft = true
+            for noted in before where !isInside(noted.link.element) { left[noted.id] = noted }
+        }
+        guard let noted = left.removeValue(forKey: id) else { return nil }
+        taken[ObjectIdentifier(noted.link)] = noted.link
+        return noted.place
+    }
+
+    public func isTaken(_ e: Element) -> Bool { taken[ObjectIdentifier(e.link)] != nil }
+
+    public mutating func clear() {
+        root = nil
+        shown.removeAll(keepingCapacity: true); before.removeAll(keepingCapacity: true)
+        left.removeAll(keepingCapacity: true); taken.removeAll(keepingCapacity: true); hasLeft = false
+    }
+
+    private func isInside(_ e: Element?) -> Bool {
+        guard var top = e else { return false }
+        while let parent = top.parent { top = parent }
+        return top === root
+    }
+}

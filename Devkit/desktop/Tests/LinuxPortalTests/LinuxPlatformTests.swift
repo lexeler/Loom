@@ -195,6 +195,27 @@ final class LinuxPlatformTests: XCTestCase {
         XCTAssertTrue([nil, 16].contains(HostAddress.current()?.count))
     }
 
+    func testTheObserverRetriesWhenTheRouteChangesAfterThePortalSignal() {
+        let bus = DesktopPortal(), cable = Data([10, 0, 0, 2]), radio = Data([192, 168, 1, 7])
+        var reads = 0
+        let platform = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle(), address: {
+            guard Thread.isMainThread else { XCTFail("Unexpected retry outside the observer queue"); return nil }
+            reads += 1
+            return reads < 4 ? cable : radio
+        })
+        let changed = expectation(description: "new route")
+        var addresses: [Data?] = []
+        let observation = platform.network.observePath(on: .main) { path in
+            addresses.append(path.address)
+            if path.address == radio { changed.fulfill() }
+        }
+        defer { observation.cancel() }
+        settle()
+        bus.networkChanged?()
+        wait(for: [changed], timeout: 10)
+        XCTAssertEqual(addresses, [cable, radio])
+    }
+
     func testAppearanceAndReducedMotionFollowThePortal() {
         let bus = DesktopPortal()
         bus.settings = PortalAppearanceSnapshot(colorScheme: 1, accentColor: PortalRGB(red: 0.25, green: 0.5, blue: 1), enableAnimations: false)
@@ -227,6 +248,54 @@ final class LinuxPlatformTests: XCTestCase {
         XCTAssertEqual(events, ["appearance", "motion"])
         XCTAssertEqual(application.effectiveAppearance, .dark)
         XCTAssertTrue(accessibility.reduceMotion)
+    }
+
+    func testTheScreenReaderIsReportedAndHearsAnnouncements() {
+        for portal in [DesktopPortal(), nil] {
+            var isRunning = true, changed: (() -> Void)?, spoken: [String] = []
+            let assistive = HostAssistive(screenReader: { isRunning }, start: { changed = $0 }, stop: {}, announce: { spoken.append($1) })
+            let accessibility = LinuxPlatform(portal: portal, notifications: nil, monitors: nil, idle: idle(), assistive: assistive).accessibility
+            XCTAssertTrue(accessibility.voiceOverEnabled)
+            accessibility.announce(" New message\n")
+            XCTAssertEqual(spoken, ["New message"])
+
+            var events: [String] = []
+            let reader = accessibility.observeAssistiveTechnology { events.append("reader") }
+            let display = accessibility.observeDisplayOptions { events.append("display") }
+            isRunning = false
+            let told = expectation(description: "told")
+            DispatchQueue.global().async {
+                changed?()
+                told.fulfill()
+            }
+            wait(for: [told], timeout: 5)
+            settle()
+            XCTAssertEqual(events, ["reader"])
+            XCTAssertFalse(accessibility.voiceOverEnabled)
+            accessibility.announce("Nobody listens")
+            XCTAssertEqual(spoken, ["New message"])
+            reader.cancel()
+            display.cancel()
+        }
+    }
+
+    func testHighContrastReducesTransparency() {
+        let bus = DesktopPortal()
+        let accessibility = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle()).accessibility
+        XCTAssertFalse(accessibility.reduceTransparency)
+        XCTAssertFalse(accessibility.voiceOverEnabled)
+        var changes = 0
+        let observation = accessibility.observeDisplayOptions { changes += 1 }
+        defer { observation.cancel() }
+        bus.highContrast = true
+        settle()
+        XCTAssertTrue(accessibility.reduceTransparency)
+        XCTAssertFalse(accessibility.reduceMotion)
+        XCTAssertEqual(changes, 1)
+        bus.highContrast = false
+        settle()
+        XCTAssertFalse(accessibility.reduceTransparency)
+        XCTAssertEqual(changes, 2)
     }
 
     func testWithoutAPortalTheAppearanceComesFromTheInstalledPlatform() {
@@ -287,7 +356,14 @@ final class LinuxPlatformTests: XCTestCase {
         func observe(_ handler: @escaping (StatusNotifierEvent) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
     }
 
-    private final class DesktopPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus, PortalNetworkBus {
+    private final class DesktopPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus, PortalNetworkBus, PortalContrastBus {
+        var highContrast = false { didSet { contrastChanged?() } }
+        private var contrastChanged: (() -> Void)?
+        func observeContrast(_ handler: @escaping () -> Void) -> PlatformObservation {
+            contrastChanged = handler
+            return PlatformBlockObservation { [weak self] in self?.contrastChanged = nil }
+        }
+
         var status: PortalNetworkStatus? = PortalNetworkStatus(isAvailable: true, isMetered: false, connectivity: 4)
         var networkChanged: (() -> Void)?
 

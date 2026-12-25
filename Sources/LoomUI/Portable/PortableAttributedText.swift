@@ -7,7 +7,7 @@ public final class LoomAttributedText: LoomHostView {
     private let registry: LoomHostText
     private let loom: LoomView
     private let alignment: TextSystem.AttributedTextAlignment
-    private var source: (text: LoomCoreTextBackend.Label, width: CGFloat, lineLimit: Int)?
+    private var source: (text: LoomCoreTextBackend.Label, width: CGFloat, lineLimit: Int, alignment: TextSystem.AttributedTextAlignment)?
     private var linkValues: [Any] = []
     public var displayedText: String? { source?.text.string }
     public var onLink: ((Any) -> Void)? { didSet { showRole() } }
@@ -29,9 +29,18 @@ public final class LoomAttributedText: LoomHostView {
         }
     }
 
+    public func setContentFilter(_ filter: LoomHostTextContentFilter?) {
+        guard loom.theme.hostTextContentFilter?.id != filter?.id else { return }
+        loom.theme.hostTextContentFilter = filter
+    }
+
     public func update(_ text: LoomCoreTextBackend.Label, width: CGFloat, lineLimit: Int) {
-        if let source, source.text == text, source.width == width, source.lineLimit == lineLimit { return }
-        source = (text, width, lineLimit)
+        update(text, width: width, lineLimit: lineLimit, alignment: alignment)
+    }
+
+    public func update(_ text: LoomCoreTextBackend.Label, width: CGFloat, lineLimit: Int, alignment: TextSystem.AttributedTextAlignment) {
+        if let source, source.text == text, source.width == width, source.lineLimit == lineLimit, source.alignment == alignment { return }
+        source = (text, width, lineLimit, alignment)
         let linked = text.extractingLinks()
         linkValues = linked.values
         let layout = linked.label.layout(width: max(width, .leastNonzeroMagnitude), lineLimit: lineLimit, alignment: alignment)
@@ -49,7 +58,10 @@ public final class LoomAttributedText: LoomHostView {
         loom.updateNow()
     }
 
-    public func resize(_ width: CGFloat) { source.map { update($0.text, width: width, lineLimit: $0.lineLimit) } }
+    public func resize(_ width: CGFloat) {
+        guard let source else { return }
+        update(source.text, width: width, lineLimit: source.lineLimit, alignment: source.alignment)
+    }
 
     private func showRole() {
         loom.runtime.set(LoomAttributedTextDocument.Slot.role, LoomAttributedTextDocument.role(hasLinks: LoomAttributedTextDocument.hasLinks(isHandled: onLink != nil, count: linkValues.count)))
