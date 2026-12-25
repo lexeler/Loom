@@ -61,7 +61,6 @@ public extension LoomView {
     }
 
     func setAccessibilityParent(_ parent: LoomHostView?) { accessibility.parent = parent }
-    func setAccessibilityLabel(_ label: String?) { accessibility.label = label }
     func setAccessibilityValue(_ value: Any?) { accessibility.value = value }
     func setAccessibilityHelp(_ help: String?) { accessibility.help = help }
     func setAccessibilitySelected(_ selected: Bool) { accessibility.isSelected = selected }

@@ -166,6 +166,62 @@ final class HostedLayerPlaybackTests: XCTestCase {
         XCTAssertTrue(kept.changes.isEmpty)
     }
 
+    private func tileGrid(_ layers: @escaping LoomHostedLayerFactory) throws -> LoomView {
+        try view("""
+        VStack(spacing: 0) {
+            for i in range(64) key i { Media("tile\\(i)").frame(width: 2, height: 2) }
+        }
+        """, layers: layers)
+    }
+
+    func testContentLookupFollowsTheLayerWhenAnotherViewTakesIt() throws {
+        let shared = Player()
+        let grid = try tileGrid { $0.style.image == "tile42" ? shared : Player() }
+        let tiles = grid.elements { $0.kind == .media }
+        XCTAssertEqual(tiles.count, 64)
+        let tile = try XCTUnwrap(tiles.first { $0.style.image == "tile42" })
+        XCTAssertTrue(tiles.reversed().allSatisfy(grid.hostsContent))
+        let other = try view("Media(\"other\")") { _ in shared }
+        let moved = try XCTUnwrap(other.elements { $0.kind == .media }.first)
+        XCTAssertFalse(grid.hostsContent(of: tile))
+        XCTAssertFalse(grid.hostsContent(of: moved))
+        XCTAssertTrue(other.hostsContent(of: moved))
+        grid.updateNow()
+        XCTAssertTrue(tiles.allSatisfy(grid.hostsContent))
+        XCTAssertFalse(other.hostsContent(of: moved))
+    }
+
+    func testContentLookupTracksFilteredAndNativeTilesAcrossUpdates() throws {
+        let grid = try tileGrid { _ in Player() }
+        let tiles = grid.elements { $0.kind == .media }
+        let first = try XCTUnwrap(tiles.first), last = try XCTUnwrap(tiles.last)
+        grid.hostedLayerFilter = { $0 !== first }
+        XCTAssertTrue(tiles.dropFirst().reversed().allSatisfy(grid.hostsContent))
+        XCTAssertFalse(grid.hostsContent(of: first))
+        grid.hostedLayerFilter = { $0 !== last }
+        XCTAssertFalse(grid.hostsContent(of: last))
+        XCTAssertTrue(tiles.dropLast().reversed().allSatisfy(grid.hostsContent))
+        XCTAssertTrue(grid.hostsContent(of: first))
+        let nearEnd = try XCTUnwrap(tiles.dropLast(2).last)
+        XCTAssertTrue(grid.hostsContent(of: nearEnd))
+        let kept = Set(tiles.prefix(20).map(ObjectIdentifier.init))
+        grid.hostedLayerFilter = { kept.contains(ObjectIdentifier($0)) }
+        XCTAssertFalse(grid.hostsContent(of: nearEnd))
+        XCTAssertTrue(tiles.prefix(20).allSatisfy(grid.hostsContent))
+        let small = Set(tiles.prefix(8).map(ObjectIdentifier.init))
+        grid.hostedLayerFilter = { small.contains(ObjectIdentifier($0)) }
+        XCTAssertTrue(tiles.prefix(8).allSatisfy(grid.hostsContent))
+        XCTAssertFalse(tiles.dropFirst(8).contains(where: grid.hostsContent))
+        grid.hostedLayerFilter = nil
+        XCTAssertTrue(tiles.reversed().allSatisfy(grid.hostsContent))
+        grid.hostedLayerFilter = { kept.contains(ObjectIdentifier($0)) }
+        grid.media = { _, _ in LoomViewSlot(LoomHostView(frame: .zero)) }
+        XCTAssertTrue(grid.hostsContent(of: last))
+        grid.media = nil
+        grid.hostedLayers = nil
+        XCTAssertFalse(tiles.contains(where: grid.hostsContent))
+    }
+
     func testReusedPlayerIgnoresEventsFromItsOldMount() throws {
         let player = Player()
         let view = try view("""

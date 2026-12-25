@@ -19,6 +19,19 @@ final class TextSelectionTests: XCTestCase {
         for unit in [TextSelection.Unit.character, .word, .paragraph, .whole] { XCTAssertEqual(TextSelection.span("", 4, unit), 0..<0) }
     }
 
+    func testSharedParagraphAndCopyBoundaries() {
+        let text = "one\r\n🙂 two\n"
+        XCTAssertEqual(TextSelection.part(text, TextSelection.span(text, 1, .paragraph)), "one\r")
+        XCTAssertEqual(TextSelection.span(text, 4, .paragraph), 5..<5)
+        XCTAssertEqual(TextSelection.part(text, TextSelection.span(text, 6, .word)), "🙂")
+        XCTAssertEqual(TextSelection.part(text, TextSelection.span(text, 10, .paragraph)), "🙂 two")
+        XCTAssertEqual(TextSelection.span(text, text.utf8.count, .paragraph), text.utf8.count..<text.utf8.count)
+        XCTAssertEqual(TextSelection.span("don't", 3, .word), 0..<5)
+        XCTAssertEqual(TextSelection.span("word", 4, .word), 4..<4)
+        XCTAssertEqual(TextSelection.part(text, 6..<9), "")
+        XCTAssertEqual(TextSelection.part(text, 0..<Int.max), "")
+    }
+
     func testADoubleClickSelectsTheWordUnderThePointerInBothDirections() throws {
         prepareDesktopText()
         let size = CGSize(width: 400, height: 100)
