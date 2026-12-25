@@ -510,7 +510,7 @@ final class ChartMathTests: XCTestCase {
         formatter.dateFormat = "HH:mm"
         XCTAssertEqual(ChartMath.formatXLabel(timestamp, format: .minutes5), formatter.string(from: date))
         XCTAssertEqual(ChartMath.formatDetailDate(timestamp, zoomed: true), formatter.string(from: date))
-        formatter.dateFormat = "MMM d"
+        formatter.setLocalizedDateFormatFromTemplate("MMMd")
         XCTAssertEqual(ChartMath.formatXLabel(timestamp, format: .day), formatter.string(from: date))
         formatter.dateStyle = .medium
         XCTAssertEqual(ChartMath.formatDetailDate(timestamp), formatter.string(from: date))

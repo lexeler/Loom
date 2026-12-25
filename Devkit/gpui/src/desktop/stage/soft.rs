@@ -8,6 +8,7 @@ mod stretch;
 pub(super) use below::{mix_below, paint_below};
 pub(in crate::desktop) use below::{Look, Place, Texels};
 pub(super) use flat::{cut_corners, flatten};
+use still::EDGE_CELLS;
 use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, layer, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
     blend::{self, Blend, Tint},
@@ -176,6 +177,7 @@ pub(super) struct Layers {
     held: FastMap<Vec<u32>, Held<Arc<RenderImage>>>,
     turned: FastMap<Vec<u32>, Held<(u64, Rc<EffectImage>)>>,
     canvases: FastMap<Vec<u32>, Canvas>,
+    flats: FastMap<Vec<u32>, still::Flat>,
     is_moving: bool,
     sources: Sources,
     glyphs: Glyphs,
@@ -271,6 +273,7 @@ impl Layers {
         self.lenses.sweep();
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
         self.canvases.retain(|_, canvas| std::mem::take(&mut canvas.used));
+        self.flats.retain(|_, flat| std::mem::take(&mut flat.used));
         self.sources.sweep();
         self.glyphs.retain(|_, glyph| std::mem::take(&mut glyph.used));
     }
@@ -637,6 +640,10 @@ impl Group {
     }
 
     fn draw_sized(&self, size: [u32; 2], resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
+        self.draw_within(&[], size, resolution, drawn, sources, glyphs, detailed)
+    }
+
+    fn draw_within(&self, cells: &[[i32; 4]], size: [u32; 2], resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
         if self.mixed_area(resolution) > MIXED_AREA {
             return None;
         }
@@ -646,12 +653,14 @@ impl Group {
         let [x, y] = self.start.unwrap_or_default();
         let view = Transform::from_row(sx, 0., 0., sy, -left * sx - x as f32, -top * sy - y as f32);
         let near = self.start.map(|_| rect(left + (x - 1) as f32 / sx, top + (y - 1) as f32 / sy, (size[0] + 2) as f32 / sx, (size[1] + 2) as f32 / sy));
+        let areas: Vec<_> = cells.iter().map(|[l, t, r, b]| rect(left + (l - EDGE_CELLS) as f32 / sx, top + (t - EDGE_CELLS) as f32 / sy, (r - l + 2 * EDGE_CELLS) as f32 / sx, (b - t + 2 * EDGE_CELLS) as f32 / sy)).collect();
+        let is_far = |area: &Bounds<Pixels>| near.is_some_and(|near| !near.intersects(area)) || !cells.is_empty() && !areas.iter().any(|near| near.intersects(area));
         let mut mask: Option<(Bounds<Pixels>, Mask)> = None;
         let mut kept: Vec<Pixmap> = Vec::new();
         let is_sharp = self.is_sharp && resolution > 0.;
         let place = |bounds: &Bounds<Pixels>| if is_sharp { as_painted(*bounds, resolution) } else { *bounds };
         for ((clip, part), area) in self.parts.iter().zip(&self.areas) {
-            if near.is_some_and(|near| !near.intersects(area)) && !matches!(part, Part::Layer(..)) {
+            if is_far(area) && !matches!(part, Part::Layer(..)) {
                 continue;
             }
             let clip = &if is_sharp { layer::whole_pixels(*clip, resolution) } else { *clip };
@@ -701,7 +710,7 @@ impl Group {
                     let reach = blur::REACH * sigma;
                     let place = [area[0] - reach, area[1] - reach, area[2] + reach, area[3] + reach];
                     let is_stamped = sources.shadow([area[2] - area[0], area[3] - area[1]], sides(radii), *sigma, *color, resolution, |map_of_shadow| {
-                        stamp(&mut map, map_of_shadow, place, place, [0.; 4], 1., view, mask);
+                        stamp(&mut map, map_of_shadow, place, place, [0.; 4], 1., view, mask, cells);
                     });
                     if !is_stamped {
                         let mut path = PathBuilder::new();
@@ -716,7 +725,7 @@ impl Group {
                     let most = if detailed { (side as u32).clamp(blur::SOURCE_SIDE, MAX_TURNED_SIDE as u32).next_power_of_two() } else { blur::SOURCE_SIDE };
                     let source = source(sources, data, most)?;
                     let area = edges(&bounds.intersect(image));
-                    stamp(&mut map, source, edges(image), area, sides(radii), *opacity, view, mask);
+                    stamp(&mut map, source, edges(image), area, sides(radii), *opacity, view, mask, cells);
                 }
                 Part::Blend(blend, bounds, radii, ink) => {
                     let [l, t, r, b] = edges(bounds);
@@ -924,13 +933,13 @@ fn emoji(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> 
     Some((Bounds::new(place.origin, size), pixels))
 }
 
-fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32; 4], radii: [f32; 4], opacity: f32, view: Transform, mask: Option<&Mask>) {
+fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32; 4], radii: [f32; 4], opacity: f32, view: Transform, mask: Option<&Mask>, cells: &[[i32; 4]]) {
     let (across, down) = ((r - l) / picture.width() as f32, (b - t) / picture.height() as f32);
     let mut path = PathBuilder::new();
     rounded(&mut path, area, radii);
     let Some(path) = path.finish().and_then(|path| path.transform(view)) else { return };
     let place = Transform::from_row(across, 0., 0., down, l, t).post_concat(view);
-    let (path, rule) = stretch::stretch(map, picture, place, opacity, mask, &path, radii, view).map_or((path, FillRule::Winding), |rim| (rim, FillRule::EvenOdd));
+    let (path, rule) = stretch::stretch(map, picture, place, opacity, mask, &path, radii, view, cells).map_or((path, FillRule::Winding), |rim| (rim, FillRule::EvenOdd));
     let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, opacity, place);
     map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, rule, Transform::identity(), mask);
 }
@@ -1257,7 +1266,7 @@ impl FillChain<'_> {
         let [w, h] = size;
         let mut destination = Pixmap::new(w, h)?;
         let area = [0., 0., w as f32, h as f32];
-        stamp(&mut destination, source, area, area, [0.; 4], 1., Transform::identity(), None);
+        stamp(&mut destination, source, area, area, [0.; 4], 1., Transform::identity(), None, &[]);
         Some(destination)
     }
 

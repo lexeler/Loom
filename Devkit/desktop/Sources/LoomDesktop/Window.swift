@@ -85,6 +85,7 @@ enum Desktop {
 }
 
 func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
+    defer { RunLoopAlarm.follow() }
     let size = CGSize(width: Double(width), height: Double(height))
     Desktop.size = size
     if let draw = Desktop.draw { return draw(Double(scale)) }
@@ -101,6 +102,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
 }
 
 func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
+    defer { RunLoopAlarm.follow() }
     if kind == 4 {
         Desktop.stage?.settlePress()
         Desktop.screen?.settlePress()
@@ -128,6 +130,7 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
 }
 
 func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
+    defer { RunLoopAlarm.follow() }
     if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
     Desktop.leavePopovers(at: p)
@@ -137,6 +140,7 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
 }
 
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
+    defer { RunLoopAlarm.follow() }
     if kind == 0, Int(code) < Screen.keys.count {
         let name = Screen.keys[Int(code)]
         if PointerLock.takesKey(name, modifiers: modifiers) { return }
@@ -170,6 +174,7 @@ private func cancelHostScroll() {
 func listen() {
     Desktop.followWindows()
     loom_host_text_input({ kind, session, start, end, text, from, to in
+        defer { RunLoopAlarm.follow() }
         let range = span(start, end), text = String(cString: text), selected = span(from, to)
         if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected) == true { return }
         Desktop.screen?.edit(kind, session: session, range: range, text: text, selected: selected)
@@ -181,6 +186,7 @@ func listen() {
         return (Desktop.stage?.index(session, point) ?? Desktop.screen?.index(session, point)).map(UInt32.init) ?? .max
     })
     loom_host_on_drop({ Desktop.screen?.files.append(String(cString: $0)) }, { kind, x, y in
+        defer { RunLoopAlarm.follow() }
         let p = CGPoint(x: Double(x), y: Double(y))
         switch kind {
         case 0: Desktop.screen?.dragFiles(to: p)
@@ -189,6 +195,7 @@ func listen() {
         }
     })
     loom_host_access { id, part, action, value, text in
+        defer { RunLoopAlarm.follow() }
         Desktop.screen?.perform(id, part: part, action: action, value: value, text: String(cString: text))
     }
     loom_host_on_key_up { Desktop.screen?.keyUp(String(cString: $0)) }

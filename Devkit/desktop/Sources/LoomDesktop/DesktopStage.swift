@@ -878,6 +878,7 @@ final class DesktopStage: LoomWindowSystem {
             hoveredPane = nil
             return false
         }
+        if kind == 1, Self.announcePress(button, at: p, in: window) { return true }
         if hoveredPane !== hit { screen.exit() }
         hoveredPane = hit
         if kind == 1 {
@@ -953,6 +954,12 @@ final class DesktopStage: LoomWindowSystem {
         guard !scrolling, let pane = pane(at: p) else { return false }
         pane.scroll(at: pane.convert(p, from: nil), dx: dx, dy: dy, modifiers: modifiers)
         return true
+    }
+
+    @discardableResult
+    static func announcePress(_ button: UInt32, at p: CGPoint, in window: LoomViewWindow) -> Bool {
+        guard button < 2 else { return false }
+        return window.announce(Input(button == 1 ? .secondaryDown : .primaryDown, in: window, at: p))
     }
 
     func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {

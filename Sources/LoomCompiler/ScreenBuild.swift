@@ -132,7 +132,7 @@ public enum LoomScreenBuild {
             throw Failure(description: "\(file.path): error: \(error)")
         }
         #endif
-        let data = document.encoded()
+        let data = document.withoutUnusedExpressions().encoded()
         do {
             _ = try Document(data: data, limits: .bundled)
         } catch {

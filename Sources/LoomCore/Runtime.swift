@@ -1682,9 +1682,11 @@ public final class LoomRuntime {
 
     private var changedSlots = SlotSet()
     private var activeSlotChanges = SlotSet()
+    private var slotNodes: [Int: Int] = [:]
 
     private func noteChangedSlot(_ slot: Int) {
         actionEffects &+= 1
+        if !slotNodes.isEmpty { slotNodes[slot] = nil }
         var set = SlotSet()
         swap(&set, &changedSlots)
         set.insert(slot)
@@ -3590,6 +3592,7 @@ public final class LoomRuntime {
         if let mainState = offMainMain, !mainState.suppressInvalidation { invalidateOffMainSlot(slot, mainState) }
 
         if needsFullReconcile {
+            slotNodes[slot] = nil
             invalidateListState(slot: slot, fields: field.map { [$0] })
             return true
         }
@@ -4232,17 +4235,11 @@ public final class LoomRuntime {
         editList(slot: slot, written: written, removed: old, added: item) { $0[i] = item }
     }
 
-    private func checkedCopy(_ slot: Int, _ mutate: (inout [Value]) -> Void) -> [Value] {
-        guard case var .list(l) = slots[slot] else { return [] }
-        mutate(&l)
-        return l
-    }
-
     private func editList(slot: Int, written: Value, removed: Value?, added: Value?, _ mutate: (inout [Value]) -> Void) {
         guard !isPreparingLazyRowResource, slot >= 0, slot < slots.count, listCount(slot) != nil else { return }
         #if DEBUG || LOOM_DIAGNOSTICS
-        if diagnostics != nil {
-            let l = checkedCopy(slot, mutate)
+        if diagnostics != nil, case var .list(l) = slots[slot] {
+            mutate(&l)
             if added == nil || admitsEdit(written, .list(l)) { set(slot: slot, .list(l)) }
             return
         }
@@ -4261,16 +4258,13 @@ public final class LoomRuntime {
                 return
             }
         }
-        if let added, trust < .app || written.isCollection {
-            let nodes = LoomRuntimeLimits.itemNodes(added)
-            if let removed {
-                if nodes > LoomRuntimeLimits.itemNodes(removed) {
-                    guard LoomRuntimeLimits.admits(.list(checkedCopy(slot, mutate))) else { return }
-                }
-            } else {
-                guard nodes < LoomRuntimeLimits.valueNodes,
-                      LoomRuntimeLimits.consumed(slots[slot]) <= LoomRuntimeLimits.valueNodes - nodes else { return }
-            }
+        let charged = added != nil && (trust < .app || written.isCollection)
+        var nodes = charged || added == nil || removed == nil ? slotNodes[slot] : nil
+        if charged || nodes != nil {
+            let growth = (added.map(LoomRuntimeLimits.itemNodes) ?? 0) - (removed.map(LoomRuntimeLimits.itemNodes) ?? 0)
+            if nodes == nil, growth > 0 { nodes = LoomRuntimeLimits.consumed(slots[slot]) }
+            nodes = nodes.map { $0 + growth }
+            if charged, growth > 0, let nodes, nodes > LoomRuntimeLimits.valueNodes { return }
         }
         var value = Value.null
         swap(&value, &slots[slot])
@@ -4290,6 +4284,7 @@ public final class LoomRuntime {
         invalidateListState(slot: slot, fields: nil)
         slots[slot] = .list(l)
         noteChangedSlot(slot)
+        if let nodes { slotNodes[slot] = nodes }
         if wasClean { delegate?.loomRuntimeNeedsFlush(self) }
     }
 

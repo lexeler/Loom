@@ -7,6 +7,25 @@ final class ShaderMachineTests: XCTestCase {
         try LoomShaderMachine(try LoomShaderLanguage.compile(source, name: "s"))
     }
 
+    func testTheCostCountsEveryStatementAndCall() throws {
+        func cost(_ body: String) throws -> Double { try machine("static float4 keep(float4 v) { return v; } LOOM_FILL(s) { float4 a = 1, b = 0; bool on = true; \(body) return half4(a); }").cost }
+        let empty = try cost(""), line = "a = b; b = a; if (on) { a = b; } "
+        XCTAssertGreaterThanOrEqual(try cost(line) - empty, 16)
+        XCTAssertGreaterThanOrEqual(try cost("for (int i = 0; i < 1000; i++) { \(line) }") - empty, 16_000)
+        XCTAssertGreaterThanOrEqual(try cost("for (int i = 0; i < 1000; i++) { a = keep(b); }") - empty, 10_000)
+        let identity = "float4x4 m = float4x4(float4(1, 0, 0, 0), float4(0, 1, 0, 0), float4(0, 0, 1, 0), float4(0, 0, 0, 1)); ", made = try cost(identity)
+        XCTAssertGreaterThanOrEqual(try cost(identity + "m = m * m;") - made, 64)
+        XCTAssertGreaterThanOrEqual(try cost(identity + "a.x = determinant(m);") - made, 100)
+    }
+
+    func testTheDeterminantOfFourColumns() throws {
+        let m = try machine("LOOM_FILL(s) { return half4(determinant(float4x4(u.args[0], u.args[1], u.args[2], u.args[3]))); }")
+        for (columns, expected) in [([[1, 2, 3, 4], [5, 6, 7, 8], [2, 6, 4, 8], [3, 1, 1, 2]], 72), ([[2, 0, 0, 0], [0, 3, 0, 0], [0, 0, 4, 0], [0, 0, 0, 5]], 120), ([[0, 1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], -1)] as [([[Float]], Float)] {
+            for (i, column) in columns.enumerated() { m.setArgument(i, SIMD4(column)) }
+            XCTAssertEqual(m.run().x, expected, accuracy: 0.001)
+        }
+    }
+
     func testControlFlowCallsAndArrays() throws {
         let m = try machine("""
         constant float weights[4] = {1, 2, 3, 4};

@@ -81,11 +81,16 @@ pub(super) fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn:
         if turn.is_some() && let Some(canvas) = s.layers.canvases.get_mut(&key[..content]) {
             canvas.used = true;
         }
+        s.layers.stay(&key);
         s.layers.put_scratch_key(key);
         return Some(image);
     }
     let known = turn.and_then(|_| s.layers.canvases.remove(&key[..content])).map(|canvas| canvas.map);
-    let map = known.or_else(|| group.draw_sized(size, scale, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true));
+    let is_kept = turn.is_none() && clips.is_empty() && !s.is_single;
+    let map = known.or_else(|| match is_kept {
+        true => s.layers.draw_kept(group, &key, scale, size),
+        false => group.draw_sized(size, scale, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true),
+    });
     let image = map.and_then(|mut map| {
         let view = Transform::from_row(resolution, 0., 0., resolution, -left * resolution, -top * resolution);
         let mask = if clips.is_empty() { None } else { Some(cut_mask([width, height], clips, view)?) };

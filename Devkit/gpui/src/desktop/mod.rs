@@ -16,6 +16,8 @@ mod capabilities;
 #[cfg(target_os = "windows")]
 mod hello;
 #[cfg(target_os = "windows")]
+mod passkey_creation;
+#[cfg(target_os = "windows")]
 mod clipboard;
 #[cfg(target_os = "windows")]
 mod dialogs;
@@ -155,6 +157,8 @@ mod webkit;
 mod window;
 #[cfg(target_os = "windows")]
 mod window_handle;
+#[cfg(target_os = "windows")]
+mod windows_microphone;
 #[cfg(target_os = "windows")]
 mod workspace;
 

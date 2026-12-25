@@ -413,12 +413,14 @@ final class GPUILayerTracks {
     private let looks: [Track]
     private let pictures: [AnyObject?]
     private let outlines: [GPUIOutline]
+    let readings: [GPUIAnimationReading]
 
-    init?(_ all: [Track], pictures: [AnyObject?] = [], outlines: [GPUIOutline] = [], transform: LoomTransform3D? = nil) {
+    init?(_ all: [Track], pictures: [AnyObject?] = [], outlines: [GPUIOutline] = [], transform: LoomTransform3D? = nil, readings: [GPUIAnimationReading] = []) {
         looks = all.filter(\.target.isLook)
         tracks = looks.isEmpty ? all : all.filter { !$0.target.isLook }
         self.pictures = pictures
         self.outlines = outlines
+        self.readings = readings
         let turns = tracks.contains { $0.target == .rotation }
         guard !turns || !tracks.contains(where: { $0.target.scales && $0.target != .scale }) else { return nil }
         guard let transform, tracks.contains(where: { $0.target.isTransform }), !transform.isIdentity else { return }

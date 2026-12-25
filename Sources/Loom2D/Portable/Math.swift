@@ -36,6 +36,7 @@ public typealias V2 = SIMD2<Float>
 }
 
 @inline(__always) func nlerpRotation(_ a: V2, _ b: V2, _ t: Float) -> V2 { normalize(a + (b - a) * t) }
+@inline(__always) func evenRotation(_ a: V2, _ b: V2, _ t: Float) -> V2 { mulRot(a, rotation(relativeAngle(b, a) * t)) }
 
 public struct P2Transform: Equatable {
     public var p: V2

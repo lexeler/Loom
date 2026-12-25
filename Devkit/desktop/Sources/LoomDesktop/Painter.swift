@@ -713,6 +713,7 @@ final class Painter {
         if look.holdsBody, isUnseen(e) { return }
         if holdsRaised, !raised, e.style.aboveNatives, !drawsGone {
             spoil()
+            if canvas.isFlat, canvas.place.isStraight { needsWindow = true }
             held.append(Held(element: e, canvas: canvas, visible: visible, clips: heldClips))
             return
         }
@@ -851,7 +852,7 @@ final class Painter {
         let turns = !c.t.isEven && (look.blend == nil || !c.t.isStraight)
         func drawsTurned(_ c: Canvas) -> Bool {
             if let bend {
-                let outer = needsWindow, reads = !c.isFlat && c.t.isStraight
+                let outer = needsWindow, reads = !c.isFlat && c.t.isStraight, parts = held.count
                 needsWindow = false
                 let tilted = c.tilted(visible, bounds, bend) { canvas, visible in
                     content(canvas, visible)
@@ -861,6 +862,7 @@ final class Painter {
                 needsWindow = outer || needsWindow
                 if tilted { return true }
                 rewind(seen, scrolled)
+                held.removeSubrange(parts...)
                 if staysInPlace { return false }
             }
             guard turns else { return false }

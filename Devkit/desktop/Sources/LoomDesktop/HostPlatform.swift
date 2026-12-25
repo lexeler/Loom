@@ -43,7 +43,7 @@ extension Desktop {
         WindowsPlatform.makeCameraLayer = { CameraLayer() }
         WindowsPlatform.install()
         running = WindowsPlatform.run
-        loom_host_attend { WindowsPlatform.drain() }
+        loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }
         #endif
         if followsSystem { followSystem() }
         Screen.beep = { Platform.current.sounds.beep() }

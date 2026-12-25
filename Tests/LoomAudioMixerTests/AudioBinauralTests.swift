@@ -57,6 +57,31 @@ private enum RigidSphere {
     }
 }
 
+private struct PlainEar {
+    var past = [Float](repeating: 0, count: 64)
+    var low: Float = 0
+    var place: SIMD2<Float>
+    var step = SIMD2<Float>.zero
+    var goal: SIMD2<Float>
+
+    init(_ place: SIMD2<Float>) { (self.place, goal) = (place, place) }
+
+    mutating func glide(to next: SIMD2<Float>) { (goal, step) = (next, (next - place) * (1 / Float(LoomAudioBinaural.glideFrames))) }
+
+    mutating func hear(_ sample: Float, stepsLeft: Int) -> Float {
+        if stepsLeft > 0 { place = stepsLeft == 1 ? goal : place + step }
+        past.append(sample)
+        let whole = place.x.rounded(.up), t = whole - place.x, at = past.count - 1 - Int(whole)
+        let inner: Float = (2 - t) * t - 1, early: Float = (3 * t - 5) * t * t, late: Float = (4 - 3 * t) * t + 1, outer: Float = (t - 1) * t * t
+        let first: Float = past[at - 1] * (inner * t * 0.5), second: Float = past[at] * ((early + 2) * 0.5)
+        let third: Float = past[at + 1] * (late * t * 0.5), fourth: Float = past[at + 2] * (outer * 0.5)
+        let slope = LoomAudioBearing.soundSpeed / LoomAudioBearing.headRadius / Float(LoomAudioEngine.sampleRate)
+        let heard = (first + second) + (third + fourth), change = (heard - low) * (slope / (1 + slope)), bass = low + change
+        low = bass + change
+        return bass + (heard - bass) * place.y
+    }
+}
+
 final class AudioBinauralTests: XCTestCase {
     private typealias Ears = (left: [Float], right: [Float])
 
@@ -470,6 +495,43 @@ final class AudioBinauralTests: XCTestCase {
                     let sample = samples[block * 400 + index]
                     XCTAssertEqual(sound.left[index], sample * (ramps?.0.next() ?? 0))
                     XCTAssertEqual(sound.right[index], sample * (ramps?.1.next() ?? 0))
+                }
+            }
+        }
+    }
+
+    func testBothEarsGiveTheSamplesOfTheFormulas() {
+        var random = Seeded(state: 11)
+        let listener = LoomAudioListener(position: .zero, forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0))
+        for _ in 0..<20 {
+            func bearing() -> LoomAudioBearing { LoomAudioBearing(to: .random(in: -4...4, using: &random), from: listener) }
+            let start = bearing(), slope = Float(tan(.pi * 4000 / Float(LoomAudioEngine.sampleRate))), pole = slope / (1 + slope)
+            var head = LoomAudioBinaural(), left = PlainEar(start.left), right = PlainEar(start.right)
+            var (rear, rearStep, rearGoal, low, stepsLeft) = (start.rear, Float(0), start.rear, Float(0), 0)
+            var ramp = LoomAudioRamp(0.5), plainRamp = ramp
+            head.reset(to: start, midway: false)
+            for _ in 0..<30 {
+                if Bool.random(using: &random) {
+                    let next = bearing()
+                    head.glide(to: next)
+                    left.glide(to: next.left)
+                    right.glide(to: next.right)
+                    (rearGoal, rearStep, stepsLeft) = (next.rear, (next.rear - rear) * (1 / Float(LoomAudioBinaural.glideFrames)), LoomAudioBinaural.glideFrames)
+                }
+                let level = Float.random(in: 0...2, using: &random), count = Int.random(in: 1...LoomAudioMixer.blockFrames, using: &random)
+                let read = Int.random(in: 0...count, using: &random), voice = (0..<LoomAudioMixer.blockFrames).map { _ in Float.random(in: -1...1, using: &random) }
+                ramp.move(to: level)
+                plainRamp.move(to: level)
+                var block = LoomAudioBlock()
+                head.mix(voice, read, count, gain: &ramp, into: &block)
+                for index in 0..<count {
+                    if stepsLeft > 0 { rear = stepsLeft == 1 ? rearGoal : rear + rearStep }
+                    let sample = (index < read ? voice[index] : 0) + 1e-15, change = (sample - low) * pole, bass = low + change
+                    low = bass + change
+                    let shelved = bass + (sample - bass) * rear, gain = plainRamp.next()
+                    XCTAssertEqual(block.left[index], left.hear(shelved, stepsLeft: stepsLeft) * gain)
+                    XCTAssertEqual(block.right[index], right.hear(shelved, stepsLeft: stepsLeft) * gain)
+                    stepsLeft = max(0, stepsLeft - 1)
                 }
             }
         }

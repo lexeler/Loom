@@ -22,6 +22,7 @@ const CLOSED: u32 = 12;
 const CRASHED: u32 = 13;
 const FOCUSED: u32 = 14;
 const LEFT: u32 = 15;
+const PRESSED: u32 = 16;
 const USER: u32 = 1;
 const REDIRECT: u32 = 2;
 const BODY: u32 = 4;
@@ -95,6 +96,10 @@ impl Client for Bridge {
             Event::Crashed { ended } => send(self.0, CRASHED, 0, ended.into(), none.clone(), none),
             Event::Focused(focused) => send(self.0, FOCUSED, 0, focused.into(), none.clone(), none),
             Event::Left { back } => send(self.0, LEFT, 0, back.into(), none.clone(), none),
+            Event::Pressed { button, x, y } => {
+                let place = u64::from(x as u32) << 32 | u64::from(y as u32);
+                send(self.0, PRESSED, place, button, none.clone(), none);
+            }
         }
     }
 }

@@ -98,6 +98,101 @@ final class NativePlaybackTests: XCTestCase {
         XCTAssertEqual(player.changes, [true, false])
     }
 
+    private final class Preview: LoomHostedArtwork, LoomHostedPlaybackLayer {
+        var onPlaybackEvent: ((Value) -> Void)?
+    }
+
+    func testAddingAndRemovingTheLayerFactoryHandsOffPlaybackImmediately() throws {
+        let player = Player(), preview = Preview()
+        let view = try view("""
+        state status = "idle"
+        ZStack {
+            Media("clip").fillWidth().fillHeight().id("clip").onChange { status = newValue }
+        }.cornerRadius(7).clip()
+        """) { _, _ in player }
+        window.root.addSubview(view)
+        let clip = try XCTUnwrap(view.element(id: "clip"))
+        let native = try XCTUnwrap(view.nativeView(for: clip))
+        XCTAssertEqual(native.cornerRadius, 7)
+        let oldNative = try XCTUnwrap(player.onPlaybackEvent)
+        view.hostedLayers = { _ in preview }
+        XCTAssertNil(view.nativeView(for: clip))
+        XCTAssertEqual(native.cornerRadius, 0)
+        XCTAssertEqual(player.changes, [true, false])
+        XCTAssertTrue(preview.isPlayable)
+        let oldLayer = try XCTUnwrap(preview.onPlaybackEvent)
+        oldLayer(.string("layer"))
+        oldNative(.string("late"))
+        XCTAssertEqual(view.runtime.value(of: "status"), .string("layer"))
+
+        view.hostedLayers = nil
+        XCTAssertNil(preview.attachedHost)
+        XCTAssertFalse(preview.isPlayable)
+        XCTAssertTrue(view.nativeView(for: clip) === player.nativeHost)
+        XCTAssertEqual(native.cornerRadius, 7)
+        XCTAssertEqual(player.changes, [true, false, true])
+        player.onPlaybackEvent?(.string("native"))
+        oldLayer(.string("late"))
+        XCTAssertEqual(view.runtime.value(of: "status"), .string("native"))
+    }
+
+    func testChangingTheFilterOnlyMovesTheAffectedPlayersAndRoutesEachMediaOnce() throws {
+        let a = Player(), b = Player(), c = Player()
+        let first = Preview(), second = Preview()
+        let view = try view("""
+        VStack {
+            Media("a").frame(width: 40, height: 30)
+            Media("b").frame(width: 40, height: 30)
+            Media("c").frame(width: 40, height: 30)
+        }
+        """) { element, _ in ["a": a, "b": b, "c": c][element.style.image] }
+        window.root.addSubview(view)
+        view.hostedLayerFilter = { $0.style.image == "a" }
+        view.hostedLayers = { $0.style.image == "a" ? first : second }
+        XCTAssertTrue(first.isPlayable)
+        XCTAssertEqual(a.changes, [true, false])
+        var visits: [String] = []
+        view.hostedLayerFilter = {
+            visits.append($0.style.image)
+            return $0.style.image == "b"
+        }
+        XCTAssertEqual(visits, ["a", "b", "c"])
+        XCTAssertNil(first.attachedHost)
+        XCTAssertTrue(second.isPlayable)
+        XCTAssertEqual(a.changes, [true, false, true])
+        XCTAssertEqual(b.changes, [true, false])
+        XCTAssertEqual(c.changes, [true])
+        visits.removeAll()
+        view.updateNow()
+        XCTAssertEqual(visits, ["a", "b", "c"])
+        XCTAssertEqual(c.changes, [true])
+    }
+
+    func testReorderingNativeMediaWithAnInsertionAndARemovalKeepsTheOtherPlayers() throws {
+        var made: [String] = []
+        let a = Player(), b = Player(), c = Player(), d = Player()
+        let players = ["a": a, "b": b, "c": c, "d": d]
+        let view = try view("""
+        state rows = ["a", "b", "c"]
+        VStack {
+            for row in rows key row { Media(row).frame(width: 40, height: 30).id(row) }
+        }
+        """) { element, _ in
+            made.append(element.style.image)
+            return players[element.style.image]
+        }
+        window.root.addSubview(view)
+        let removed = try XCTUnwrap(view.element(id: "b"))
+        view.runtime.set("rows", .list([.string("c"), .string("d"), .string("a")]))
+        view.updateNow()
+        XCTAssertEqual(made, ["a", "b", "c", "d"])
+        XCTAssertNil(view.nativeView(for: removed))
+        XCTAssertEqual(b.changes, [true, false])
+        XCTAssertEqual(a.changes, [true])
+        XCTAssertEqual(c.changes, [true])
+        XCTAssertEqual(d.changes, [true])
+    }
+
     func testAPlayerClippedByAScrollViewRunsOnlyWhileInView() throws {
         let player = Player()
         let view = try view("""

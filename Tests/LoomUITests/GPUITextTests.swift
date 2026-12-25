@@ -604,6 +604,25 @@ final class GPUITextTests: XCTestCase {
         }
     }
 
+    func testATextAtANewWidthPlacesOnlyTheLinesThatChanged() throws {
+        let kept = TextSystem(theme: .light)
+        kept.sharedBoxes = nil
+        let text = String(repeating: "AVATAR, office, café and vivid words 😀 in order. ", count: 4)
+        let key = TextKey(text: text, font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
+        var previous: GPUIText?
+        let before = GPUIText.reusedLines
+        for step in 0..<60 {
+            let width = (260 + 60 * sin(CGFloat(step) / 8)).rounded()
+            let box = try XCTUnwrap(kept.box(for: key, width: width))
+            let actual = try renderText(box, reusing: previous)
+            let cold = TextSystem(theme: .light)
+            cold.sharedBoxes = nil
+            assertSameGlyphs(actual, try renderText(try XCTUnwrap(cold.layout(key, width: width, generation: nil))))
+            previous = actual
+        }
+        XCTAssertGreaterThan(GPUIText.reusedLines - before, 10)
+    }
+
     func testPlacedLinesMatchFreshGlyphsWhenDisplayContextChanges() throws {
         let key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
         let attributes: [NSAttributedString.Key: Any] = [

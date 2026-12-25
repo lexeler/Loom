@@ -280,11 +280,6 @@ public enum LoomStandardLibrary {
 
     private static let formatLock = NSLock()
     private static let utcTimeZone = TimeZone(secondsFromGMT: 0) ?? .current
-    private static let utcCalendar: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = utcTimeZone
-        return calendar
-    }()
     private static var cachedLocalTimeZone: TimeZone = .current
     private static var localCalendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -506,33 +501,11 @@ public enum LoomStandardLibrary {
         return Int(localCalendar.startOfDay(for: date).timeIntervalSince1970)
     }
 
+    private static let datePartsShape = LoomShape.builder(["year", "month", "day", "hour", "minute", "second", "weekday", "tzOffset"])
+
     private static func formatDateParts(_ date: Date, utc: Bool) -> Value {
-        let components: DateComponents
-        let offset: Int
-        formatLock.lock()
-        if utc {
-            components = utcCalendar.dateComponents([.year, .month, .day, .hour, .minute, .second, .weekday], from: date)
-            offset = 0
-        } else {
-            let tz = TimeZone.current
-            if cachedLocalTimeZone != tz {
-                cachedLocalTimeZone = tz
-                localCalendar.timeZone = tz
-            }
-            components = localCalendar.dateComponents([.year, .month, .day, .hour, .minute, .second, .weekday], from: date)
-            offset = tz.secondsFromGMT(for: date)
-        }
-        formatLock.unlock()
-        return .record([
-            "year": .int(components.year ?? 1970),
-            "month": .int(components.month ?? 1),
-            "day": .int(components.day ?? 1),
-            "hour": .int(components.hour ?? 0),
-            "minute": .int(components.minute ?? 0),
-            "second": .int(components.second ?? 0),
-            "weekday": .int(components.weekday ?? 1),
-            "tzOffset": .int(offset),
-        ])
+        let p = LoomLocaleFormatters.parts(of: date, timeZone: utc ? utcTimeZone : .current)
+        return datePartsShape.make(.int(p.year), .int(p.month), .int(p.day), .int(p.hour), .int(p.minute), .int(p.second), .int(p.weekday), .int(p.offset))
     }
 
     private static func formatBytes(_ n: Double) -> String {

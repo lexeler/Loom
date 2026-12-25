@@ -146,7 +146,8 @@ LoomDesktop draws without Metal, on macOS too: `SceneDriver3D` runs the same sce
 - The renderer skips `Particles3D`, tilt-shift and `Panel3D(.layers)`.
 - Linear scenes (`RasterGloss3D.swift`) follow the shader of `LinearScene3D.swift`: the same lights, clear coat and `fill`, models in their bind pose, no fog, shadows, terrain or panels. The four samples of a pixel are averaged in linear light. In an ordinary scene `.gloss` is `pbr`, as with Metal.
 - The pictures of `.gloss` are read like sprite images and count towards the same limits. Wrap, filter, offset, scale and `slide` apply, and `trilinear` blends between reduced copies. A surface is drawn when its pictures are there. A scene with a `slide` keeps asking for frames, as on macOS, and draws only those in which a picture moved.
-- Shader materials draw as `lambert`. `idleFps` is ignored. Ordinary non-linear scenes support `vignette`, with the same corner-darkening formula as Metal and no changes to alpha.
+- A `LOOM_MATERIAL` in Loom shader runs for every pixel with the inputs of the Metal fragment. `fwidth`, `dfdx` and `dfdy` return 0. The work of a frame is limited, counted from the program and the area of the node on the screen: a costly node gets one color for 2 × 2 pixels, up to 16 × 16. Beyond that it runs once per vertex, and if even that is too much, it draws as `lambert`. Materials in full Metal always draw as `lambert`.
+- `idleFps` is ignored. Ordinary non-linear scenes support `vignette`, with the same corner-darkening formula as Metal and no changes to alpha.
 - A picture is at most 2048 px on its longest side.
 
 ## Demos and tests

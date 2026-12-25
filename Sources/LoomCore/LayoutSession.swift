@@ -352,21 +352,28 @@ public final class LoomLayoutSession {
         }
         for rows in runtime.lazyForEaches where !rows.isConcealed && !rows.isHorizontalOrNested && !isHeld(rows) {
             guard let window = RowWindow(rows, in: viewport), window.length.isFinite, let scroll = window.scroll else { continue }
-            let offsetsCount = rows.rowOffsets.count, heights = rows.rowHeightList, sticks = headers.mayStick(rows)
+            let offsets = rows.rowOffsets, heights = rows.rowHeightList, sticks = headers.mayStick(rows)
             let columns = rows.isLazy ? rows.gridGeometry?.columns : nil
             var sections = GridSectionCursor(columns == nil ? [] : rows.sectionRows ?? [])
             var entries: [PlacedRowEntry] = []
             let children = rows.children
-            if let columns {
-                entries.reserveCapacity(max(1, children.count / max(1, columns)))
-            } else {
-                entries.reserveCapacity(children.count)
-            }
-            Element.withEach(children) { row in
-                guard let index = row.locals.last?.asInt, index >= 0, index < offsetsCount, index < heights.count else { return }
-                if let columns, sections.column(index, columns: columns) != 0 { return }
-                entries.append(PlacedRowEntry(row: row, position: window.position(of: index),
+            entries.reserveCapacity(children.count / (columns ?? 1))
+            func record(_ row: Element, _ index: Int) {
+                guard offsets.indices.contains(index), heights.indices.contains(index) else { return }
+                entries.append(PlacedRowEntry(row: row, position: window.origin + offsets[index],
                                               height: heights[index], isSticky: sticks && rows.isStickyRow(index)))
+            }
+            if let span = rows.realizedSpan, span.count <= 2 * children.count,
+               let table = rows.lazyRows, table.indices.contains(span.lowerBound), table.indices.contains(span.upperBound) {
+                sections.forEachFirstColumn(in: span, columns: columns ?? 1) { index in
+                    if let row = table[index] { record(row, index) }
+                }
+            } else {
+                Element.withEach(children) { row in
+                    guard let index = row.locals.last?.asInt else { return }
+                    if let columns, sections.column(index, columns: columns) != 0 { return }
+                    record(row, index)
+                }
             }
             if !entries.isEmpty {
                 placedGroups.append(PlacedRowGroup(rows: rows, scroll: scroll, translation: window.translation, entries: entries))
@@ -624,23 +631,23 @@ private extension Element {
     }
 
     func orderRealizedRows() {
-        let rows = storedChildren, count = rows.count
-        guard count > 1 else { return }
-        var previous = rows[0].locals.last?.asInt ?? 0
-        var sorted = true
-        var i = 1
-        while i < count {
-            let current = rows[i].locals.last?.asInt ?? 0
+        let children = storedChildren
+        guard children.count > 1 else { return }
+        let table = lazyRows
+        var previous = children[0].locals.last?.asInt ?? 0
+        for i in 1..<children.count {
+            if let table, previous >= 0, previous < table.count - 1, children[i] === table[previous + 1] {
+                previous += 1
+                continue
+            }
+            let current = children[i].locals.last?.asInt ?? 0
             if previous > current {
-                sorted = false
-                break
+                revise()
+                storedChildren = children.sorted { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
+                forgetLayoutChildren()
+                return
             }
             previous = current
-            i += 1
         }
-        guard !sorted else { return }
-        revise()
-        storedChildren = rows.sorted { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
-        forgetLayoutChildren()
     }
 }

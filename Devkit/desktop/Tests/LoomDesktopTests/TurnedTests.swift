@@ -376,6 +376,21 @@ final class TurnedTests: XCTestCase {
         XCTAssertEqual(size(Affine.scale(0.3, 0.3).then(.rotation(1))), 0.3, accuracy: 1 / 4096)
     }
 
+    func testAPartAboveHostViewsStaysInItsTurnedView() throws {
+        for turn in ["", ".rotation3D(40, axis: \"y\")", ".rotation3D(40, axis: \"x\")"] {
+            let view = "ZStack(alignment: .bottomTrailing) { Rect().fill(\"#0000ff\") Rect().fill(\"#00ff00\").frame(width: 24, height: 20).aboveNatives() }.frame(width: 80, height: 60)\(turn)"
+            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
+            let session = LoomLayoutSession(document: try LoomCompiler.compile("ZStack { \(view) }.fillWidth().fillHeight()", trust: .app), measurer: type), size = CGSize(width: 100, height: 100)
+            let painter = Painter(type: type, images: images, document: session.runtime.document), root = session.layout(in: size)
+            painter.holdsRaised = true
+            painter.flightsPaint = { [unowned painter] in painter.paintRaised(in: CGRect(origin: .zero, size: size), Radii(), on: $0) }
+            let shown = try pixels { painter.paint(root, size: size, background: .clear) }
+            let green = (0..<100 * 100).filter { shown[$0 * 4 + 1] > 200 && shown[$0 * 4] < 100 && shown[$0 * 4 + 2] < 100 }
+            XCTAssertGreaterThan(green.count, 200, turn)
+            XCTAssertTrue(green.allSatisfy { $0 % 100 > 50 && $0 / 100 > 50 }, turn)
+        }
+    }
+
     func testAPlaceIsKeptInTheWindowThroughTurns() {
         var canvas = Canvas()
         canvas.t = Affine.rotation(.pi / 2).then(.translation(50, 10))

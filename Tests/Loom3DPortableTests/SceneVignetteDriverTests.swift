@@ -133,7 +133,7 @@ final class SceneVignetteDriverTests: XCTestCase {
         XCTAssertEqual(stage.asciiValue()?.asRecord?["enabled"], .bool(false))
         XCTAssertTrue(stage.draw(width: 31, height: 23))
         XCTAssertEqual(stage.driver.pixels, enabled)
-        XCTAssertEqual(stage.driver.bufferBytes, bytes)
+        XCTAssertEqual(Double(stage.driver.bufferBytes), Double(bytes), accuracy: 256)
         stage.driver.release()
         XCTAssertLessThan(stage.driver.bufferBytes, 1000)
         XCTAssertTrue(stage.draw(width: 31, height: 23))

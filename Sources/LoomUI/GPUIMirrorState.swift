@@ -291,7 +291,7 @@ final class GPUILayerState {
         let own = GPUILayerGeometry(layer, isTransformLayer: false)
         if own.zPosition != geometry.zPosition { parent?.checksOrder = true }
         if animates {
-            guard let found = GPUILayerTracks(layer, model: own) else { return false }
+            guard let found = GPUILayerTracks(layer, model: own, after: tracks) else { return false }
             tracks = found
             follow(own)
         } else {

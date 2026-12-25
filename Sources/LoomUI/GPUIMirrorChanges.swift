@@ -560,10 +560,21 @@ private extension GPUILayerTracks.Target {
 
 private extension GPUILayerTracks.Ease {
     init(_ function: CAMediaTimingFunction) {
-        var first: [Float] = [0, 0], second: [Float] = [0, 0]
-        function.getControlPoint(at: 1, values: &first)
-        function.getControlPoint(at: 2, values: &second)
-        self.init(x1: Double(first[0]), y1: Double(first[1]), x2: Double(second[0]), y2: Double(second[1]))
+        var point: [Float] = [0, 0]
+        function.getControlPoint(at: 1, values: &point)
+        let x1 = Double(point[0]), y1 = Double(point[1])
+        function.getControlPoint(at: 2, values: &point)
+        self.init(x1: x1, y1: y1, x2: Double(point[0]), y2: Double(point[1]))
+    }
+
+    static func list(_ functions: [CAMediaTimingFunction]) -> [Self] {
+        var last: (function: CAMediaTimingFunction, ease: Self)?
+        return functions.map { function in
+            if let last, last.function === function { return last.ease }
+            let ease = Self(function)
+            last = (function, ease)
+            return ease
+        }
     }
 }
 
@@ -599,7 +610,7 @@ private extension GPUIAnimationSource.Kind {
         } else if let frames = property as? CAKeyframeAnimation {
             let mode = frames.calculationMode
             self = .keys(shared, .init(values: frames.values, times: frames.keyTimes?.map(\.doubleValue),
-                                       eases: (frames.timingFunctions ?? []).map { GPUILayerTracks.Ease($0) },
+                                       eases: GPUILayerTracks.Ease.list(frames.timingFunctions ?? []),
                                        mode: mode == .discrete ? .discrete : mode == .linear ? .linear : .smooth,
                                        followsPath: frames.path != nil, rotates: frames.rotationMode != nil))
         } else {
@@ -609,10 +620,10 @@ private extension GPUIAnimationSource.Kind {
 }
 
 extension GPUILayerTracks {
-    convenience init?(_ layer: CALayer, model: GPUILayerGeometry) {
+    convenience init?(_ layer: CALayer, model: GPUILayerGeometry, after last: GPUILayerTracks? = nil) {
         guard let keys = layer.animationKeys() else { return nil }
-        let sources = keys.map { key in layer.animation(forKey: key).map { GPUIAnimationSource($0) } }
-        self.init(sources, transform: model.trackTransform, looks: GPUILayerLooks(layer: layer)) { $0.value($1) }
+        self.init(keys.map { layer.animation(forKey: $0) }, after: last, transform: model.trackTransform, looks: GPUILayerLooks(layer: layer),
+                  source: { GPUIAnimationSource($0) }) { $0.value($1) }
     }
 
     static func isPending(_ layer: CALayer) -> Bool {

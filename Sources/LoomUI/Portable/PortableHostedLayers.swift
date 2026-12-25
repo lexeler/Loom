@@ -76,64 +76,57 @@ final class LoomMountedLayer {
 }
 
 extension LoomView {
-    func offersHostedLayer(_ element: Element) -> Bool {
-        hostedLayers != nil && (hostedLayerFilter?(element) ?? true)
-    }
-
-    func rebuildHostedLayers() {
+    func unmountHostedLayers() {
         let previous = mountedLayers
         mountedLayers = []
         for mounted in previous { mounted.unmount() }
-        if committed { mountHostedLayers() }
     }
 
-    func mountHostedLayers() {
-        defer { syncHostedPlayback() }
-        guard let hostedLayers else { return }
-        let previous = mountedLayers
-        var ordered = previous[...]
+    func mountHostedLayers(_ elements: [Element], factory: LoomHostedLayerFactory) {
+        var kept = 0
+        while kept < elements.count, kept < mountedLayers.count, mountedLayers[kept].reuse(for: elements[kept]) { kept += 1 }
+        if kept != elements.count || kept != mountedLayers.count {
+            replaceLayers(after: kept, with: elements.dropFirst(kept), factory: factory)
+        }
+        for mounted in mountedLayers where mounted.isCurrent { place(mounted) }
+        syncHostedPlayback()
+    }
+
+    private func replaceLayers(after kept: Int, with elements: ArraySlice<Element>, factory: LoomHostedLayerFactory) {
+        let previous = mountedLayers.dropFirst(kept)
         var displaced: [ObjectIdentifier: LoomMountedLayer] = [:]
-        func reuse(_ element: Element) -> LoomMountedLayer? {
-            if let first = ordered.first {
-                if first.reuse(for: element) { return ordered.removeFirst() }
-                displaced.reserveCapacity(ordered.count)
-                for mounted in ordered where mounted.isCurrent { displaced[ObjectIdentifier(mounted.element)] = mounted }
-                ordered = []
-            }
-            let id = ObjectIdentifier(element)
-            guard let known = displaced[id], known.reuse(for: element) else { return nil }
-            displaced[id] = nil
-            return known
+        if !elements.isEmpty {
+            displaced.reserveCapacity(previous.count)
+            for mounted in previous where mounted.isCurrent { displaced[ObjectIdentifier(mounted.element)] = mounted }
         }
         var shown: [LoomMountedLayer] = []
-        shown.reserveCapacity(previous.count)
-        func visit(_ element: Element) {
-            guard !element.style.hidden else { return }
-            if element.kind == .media, offersHostedLayer(element) {
-                if let known = reuse(element) {
-                    shown.append(known)
-                } else if let hosted = hostedLayers(element), let mounted = LoomMountedLayer(element, hosted), mounted.isCurrent {
-                    addSubview(mounted.view)
-                    hosted.mount(in: self)
-                    mounted.view.syncHost()
-                    if mounted.isCurrent, let player = hosted as? LoomHostedPlaybackLayer {
-                        player.onPlaybackEvent = { [weak self, weak mounted] event in
-                            guard let self, let mounted, mounted.isCurrent, let action = mounted.element.style.onChange else { return }
-                            self.runtime.perform(action: action, on: mounted.element, arguments: [event])
-                        }
-                    }
-                    shown.append(mounted)
+        shown.reserveCapacity(kept + elements.count)
+        shown.append(contentsOf: mountedLayers.prefix(kept))
+        for element in elements {
+            let id = ObjectIdentifier(element)
+            if let known = displaced[id], known.reuse(for: element) {
+                displaced[id] = nil
+                shown.append(known)
+                continue
+            }
+            guard let hosted = factory(element), let mounted = LoomMountedLayer(element, hosted), mounted.isCurrent else { continue }
+            addSubview(mounted.view)
+            hosted.mount(in: self)
+            mounted.view.syncHost()
+            if mounted.isCurrent, let player = hosted as? LoomHostedPlaybackLayer {
+                player.onPlaybackEvent = { [weak self, weak mounted] event in
+                    guard let self, let mounted, mounted.isCurrent, let action = mounted.element.style.onChange else { return }
+                    self.runtime.perform(action: action, on: mounted.element, arguments: [event])
                 }
             }
-            for child in element.children where element.hostsChosenAlternative(child) { visit(child) }
+            shown.append(mounted)
         }
-        visit(runtime.root)
         mountedLayers = shown
-        for mounted in ordered { mounted.unmount() }
-        if !displaced.isEmpty {
+        if elements.isEmpty {
+            for mounted in previous { mounted.unmount() }
+        } else if !displaced.isEmpty {
             for mounted in previous where displaced[ObjectIdentifier(mounted.element)] === mounted { mounted.unmount() }
         }
-        for mounted in shown where mounted.isCurrent { place(mounted) }
     }
 
     var isShown: Bool { window != nil || documentLayer?.isInHierarchy == true }

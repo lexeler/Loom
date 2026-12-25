@@ -457,6 +457,79 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertFalse(view.takesClick(at: CGPoint(x: 5, y: 5)))
     }
 
+    func testLanguageRefreshKeepsTheLiveDocument() throws {
+        let document = try LoomCompiler.compile("""
+        state draft = ""
+        Text(l10n("Title") + draft).id("title")
+        """)
+        view.update(context: view.context, document: document)
+        let original = surface
+        view.publish("draft", .string("!"))
+        view.updateNow()
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Title!")
+
+        view.update(context: LoomUIContext(theme: .light, localize: { _ in "Hello" }))
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Hello!")
+        view.update(context: LoomUIContext(theme: .dark, localize: { _ in "Hola" }), document: document)
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Hola!")
+        XCTAssertTrue(surface === original)
+    }
+
+    func testLiveCatalogRefreshKeepsTheOriginalSubscription() throws {
+        var title = "Original"
+        var subscriptions = 0
+        var send: ((Value) -> Void)?
+        let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Test probe.", functions: [
+            LoomFunction("feed", kind: .source, access: .app, summary: "Counts subscriptions.")
+        ])])
+        libraries.implementSource("probe.feed") { _, _, push in
+            subscriptions += 1
+            send = push
+            return { send = nil }
+        }
+        let document = try LoomCompiler.compile("""
+        import probe
+        state suffix = "" from probe.feed()
+        Text(l10n("Title") + suffix).id("title")
+        """, libraries: libraries, trust: .app)
+        var context = LoomUIContext(theme: .light, localize: { _ in title })
+        context.libraries = libraries
+        view.update(context: context, document: document)
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Original")
+        title = "Changed"
+        view.update(context: context)
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Changed")
+        XCTAssertEqual(subscriptions, 1)
+        send?(.string("!"))
+        view.updateNow()
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Changed!")
+    }
+
+    func testLanguageRefreshUpdatesFormattingLocaleAndTimeZone() throws {
+        let document = try LoomCompiler.compile("""
+        VStack {
+            Text(l10n("Files", 2)).id("files")
+            Text(formatNumber(1.5, 1)).id("number")
+            Text(formatDate(1704067200, ["pattern": "HH:mm"])).id("time")
+        }
+        """)
+        var context = LoomUIContext(theme: .light, localize: { _ in "%d files" })
+        context.locale = Locale(identifier: "en_US")
+        context.timeZone = TimeZone(secondsFromGMT: 0)
+        view.update(context: context, document: document)
+        XCTAssertEqual(view.element(id: "files")?.style.text, "2 files")
+        XCTAssertEqual(view.element(id: "number")?.style.text, "1.5")
+        XCTAssertEqual(view.element(id: "time")?.style.text, "00:00")
+
+        context.format = { _, _ in "zwei Dateien" }
+        context.locale = Locale(identifier: "de_DE")
+        context.timeZone = TimeZone(secondsFromGMT: 7200)
+        view.update(context: context)
+        XCTAssertEqual(view.element(id: "files")?.style.text, "zwei Dateien")
+        XCTAssertEqual(view.element(id: "number")?.style.text, "1,5")
+        XCTAssertEqual(view.element(id: "time")?.style.text, "02:00")
+    }
+
     func testTheInsetOfTextFieldsReachesEverySurface() throws {
         XCTAssertEqual(view.textFieldInset, 8)
         view.textFieldInset = 0

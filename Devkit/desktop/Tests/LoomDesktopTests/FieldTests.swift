@@ -914,7 +914,7 @@ final class FieldTests: XCTestCase {
             ("\u{200F}\u{200F}\u{200F}", "", 300), ("\u{200E}\u{200F}\u{200E}", "", 300), ("\u{200F}", ".lineLimit(8)", 300),
             ("\u{202B}\u{202C}\u{2067}\u{2069}", "", 300), ("a\u{200F}\u{200F}b", ".lineLimit(8)", 300), ("\u{200F}שלום\u{200E}\u{200F}", "", 300),
             ("שלום\r\nab\u{2028}\tשלום\t\n\n", ".lineLimit(8)", 300), ("ab\nשלום\ncd", ".lineLimit(8)", 300), ("שלום\nab\nשלום", ".lineLimit(8)", 300),
-            ("ab\n\nשלום לכולם זו הודעה\n", ".lineLimit(8)", 90), ("123\nשלום\n456", ".lineLimit(8)", 300)
+            ("ab\n\nשלום לכולם זו הודעה\n", ".lineLimit(8)", 90), ("123\nשלום\n456", ".lineLimit(8)", 300), ("bc\r\n\u{2028}א\t(\u{200C})         aلا", ".lineLimit(8)", 130)
         ] as [(String, String, Double)] {
             let (screen, field) = try directionScreen(text, "TextField", modifiers, width: width)
             XCTAssertNil(try faultsOfWalks(screen, field, fromEveryPlace: true), "\(text.debugDescription) \(modifiers) \(width)")

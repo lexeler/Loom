@@ -270,6 +270,34 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil(window.focusTarget)
     }
 
+    func testTheWindowHearsAPressOnAPaneFirstAndCanKeepIt() throws {
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), sheet = Sheet(frame: CGRect(x: 10, y: 20, width: 100, height: 50))
+        window.root.addSubview(sheet)
+        let stage = try DesktopStage(window, title: "Presses")
+        stage.show()
+        sheet.picture = loom_image_create()
+        defer { sheet.picture.map(loom_image_close) }
+        stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
+        var heard: [String] = [], keeps = false
+        for kind in [LoomEventKind.primaryDown, .secondaryDown] {
+            window.router.setPointer(kind, with: self, priority: .supreme) {
+                heard.append("\(kind) \(Int($0.locationInWindow.x)),\(Int($0.locationInWindow.y))")
+                return keeps ? .invoked : .rejected
+            }
+        }
+        for button: UInt32 in 0...2 {
+            mouse(1, 15, 30, button, 1, 0)
+            mouse(2, 15, 30, button, 1, 0)
+        }
+        XCTAssertEqual(heard, ["primaryDown 15,30", "secondaryDown 15,30"])
+        XCTAssertEqual(sheet.log.filter { $0 == "mouse 1 5,10" }.count, 3)
+        (heard, sheet.log, keeps) = ([], [], true)
+        mouse(1, 15, 30, 0, 1, 0)
+        XCTAssertEqual(heard, ["primaryDown 15,30"])
+        XCTAssertEqual(sheet.log, [])
+        window.router.removeAll(of: self)
+    }
+
     func testAPaneTakesComposedTextAtItsCaret() throws {
         let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), sheet = Sheet(frame: CGRect(x: 10, y: 20, width: 100, height: 50))
         window.root.addSubview(sheet)

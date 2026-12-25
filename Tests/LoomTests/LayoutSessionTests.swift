@@ -327,6 +327,50 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertNil(dropped)
     }
 
+    func testGridAnchorColumnsMatchCheckingEveryCell() {
+        for headers in [[], [0], [3, 4, 5, 14, 16, 29], [0, 7, 17, 18, 30]] {
+            let sections = GridSectionCursor(headers)
+            for columns in [1, 2, 3, 7, 64] {
+                for lower in 0...30 {
+                    for upper in lower...30 {
+                        let span = lower...upper
+                        var cursor = sections, visited: [Int] = []
+                        sections.forEachFirstColumn(in: span, columns: columns) { visited.append($0) }
+                        XCTAssertEqual(visited, span.filter { cursor.column($0, columns: columns) == 0 })
+                    }
+                }
+            }
+        }
+    }
+
+    func testRealizedGridOrderAfterReverseScrollAndMovesWithAHeldCell() throws {
+        let session = try makeSession("""
+        state photos = []
+        ScrollView { LazyGrid(columns: 5, spacing: 0, cellHeight: 40) {
+            for p in photos key p.id { Text(str(p.id)).frame(height: 40).id(str(p.id)) }
+        } }
+        """, ["photos": .list(Self.messages(2_000))])
+        let scroll = try first(.scroll, session.layout(in: Self.chatSize))
+        let grid = try XCTUnwrap(session.runtime.lazyForEaches.first)
+        let held = try XCTUnwrap(grid.children.first)
+        session.keptElements = [held]
+        func checkOrder(_ offset: CGFloat) throws {
+            scroll.scrollOffset.y = offset
+            _ = session.layout(in: Self.chatSize)
+            let realized = try XCTUnwrap(grid.lazyRows).compactMap { $0 }
+            XCTAssertEqual(grid.children.map(ObjectIdentifier.init), realized.map(ObjectIdentifier.init))
+        }
+        try checkOrder(8_000)
+        XCTAssertTrue(grid.children.first === held)
+        XCTAssertLessThan(grid.children.count, 300)
+        try checkOrder(7_200)
+        session.keptElements = []
+        try checkOrder(0)
+        XCTAssertTrue(session.runtime.applyListOps("photos", [.move(key: .int(1), to: 8, from: 1)]))
+        try checkOrder(0)
+        XCTAssertEqual(grid.children[8].key, .int(1))
+    }
+
     func testVisibleGridCellsMatchAFullLayout() throws {
         let source = """
         state photos = []

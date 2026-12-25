@@ -63,10 +63,12 @@ final class SystemLocaleTests: XCTestCase {
         for (expected, text) in ticks { XCTAssertEqual(text, expected) }
     }
 
-    func testChartDatesUseTheNamesOfTheLocale() {
-        let formatter = ChartFormatters.makeDateFormatter(format: "MMM d", locale: Locale(identifier: "de_DE"))
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        XCTAssertEqual(formatter.string(from: Date(timeIntervalSince1970: 1_719_817_500)), "Juli 1")
+    func testChartDatesUseTheNamesAndTheOrderOfTheLocale() {
+        for (name, day) in ["en_US": "Jul 1", "en_GB": "1 Jul", "de_DE": "1. Juli", "fr_FR": "1 juil.", "ru_RU": "1 июля", "ja_JP": "7月1日"] {
+            let formatter = ChartFormatters.makeDateFormatter(template: "MMMd", locale: Locale(identifier: name))
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            XCTAssertEqual(formatter.string(from: Date(timeIntervalSince1970: 1_719_817_500)), day, name)
+        }
     }
 
     func testTheProcessUsesTheSystemLocale() {

@@ -523,4 +523,29 @@ final class LinkScannerTests: XCTestCase {
             XCTAssertLessThan(seconds(64_000), max(seconds(8_000) * 40, 0.5), piece)
         }
     }
+
+    func testQuickLettersAndDigitsAreThoseOfTheCharacterSet() {
+        for value in UInt32(0) ... 0x2FFFF {
+            guard let scalar = UnicodeScalar(value) else { continue }
+            let units = Array(String(Character(scalar)).utf16)
+            XCTAssertEqual(LoomLinkDetector.isAlphanumeric(units, at: 0), CharacterSet.alphanumerics.contains(scalar), String(value, radix: 16))
+        }
+    }
+
+    func testZonesOfEveryLengthAndScriptEndADomain() {
+        for zone in LoomLinkScanner.zones {
+            XCTAssertEqual(detectedTextLinks(in: "see site.\(zone) now").map(\.text), ["site.\(zone)"], zone)
+            XCTAssertEqual(detectedTextLinks(in: "see site.\(zone)qq now").map(\.text), [], zone)
+        }
+        for zone in ["COM", "Net", "oRG"] { XCTAssertEqual(detectedTextLinks(in: "see site.\(zone) now").map(\.text), ["site.\(zone)"]) }
+        for text in ["see site.RU now", "see site.Google now", "see site.internationalcom now"] { XCTAssertEqual(detectedTextLinks(in: text).map(\.text), [], text) }
+    }
+
+    func testTheTextOfEachLinkIsThatOfItsRange() {
+        let piece = "👨‍👩‍👧 é #тег😀 @name, 𝒳 https://example.com/путь/😀?q=1 e\u{301} site.рф /go 中文 a.b@mail.org "
+        let text = String(repeating: piece, count: 40)
+        let links = detectedTextLinks(in: text, mentions: true, hashtags: true, commands: true)
+        XCTAssertGreaterThan(links.count, 200)
+        for link in links { XCTAssertEqual(link.text, (text as NSString).substring(with: link.range)) }
+    }
 }

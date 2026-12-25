@@ -1047,6 +1047,21 @@ enum LoomLinkDetector {
     static let allowedSchemes: Set<String> = ["http", "https", "ftp", "tg", "mailto"]
     static let alphanumeric = CharacterSet.alphanumerics
 
+    static func isAlphanumeric(_ units: [UInt16], at index: Int) -> Bool {
+        switch units[index] {
+        case 48 ... 57, 65 ... 90, 97 ... 122, 0xC0 ... 0xD6, 0xD8 ... 0xF6, 0xF8 ... 0x24F, 0x400 ... 0x481, 0x48A ... 0x52F: return true
+        case 0 ..< 0x80: return false
+        default: return alphanumeric.contains(scalar(units, at: index))
+        }
+    }
+
+    static func scalar(_ units: [UInt16], at index: Int) -> UnicodeScalar {
+        let unit = units[index]
+        guard UTF16.isSurrogate(unit) else { return UnicodeScalar(unit) ?? "\u{FFFD}" }
+        guard UTF16.isLeadSurrogate(unit), index + 1 < units.count, UTF16.isTrailSurrogate(units[index + 1]) else { return "\u{FFFD}" }
+        return UTF16.decode(UTF16.EncodedScalar([unit, units[index + 1]]))
+    }
+
     static func isMark(_ scalar: UnicodeScalar) -> Bool {
         switch scalar.properties.generalCategory {
         case .nonspacingMark, .spacingMark, .enclosingMark: return true
@@ -1055,27 +1070,38 @@ enum LoomLinkDetector {
     }
 
     static func mayHoldTonDomain(_ units: [UInt16]) -> Bool {
-        units.indices.dropLast(3).contains { units[$0] == 46 && units[$0 + 1] | 32 == 116 && units[$0 + 2] | 32 == 111 && units[$0 + 3] | 32 == 110 }
+        guard units.count > 3 else { return false }
+        for index in 0 ..< units.count - 3 where units[index] == 46 {
+            if units[index + 1] | 32 == 116, units[index + 2] | 32 == 111, units[index + 3] | 32 == 110 { return true }
+        }
+        return false
     }
 
     static func mayHoldTonConnectLink(_ units: [UInt16]) -> Bool {
-        units.indices.dropLast(3).contains { units[$0] == 58 && units[$0 + 1] == 47 && units[$0 + 2] == 47 && units[$0 + 3] == 63 }
+        guard units.count > 3 else { return false }
+        for index in 0 ..< units.count - 3 where units[index] == 58 {
+            if units[index + 1] == 47, units[index + 2] == 47, units[index + 3] == 63 { return true }
+        }
+        return false
     }
 
-    static func rawRanges(in text: String, mentions: Bool, hashtags: Bool, commands: Bool, dotInMention: Bool) -> [NSRange] {
-        let utf16 = Array(text.utf16)
-        let length = utf16.count
-        var containsSomething = false
+    static func mayHoldLink(_ bytes: [UInt8], mentions: Bool, hashtags: Bool, commands: Bool) -> Bool {
         var digitsInRow = 0
         var schemeSequence = 0
         var dotSequence = 0
-        var lastChar: UInt16 = 0
-        for c in utf16 {
-            if mentions && c == 64 { containsSomething = true; break }
-            if hashtags && c == 35 { containsSomething = true; break }
+        var lastChar: UInt8 = 0
+        for c in bytes {
+            if c > 64 {
+                if lastChar == 46, dotSequence == 1 { return true }
+                dotSequence = 0
+                lastChar = c
+                continue
+            }
+            if mentions && c == 64 { return true }
+            if hashtags && c == 35 { return true }
             if c >= 48 && c <= 57 {
                 digitsInRow += 1
-                if digitsInRow >= 6 { containsSomething = true; break }
+                if digitsInRow >= 6 { return true }
                 schemeSequence = 0
                 dotSequence = 0
             } else if !(c != 32 && digitsInRow > 0) {
@@ -1084,18 +1110,22 @@ enum LoomLinkDetector {
             if c == 58 {
                 schemeSequence = 1
             } else if c == 47 {
-                if commands || schemeSequence == 2 { containsSomething = true; break }
+                if commands || schemeSequence == 2 { return true }
                 schemeSequence = schemeSequence == 1 ? 2 : 0
             } else if c == 46 {
                 dotSequence = (dotSequence == 0 && lastChar != 32) ? 1 : 0
             } else if c != 32 && lastChar == 46 && dotSequence == 1 {
-                containsSomething = true; break
+                return true
             } else {
                 dotSequence = 0
             }
             lastChar = c
         }
-        guard containsSomething else { return [] }
+        return false
+    }
+
+    static func rawRanges(in text: String, _ utf16: [UInt16], mentions: Bool, hashtags: Bool, commands: Bool, dotInMention: Bool) -> [NSRange] {
+        let length = utf16.count
         var results: [NSRange] = []
         let full = NSRange(location: 0, length: length)
         #if canImport(ObjectiveC)
@@ -1135,10 +1165,10 @@ enum LoomLinkDetector {
             var mentionStart = -1
             var hashtagStart = -1
             var commandStart = -1
-            var previous: UInt32 = 0
+            var previous: UInt16 = 0
             var i = 0
-            for scalar in text.unicodeScalars {
-                let c = scalar.value
+            while i < length {
+                let c = utf16[i]
                 if (mentions || hashtags) && commandStart == -1 {
                     if mentionStart != -1 {
                         let ok = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || (dotInMention && c == 46)
@@ -1152,8 +1182,7 @@ enum LoomLinkDetector {
                             mentionStart = -1
                         }
                     } else if hashtagStart != -1 {
-                        let startsWithMark = i == hashtagStart + 1 && isMark(scalar)
-                        if c == 32 || startsWithMark || (!alphanumeric.contains(scalar) && c != 95) {
+                        if c != 95, !isAlphanumeric(utf16, at: i) || i == hashtagStart + 1 && isMark(scalar(utf16, at: i)) {
                             if i > hashtagStart + 1 {
                                 results.append(NSRange(location: hashtagStart, length: i - hashtagStart))
                             }
@@ -1164,7 +1193,7 @@ enum LoomLinkDetector {
                     else if hashtags && c == 35 { hashtagStart = i }
                 }
                 if commands && mentionStart == -1 && hashtagStart == -1 {
-                    if commandStart != -1 && !alphanumeric.contains(scalar) && c != 64 && c != 95 {
+                    if commandStart != -1 && c != 64 && c != 95 && !isAlphanumeric(utf16, at: i) {
                         if i - commandStart > 1 {
                             results.append(NSRange(location: commandStart, length: i - commandStart))
                         }
@@ -1174,7 +1203,7 @@ enum LoomLinkDetector {
                     }
                 }
                 previous = c
-                i += UTF16.width(scalar)
+                i += UTF16.isLeadSurrogate(c) && i + 1 < length ? 2 : 1
             }
             if mentionStart != -1 && mentionStart + 1 < length {
                 let startChar = utf16[mentionStart + 1]
@@ -1194,19 +1223,23 @@ enum LoomLinkDetector {
 }
 
 public func detectedTextLinks(in text: String, mentions: Bool = false, hashtags: Bool = false, commands: Bool = false, dotInMention: Bool = false) -> [(text: String, range: NSRange)] {
-    let raw = LoomLinkDetector.rawRanges(in: text, mentions: mentions, hashtags: hashtags, commands: commands, dotInMention: dotInMention)
+    let bytes = Array(text.utf8)
+    guard LoomLinkDetector.mayHoldLink(bytes, mentions: mentions, hashtags: hashtags, commands: commands) else { return [] }
+    let units = bytes.allSatisfy { $0 < 0x80 } ? bytes.map(UInt16.init) : Array(text.utf16)
+    let raw = LoomLinkDetector.rawRanges(in: text, units, mentions: mentions, hashtags: hashtags, commands: commands, dotInMention: dotInMention)
     guard !raw.isEmpty else { return [] }
-    let nsText = text as NSString
-    var accepted = IndexSet()
+    let view = text.utf16
+    var place = (offset: 0, index: view.startIndex)
+    var isTaken = [Bool](repeating: false, count: units.count)
     return raw.compactMap { range in
         guard range.location >= 0, range.length >= 0,
-              range.location <= nsText.length, range.length <= nsText.length - range.location else { return nil }
-        if range.length > 0 {
-            let span = range.location ..< range.upperBound
-            guard !accepted.intersects(integersIn: span) else { return nil }
-            accepted.insert(integersIn: span)
-        }
-        return (nsText.substring(with: range), range)
+              range.location <= units.count, range.length <= units.count - range.location else { return nil }
+        let span = range.location ..< range.upperBound
+        for index in span where isTaken[index] { return nil }
+        for index in span { isTaken[index] = true }
+        let start = view.index(place.index, offsetBy: span.lowerBound - place.offset)
+        place = (span.upperBound, view.index(start, offsetBy: span.count))
+        return (String(text[start ..< place.index]), range)
     }
 }
 

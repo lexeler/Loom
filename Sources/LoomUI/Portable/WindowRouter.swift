@@ -49,6 +49,13 @@ extension LoomViewWindow: LoomRoutedWindow {
 
     public func send(_ event: LoomInputEvent) -> Bool { LoomPortableInput.shared.deliver(event, to: route) }
 
+    public func announce(_ event: LoomInputEvent) -> Bool {
+        LoomPortableInput.shared.deliver(event) {
+            mouseLocationOutsideOfEventStream = $0.locationInWindow
+            return router.pointer($0, blocksSwipe: { false })
+        }
+    }
+
     private static let longestChain = 8
 
     private var heldMagnifyView: LoomMagnifyView? {

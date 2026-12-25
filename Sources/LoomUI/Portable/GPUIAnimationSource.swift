@@ -82,7 +82,7 @@ private extension GPUIAnimationSource {
         case let .basic(_, basic): return basic.hasBy || basic.from == nil && basic.to == nil ? nil : [basic.from, basic.to]
         case let .keys(_, keys):
             guard !keys.followsPath, keys.mode != .smooth, !keys.rotates, let values = keys.values, values.count > 1 else { return nil }
-            return values
+            return values.map { $0 }
         case .group, .transition, .other: return nil
         }
     }
@@ -115,15 +115,26 @@ protocol GPUILookValues {
     func outline(_ value: Any?) -> GPUIOutline?
 }
 
+struct GPUIAnimationReading {
+    weak var animation: AnyObject?
+    let tracks: [GPUILayerTracks.Track]
+    let pictures: [AnyObject?]
+    let outlines: [GPUIOutline]
+}
+
 extension GPUILayerTracks {
     typealias Reading = (Target, Any) -> SIMD4<Double>?
 
-    convenience init?(_ sources: [GPUIAnimationSource?], transform: LoomTransform3D?, looks: (any GPUILookValues)? = nil, value: @escaping Reading) {
+    convenience init?<Animation: AnyObject>(_ animations: [Animation?], after last: GPUILayerTracks? = nil, transform: LoomTransform3D?,
+                                            looks: (any GPUILookValues)? = nil, source: (Animation) -> GPUIAnimationSource, value: @escaping Reading) {
         var reader = GPUITrackReader(turnsModel: transform.map { GPUIAnimated.parts($0) == nil } ?? false, looks: looks, value: value)
-        for source in sources {
-            guard let source, source.clock.begin != 0, reader.read(source) else { return nil }
+        for animation in animations {
+            guard let animation else { return nil }
+            if let known = last?.readings.first(where: { $0.animation === animation }), reader.reuse(known) { continue }
+            let source = source(animation)
+            guard source.clock.begin != 0, reader.read(source, of: animation) else { return nil }
         }
-        self.init(reader.tracks, pictures: reader.pictures, outlines: reader.outlines, transform: transform)
+        self.init(reader.tracks, pictures: reader.pictures, outlines: reader.outlines, transform: transform, readings: reader.readings)
     }
 }
 
@@ -137,8 +148,30 @@ private struct GPUITrackReader {
     var tracks: [Tracks.Track] = []
     var pictures: [AnyObject?] = []
     var outlines: [GPUIOutline] = []
+    var readings: [GPUIAnimationReading] = []
+    var needsModel = false
 
-    mutating func read(_ source: GPUIAnimationSource) -> Bool {
+    mutating func reuse(_ known: GPUIAnimationReading) -> Bool {
+        guard !known.tracks.contains(where: { track in track.target.isLook && tracks.contains { $0.target == track.target } }) else { return false }
+        tracks += known.tracks
+        pictures += known.pictures
+        outlines += known.outlines
+        readings.append(known)
+        return true
+    }
+
+    mutating func read(_ source: GPUIAnimationSource, of animation: AnyObject) -> Bool {
+        let first = tracks.count, picture = pictures.count, outline = outlines.count
+        needsModel = false
+        guard read(source) else { return false }
+        if !needsModel {
+            readings.append(.init(animation: animation, tracks: Array(tracks[first...]), pictures: Array(pictures[picture...]),
+                                  outlines: Array(outlines[outline...])))
+        }
+        return true
+    }
+
+    private mutating func read(_ source: GPUIAnimationSource) -> Bool {
         guard case let .group(children) = source.kind else { return read(source, inherited: 0.25) }
         guard let timing = Tracks.Timing(source.clock) else { return false }
         let first = tracks.count
@@ -157,6 +190,7 @@ private struct GPUITrackReader {
         guard !source.showsTheModel else { return add(.unseen, timing, .ease(.init(), from: nil, to: nil)) }
         guard let property = source.property, let path = property.path, let target = Tracks.Target(path), !property.hasValueFunction,
               !property.isCumulative, !property.isAdditive || !target.scales && !target.isLook, let values = source.values else { return false }
+        if target == .transform || target == .shadowBox || target.isLook && values.contains(where: { $0 == nil }) { needsModel = true }
         guard !target.isLook, target != .transform || !turnsModel else { return readLook(source, target, timing, values) }
         let points = values.map { $0.flatMap { value(target, $0) } }
         guard zip(values, points).allSatisfy({ $0 == nil || $1 != nil }) else { return target == .transform && readLook(source, target, timing, values) }
@@ -194,7 +228,7 @@ private struct GPUITrackReader {
         case .outline:
             let shapes = values.compactMap(looks.outline)
             guard shapes.count == values.count, shapes.allSatisfy(shapes[0].matches) else { return false }
-            outlines = shapes
+            outlines += shapes
             return add(target, timing, curve(shapes.indices.map { Value(repeating: Double($0)) }))
         default:
             return false

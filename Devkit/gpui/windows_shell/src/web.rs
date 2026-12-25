@@ -1,19 +1,19 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
 };
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     Win32::{
-        Foundation::{E_FAIL, E_INVALIDARG, HWND, RECT},
+        Foundation::{E_FAIL, E_INVALIDARG, HWND, LPARAM, LRESULT, RECT, WPARAM},
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
         UI::{
             Input::KeyboardAndMouse::SetFocus,
-            Shell::SHCreateMemStream,
+            Shell::{DefSubclassProc, SHCreateMemStream, SetWindowSubclass},
             WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, HWND_TOP, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetParent,
-                SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WS_CHILD, WS_CLIPCHILDREN,
+                SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_LBUTTONDOWN, WM_PARENTNOTIFY, WM_RBUTTONDOWN, WS_CHILD, WS_CLIPCHILDREN,
             },
         },
     },
@@ -24,6 +24,7 @@ const TITLE_LIMIT: usize = 4096;
 
 thread_local! {
     static APARTMENT: HRESULT = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    static PANES: RefCell<HashMap<usize, Weak<Page>>> = RefCell::default();
 }
 
 #[derive(Clone, Default)]
@@ -79,6 +80,7 @@ pub enum Event {
     Crashed { ended: bool },
     Focused(bool),
     Left { back: bool },
+    Pressed { button: i32, x: i32, y: i32 },
 }
 
 pub trait Client {
@@ -163,6 +165,8 @@ impl Page {
                 ended: Cell::default(),
                 closed: Cell::default(),
             });
+            PANES.with_borrow_mut(|panes| panes.insert(pane.0 as usize, Rc::downgrade(&page)));
+            SetWindowSubclass(pane, Some(notice), 1, 0).ok()?;
             page.create()?;
             page.opened.set(true);
             if page.ended.get() { Err(E_FAIL.into()) } else { Ok(page) }
@@ -671,6 +675,7 @@ impl Page {
             return;
         }
         self.unfocus();
+        let _ = PANES.try_with(|panes| panes.borrow_mut().remove(&(self.pane.0 as usize)));
         self.waiting.borrow_mut().clear();
         let controller = self.controller.borrow_mut().take();
         unsafe {
@@ -686,6 +691,22 @@ impl Drop for Page {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+unsafe extern "system" fn notice(pane: HWND, message: u32, first: WPARAM, second: LPARAM, _: usize, _: usize) -> LRESULT {
+    if message == WM_PARENTNOTIFY {
+        let button = match first.0 as u32 & 0xffff {
+            WM_LBUTTONDOWN => Some(0),
+            WM_RBUTTONDOWN => Some(1),
+            _ => None,
+        };
+        let page = PANES.try_with(|panes| panes.borrow().get(&(pane.0 as usize)).cloned()).ok().flatten();
+        if let (Some(button), Some(page)) = (button, page) {
+            let [x, y] = [second.0, second.0 >> 16].map(|side| i32::from(side as i16));
+            tell(&page, Event::Pressed { button, x, y });
+        }
+    }
+    unsafe { DefSubclassProc(pane, message, first, second) }
 }
 
 fn live(page: &Weak<Page>) -> Option<Rc<Page>> {

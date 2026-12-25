@@ -214,6 +214,7 @@ public struct LoomPortableCommandLine {
                 return Result(exitCode: 0, stdout: "\(inputArgument): module\n", stderr: warningsOutput)
             }
             try LoomShaderBuild.embedLibrary(&doc, file: inputArgument)
+            doc = doc.withoutUnusedExpressions()
             let data = doc.encoded()
             do {
                 _ = try Document(data: data, limits: .bundled)

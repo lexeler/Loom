@@ -185,13 +185,42 @@ package enum LoomDate {
         return last / 4 - last / 100 + last / 400
     }
 
+    private static func isLeap(_ year: Int) -> Bool {
+        year.isMultiple(of: 4) && (!year.isMultiple(of: 100) || year.isMultiple(of: 400))
+    }
+
+    private static func daysBefore(year: Int) -> Int {
+        (year - 1970) * 365 + leapYears(before: year) - leapYears(before: 1970)
+    }
+
+    private static func daysBefore(month: Int, leap: Bool) -> Int {
+        commonYearMonthOffsets[month - 1] + (leap && month > 2 ? 1 : 0)
+    }
+
+    struct Parts {
+        let year, month, day, dayOfYear, hour, minute, second, weekday, offset: Int
+    }
+
+    private static let firstSecondOf1583: Double = -12_212_553_600
+
+    static func parts(_ date: Date, offset: Int) -> Parts? {
+        let local = date.timeIntervalSinceReferenceDate.rounded(.down) + Date.timeIntervalBetween1970AndReferenceDate + Double(offset)
+        guard local >= firstSecondOf1583, local <= lastSecond + 86_400 else { return nil }
+        let days = Int((local / 86_400).rounded(.down))
+        let second = Int(local) - days * 86_400
+        var year = 1970 + Int((Double(days) / 365.2425).rounded(.down))
+        if days < daysBefore(year: year) { year -= 1 } else if days >= daysBefore(year: year + 1) { year += 1 }
+        let leap = isLeap(year)
+        let dayOfYear = days - daysBefore(year: year) + 1
+        let month = (1...12).last { daysBefore(month: $0, leap: leap) < dayOfYear } ?? 1
+        return Parts(year: year, month: month, day: dayOfYear - daysBefore(month: month, leap: leap), dayOfYear: dayOfYear,
+                     hour: second / 3600, minute: second / 60 % 60, second: second % 60, weekday: ((days + 4) % 7 + 7) % 7 + 1, offset: offset)
+    }
+
     static func gregorianDays(year: Int, month: Int, day: Int) -> Int? {
-        let leap = year.isMultiple(of: 4) && (!year.isMultiple(of: 100) || year.isMultiple(of: 400))
-        let monthStart = commonYearMonthOffsets[month - 1]
-        let monthLength = commonYearMonthOffsets[month] - monthStart + (leap && month == 2 ? 1 : 0)
-        guard day <= monthLength else { return nil }
-        let daysBeforeYear = (year - 1970) * 365 + leapYears(before: year) - leapYears(before: 1970)
-        return daysBeforeYear + monthStart + (leap && month > 2 ? 1 : 0) + day - 1
+        let leap = isLeap(year), before = daysBefore(month: month, leap: leap)
+        guard day <= daysBefore(month: month + 1, leap: leap) - before else { return nil }
+        return daysBefore(year: year) + before + day - 1
     }
 
     package static func parse(_ text: String) -> Value {
