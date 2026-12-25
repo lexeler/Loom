@@ -22,7 +22,7 @@ use crate::desktop::{
     turn::{MAX_CLIPS, Placement, Turned},
     window::loom_host_redraw,
 };
-use gpui::{BgraImage, Bounds, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
+use gpui::{BgraImage, Bounds, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, UNSMOOTHED_GLYPH, point, px, rgba};
 use safer_ffi::prelude::*;
 use std::{
     array::from_fn,
@@ -184,6 +184,7 @@ pub(super) struct Layers {
     glyphs: Glyphs,
     sprites: sprite::Sprites,
     panels: panel::Panels,
+    open_panels: usize,
     clips: Vec<(Bounds<Pixels>, [f32; 4])>,
     depth: Option<[f32; 3]>,
     passes: Vec<f32>,
@@ -214,6 +215,10 @@ impl Layers {
 
     pub(super) fn is_open(&self) -> bool {
         !self.open.is_empty()
+    }
+
+    pub(super) fn is_in_panel(&self) -> bool {
+        self.open_panels > 0
     }
 
     pub(super) fn mix(&mut self, item: usize) {
@@ -247,6 +252,7 @@ impl Layers {
 
     pub(super) fn begin(&mut self) {
         self.open.clear();
+        self.open_panels = 0;
         self.lenses.begin();
         self.fill_pixels = 0;
         self.flat_pixels = 0;
@@ -464,7 +470,7 @@ impl Group {
                                     scale_factor: 1.,
                                     is_emoji,
                                     subpixel_rendering: false,
-                                    dilation: 0,
+                                    dilation: UNSMOOTHED_GLYPH,
                                 };
                                 let (side, [x, y]) = (f32::from(size), origin);
                                 group.add(item.clip, rect(x - side, y - 1.5 * side, 3. * side, 2.5 * side), Part::Glyph { origin, params, color });
@@ -894,12 +900,26 @@ fn glyph(glyphs: &mut Glyphs, params: RenderGlyphParams, color: Hsla) -> Option<
 }
 
 fn letter(params: &RenderGlyphParams, color: Hsla) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
-    let (place, mut pixels) = text::system()?.glyph_coverage(params, color).ok()?;
-    if cfg!(not(target_os = "macos")) {
-        let weights = weights(color);
-        pixels.iter_mut().for_each(|pixel| *pixel = weights[usize::from(*pixel)]);
+    if cfg!(target_os = "macos") {
+        return raster(params);
     }
+    let (place, mut pixels) = text::system()?.glyph_coverage(params, color).ok()?;
+    let weights = weights(color);
+    pixels.iter_mut().for_each(|pixel| *pixel = weights[usize::from(*pixel)]);
     Some((place, pixels))
+}
+
+fn raster(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
+    if params.font_size <= Pixels::ZERO {
+        return Some((Bounds::default(), Vec::new()));
+    }
+    let system = text::platform()?;
+    let place = system.glyph_raster_bounds(params).ok()?;
+    if place.is_empty() {
+        return Some((place, Vec::new()));
+    }
+    let (size, pixels) = system.rasterize_glyph(params, place).ok()?;
+    Some((Bounds::new(place.origin, size), pixels))
 }
 
 fn weights(color: Hsla) -> [u8; 256] {
@@ -917,15 +937,7 @@ fn weights(color: Hsla) -> [u8; 256] {
 }
 
 fn emoji(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
-    if params.font_size <= Pixels::ZERO {
-        return Some((Bounds::default(), Vec::new()));
-    }
-    let system = text::platform()?;
-    let place = system.glyph_raster_bounds(params).ok()?;
-    if place.is_empty() {
-        return Some((place, Vec::new()));
-    }
-    let (size, mut pixels) = system.rasterize_glyph(params, place).ok()?;
+    let (place, mut pixels) = raster(params)?;
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         let alpha = u16::from(pixel[3]);
@@ -933,7 +945,7 @@ fn emoji(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> 
             *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
         }
     }
-    Some((Bounds::new(place.origin, size), pixels))
+    Some((place, pixels))
 }
 
 fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32; 4], radii: [f32; 4], opacity: f32, view: Transform, mask: Option<&Mask>, cells: &[[i32; 4]]) {
@@ -3338,7 +3350,7 @@ mod tests {
         let _guard = exclusive();
         reset();
         text::reset();
-        text::install(text::tests::bundled());
+        text::tests::install_bundled();
         let ids = written(&[(c"banana bandana", 0x204060ff), (c"nab a banana", 0xff000080), (c"banana bandana", 0x204060ff)], &[12., 15.5]);
         start();
         write(&ids, 1.07);
@@ -3369,7 +3381,7 @@ mod tests {
         let _guard = exclusive();
         reset();
         text::reset();
-        text::install(text::tests::bundled());
+        text::tests::install_bundled();
         let ids = written(&[(c"abc", 0xff)], &[12.]);
         let known = |sigma: f32| {
             start();

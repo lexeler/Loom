@@ -16,7 +16,7 @@ extension LoomCoreTextBackend.Label {
             } else {
                 run.size = base.map { Double($0.pointSize) }
             }
-            if let parts = (fields[.foregroundColor] as? LoomColor)?.components, parts.count == 4 {
+            if let parts = LoomColor.attribute(fields[.foregroundColor]).flatMap({ LoomTheme.srgbComponents($0) }) {
                 run.color = .rgba(parts.reduce(0) { $0 << 8 | UInt32((max(0, min(1, $1)) * 255).rounded()) })
             }
             runs.append(run)

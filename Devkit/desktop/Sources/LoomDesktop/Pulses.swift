@@ -35,7 +35,7 @@ extension Painter {
     }
 }
 
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 extension Screen {
     func pulse(_ element: Element, since: TimeInterval) {
         let now = clock.now, shown = painter.pulses[element]?.opacity(at: now) ?? painter.shown(element).look.opacity

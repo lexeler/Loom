@@ -2,7 +2,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomGeometry
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @_spi(LoomDesktop) import LoomUI
 #endif
 
@@ -79,7 +79,7 @@ extension Painter {
     }
 }
 
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 extension Screen: LoomDesktopGlassPressSurface {
     func canPressGlass(_ element: Element) -> Bool {
         painter.canPressGlass(element, in: runtime.root)

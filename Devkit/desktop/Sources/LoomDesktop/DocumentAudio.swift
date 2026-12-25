@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import CLoomHost
 import Foundation
 import Loom2D

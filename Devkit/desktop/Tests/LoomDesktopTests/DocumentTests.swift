@@ -1,4 +1,4 @@
-#if LOOM_CAPTURE && (os(Linux) || os(Windows))
+#if LOOM_CAPTURE && LOOM_PORTABLE
 import Foundation
 import LoomCore
 import XCTest

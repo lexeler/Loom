@@ -154,6 +154,11 @@ open class SimpleLayer: LoomHostLayer {
         affineTransform = transform
         changed()
     }
+    #if canImport(CoreGraphics)
+    @_disfavoredOverload public final func setAffineTransform(_ transform: CGAffineTransform) {
+        setAffineTransform(LoomTransform(a: transform.a, b: transform.b, c: transform.c, d: transform.d, tx: transform.tx, ty: transform.ty))
+    }
+    #endif
 
     public func presentation() -> SimpleLayer? {
         let shown = SimpleLayer(layer: self)

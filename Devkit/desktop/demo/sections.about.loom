@@ -1,0 +1,8 @@
+state note = ""
+
+VStack(spacing: 14, alignment: .leading) {
+    Text("Sections").font(size: 24).weight(.bold)
+    Text("Each title above has a document of its own. It keeps its scroll position and its state.").color(.secondary)
+    TextField(text: $note, placeholder: "A note").fillWidth().id("note")
+    Spacer()
+}.padding(24).fillWidth()

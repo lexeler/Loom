@@ -79,12 +79,12 @@ final class GridCellMotionTests: XCTestCase {
         return try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
     }
 
-    func testABareCellIsOneLayerAndAPaintedOneKeepsTwo() throws {
+    func testABareCellAndASolidOneAreOneLayer() throws {
         let view = try make()
-        XCTAssertTrue(try layer(view, 0) is FlatLayer)
-        XCTAssertNil(try layer(view, 0).sublayers)
-        XCTAssertFalse(try layer(view, 4) is FlatLayer)
-        XCTAssertEqual(try layer(view, 4).sublayers?.count, 1)
+        for id in [0, 4] {
+            XCTAssertTrue(try layer(view, id) is FlatLayer)
+            XCTAssertNil(try layer(view, id).sublayers)
+        }
         XCTAssertFalse(try layer(try make(flattens: false), 0) is FlatLayer)
     }
 
@@ -316,9 +316,9 @@ final class GridCellMotionTests: XCTestCase {
         XCTAssertEqual(try pixels(view), try pixels(fresh))
     }
 
-    private func picker(flattens: Bool) throws -> LoomView {
+    private func picker(flattens: Bool, pick: Int = -1) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile("""
-        state pick = -1
+        state pick = \(pick)
         state ids = []
         on choose(to, shown) { withAnimation(0.25) { pick = to; ids = shown } }
         ScrollView {
@@ -356,6 +356,23 @@ final class GridCellMotionTests: XCTestCase {
             }
             XCTAssertEqual(keys, [["backgroundColor"], ["backgroundColor"]], "\(pick)")
         }
+    }
+
+    func testAHighlightThatIsThereFromTheStartFadesOut() throws {
+        let one = try picker(flattens: true, pick: 3), two = try picker(flattens: false, pick: 3)
+        XCTAssertTrue(try layer(one, 3) is FlatLayer)
+        let shown = try XCTUnwrap(try layer(one, 3).backgroundColor)
+        var fades: [CABasicAnimation] = []
+        for view in [one, two] {
+            choose(5, in: view)
+            let left = try layer(view, 3)
+            XCTAssertNil(left.backgroundColor)
+            XCTAssertEqual(left.cornerRadius, 10)
+            XCTAssertNotNil(try layer(view, 5).animation(forKey: "backgroundColor"))
+            fades.append(try XCTUnwrap(left.animation(forKey: "backgroundColor") as? CABasicAnimation))
+        }
+        for fade in fades { XCTAssertTrue(fade.fromValue as CFTypeRef? === shown || CFEqual(fade.fromValue as CFTypeRef?, shown)) }
+        XCTAssertEqual(fades[0].duration, fades[1].duration)
     }
 
     func testABareCellThatIsHighlightedWhileItMovesStartsFromItsOldPlace() throws {

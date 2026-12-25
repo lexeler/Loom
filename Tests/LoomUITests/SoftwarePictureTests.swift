@@ -249,7 +249,7 @@ final class SoftwarePictureTests: XCTestCase {
     func testAShadedAreaKeepsItsMaskOnEveryRow() throws {
         var picture = try XCTUnwrap(LoomSoftwarePicture(drawing(4, 6, scale: 1), grid: grid))
         let clip = LoomSoftwarePicture.Clip(columns: 0 ..< 4, rows: 0 ..< 6, mask: [Float](repeating: 0.5, count: 24), isCrisp: false)
-        picture.paint(.gradient([green, green], locations: nil, from: .zero, to: CGPoint(x: 0, y: 6)), transform: .identity, clip: clip, grid: grid)
+        picture.paint(.gradient([green, green], locations: nil, from: .zero, to: CGPoint(x: 0, y: 6)), blend: .normal, transform: .identity, clip: clip, grid: grid)
         XCTAssertEqual((0 ..< 6).map { picture.pixels[$0 * picture.bytesPerRow + 3] }, [128, 128, 128, 128, 128, 128])
     }
 

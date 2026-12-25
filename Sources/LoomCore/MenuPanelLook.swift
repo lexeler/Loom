@@ -40,6 +40,7 @@ package struct LoomMenuPanelLook: Equatable {
     package let rasterizationScale: CGFloat?
     package let rim: Edge
     package let hairline: Edge
+    package let ground: CGFloat
 
     package init(_ wanted: LoomMenuBackdrop, hasGlass: Bool, dark: Bool, scale: CGFloat, glassHostsContent: Bool, rasterizesVeil: Bool) {
         backdrop = wanted == .glass && !hasGlass ? .blur : wanted
@@ -48,6 +49,7 @@ package struct LoomMenuPanelLook: Equatable {
         rasterizationScale = backdrop == .glass ? nil : scale
         rim = Edge(width: 1, gray: 1, alpha: dark ? 0.1 : 0.5, outset: 0)
         hairline = Edge(width: 0.5, gray: 0, alpha: dark ? 0.85 : 0.2, outset: 0.5)
+        ground = dark ? 0.16 : 1
     }
 
     package var clipsParts: Bool { !hostsContentInGlass }
