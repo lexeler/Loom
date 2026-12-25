@@ -1,10 +1,10 @@
-#if os(Windows) && LOOM_PLATFORM_SERVICES
+#if (os(Linux) || os(Windows)) && LOOM_PLATFORM_SERVICES
 import CLoomHost
 import Foundation
+import HostInput
 import LoomCore
 import LoomUI
 import PlatformServices
-import WindowsClipboard
 
 final class CameraLayer: SimpleLayer, PlatformVideoSurface {
     private let lock = NSLock()

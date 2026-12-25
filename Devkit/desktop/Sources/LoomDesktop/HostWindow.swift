@@ -19,6 +19,7 @@ final class HostWindow: LoomRenderWindow {
     var popoverPointer: Card.Pointer?
     var back: (() -> Bool)?
     var stage: DesktopStage?
+    var announcements = Announcements()
     var size = CGSize.zero
     var place: WindowPlace?
     var placeChanged: ((WindowPlace) -> Void)?
