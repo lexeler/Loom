@@ -310,6 +310,21 @@ final class DocumentTests: XCTestCase {
         XCTAssertTrue(summary.contains("1 passed, 0 failed"), summary)
     }
 
+    func testStringsFileGivesEveryScreenItsTexts() throws {
+        for name in ["inbox", "archive"] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: false)
+            try write("\(name)/title.loom", #"Text(l10n("Title.\#(name)")).id("title")"#)
+        }
+        try write("inbox/title.test.loom", #"test "inbox" { expect(element("title").text == "Входящие") }"#)
+        try write("archive/title.mock.json", #"{"strings":{"Title.archive":"Old chats"}}"#)
+        try write("archive/title.test.loom", #"test "archive" { expect(element("title").text == "Old chats") }"#)
+        let strings = folder.appendingPathComponent("en.strings")
+        let text = "\"Title.inbox\" = \"Входящие\";\n\"Title.archive\" = \"Archive\";\n"
+        try (Data([0xFF, 0xFE]) + XCTUnwrap(text.data(using: .utf16LittleEndian))).write(to: strings)
+        XCTAssertEqual(try runFixtures(["--strings", strings.path]), "2 passed, 0 failed")
+        XCTAssertTrue(try runFixtures().hasPrefix("1 passed, 1 failed"))
+    }
+
     func testFailureLocationsAndContinuationAfterCompilationFails() throws {
         try write("bad.loom", "VStack {")
         try write("bad.test.loom", #"test "compile" { expect(true) }"#)

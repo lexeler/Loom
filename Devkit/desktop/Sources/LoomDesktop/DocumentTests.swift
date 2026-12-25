@@ -49,6 +49,7 @@ enum DesktopDocumentTests {
             try LoomTestReport.run(path, filter: options.filter, scenario: options.scenario) { url in
                 var file = try Options([url.path])
                 file.prelude = options.prelude ?? file.prelude
+                file.strings = options.strings ?? file.strings
                 let prelude = try Prelude.cached(file.prelude)
                 let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.libraries)
                 let document = try LoomTestReport.compileFixture(url) {

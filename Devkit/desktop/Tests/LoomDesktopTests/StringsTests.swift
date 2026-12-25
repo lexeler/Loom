@@ -77,6 +77,22 @@ final class StringsTests: XCTestCase {
         }
     }
 
+    func testAFileInUTF16ReadsLikeOneInUTF8() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".strings")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let text = "/* Chats */\r\n\"Greeting\" = \"Привет 👋\";\r\n\"Files_other\" = \"%d files\";\r\n"
+        let little = Data([0xFF, 0xFE]) + (try XCTUnwrap(text.data(using: .utf16LittleEndian)))
+        let big = Data([0xFE, 0xFF]) + (try XCTUnwrap(text.data(using: .utf16BigEndian)))
+        for data in [Data(text.utf8), little, big] {
+            try data.write(to: file)
+            XCTAssertEqual(try Environment(file).strings, ["Greeting": "Привет 👋", "Files_other": "%d files"])
+        }
+        try Data([0xC3, 0x28]).write(to: file)
+        XCTAssertThrowsError(try Environment(file)) {
+            XCTAssertEqual("\($0)", "\(file.lastPathComponent) is neither UTF-8 nor UTF-16 text")
+        }
+    }
+
     func testMissingClosingQuoteDoesNotTruncateTheValue() {
         for line in [#""Name" = "Alice;"#, #""Empty" = ";"#, #"  "Name" = "Alice;"#] {
             XCTAssertThrowsError(try Environment.parse(line), line)
