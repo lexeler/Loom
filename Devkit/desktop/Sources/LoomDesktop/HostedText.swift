@@ -128,7 +128,7 @@ final class LabelShaper: LoomTextShaper {
         return shaper.clusters(of: text, style: shaper.style(palette.face(FontSpec(style.font)), italic: style.font.face.isItalic, kern: Double(style.kern)))
     }
 
-    func lineBreaks(in text: String) -> [Int]? { current?.lineBreaks(in: text) }
+    func lineBreaks(in text: String) -> [Int]? { shaper.lineBreaks(in: text) }
 
     func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? {
         let face = palette.face(FontSpec(font))

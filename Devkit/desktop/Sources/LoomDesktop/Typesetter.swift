@@ -81,10 +81,11 @@ final class TextLayout {
             }
         }
         let flowed: [LoomClusterBreaker.Measurer.Line]
-        var origins: [CGPoint], size: CGSize
+        var origins: [CGPoint], size: CGSize, breakWidth = width
         if key.quotes.isEmpty {
             var flow = LoomTextFlow<LoomClusterBreaker.Measurer.Line>(grid: grid, width: width)
-            flow.wrap(measurer, breakWidth: key.truncation == .balance && limit == .max ? measurer.balancedWidth(width) : width,
+            breakWidth = key.truncation == .balance && limit == .max ? measurer.balancedWidth(width) : width
+            flow.wrap(measurer, breakWidth: breakWidth,
                       indent: CGFloat(min(key.indent, max(0, key.width - 1))), limit: limit, clips: key.truncation == .clip) { start, count, room in
                 let fitted = last(start, count, room)
                 return (fitted.line, fitted.source)
@@ -102,6 +103,19 @@ final class TextLayout {
             size = CGSize(width: ceil(layout.width), height: layout.height)
             boxes = layout.boxes
         }
+        var kept: Range<CGFloat>? = CGFloat.leastNonzeroMagnitude..<CGFloat.infinity, quote = 0
+        var wider: [(range: NSRange, inset: CGFloat, room: CGFloat?)] = []
+        for (line, origin) in zip(flowed, origins) where line.cut == nil {
+            let start = line.characterRange.location
+            while quote < key.quotes.count, NSMaxRange(key.quotes[quote].range) <= start { quote += 1 }
+            let isQuoted = quote < key.quotes.count && key.quotes[quote].range.location <= start
+            let inset = origin.x + (isQuoted ? TextQuoteMetrics.gap : 0)
+            let widths = breaker.widths(keeping: [line.characterRange], at: min(breakWidth, .greatestFiniteMagnitude) - inset)
+            kept = kept.flatMap { kept in widths.map { max(kept.lowerBound, $0.lowerBound + inset)..<min(kept.upperBound, $0.upperBound + inset) } }
+            let room = widths.map { min(width, ceil($0.lowerBound + inset)) }
+            if size.width > 0, room ?? .infinity > size.width { wider.append((line.characterRange, inset, room)) }
+        }
+        size.width = breaker.size(size.width, width: width, keeping: wider)
         let string = text.string, utf8 = Array(string.utf8), isHardEnd = utf8.last == 0x0A
         let utf16Count = string.utf16.count
         let isASCII = utf8.count == utf16Count
@@ -156,7 +170,7 @@ final class TextLayout {
         middles = origins.map { Double($0.y - middle) }
         let ink = flowed.reduce(0) { max($0, $1.flowWidth) }, breaksLikeItsWidth = key.quotes.isEmpty && key.indent == 0 && key.truncation != .balance
         servedWidths = breaksLikeItsWidth && !truncated && !key.editing && ink <= width
-            ? breaker.widths(keeping: flowed.map(\.characterRange), at: min(width, .greatestFiniteMagnitude)).map { max(ink, $0.lowerBound)..<$0.upperBound } : nil
+            ? kept.map { max(ink, $0.lowerBound)..<$0.upperBound } : nil
     }
 
     func serves(_ width: CGFloat) -> Bool { servedWidths?.contains(min(width, .greatestFiniteMagnitude)) == true }

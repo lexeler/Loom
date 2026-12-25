@@ -27,6 +27,10 @@ public struct LoomHostTextPiece {
 }
 
 public extension LoomHostTextLayout {
+    private func isBlank(_ glyph: LoomClusterLine.Glyphs) -> Bool {
+        !glyph.isToken && NSMaxRange(glyph.range) <= string.length && string.substring(with: glyph.range).allSatisfy(\.isWhitespace)
+    }
+
     var pieces: [LoomHostTextPiece] {
         zip(lines, origins).flatMap { line, origin -> [LoomHostTextPiece] in
             var runs: [(first: LoomClusterLine.Glyphs, range: NSRange, minX: CGFloat, maxX: CGFloat)] = []
@@ -34,7 +38,7 @@ public extension LoomHostTextLayout {
                 if let last = runs.last, last.first.isToken == glyph.isToken, last.first.isRightToLeft == glyph.isRightToLeft, last.first.style.draws(like: glyph.style),
                    glyph.isRightToLeft ? NSMaxRange(glyph.range) == last.range.location : NSMaxRange(last.range) == glyph.range.location {
                     runs[runs.count - 1] = (last.first, NSUnionRange(last.range, glyph.range), min(last.minX, glyph.x), max(last.maxX, glyph.x + glyph.advance))
-                } else {
+                } else if !glyph.isRightToLeft || !isBlank(glyph) {
                     runs.append((glyph, glyph.range, glyph.x, glyph.x + glyph.advance))
                 }
             }

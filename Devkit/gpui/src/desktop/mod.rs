@@ -27,8 +27,6 @@ mod backdrop;
 mod blend;
 mod drag_out;
 mod drops;
-#[cfg(target_os = "windows")]
-mod encoders;
 #[cfg(any(target_os = "windows", test))]
 mod badge;
 mod blur;

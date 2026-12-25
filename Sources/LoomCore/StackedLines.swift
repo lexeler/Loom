@@ -86,7 +86,12 @@ public struct LoomStackedLines {
             lines.append(breaker.line(at: start, count: count))
             start += count
         }
-        let width = lines.reduce(0) { max($0, ceil($1.metrics.inkWidth)) }
+        var width = lines.reduce(0) { max($0, ceil($1.metrics.inkWidth)) }
+        if mode != .singleLine, width > 0 {
+            width = breaker.size(width, width: maxWidth, keeping: lines.filter { $0.cut == nil }.map { line in
+                (line.characterRange, 0, breaker.widths(keeping: [line.characterRange], at: maxWidth).map { min(maxWidth, ceil($0.lowerBound)) })
+            })
+        }
         self.lines = lines
         self.truncated = truncated
         lineHeight = height

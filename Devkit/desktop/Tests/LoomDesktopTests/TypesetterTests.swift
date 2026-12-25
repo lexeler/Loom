@@ -2,6 +2,9 @@ import CLoomHost
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+#if canImport(CoreText)
+import CoreText
+#endif
 
 func prepareDesktopText() {
     let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
@@ -19,6 +22,37 @@ private struct SplitMix: RandomNumberGenerator {
         value = (value ^ value >> 30) &* 0xBF58_476D_1CE4_E5B9
         value = (value ^ value >> 27) &* 0x94D0_49BB_1331_11EB
         return value ^ value >> 31
+    }
+}
+
+private final class MeasuredShaper: LoomTextShaper {
+    private let measure: (String) -> (Int) -> CGFloat
+
+    init(measure: @escaping (String) -> (Int) -> CGFloat = { _ in { CGFloat($0) * 10 } }) { self.measure = measure }
+
+    func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
+        let width = measure(text)
+        var end = 0
+        return text.map { character in
+            let start = end
+            end += character.utf16.count
+            let isRightToLeft = character.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
+            return LoomGlyphCluster(range: NSRange(location: start, length: end - start), advance: width(end) - width(start), rightToLeft: isRightToLeft)
+        }
+    }
+
+    func lineBreaks(in text: String) -> [Int]? { HostTextShaper.breaks(in: text) }
+
+    func lineEnds(_ text: String, width: CGFloat) -> [Int] {
+        let style = LoomClusterStyle(font: .systemFont(ofSize: 13))
+        let breaker = LoomClusterText([.init(text, style: style)], shaper: self).breaker()
+        return ends(text) { breaker.count(at: $0, width: width) }
+    }
+
+    func ends(_ text: String, _ count: (Int) -> Int) -> [Int] {
+        var ends: [Int] = []
+        while (ends.last ?? 0) < text.utf16.count { ends.append((ends.last ?? 0) + count(ends.last ?? 0)) }
+        return ends
     }
 }
 
@@ -54,6 +88,127 @@ final class TypesetterTests: XCTestCase {
             }
         }
     }
+
+    func testLinesEndWhereCoreTextEndsThem() {
+        let expected: [(columns: Int, lines: [String])] = [
+            (15, ["nice to see you ", ":) and you ... ", "ok"]), (16, ["nice to see ", "you :) and ", "you ... ok"]), (18, ["nice to see you :) ", "and you ... ok"]),
+            (14, ["open https://", "t.me/durov/", "123?a=b now"]), (21, ["open https://t.me/", "durov/123?a=b now"]), (24, ["open https://t.me/durov/", "123?a=b now"]),
+            (5, ["maybe ", "( a ) ", "or ", "12/25 ", "/help"]), (7, ["maybe ( ", "a ) or ", "12/25 /", "help"]), (21, ["maybe ( a ) or ", "12/25 /help"]),
+            (9, ["ну привет ", ":-) кто-", "то -ли"]), (10, ["ну ", "привет :-) ", "кто-то -ли"]), (22, ["ну привет :-) кто-то ", "-ли"]),
+            (7, ["שלום ", "בן-", "אדם :) ", "טוב"]), (11, ["שלום בן-אדם ", ":) טוב"]), (12, ["שלום בן-", "אדם :) טוב"]),
+            (7, ["one\u{A0}two ", "three\u{A0}! ", "x"]), (13, ["one\u{A0}two ", "three\u{A0}! x"]),
+            (4, ["今天很", "好，", "走 :) ", "吧。"]), (7, ["今天很好，", "走 :) 吧。"]),
+        ]
+        for (columns, lines) in expected {
+            let ends = lines.indices.map { lines[...$0].joined().utf16.count }
+            XCTAssertEqual(MeasuredShaper().lineEnds(lines.joined(), width: CGFloat(columns * 10)), ends, "\(lines) \(columns)")
+        }
+    }
+
+    private static let samples = ["word", "a", "и", "דג", "7", "12", "https://t.me/a/2", "a/b-c", "кто-то", "בן-אדם", "f(x)$", "$(5)", "天气", "。", "👍", ":)", "...", "!", "( a )", "(", "->", "-v", "№5",
+                                  "\u{A0}", "\u{202F}", "\u{2007}", "\u{AD}", "co\u{AD}op", "\u{200B}", "\u{3000}", "\u{2009}", "\t", "\n", "\r\n", "a\u{A0}", " \u{A0} "]
+
+    private static func sample(_ random: inout SplitMix) -> String {
+        (0..<Int.random(in: 1...9, using: &random)).map { _ in samples.randomElement(using: &random)! + ["", "", " ", " ", "  "].randomElement(using: &random)! }.joined()
+    }
+
+    func testLinesKeptForOtherWidthsAreTheLinesOfAFreshLayout() {
+        var random = SplitMix(state: 5), kept = 0
+        for _ in 0..<4000 {
+            let text = Self.sample(&random), shaper = MeasuredShaper(), width = CGFloat(Double.random(in: 1...260, using: &random))
+            let breaker = LoomClusterText([.init(text, style: LoomClusterStyle(font: .systemFont(ofSize: 13)))], shaper: shaper).breaker()
+            func ends(_ width: CGFloat) -> [Int] { shaper.ends(text) { breaker.count(at: $0, width: width) } }
+            let made = ends(width), starts = [0] + made.dropLast()
+            guard let range = breaker.widths(keeping: zip(starts, made).map { NSRange(location: $0, length: $1 - $0) }, at: width) else { continue }
+            kept += 1
+            let last = min(range.upperBound.nextDown, range.lowerBound + 400)
+            for other in [range.lowerBound, last] + (0..<12).map({ _ in CGFloat.random(in: range.lowerBound...last, using: &random) }) {
+                XCTAssertEqual(ends(other), made, "\(text.debugDescription) \(width) \(other)")
+            }
+        }
+        XCTAssertGreaterThan(kept, 1000)
+    }
+
+    func testStackedLinesFitTheirOwnWidth() {
+        for (text, width) in [("a \u{A0}", 10), ("a b b\u{A0}", 60)] as [(String, CGFloat)] {
+            let label = LoomClusterText([.init(text, style: LoomClusterStyle(font: .systemFont(ofSize: 13)))], shaper: MeasuredShaper())
+            XCTAssertEqual(LoomStackedLines(label, maxWidth: 80)?.size.width, width, text.debugDescription)
+        }
+        var random = SplitMix(state: 6)
+        for _ in 0..<3000 {
+            let text = Self.sample(&random), width = CGFloat(Double.random(in: 20...260, using: &random))
+            let narrow = CGFloat([0, -0.4, 10].randomElement(using: &random)!)
+            let shaper = MeasuredShaper { text in
+                let units = Array(text.utf16)
+                return { units[..<$0].reduce(0) { $0 + ($1 == 0xAD ? narrow : 10) } }
+            }
+            let label = LoomClusterText([.init(text, style: LoomClusterStyle(font: .systemFont(ofSize: 13)))], shaper: shaper)
+            guard !text.contains("\t"), let made = LoomStackedLines(label, maxWidth: width), made.size.width > 0 else { continue }
+            XCTAssertLessThanOrEqual(made.size.width, ceil(width))
+            XCTAssertEqual(LoomStackedLines(label, maxWidth: min(width, made.size.width))?.lines.map(\.characterRange), made.lines.map(\.characterRange), "\(text.debugDescription) \(width)")
+        }
+    }
+
+    func testABlockServesOnlyWidthsThatAFreshBlockBreaksAlike() {
+        var random = SplitMix(state: 9), served = 0
+        for _ in 0..<1500 {
+            let text = Self.sample(&random), width = Double.random(in: 10...240, using: &random), limit = Int.random(in: 0...3, using: &random)
+            let truncation = [Typesetter.Truncation.end, .clip, .middle, .start, .balance].randomElement(using: &random)!
+            let start = Int.random(in: 0..<text.utf16.count, using: &random), quoted = NSRange(location: start, length: Int.random(in: 1...(text.utf16.count - start), using: &random))
+            let kern = [0, 0, -0.4, -9].randomElement(using: &random)!, isQuoted = Bool.random(using: &random), indent = Bool.random(using: &random) ? Double.random(in: 0...30, using: &random) : 0
+            let quotes = isQuoted ? [Quoted(range: quoted, quote: LoomQuote(id: "q", color: .token("accent")), title: nil)] : []
+            func fresh(_ width: Double) -> TextBlock {
+                type.block(.init(spans: [Span(text: text, face: face, kern: kern)], quotes: quotes, width: width, limit: limit, truncation: truncation, indent: isQuoted ? 0 : indent))
+            }
+            let made = fresh(width)
+            for other in (0..<8).map({ _ in Double.random(in: 10...260, using: &random) }) + [Double(made.size.width), Double(made.size.width) + 1] where made.layout.serves(CGFloat(other)) {
+                served += 1
+                XCTAssertEqual(fresh(other).layout.bounds, made.layout.bounds, "\(text.debugDescription) \(limit) \(truncation) \(quotes.map(\.range)) \(kern) \(indent) \(width) \(other)")
+            }
+            if kern > -1, !made.truncated, truncation != .balance, made.size.width > (isQuoted ? 28 : 0), !text.contains("\t") {
+                XCTAssertEqual(fresh(min(width, Double(made.size.width))).layout.bounds, made.layout.bounds, "\(text.debugDescription) \(limit) \(truncation) \(quotes.map(\.range)) \(kern) \(indent) \(width) own width \(made.size.width)")
+            }
+        }
+        XCTAssertGreaterThan(served, 1000)
+    }
+
+    #if os(Linux) || os(Windows)
+    func testLabelsHaveTheSameLineBreaksOffTheMainThread() throws {
+        let shaper = LabelShaper(try Palette(file: nil, name: "light")), done = expectation(description: "breaks"), text = "see https://t.me/a :) and 1/2"
+        let breaks = shaper.lineBreaks(in: text)
+        XCTAssertEqual(breaks, [4, 12, 17, 22, 26, 29])
+        DispatchQueue.global().async {
+            XCTAssertEqual(shaper.lineBreaks(in: text), breaks)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+    }
+    #endif
+
+    #if canImport(CoreText)
+    func testRandomLinesEndWhereCoreTextEndsThem() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27, "Older systems break lines by an earlier edition of the Unicode rules")
+        let parts = ["word", "и", "דג", "7", "12", "https://t.me/a/2", "a/b-c", "кто-то", "בן-אדם", "f(x)$", "(12)%", "$(5)", "$(a)", "1,000.50", "10–15", "24/7", "e.g.", "天气", "。", "👍", ":)", ":-(",
+                     "...", "!", "?!", "( a )", "->", "-v", "–b", "/help", "&", "=>", "№5", "100%", "[a]+b", "@name", "#tag", "\u{A0}"]
+        let font = CTFontCreateWithName("Menlo" as CFString, 12, nil)
+        var random = SplitMix(state: 3)
+        func typesetter(_ text: String) -> CTTypesetter {
+            CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [kCTFontAttributeName as NSAttributedString.Key: font]))
+        }
+        let shaper = MeasuredShaper { text in
+            let setter = typesetter(text)
+            return { $0 == 0 ? 0 : CGFloat(CTLineGetTypographicBounds(CTTypesetterCreateLine(setter, CFRange(location: 0, length: $0)), nil, nil, nil)) }
+        }
+        for _ in 0..<3000 {
+            let text = (0..<Int.random(in: 2...14, using: &random)).map { _ in parts.randomElement(using: &random)! + ["", " ", " ", " ", "  "].randomElement(using: &random)! }.joined()
+            let setter = typesetter(text)
+            for _ in 0..<4 {
+                let columns = Double.random(in: 60...300, using: &random)
+                XCTAssertEqual(shaper.lineEnds(text, width: CGFloat(columns)), shaper.ends(text) { CTTypesetterSuggestLineBreak(setter, $0, columns) }, "\(text.debugDescription) \(columns)")
+            }
+        }
+    }
+    #endif
 
     func testThaiLinesEndBetweenWords() {
         let words = ["เรา", "ไป", "เที่ยว", "ทะเล", "กัน", "ไหม"], text = words.joined()
