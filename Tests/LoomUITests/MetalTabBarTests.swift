@@ -306,6 +306,41 @@ final class MetalTabBarTests: XCTestCase {
         XCTAssertNil(overlay.contents)
     }
 
+    func testAPressThatTurnsTheLensOnLiftsItLikeEveryOtherPress() throws {
+        let tabs = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                for i in range(4) key i {
+                    ZStack {}.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
+                        .accessibility(str(i), role: "radioButton", value: i == 0)
+                }
+            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
+        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
+        """
+        var frames: [CGRect] = [], springs: [CGFloat?] = []
+        for enabled in [true, false] {
+            LoomTabGroup.lensEnabled = { enabled }
+            let view = try view(tabs, state: """
+            meta tabGroup = "tabs"
+            meta tabGroupState = "group"
+            meta tabGroupElasticSelection = true
+            state group = ["selected": 0, "reorder": false, "hidden": false]
+            """, height: 200)
+            show(view)
+            view.updateNow()
+            spin()
+            LoomTabGroup.lensEnabled = { true }
+            let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self))
+            plugin.beginSelection(at: CGPoint(x: 151, y: 24), timestamp: 1)
+            springs.append(((plugin.group?.renderObject as? CALayer)?.animation(forKey: LoomGlassTouch.key) as? CASpringAnimation)?.stiffness)
+            plugin.updateSelection(at: CGPoint(x: 151, y: 24), timestamp: 2)
+            frames.append(plugin.selectionFrame)
+            plugin.cancelSelection(animated: false)
+        }
+        XCTAssertEqual(frames[0], frames[1])
+        XCTAssertEqual(springs, [411, 411])
+    }
+
     func testTheIconUnderTheLensUsesTheColorsOfTheScreen() throws {
         LoomMetalGlass.stills = false
         let before = LoomMetalGlass.workingSpace

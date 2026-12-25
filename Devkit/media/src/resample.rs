@@ -1,5 +1,9 @@
 use super::sound::{SOUND_RATE, finite};
-use std::{f64::consts::PI, sync::Mutex, thread};
+use std::{
+    f64::consts::PI,
+    sync::{Arc, LazyLock, Mutex},
+    thread,
+};
 
 const REACH: f64 = 76.;
 const CUTOFF: f64 = 0.9535;
@@ -9,6 +13,10 @@ const MAX_PHASES: u64 = 1024;
 const BLOCK: usize = 1024;
 const MAX_THREADS: usize = 4;
 const SHORTEST_SHARE: usize = SOUND_RATE as usize * 5;
+const MAX_CACHED_FILTERS: usize = 8;
+const MAX_CACHED_TAPS: usize = 256 << 10;
+
+static FILTERS: LazyLock<Mutex<Vec<(u32, Arc<Filter>)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 fn bessel(x: f64) -> f64 {
     let (mut sum, mut term, mut step) = (1., 1., 1.);
@@ -47,13 +55,49 @@ impl Filter {
         let phases = (target / common).min(MAX_PHASES);
         let scale = (target as f64 / rate as f64).min(1.) * CUTOFF;
         let half = ((REACH / scale).ceil() as usize).next_multiple_of(LANES / 2);
-        let row = |phase: u64| {
+        let span = half * 2;
+        let mut weights = Vec::with_capacity(span);
+        let mut rows = Vec::with_capacity(phases as usize + 1);
+        for phase in 0..=phases {
             let first = 1. - half as f64 - phase as f64 / phases as f64;
-            let weights: Vec<f64> = (0..half * 2).map(|tap| kernel((first + tap as f64) * scale)).collect();
-            let sum: f64 = weights.iter().sum();
-            weights.as_chunks::<LANES>().0.iter().map(|lanes| lanes.map(|weight| (weight / sum) as f32)).collect()
-        };
-        Self { rate, phases, half, rows: (0..=phases).map(row).collect() }
+            weights.clear();
+            let mut sum = 0.;
+            for tap in 0..span {
+                let weight = kernel((first + tap as f64) * scale);
+                sum += weight;
+                weights.push(weight);
+            }
+            rows.push(weights.as_chunks::<LANES>().0.iter().map(|lanes| lanes.map(|weight| (weight / sum) as f32)).collect());
+        }
+        Self { rate, phases, half, rows }
+    }
+
+    fn cached(rate: u32) -> Arc<Self> {
+        if let Ok(mut cache) = FILTERS.lock()
+            && let Some(pos) = cache.iter().position(|(cached_rate, _)| *cached_rate == rate)
+        {
+            let entry = cache.remove(pos);
+            let filter = Arc::clone(&entry.1);
+            cache.push(entry);
+            return filter;
+        }
+        let built = Arc::new(Self::new(rate));
+        if built.rows.len() * built.half * 2 > MAX_CACHED_TAPS {
+            return built;
+        }
+        if let Ok(mut cache) = FILTERS.lock() {
+            if let Some(pos) = cache.iter().position(|(cached_rate, _)| *cached_rate == rate) {
+                let entry = cache.remove(pos);
+                let filter = Arc::clone(&entry.1);
+                cache.push(entry);
+                return filter;
+            }
+            if cache.len() >= MAX_CACHED_FILTERS {
+                cache.remove(0);
+            }
+            cache.push((rate, Arc::clone(&built)));
+        }
+        built
     }
 
     fn place(&self, index: usize) -> (usize, usize, f32) {
@@ -109,7 +153,7 @@ impl<Sample: Fn(usize, usize) -> f32> Source<Sample> {
 }
 
 pub(crate) fn resample(rate: u32, frames: usize, channels: usize, count: usize, sample: impl Fn(usize, usize) -> f32 + Sync) -> Vec<f32> {
-    let (filter, source) = (Filter::new(rate), Source { frames, channels, sample });
+    let (filter, source) = (Filter::cached(rate), Source { frames, channels, sample });
     let mut stereo = vec![[0.; 2]; count];
     let threads = thread::available_parallelism().map_or(1, usize::from).min(MAX_THREADS);
     let share = count.div_ceil(threads).max(SHORTEST_SHARE);
@@ -255,5 +299,18 @@ mod tests {
     fn the_loudest_floats_stay_finite() {
         let samples = resample(44_100, 1000, 1, 1089, |at, _| if at % 3 == 0 { f32::MIN } else { f32::MAX });
         assert!(samples.iter().all(|sample| sample.is_finite()));
+    }
+
+    #[test]
+    fn filter_cache_reuses_rates_and_stays_bounded() {
+        for rate in [44_100, 44_101] {
+            let filter = Filter::cached(rate);
+            assert!(Arc::ptr_eq(&filter, &Filter::cached(rate)));
+        }
+        for offset in 0..(MAX_CACHED_FILTERS as u32 + 4) {
+            let _ = Filter::cached(16_000 + offset * 100);
+        }
+        assert!(FILTERS.lock().unwrap().len() <= MAX_CACHED_FILTERS);
+        assert!(!Arc::ptr_eq(&Filter::cached(383_999), &Filter::cached(383_999)));
     }
 }
