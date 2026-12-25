@@ -58,7 +58,10 @@ final class ContextEnvironment: LoomEnvironment, LoomTextFontProvider, LoomSpanT
     var onSeed: ((Int) -> Void)?
     func seed(_ value: Int) { onSeed?(value) }
     var theme: LoomTheme {
-        didSet { detachedTextSystem?.theme = theme }
+        didSet {
+            if detachedTextSystem?.theme.sameFonts(theme) == false { detachedTextSystem = nil }
+            detachedTextSystem?.theme = theme
+        }
     }
     weak var textSystem: LoomContextTextSystem?
     private var detachedTextSystem: LoomContextTextSystem?
