@@ -79,14 +79,3 @@ enum LoomGlassTouchPolicy {
         hasSpring && !transformsEqual()
     }
 }
-
-struct LoomGlassPressSpringParameters {
-    let mass: CGFloat
-    let stiffness: CGFloat
-    let damping: CGFloat
-
-    static let liftOn = Self(mass: 1.36, stiffness: 568, damping: 39.7)
-    static let liftOff = Self(mass: 2, stiffness: 460, damping: 21.8)
-    static let barLiftOn = Self(mass: 1, stiffness: 411, damping: 25.5)
-    static let barLiftOff = Self(mass: 1, stiffness: 311.5, damping: 21.4)
-}

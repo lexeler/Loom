@@ -105,13 +105,14 @@ final class ShownContent {
         let follows = follows(e, turn)
         if !follows || fade?.isRunning(at: time) == false { fade = nil }
         guard next != face else { return false }
-        guard follows, let face, let transition = LoomContentTransition.image(e.style.crossfade, from: images.kind(face.name), to: images.kind(next.name), hosted: e.style.crossfadesHosted) else {
+        let wasEmpty = face.map { $0.name.isEmpty || images.awaits($0.name) } ?? true
+        guard follows, let face, let transition = LoomContentTransition.image(e.style.crossfade, from: wasEmpty ? .none : images.kind(face.name), to: images.kind(next.name), hosted: e.style.crossfadesHosted) else {
             (self.face, fade) = (next, nil)
             return false
         }
         if !next.name.isEmpty, images.loading(next.name) { return false }
         var fade = fade ?? LoomContentSwap()
-        fade.replace(face.name.isEmpty ? nil : face, with: transition, at: time)
+        fade.replace(wasEmpty ? nil : face, with: transition, at: time)
         (self.face, self.fade) = (next, fade)
         return true
     }

@@ -6,7 +6,7 @@ import LoomCompiler
 import LoomCore
 import LoomNavigation
 @testable import LoomTools
-@_spi(LoomTools) import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 import XCTest
 
 final class DesktopStageTests: XCTestCase {
@@ -1472,6 +1472,44 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(changed[0], 128, accuracy: 40)
     }
 
+    func testATurnedViewInAMirroredContainerIsItsMirrorImage() throws {
+        let grid = stride(from: 1, to: 100, by: 2).flatMap { y in stride(from: 1, to: 100, by: 2).map { x in (x, y) } }
+        for degrees in [CGFloat(30), -30, 90, 120] {
+            func shown(_ side: CGPoint, _ points: [(Int, Int)]) throws -> [[Int]] {
+                try colors(points, [{
+                    let container = LoomNativeContainerView(frame: $0.bounds), turned = LoomHostView(frame: CGRect(x: 8, y: 10, width: 36, height: 18)), half = LoomHostView(frame: CGRect(x: 0, y: 0, width: 18, height: 18))
+                    (turned.backgroundColor, half.backgroundColor) = (LoomColor(red: 0, green: 1, blue: 0, alpha: 1), LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
+                    turned.addSubview(half)
+                    turned.frameCenterRotation = degrees
+                    container.addSubview(turned)
+                    container.mirror = side
+                    $0.addSubview(container)
+                }])
+            }
+            for side in [CGPoint(x: -1, y: 1), CGPoint(x: 1, y: -1), CGPoint(x: -1, y: -1)] {
+                let plain = try shown(CGPoint(x: 1, y: 1), grid.map { (side.x < 0 ? 99 - $0 : $0, side.y < 0 ? 99 - $1 : $1) }), mirrored = try shown(side, grid)
+                XCTAssertGreaterThan(plain.filter { $0 != [255, 255, 255] }.count, 100)
+                let wrong = zip(plain, mirrored).filter { zip($0, $1).contains { abs($0 - $1) > 128 } }.count
+                XCTAssertLessThanOrEqual(wrong, 4, "turned by \(degrees), mirrored by \(side)")
+            }
+        }
+    }
+
+    func testATurnedMirroredContainerUndoesTheSameTurnOfItsView() throws {
+        for degrees in [CGFloat(0), 30, -50, 90] {
+            let shown = try colors([(40, 50), (60, 50), (50, 35), (50, 65), (40, 44), (60, 56)], [{
+                let container = LoomNativeContainerView(frame: $0.bounds), turned = LoomHostView(frame: CGRect(x: 15, y: 12, width: 30, height: 16)), half = LoomHostView(frame: CGRect(x: 0, y: 0, width: 15, height: 16))
+                (turned.backgroundColor, half.backgroundColor) = (LoomColor(red: 0, green: 1, blue: 0, alpha: 1), LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
+                turned.addSubview(half)
+                container.addSubview(turned)
+                (turned.frameCenterRotation, container.frameCenterRotation) = (degrees, degrees)
+                container.mirror = CGPoint(x: -1, y: 1)
+                $0.addSubview(container)
+            }])
+            XCTAssertEqual(shown, [[0, 255, 0], [255, 0, 0], [255, 255, 255], [255, 255, 255], [0, 255, 0], [255, 0, 0]], "\(degrees)")
+        }
+    }
+
     func testANamedCornerTurnsWithItsView() throws {
         let corners = [(31, 21), (68, 21), (68, 78), (31, 78)], names: [CACornerMask] = [.layerMinXMaxYCorner, .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
         for (index, name) in names.enumerated() {
@@ -1599,7 +1637,7 @@ final class DesktopStageTests: XCTestCase {
                             media: { _, _ in LoomNativeContainer.wrapping(LoomViewSlot(slot)) }, trust: .app)
         try show(view)
         let mirrored = try XCTUnwrap(shown("fill").first { $0["width"] == .double(20) })
-        XCTAssertEqual([mirrored["turn"], mirrored["mirrorX"], mirrored["x"]], [.double(-30), .double(-1), .double(60)])
+        XCTAssertEqual([mirrored["turn"], mirrored["mirrorX"], mirrored["x"]], [.double(30), .double(-1), .double(60)])
     }
 
     func testAProtectedVideoOfADocumentIsNotInItsSnapshot() throws {

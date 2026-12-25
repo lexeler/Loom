@@ -122,6 +122,7 @@ public struct LoomAsepriteDocument: Equatable {
     public let transparentIndex: Int?
     public let frames: [Frame]
     public let layers: [Layer]
+    public let compositesGroups: Bool
     public let tags: [Tag]
     public let slices: [Slice]
     public let palette: [UInt32]
@@ -223,7 +224,7 @@ public enum LoomAseprite {
         try r.skip(4)
         try r.skip(4)
         try r.skip(84)
-        let layersHaveUUID = flags & 4 != 0, layersHaveOpacity = flags & 1 != 0
+        let layersHaveUUID = flags & 4 != 0, layersHaveOpacity = flags & 1 != 0, compositesGroups = flags & 2 != 0
         let bytesPerPixel = depth / 8
 
         var frames: [LoomAsepriteDocument.Frame] = []
@@ -255,7 +256,7 @@ public enum LoomAseprite {
                 let chunkEnd = r.index + chunkSize - 6
                 var chunk = r.limited(chunkEnd)
                 switch chunkType {
-                case 0x2004: try readLayer(&chunk, layersHaveUUID, layersHaveOpacity, &layers)
+                case 0x2004: try readLayer(&chunk, layersHaveUUID, layersHaveOpacity, compositesGroups, &layers)
                 case 0x2005: try readCel(&chunk, frameIndex, frames, layerCount: layers.count, bytesPerPixel: bytesPerPixel, &cels, &unpackedTotal)
                 case 0x2018: try readTags(&chunk, framesCount, &tags)
                 case 0x0004 where !hasNewPalette: try readOldPalette(&chunk, &palette)
@@ -270,10 +271,10 @@ public enum LoomAseprite {
             r.index = end
             frames.append(LoomAsepriteDocument.Frame(duration: duration, cels: cels))
         }
-        return LoomAsepriteDocument(width: width, height: height, depth: depth, transparentIndex: transparentIndex, frames: frames, layers: layers, tags: tags, slices: slices, palette: palette)
+        return LoomAsepriteDocument(width: width, height: height, depth: depth, transparentIndex: transparentIndex, frames: frames, layers: layers, compositesGroups: compositesGroups, tags: tags, slices: slices, palette: palette)
     }
 
-    private static func readLayer(_ r: inout Reader, _ hasUUID: Bool, _ hasOpacity: Bool, _ layers: inout [LoomAsepriteDocument.Layer]) throws {
+    private static func readLayer(_ r: inout Reader, _ hasUUID: Bool, _ hasOpacity: Bool, _ compositesGroups: Bool, _ layers: inout [LoomAsepriteDocument.Layer]) throws {
         guard layers.count < maxLayers else { throw LoomAsepriteError("aseprite has more than \(maxLayers) layers") }
         let flags = try r.uint16()
         let type = try r.uint16()
@@ -286,7 +287,8 @@ public enum LoomAseprite {
         if type == 2 { try r.skip(4) }
         if hasUUID { try r.skip(16) }
         guard let kind = LoomAsepriteDocument.Layer.Kind(rawValue: type) else { throw LoomAsepriteError("aseprite has an unknown layer type \(type)") }
-        layers.append(LoomAsepriteDocument.Layer(name: name, kind: kind, visible: flags & 65 == 1, opacity: hasOpacity ? opacity : 255, blendMode: blendMode, childLevel: childLevel, isBackground: flags & 8 != 0))
+        let isPicture = kind != .group || compositesGroups
+        layers.append(LoomAsepriteDocument.Layer(name: name, kind: kind, visible: flags & 65 == 1, opacity: hasOpacity && isPicture ? opacity : 255, blendMode: isPicture ? blendMode : 0, childLevel: childLevel, isBackground: flags & 8 != 0))
     }
 
     private static func readCel(

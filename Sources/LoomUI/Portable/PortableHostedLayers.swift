@@ -82,6 +82,10 @@ final class LoomMountedLayer {
 }
 
 extension LoomView {
+    @_spi(LoomDesktop) public var hostedLayersInPlace: [(element: Element, view: LoomLayerView)] {
+        mountedLayers.lazy.filter(\.isCurrent).map { ($0.element, $0.view) }
+    }
+
     func unmountHostedLayers() {
         let previous = mountedLayers
         mountedLayers = []
@@ -134,7 +138,7 @@ extension LoomView {
         }
     }
 
-    var isShown: Bool { window != nil || documentLayer?.isInHierarchy == true }
+    @_spi(LoomDesktop) public var isShown: Bool { window != nil || documentLayer?.isInHierarchy == true }
 
     func syncHostedLayers() {
         for mounted in mountedLayers where mounted.isCurrent { mounted.view.syncHost() }
