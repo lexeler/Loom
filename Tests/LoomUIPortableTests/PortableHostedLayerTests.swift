@@ -343,6 +343,54 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertEqual([Int(grid.bytes(20, 4).z), Int(grid.bytes(20, 4).x)], [0, 255])
     }
 
+    func testAHostedLayerKnowsTheRoundedCardsThatCutIt() throws {
+        let picture = Picture()
+        let view = try hosting("""
+        state radius = 10
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) { Media("sticker").frame(width: 40, height: 20); Rect().frame(width: 40, height: 20) }.frame(width: 40, height: 40).cornerRadius(radius, curve: "continuous").clip()
+        }.frame(width: 40, height: 40).cornerRadius(4)
+        """, picture)
+        let hosted = try XCTUnwrap(view.subviews.first)
+        let card = CGRect(x: 0, y: 0, width: 40, height: 40)
+        XCTAssertEqual(hosted.roundedClips, [LoomRoundedClip(card, corners: corners(10), isContinuous: true)])
+        view.runtime.set("radius", .double(90))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(hosted.roundedClips.map(\.corners), [corners(20)])
+        view.runtime.set("radius", .double(0))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(hosted.roundedClips, [])
+        view.runtime.set("radius", .double(10))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(hosted.roundedClips.count, 1)
+        hosted.removeFromSuperview()
+        XCTAssertEqual(hosted.roundedClips, [])
+    }
+
+    private func corners(_ radius: CGFloat) -> LoomCornerGeometry {
+        LoomCornerGeometry(topLeading: radius, topTrailing: radius, bottomLeading: radius, bottomTrailing: radius)
+    }
+
+    func testARoundedClipCutsOnlyWhatReachesIntoItsCorners() {
+        let clip = LoomRoundedClip(CGRect(x: 10, y: 10, width: 100, height: 100), corners: LoomCornerGeometry(topLeading: 20, topTrailing: 0, bottomLeading: 0, bottomTrailing: 10))
+        XCTAssertTrue(clip.cuts(CGRect(x: 0, y: 0, width: 200, height: 200)))
+        XCTAssertTrue(clip.cuts(CGRect(x: 10, y: 10, width: 5, height: 5)))
+        XCTAssertFalse(clip.cuts(CGRect(x: 17, y: 17, width: 20, height: 20)))
+        XCTAssertFalse(clip.cuts(CGRect(x: 60, y: 10, width: 50, height: 60)))
+        XCTAssertFalse(clip.cuts(CGRect(x: 10, y: 60, width: 60, height: 50)))
+        XCTAssertTrue(clip.cuts(CGRect(x: 60, y: 60, width: 80, height: 80)))
+        XCTAssertFalse(clip.cuts(CGRect(x: 200, y: 200, width: 10, height: 10)))
+        let smooth = LoomRoundedClip(clip.rect, corners: clip.corners, isContinuous: true)
+        XCTAssertTrue(smooth.cuts(CGRect(x: 35, y: 10, width: 20, height: 20)))
+        XCTAssertFalse(clip.cuts(CGRect(x: 35, y: 10, width: 20, height: 20)))
+        let doubled = clip.placed(at: CGPoint(x: 5, y: 0), scale: CGSize(width: 2, height: 2))
+        XCTAssertEqual(doubled.rect, CGRect(x: 25, y: 20, width: 200, height: 200))
+        XCTAssertEqual([doubled.corners.topLeading, doubled.corners.bottomTrailing], [40, 20])
+        XCTAssertNil(clip.radius(filling: clip.rect))
+        XCTAssertEqual(LoomRoundedClip(clip.rect, corners: corners(8)).radius(filling: clip.rect.offsetBy(dx: 0.2, dy: 0)), 8)
+        XCTAssertNil(LoomRoundedClip(clip.rect, corners: corners(8)).radius(filling: clip.rect.insetBy(dx: 0, dy: 3)))
+    }
+
     func testAShrunkPictureFollowsTheMinificationFilter() throws {
         let columns = (0 ..< 64).flatMap { index -> [UInt8] in index % 2 == 0 ? [0, 0, 0, 255] : [255, 255, 255, 255] }
         let picture = try XCTUnwrap(LoomBitmap.image(columns, width: 8, height: 8, bytesPerRow: 32, space: LoomRasterSpace.sRGB))
@@ -614,6 +662,49 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertEqual(try pixel(layer, 2, 2)[3], 0)
         layer.opacity = 0.5
         XCTAssertEqual(Double(try pixel(layer, 20, 20)[3]), 128, accuracy: 2)
+    }
+
+    func testAChildThatStartsBetweenTwoPixelsStaysInsideThePicture() throws {
+        for step in 1 ..< 100 {
+            let layer = SimpleLayer(frame: CGRect(x: -20, y: -20, width: 40, height: 40)), child = SimpleLayer(frame: CGRect(x: CGFloat(step) / 100, y: CGFloat(step) / 100, width: 80, height: 80))
+            layer.masksToBounds = true
+            child.backgroundColor = red
+            layer.addSublayer(child)
+            let flat = try XCTUnwrap(layer.flattened(scale: 1.5, visible: CGRect(x: -200, y: -200, width: 400, height: 400)))
+            let grid = try XCTUnwrap(LoomPixelGrid(flat.image))
+            XCTAssertEqual(grid.bytes(30, 30), SIMD4(0, 0, 255, 255))
+        }
+    }
+
+    func testPicturesAreBlendedToTheNearestLevel() throws {
+        let area = CGRect(x: 0, y: 0, width: 256, height: 4)
+        func levels(_ value: (Int) -> [Int]) throws -> LoomLayerCanvas {
+            let bytes = (0 ..< 1024).flatMap { value($0 % 256).map { UInt8($0) } }
+            let image = try XCTUnwrap(LoomBitmap.image(bytes, width: 256, height: 4, bytesPerRow: 1024, space: LoomRasterSpace.sRGB))
+            var canvas = try XCTUnwrap(LoomLayerCanvas(covering: area))
+            LoomLayerRaster.draw(image, in: area, into: &canvas, .identity, nearest: true, tint: nil, clip: nil)
+            XCTAssertEqual(try XCTUnwrap(LoomPixelGrid(try XCTUnwrap(canvas.image()))).pixels, bytes)
+            return canvas
+        }
+        let below = try levels { [255 - $0, $0 / 2, 0, 255] }, above = try levels { [$0, $0 / 3, 0, $0] }
+        for opacity in [Float(1), 0.5, 0.2] {
+            var canvas = below
+            canvas.composite(above, opacity: opacity)
+            for index in canvas.pixels.indices {
+                let under = below.pixels[index], over = above.pixels[index], rest = 1 - Float(over.w) / 255 * opacity
+                for lane in 0 ..< 4 {
+                    let expected = Float(over[lane]) * opacity + Float(under[lane]) * rest
+                    XCTAssertEqual(Float(canvas.pixels[index][lane]), expected, accuracy: 0.501)
+                }
+            }
+        }
+        var masked = above, empty = above.empty()
+        masked.multiply { column, _ in Float(column) / 255 }
+        XCTAssertEqual(masked.pixels[255], above.pixels[255])
+        XCTAssertEqual(masked.pixels[128].w, 64)
+        XCTAssertEqual(masked.pixels[0], .zero)
+        empty.composite(above, opacity: 1)
+        XCTAssertEqual(empty.pixels, above.pixels)
     }
 
     func testALayerWhoseGeometryIsFlippedLaysItsSublayersFromTheBottom() throws {

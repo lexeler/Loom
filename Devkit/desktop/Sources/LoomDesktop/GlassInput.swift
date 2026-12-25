@@ -52,13 +52,7 @@ extension Screen {
         pressingGlass = nil
         if let e = segmenting {
             segmenting = nil
-            guard fieldIsVisible(e), !e.style.disabled, !isBusy(e) else {
-                painter.glassControl(e)?.cancel()
-                return true
-            }
-            if let control = painter.glassControl(e), let at = local(p, in: e), let index = control.release(at) {
-                pick(e, index)
-            }
+            if let index = painter.glassControl(e)?.release(releasePoint(p, on: e)) { pick(e, index) }
             return true
         }
         if let e = stepping {
@@ -66,6 +60,10 @@ extension Screen {
             painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: LoomStepSliderGeometry.thumbSize, lifted: LoomStepSliderGeometry.liftedThumbSize)
         }
         return releaseToggle(p, modifiers: modifiers)
+    }
+
+    func releasePoint(_ p: CGPoint, on e: Element) -> CGPoint? {
+        fieldIsVisible(e) && !e.style.disabled && !isBusy(e) ? local(p, in: e) : nil
     }
 
     func cancelGlass() {

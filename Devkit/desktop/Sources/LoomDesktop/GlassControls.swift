@@ -71,61 +71,27 @@ final class GlassLabels {
     }
 }
 
-final class SegmentedGlass {
+final class SegmentedGlass: GlassSegmentedInput {
     weak var element: Element?
-    let model: MetalGlassSegmentedLens
-    private var labels: [String]
-    private var size: MetalGlassSegmentSize
-    private var selection: GlassSegmentedSelection
     var origin = CGPoint.zero
 
     init(_ element: Element, layout: MetalGlassSegmentedLayout, selected: Int?) {
         self.element = element
-        labels = layout.labels
-        size = layout.size
-        model = MetalGlassSegmentedLens(layout: layout, selected: selected ?? 0)
-        selection = GlassSegmentedSelection(selected)
+        super.init(layout: layout, selected: selected)
     }
 
-    func configure(labels: [String], size: MetalGlassSegmentSize, selected: Int?, layout: () -> MetalGlassSegmentedLayout) {
-        if labels != self.labels || size != self.size {
-            self.labels = labels
-            self.size = size
-            model.setLayout(layout(), selected: selected ?? model.selected)
-            selection = GlassSegmentedSelection(selected)
-        }
-        guard let selected, let next = selection.follow(selected, isPressed: model.pressing) else { return }
-        model.setSelected(next.index, animated: next.animated, time: GlassClock.now())
-    }
+    override func receiptTime() -> Double { GlassClock.now() }
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
 
-    func press(_ p: CGPoint) {
-        let q = local(p)
-        model.mouseDown(x: Double(q.x), y: Double(q.y), time: GlassClock.now())
-    }
+    func press(_ p: CGPoint) { press(at: local(p)) }
+    func drag(_ p: CGPoint) { drag(to: local(p)) }
+    func hover(_ p: CGPoint?) -> Bool { hover(at: p.map(local)) }
 
-    func drag(_ p: CGPoint) {
-        let q = local(p)
-        model.mouseDragged(x: Double(q.x), y: Double(q.y), time: GlassClock.now())
-    }
-
-    func release(_ p: CGPoint) -> Int? {
-        guard model.pressing else { return nil }
-        let q = local(p)
-        model.mouseUp(x: Double(q.x), y: Double(q.y), time: GlassClock.now())
-        let index = model.releasedSelection ?? model.selected
-        selection.release(index)
-        return index
-    }
-
-    func hover(_ p: CGPoint?) -> Bool {
-        if let p { return model.pointerMoved(x: Double(local(p).x), time: GlassClock.now()) }
-        return model.pointerExited(time: GlassClock.now())
-    }
-
-    func cancel() {
-        if model.pressing { model.cancel(time: GlassClock.now()) }
+    func release(_ p: CGPoint?) -> Int? {
+        if let p { return release(at: local(p)) }
+        cancel()
+        return nil
     }
 
     func index(at p: CGPoint) -> Int? { model.layout.pill(at: local(p).x) }

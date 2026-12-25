@@ -60,6 +60,10 @@ public final class LoomPickedImages: LoomImageSource {
         owns(name) ? nil : fallback?.thumbnailImage(name, size: size, scale: scale)
     }
 
+    public func hasReadyImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> Bool {
+        owns(name) ? image(name) != nil : fallback?.hasReadyImage(name, size: size, scale: scale, options: options) == true
+    }
+
     public func inlineMedia(_ id: String, size: CGSize, tint: LoomColor) -> LoomInlineMedia? {
         fallback?.inlineMedia(id, size: size, tint: tint)
     }

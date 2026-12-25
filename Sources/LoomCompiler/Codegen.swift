@@ -64,13 +64,12 @@ public enum LoomCompiler {
 
         public func families(referencing texts: [String]) -> [(name: String, text: String)] {
             guard let families else { return [] }
-            return families.needed(referencing: texts, including: appendedFamilies).map { (families.families[$0].name, families.families[$0].text) }
+            return families.needed(naming: Set(texts.flatMap(LoomPreludeNames.words(in:))), including: appendedFamilies).map { (families.families[$0].name, families.families[$0].text) }
         }
 
-        fileprivate func resolved(referencing texts: [String]) throws -> PreludeParts {
+        fileprivate func resolved(naming words: Set<String>) throws -> PreludeParts {
             guard let families else { return core }
-            var parts = core
-            for index in families.needed(referencing: texts, including: appendedFamilies) { parts.add(try families.families[index].parts()) }
+            var parts = try families.combined(families.needed(naming: words, including: appendedFamilies))
             if let appended { parts.add(appended) }
             return parts
         }
@@ -160,6 +159,7 @@ public enum LoomCompiler {
         var parser = Parser(tokens, recordsViewSpans: includesSourceMap)
         var file = try parser.file()
         let sourceIsModule = file.isModule
+        let ownFile = performanceChecks && warnings != nil ? file : nil
         var graph: ModuleGraph?
         var referencing = [source]
         if !file.moduleImports.isEmpty {
@@ -176,23 +176,21 @@ public enum LoomCompiler {
             referencing += linker.texts
         }
         var opaquePreludeScreens: Set<String> = []
+        var preludeComponents: [String: ComponentAST] = [:]
         var preludeTypesOnly = false
         var preludeFamilies: [String] = []
         var preludeValues: [String: Value] = [:]
-        var ownDeclarations: (types: [String: TypeDeclaration], components: [String: ComponentAST])?
+        var ownTypes: [String: TypeDeclaration]?
         if let prepared = try preparePrelude() {
-            let prelude = try prepared.resolved(referencing: referencing)
-            if prelude.typesAreChecked { ownDeclarations = (file.types, file.components) }
+            let words = Set(referencing.flatMap(LoomPreludeNames.words(in:)))
+            let prelude = try prepared.resolved(naming: words)
+            if prelude.typesAreChecked { ownTypes = file.types }
             preludeValues = prelude.constants.values
             preludeFamilies = prepared.familyNames
             graph?.prelude = prelude.components
             if !prelude.components.isEmpty {
+                preludeComponents = prelude.components
                 opaquePreludeScreens = Codegen.opaqueScreens.filter { prelude.components[$0] != nil && file.components[$0] == nil }
-                if file.components.count < prelude.components.count {
-                    file.components = prelude.components.merging(file.components) { _, local in local }
-                } else {
-                    file.components.merge(prelude.components) { local, _ in local }
-                }
             }
             for shader in prelude.shaders where !file.shaders.contains(where: { $0.name == shader.name }) {
                 file.shaders.append(shader)
@@ -202,7 +200,7 @@ public enum LoomCompiler {
                 file.types.fill(from: prelude.types)
             }
             let declared = Set(file.functions.map(\.name)).union(file.actionFunctions.keys)
-            for function in prelude.functions(reachableFrom: referencing) {
+            for function in prelude.functions(reachableFrom: words) {
                 if declared.contains(function.name) {
                     let local = file.functions.first { $0.name == function.name }?.loc ?? file.actionFunctions[function.name]?.loc
                     throw CompileError(message: "func \(function.name) has the name of a prelude func; rename it", line: local?.line ?? 1, column: local?.column ?? 1)
@@ -226,11 +224,12 @@ public enum LoomCompiler {
         }
         var gen = Codegen(file: file, includesSourceMap: includesSourceMap)
         gen.opaquePreludeScreens = opaquePreludeScreens
+        gen.preludeComponents = preludeComponents
         gen.preludeFamilies = preludeFamilies
         gen.preludeTypesOnly = preludeTypesOnly
         gen.modules = graph
         gen.moduleValues = preludeValues
-        gen.ownDeclarations = ownDeclarations
+        gen.ownTypes = ownTypes
         gen.work.modules = graph
         gen.libraries = libraries ?? LoomLibraries.standard
         gen.trust = trust
@@ -263,6 +262,10 @@ public enum LoomCompiler {
             lexer.warnings.forEach(warnings)
             parser.warnings.forEach(warnings)
             gen.warnings.forEach(warnings)
+            if let ownFile {
+                let found = RepeatedScans(file: ownFile, work: gen.work).warnings
+                if !found.isEmpty, !source.utf8.contains(1) { found.forEach(warnings) }
+            }
         }
         var map: [Int32: Range<Int>] = [:]
         for (node, start) in gen.sourceMap ?? [:] {
@@ -515,7 +518,7 @@ struct Codegen {
     var modules: ModuleGraph?
     var constantStack: Set<String> = []
     var moduleValues: [String: Value] = [:]
-    var ownDeclarations: (types: [String: TypeDeclaration], components: [String: ComponentAST])?
+    var ownTypes: [String: TypeDeclaration]?
     var userFunctions: [String: (index: Int32, arity: Int)] = [:]
     var inlineBodies: [String: InlineBody] = [:]
     var inlining: Set<String> = []
@@ -543,6 +546,7 @@ struct Codegen {
     var lintedPadding: Set<Int> = []
     var lintedTransparent: Set<String> = []
     var opaquePreludeScreens: Set<String> = []
+    var preludeComponents: [String: ComponentAST] = [:]
     var jointSources: [PropValue: [(ExprAST, Scope)]] = [:]
     var in3D = false
     var panel3D = false
@@ -740,6 +744,7 @@ struct Codegen {
         }
         if performanceChecks {
             warnAboutCheckedRows(root, written: dynamicRepeatWarnings.isEmpty ? [] : Codegen.writtenSlots(actions), state: state, sources: sources)
+            warnAboutUnsizedPictures(root, state: state)
         } else if !dynamicRepeatWarnings.isEmpty { warnAboutEagerRepeats(root, written: Codegen.writtenSlots(actions)) }
         if !unscrolledLists.isEmpty { warnAboutUnscrolledLists(root) }
         let snapsPixels = nodes.contains { $0.props.contains { $0.key == .pixelSnap } }
@@ -1253,8 +1258,9 @@ struct Codegen {
                 nil
             }
             let linked = modules?.symbol(name, module: scope.module) ?? name
-            let fromPrelude = scope.module != 0 && file.components[linked] == nil
-            if let comp = fromPrelude ? modules?.prelude[name] : file.components[linked] {
+            let declared = file.components[linked] ?? preludeComponents[linked]
+            let fromPrelude = scope.module != 0 && declared == nil
+            if let comp = fromPrelude ? modules?.prelude[name] : declared {
                 if Codegen.opaqueScreens.contains(name), (fromPrelude || opaquePreludeScreens.contains(linked)), clearBackground {
                     throw error("\(name) paints .background over the whole view, so a document with meta background = \"clear\" hides what is under it. Use a bare ZStack or VStack with .fillWidth().fillHeight()", loc)
                 }

@@ -4,6 +4,11 @@ import LoomCore
 import XCTest
 
 final class GlassTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        prepareDesktopText()
+    }
+
     private var time = 0.0
     private var programs: [[UInt8]] = []
 
@@ -731,7 +736,7 @@ final class GlassTests: XCTestCase {
         state gone = ""
         VStack {
             if gone != "removed" {
-                Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").onTap { emit("tap", tab) }
+                Segments(titles: gone == "empty" ? [] : ["One", "Two", "Three"], binding: $tab, glassSize: "xl").onTap { emit("tap", tab) }
                     .hidden(gone == "hidden").disabled(gone == "disabled").busy(gone == "busy")
             }
             Rect().frame(width: 10, height: 10).onTap { tab = 2 }
@@ -787,7 +792,7 @@ final class GlassTests: XCTestCase {
 
     func testGlassSegmentsThatVanishOrStopDuringAPressPickNothing() throws {
         let size = CGSize(width: 400, height: 50)
-        for gone in ["", "removed", "hidden", "disabled", "busy"] {
+        for gone in ["", "removed", "hidden", "disabled", "busy", "empty"] {
             time = 0
             let (screen, taps, centres) = try segments()
             screen.down(CGPoint(x: centres[0], y: 18), button: 0, clicks: 1, modifiers: 0)
@@ -800,6 +805,7 @@ final class GlassTests: XCTestCase {
             XCTAssertEqual(taps(), gone.isEmpty ? ["1"] : [], gone)
             XCTAssertEqual(screen.runtime.value(of: "tab"), .int(gone.isEmpty ? 1 : 0), gone)
             XCTAssertNil(screen.segmenting)
+            XCTAssertNotEqual(screen.painter.segmented.values.first?.model.pressing, true, gone)
             screen.show(["gone": .string("")])
             for next in [3.0, 6] {
                 time = next
@@ -809,6 +815,16 @@ final class GlassTests: XCTestCase {
             screen.up(CGPoint(x: centres[2], y: 18), button: 0, clicks: 1, modifiers: 0)
             XCTAssertEqual(taps().last, "2", gone)
         }
+    }
+
+    func testHoverFindsTheTitlesOfAGlassControlInAWiderFrame() throws {
+        let screen = try screen("""
+        Segments(titles: ["One", "Two", "Three"], selected: 0, glassSize: "xl").frame(width: 400, height: 50)
+        """, size: CGSize(width: 400, height: 50))
+        let element = try XCTUnwrap(screen.hit(CGPoint(x: 200, y: 25)) { $0.kind == .segments }?.element)
+        let control = try XCTUnwrap(screen.painter.glassControl(element))
+        XCTAssertGreaterThan(control.origin.x, 0)
+        XCTAssertEqual(control.model.layout.pillFrames.map { control.hover(CGPoint(x: control.origin.x + $0.midX, y: 25)) }, [true, true, true])
     }
 
     func testHeldGlassSegmentsSurviveTheScrollOfTheirLazyList() throws {

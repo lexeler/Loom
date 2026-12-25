@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 struct PinnedRow {
-    let row: Element
+    let views: [Element]
     let dy: CGFloat
 
     init?(_ loop: Element) {
@@ -17,7 +17,7 @@ struct PinnedRow {
             if parent.kind == .forEach { return nil }
             node = parent.parent
         }
-        (row, dy) = pin
+        (views, dy) = (loop.stickyViews(in: pin.row), pin.dy)
     }
 
     func canvas(_ canvas: Canvas, slid: CGFloat) -> Canvas {
@@ -28,10 +28,26 @@ struct PinnedRow {
 
     func content(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: p.y - dy) }
 
+    func moves(_ child: Element) -> Bool { views.contains { $0 === child } }
+
+    static func holding(_ child: Element, in parent: Element) -> PinnedRow? {
+        guard let pin = around(parent), pin.moves(child) else { return nil }
+        return pin
+    }
+
+    static func around(_ parent: Element) -> PinnedRow? {
+        var loop = parent
+        while loop.kind != .forEach {
+            guard loop.kind.isTransparent, let next = loop.parent else { return nil }
+            loop = next
+        }
+        return PinnedRow(loop)
+    }
+
     static func shift(of e: Element) -> CGFloat {
         var child = e
         while let parent = child.parent, parent.kind.isTransparent {
-            if let pin = PinnedRow(parent) { return pin.row === child ? pin.dy : 0 }
+            if let pin = holding(child, in: parent) { return pin.dy }
             child = parent
         }
         return 0
@@ -40,6 +56,8 @@ struct PinnedRow {
 
 extension Painter {
     func pin(of loop: Element) -> PinnedRow? { loop.kind == .forEach ? PinnedRow(loop, headers.pinnedHeader(of: loop)) : nil }
+
+    func pin(around parent: Element) -> PinnedRow? { headers.mayHoldHeader(parent) ? PinnedRow.around(parent) : nil }
 
     func pins(in list: Element) -> [PinnedRow] {
         guard headers.mayPin(in: list) else { return [] }
@@ -88,7 +106,7 @@ extension Painter {
 
 extension Affine {
     func pinned(_ child: Element, in parent: Element) -> Affine {
-        guard let pin = PinnedRow(parent), pin.row === child else { return self }
+        guard let pin = PinnedRow.holding(child, in: parent) else { return self }
         return then(.translation(0, Double(pin.dy)))
     }
 }

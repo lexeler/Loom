@@ -36,11 +36,12 @@ extension LoomCoreTextBackend {
         return Label(storage: rich)
     }
 
-    static func richLabel(_ rich: LoomRichText, _ k: TextKey, _ style: Style, _ baseFont: LoomFont, theme: LoomTheme, scale: CGFloat) -> (label: Label, backgrounds: [LoomSpanBackground<LoomColor>], backgroundInks: [ColorRef], inks: [TextInk], hiddenBackground: Bool) {
+    static func richLabel(_ rich: LoomRichText, _ k: TextKey, _ style: Style, _ baseFont: LoomFont, theme: LoomTheme, scale: CGFloat) -> (label: Label, backgrounds: [LoomSpanBackground<LoomColor>], backgroundInks: [ColorRef], inks: [TextInk], hiddenBackground: Bool, hasStrike: Bool, usedInks: [Int]?) {
         var backgrounds: [LoomSpanBackground<LoomColor>] = []
         var backgroundInks: [ColorRef] = []
         var inks: [TextInk] = []
         var hiddenBackground = false
+        var hasStrike = false
         let colored = rich.runs.contains { $0.color != nil || $0.link != nil || $0.emoji != nil || $0.image != nil }
         let emojiAttrs = rich.runs.contains { $0.emoji != nil } ? style.hidden : nil
         var base = style
@@ -48,8 +49,26 @@ extension LoomCoreTextBackend {
         let out = base.text(rich.string)
         out.beginEditing()
         var lastEnd = 0
+        var allDisjoint = true
+        var overwrittenLength = 0
+        var usedMask: UInt64 = 0
+        var usedExtra: Set<Int>?
+        var fontCache: [FontSpec: LoomFont] = [:]
+        var italicCache: [ObjectIdentifier: LoomFont] = [:]
+        var colorCache: [ColorRef: (LoomColor, Int)] = [:]
+        var cachedLink: (LoomColor, Int)?
+        var bgCache: [ColorRef: LoomColor?] = [:]
+        func noteUsed(_ index: Int) {
+            if index < 64 {
+                usedMask |= 1 &<< index
+            } else {
+                if usedExtra == nil { usedExtra = [] }
+                usedExtra?.insert(index)
+            }
+        }
         for run in rich.runs where NSMaxRange(run.range) <= out.length {
             let disjoint = run.location >= lastEnd
+            if !disjoint { allDisjoint = false }
             lastEnd = max(lastEnd, NSMaxRange(run.range))
             var font = baseFont
             if let style = run.style, let styled = theme.nativeFont(FontSpec(style: style, size: run.size.map { CGFloat($0) }, weight: run.weight)) {
@@ -58,8 +77,14 @@ extension LoomCoreTextBackend {
                 var spec = k.font
                 if let w = run.weight { spec.weight = w }
                 if run.mono { spec.monospaced = true; spec.digits = nil }
-                if let size = run.size { spec.size = CGFloat(size) } else if run.code { spec.size = max(1, (spec.size ?? theme.font(k.font).pointSize) - 1) }
-                font = theme.font(spec)
+                if let size = run.size { spec.size = CGFloat(size) } else if run.code { spec.size = max(1, (spec.size ?? baseFont.pointSize) - 1) }
+                if let cached = fontCache[spec] {
+                    font = cached
+                } else {
+                    let resolved = theme.font(spec)
+                    fontCache[spec] = resolved
+                    font = resolved
+                }
             }
             if let name = run.fontName, let named = LoomFont.named(name, size: font.pointSize) {
                 font = named
@@ -68,18 +93,27 @@ extension LoomCoreTextBackend {
                 font = r
             }
             if run.style == nil || font === baseFont, run.italic {
-                font = font.italicized()
+                let id = ObjectIdentifier(font)
+                if let cached = italicCache[id] {
+                    font = cached
+                } else {
+                    let slanted = font.italicized()
+                    italicCache[id] = slanted
+                    font = slanted
+                }
             }
             if font !== baseFont { out.addAttribute(.font, value: font, range: run.range) }
             if let kern = run.kern { out.addAttribute(.kern, value: Double(kern), range: run.range) }
             if let name = run.image {
                 out.addAttribute(LoomCoreTextBackend.colorKey, value: LoomColor.clear, range: run.range)
                 out.removeAttribute(LoomCoreTextBackend.inkKey, range: run.range)
+                overwrittenLength += run.length
                 if let image = theme.images?(name) {
                     let placeholder = LoomTypesetter.line(out.attributedSubstring(from: run.range)).metrics.width
                     out.addAttribute(.kern, value: Double(CGFloat(image.width) / theme.resolvedImageScale(fallback: scale) - placeholder), range: run.range)
                 }
             } else if run.emoji != nil {
+                overwrittenLength += run.length
                 if let emojiAttrs, disjoint, font === baseFont, run.kern == nil, !run.strike, !run.underline {
                     out.replaceFields(emojiAttrs, run.range)
                 } else {
@@ -87,15 +121,50 @@ extension LoomCoreTextBackend {
                     out.removeAttribute(LoomCoreTextBackend.inkKey, range: run.range)
                 }
             } else if let c = run.color {
-                out.paint(theme.color(c, default: "text"), ink: TextSystem.ink(c, "text", &inks), run.range)
+                let resolved: (LoomColor, Int)
+                if let cached = colorCache[c] {
+                    resolved = cached
+                } else {
+                    let fresh = (theme.color(c, default: "text"), TextSystem.ink(c, "text", &inks))
+                    colorCache[c] = fresh
+                    resolved = fresh
+                }
+                out.paint(resolved.0, ink: resolved.1, run.range)
+                if run.length > 0 {
+                    overwrittenLength += run.length
+                    noteUsed(resolved.1)
+                }
             } else if run.link != nil {
-                let linkInk = k.linkInk ?? .token("link")
-                out.paint(theme.color(linkInk, default: "accent"), ink: TextSystem.ink(linkInk, "accent", &inks), run.range)
+                let resolved: (LoomColor, Int)
+                if let cachedLink {
+                    resolved = cachedLink
+                } else {
+                    let linkInk = k.linkInk ?? .token("link")
+                    let fresh = (theme.color(linkInk, default: "accent"), TextSystem.ink(linkInk, "accent", &inks))
+                    cachedLink = fresh
+                    resolved = fresh
+                }
+                out.paint(resolved.0, ink: resolved.1, run.range)
+                if run.length > 0 {
+                    overwrittenLength += run.length
+                    noteUsed(resolved.1)
+                }
             }
-            if run.strike { out.addAttribute(.strikethroughStyle, value: 1, range: run.range) }
+            if run.strike {
+                if run.length > 0 { hasStrike = true }
+                out.addAttribute(.strikethroughStyle, value: 1, range: run.range)
+            }
             if run.underline { out.addAttribute(LoomCoreTextBackend.underlineKey, value: true, range: run.range) }
             if let bg = run.background {
-                guard let color = theme.colorOrNil(bg), color.alpha > 0 else {
+                let resolved: LoomColor?
+                if let cached = bgCache[bg] {
+                    resolved = cached
+                } else {
+                    let fresh = theme.colorOrNil(bg)
+                    bgCache.updateValue(fresh, forKey: bg)
+                    resolved = fresh
+                }
+                guard let color = resolved, color.alpha > 0 else {
                     if !bg.isLiteral { hiddenBackground = true }
                     continue
                 }
@@ -115,7 +184,27 @@ extension LoomCoreTextBackend {
         }
         if k.strike { out.useNativeColors() }
         out.endEditing()
-        return (Label(storage: out), backgrounds, backgroundInks, inks, hiddenBackground)
+        let usedInks: [Int]?
+        if !colored {
+            usedInks = []
+        } else if allDisjoint {
+            if overwrittenLength < out.length { noteUsed(0) }
+            var list: [Int] = []
+            list.reserveCapacity(inks.count)
+            var bits = usedMask
+            while bits != 0 {
+                let index = bits.trailingZeroBitCount
+                if index < inks.count { list.append(index) }
+                bits &= bits &- 1
+            }
+            if let usedExtra {
+                list.append(contentsOf: usedExtra.filter { $0 < inks.count }.sorted())
+            }
+            usedInks = list
+        } else {
+            usedInks = nil
+        }
+        return (Label(storage: out), backgrounds, backgroundInks, inks, hiddenBackground, hasStrike, usedInks)
     }
 }
 

@@ -44,12 +44,20 @@ struct RasterQuad3D {
     static prefix func - (a: Self) -> Self { Self(-a.x, -a.y, -a.z) }
 
     @inline(__always)
+    func turned(where turns: SIMDMask<SIMD4<Int32>>) -> Self {
+        Self(x.replacing(with: -x, where: turns), y.replacing(with: -y, where: turns), z.replacing(with: -z, where: turns))
+    }
+
+    @inline(__always)
     func dot(_ other: Self) -> F4 { x * other.x + y * other.y + z * other.z }
 
     @inline(__always)
     var magnitude: Self {
         Self(x.replacing(with: -x, where: x .< 0), y.replacing(with: -y, where: y .< 0), z.replacing(with: -z, where: z .< 0))
     }
+
+    @inline(__always)
+    func cross(_ other: Self) -> Self { Self(y * other.z - z * other.y, z * other.x - x * other.z, x * other.y - y * other.x) }
 
     @inline(__always)
     func lower(_ other: Self) -> Self { Self(pointwiseMin(x, other.x), pointwiseMin(y, other.y), pointwiseMin(z, other.z)) }

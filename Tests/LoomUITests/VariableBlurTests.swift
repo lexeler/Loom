@@ -60,6 +60,43 @@ final class VariableBlurTests: XCTestCase {
         }
         _ = window
     }
+
+    func testDisplacedBackdropReadsItsChildrenAsTheMap() throws {
+        guard LoomBackdropDisplacement(delegate: LoomActionlessDelegate.shared) != nil else { throw XCTSkip("this system has no displacement filter") }
+        let (view, window) = try render("""
+        state on = true
+        state amount = 40
+        state maps = 1
+        on lens(shown, strength, count) {
+            on = shown
+            amount = strength
+            maps = count
+        }
+        ZStack {
+            ZStack {
+                for i in range(maps) { Rect().frame(width: 60, height: 60).id("map" + str(i)) }
+            }.frame(width: 60, height: 60).backdrop(material: on ? "displacement" : nil, displacement: amount, blur: 0.5).id("lens")
+        }
+        """)
+        let host = try layer(view, id: "lens"), map = try layer(view, id: "map0")
+        let filter = { (host.filters?.first as? NSObject)?.value(forKey: "inputAmount") as? CGFloat }
+        let backdrop = { host.sublayers?.first { String(describing: type(of: $0)) == "CABackdropLayer" } }
+        XCTAssertEqual(filter(), 40)
+        XCTAssertEqual(map.name, LoomBackdropDisplacement.mapName)
+        XCTAssertEqual(backdrop()?.bounds.size, CGSize(width: 60, height: 60))
+        XCTAssertEqual([try XCTUnwrap(backdrop()).zPosition, map.zPosition], [0, -1])
+        view.runtime.handle("lens", [.bool(true), .double(24), .int(2)])
+        view.updateNow()
+        XCTAssertEqual(filter(), 24)
+        XCTAssertEqual(try layer(view, id: "map1").name, LoomBackdropDisplacement.mapName)
+        view.runtime.handle("lens", [.bool(false), .double(24), .int(1)])
+        view.updateNow()
+        XCTAssertNil(host.filters?.first)
+        XCTAssertNil(backdrop())
+        XCTAssertNil(map.name)
+        XCTAssertEqual(map.zPosition, 0)
+        withExtendedLifetime(window) {}
+    }
 }
 
 final class GlassAncestorPressTests: XCTestCase {

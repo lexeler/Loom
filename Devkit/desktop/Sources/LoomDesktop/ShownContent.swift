@@ -21,7 +21,10 @@ final class ShownContent {
     private(set) var morph: (letters: LoomTextMorph, old: Typesetter.Placed)?
     private(set) var stream: StreamedText?
     private(set) var fade: LoomContentSwap<Face>?
-    private(set) var roll: LoomCounterRoll?
+    private(set) var roll: LoomCounterRoll? {
+        didSet { if roll == nil { secretGlyphs = [:] } }
+    }
+    private var secretGlyphs: [Typesetter.Key: (block: TextBlock, turn: Int)] = [:]
     private var carried = CGPoint.zero
 
     init(_ e: Element) { link = e.link }
@@ -29,6 +32,11 @@ final class ShownContent {
     var frame: CGRect { (text?.frame ?? .zero).offsetBy(dx: -carried.x, dy: -carried.y) }
 
     func keep(turn: Int) { self.turn = turn }
+
+    func forgetUndrawnText(turn: Int) -> Bool {
+        if self.turn < turn { (text, swap, morph, stream, roll) = (nil, nil, nil, nil, nil) }
+        return swap != nil || morph != nil || stream != nil || roll != nil
+    }
 
     private func follows(_ e: Element, _ turn: Int) -> Bool {
         let follows = turn == self.turn + 1 && link === e.link
@@ -38,6 +46,7 @@ final class ShownContent {
     }
 
     func show(_ next: Typesetter.Placed, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, splits: Bool, at time: Double) -> Bool {
+        guard turn != self.turn || link !== e.link || text?.placed.isLaid(like: next) != true else { return false }
         let s = e.style, follows = follows(e, turn), before = text
         let count = before?.placed.isLaid(like: next) == true ? before?.count : s.counterCount
         let shown = Text(placed: next, count: count, frame: e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY))
@@ -46,6 +55,7 @@ final class ShownContent {
         if !follows || swap?.isRunning(at: time) == false { swap = nil }
         if !follows || morph?.letters.isRunning(at: time) == false { morph = nil }
         if !follows || roll?.isRunning(at: time) == false { roll = nil }
+        if !secretGlyphs.isEmpty { secretGlyphs = secretGlyphs.filter { $0.value.turn == turn - 1 } }
         if !follows || s.contentTransition != "stream" || reducesMotion || stream?.isRunning(at: time) == false { stream = nil }
         if swap == nil, roll == nil, stream == nil {
             carried = .zero
@@ -91,6 +101,18 @@ final class ShownContent {
             self.roll = roll
         }
         return true
+    }
+
+    func glyph(_ key: Typesetter.Key, _ type: Typesetter) -> TextBlock {
+        guard key.secret else { return type.block(key) }
+        if let known = secretGlyphs[key]?.block {
+            type.keep(known)
+            secretGlyphs[key]?.turn = turn
+            return known
+        }
+        let made = type.block(key)
+        secretGlyphs[key] = (made, turn)
+        return made
     }
 
     private func line(_ text: Text, _ type: Typesetter) -> LoomCounterRoll.Line? {

@@ -19,7 +19,7 @@ struct LoomAllowRule {
         var text = text
         text.makeContiguousUTF8()
         if let marked {
-            pending = ((text as NSString).replacingCharacters(in: marked, with: "") as NSString, NSRange(location: marked.location, length: 0))
+            pending = ((text as NSString).replacingExactly(in: marked, with: "") as NSString, NSRange(location: marked.location, length: 0))
         } else {
             pending = (text as NSString, range)
         }

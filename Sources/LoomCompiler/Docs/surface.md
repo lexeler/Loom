@@ -222,6 +222,26 @@ The host window must be non-opaque with a clear background (a borderless transpa
 
 `backdrop(material: "variableBlur", blur: 1, fade: "bottom", edgeSize: 80)` blurs fully and fades to none over the last `edgeSize` points (a bar over scrolling content).
 
+`backdrop(material: "displacement", displacement: 40, blur: 0.5)` shows what is behind the view, moved by a map: a lens, a drop, a ripple. The view's children are the map and are never seen themselves, usually one `MetalView` of the view's size.
+Red moves the picture along x and green along y: 0.5 leaves a pixel where it is, 1 shows what lies `displacement / 2` points to the right (below), 0 what lies as far to the left (above). Where the map is transparent nothing is drawn, so its alpha cuts the shape and no mask is needed.
+`blur` softens the displaced picture (0 by default), `displacement` is at most 256. It works on macOS; elsewhere, and in `loom shot`, nothing is drawn and what is behind stays as it is.
+
+```loom
+shader magnify """
+LOOM_FILL(magnify) {
+    float2 shift = (u.size * 0.5 - position) * 0.4;
+    float inside = saturate(u.size.x * 0.5 - length(position - u.size * 0.5));
+    return half4(float4(float2(0.5) + shift / u.args[0].x, 1.0, 1.0) * inside);
+}
+"""
+ZStack {
+    Text("Behind the lens")
+    ZStack {
+        MetalView("magnify", 40).frame(width: 60, height: 60)
+    }.frame(width: 60, height: 60).backdrop(material: "displacement", displacement: 40)
+}.padding(20).background("windowBackground")
+```
+
 ### glass
 
 `glass(radius: 20, tint: "accent@0.3", appearance: "dark", shadow: true, border: true, interactive: true, clip: true)` puts liquid glass behind the view's children.

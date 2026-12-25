@@ -39,6 +39,42 @@ final class ColorTextTests: XCTestCase {
         XCTAssertNil(ColorRef(string: "#12345g78"))
     }
 
+    func testShortHexColorsFillTheirMissingDigits() {
+        for value in samples {
+            let six = String(format: "%06x", value & 0xff_ffff), three = String(format: "%03X", value & 0xfff)
+            let doubled = UInt32(three.map { "\($0)\($0)" }.joined() + "ff", radix: 16)
+            XCTAssertEqual(ColorRef(string: "#" + six), .rgba(value << 8 | 0xff))
+            XCTAssertEqual(ColorRef(string: "#" + three), doubled.map(ColorRef.rgba))
+        }
+        for text in ["#", "#1", "#12", "#1234", "#12345", "#1234567", "#12g", "#12345g"] {
+            XCTAssertNil(ColorRef(string: text), text)
+        }
+    }
+
+    func testSignsWithoutTheirPartnersStayInTheName() {
+        for name in ["a=b", "a#1", "card(1", "mix", "mixed)", "a~0.5", "a,b", "grün", "e\u{301}", "#\u{301}fff", String(repeating: "a", count: 64)] {
+            XCTAssertEqual(ColorRef(string: name), .token(name))
+        }
+        for text in ["", "clear", "none", "|", "a|", "a|b|c", "a@", "a@=", "a*", "@1", "a+b", "a+b~", "mix(a,b)", "mix(a,b,1)c", String(repeating: "a", count: 65)] {
+            XCTAssertNil(ColorRef(string: text), text)
+        }
+        XCTAssertEqual(ColorRef(string: "a=b@=0.5"), .fixed(.token("a=b"), 0.5))
+        XCTAssertEqual(ColorRef(string: "a*0.5@0.25|#fff"), .themed(.alpha(.shade(.token("a"), 0.5), 0.25), .rgba(.max)))
+        XCTAssertEqual(ColorRef(string: "mixhsb(mix(a,#000,0.5),b*2,0.25)@0.5"),
+                       .alpha(.mixHSB(.mixColors(.token("a"), .rgba(0xff), 0.5), .shade(.token("b"), 2), 0.25), 0.5))
+    }
+
+    func testFractionsAreTheSameNumbersAsDouble() {
+        var texts = ["0", "1", "1.0", "007", "0.1", ".5", "5.", "1e-1", "0x1p-2", "+0.5", "00000000000000000000.25", "0.123456789012345", "0.99999999999999999999",
+                     ".", "0.5.5", "0.5x", " 0.5", "nan", ""]
+        for value in samples.prefix(4000) { texts += ["0.\(value)", "0.\(value)\(value)"] }
+        for text in texts {
+            let fraction = Double(text).flatMap { $0.isFinite ? min(1, $0) : nil }
+            XCTAssertEqual(ColorRef(string: "mix(a,b,\(text))"), fraction.map { .mixColors(.token("a"), .token("b"), $0) }, text)
+        }
+        XCTAssertEqual(ColorRef(string: "a@0.12"), .alpha(.token("a"), 0.12))
+    }
+
     func testCompoundColorsKeepTheirText() {
         XCTAssertEqual(ColorRef.themed(.rgba(0xff), .rgba(0x0a0b_0c0d)).string, "#000000ff|#0a0b0c0d")
         XCTAssertEqual(ColorRef.alpha(.rgba(0x00ff_00ff), 0.5).string, "#00ff00ff@0.5")

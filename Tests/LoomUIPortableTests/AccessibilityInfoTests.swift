@@ -176,9 +176,10 @@ final class AccessibilityInfoTests: XCTestCase {
     }
 
     func testSegmentsReadTheSelectedTitle() throws {
-        for (selected, value) in [(1, LoomAccessibilityValue.text("B")), (0, .text("A")), (2, nil), (-1, nil)] {
+        for (selected, value) in [(1, LoomAccessibilityValue.text("B")), (0, .text("A")), (2, .text("B")), (-1, nil)] {
             try assert("Segments(titles: [\"A\", \"B\"], selected: \(selected)).accessibilityLabel(\"Tabs\")", .radioGroup, "Tabs", value)
         }
+        try assert("Segments(titles: [\"A\", \"B\"], selected: 2, overlapping: true).accessibilityLabel(\"Tabs\")", .radioGroup, "Tabs", nil)
     }
 
     func testChartsReadWhatTheyShow() throws {

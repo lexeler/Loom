@@ -36,6 +36,12 @@ private extension RasterQuad3D {
     }
 }
 
+struct RasterGlossFinish3D {
+    var metalness: F4
+    var spread: F4
+    var open = F4(repeating: 1)
+}
+
 struct RasterGloss3D {
     struct Map {
         var sampler: RasterSampler3D
@@ -54,11 +60,15 @@ struct RasterGloss3D {
     var glow: Map?
     var emission: Float
     var metalness: Float
+    var roughness: Float
     var spread: Float
     var coat: Float
     var coatSpread: Float
     var fill: Float
     var isLit: Bool
+    var relief: RasterTexture3D?
+    var reliefScale: Float = 1
+    var finish: RasterTexture3D?
 
     var hasPictures: Bool { texture != nil || glow != nil }
     var isPlain: Bool { !isLit && !hasPictures }
@@ -71,11 +81,19 @@ struct RasterGloss3D {
     }
 
     init(_ gloss: Gloss3D, texture: RasterSampler3D?, glow: RasterSampler3D?, time: Double) {
-        self.texture = texture.map { Map(sampler: $0, transform: gloss.texture.transform(at: time)) }
+        self.texture = texture.map { Map(sampler: $0, transform: gloss.texture.isEmpty ? GlossMap3D.ownPicture : gloss.texture.transform(at: time)) }
         self.glow = glow.map { Map(sampler: $0, transform: gloss.emissive.transform(at: time)) }
         let rough = max(gloss.roughness, Self.smoothest), smooth = max(gloss.coatRoughness, Self.smoothest)
         (emission, metalness, fill, isLit) = (gloss.emission, gloss.metalness, gloss.fill, gloss.lit)
+        roughness = gloss.roughness
         (coat, spread, coatSpread) = (gloss.clearcoat, rough * rough, smooth * smooth)
+    }
+
+    var finishing: RasterGlossFinish3D { RasterGlossFinish3D(metalness: F4(repeating: metalness), spread: F4(repeating: spread)) }
+
+    func finishing(_ texel: RasterQuad3D) -> RasterGlossFinish3D {
+        let rough: F4 = (texel.y * roughness).atLeast(Self.smoothest)
+        return RasterGlossFinish3D(metalness: texel.z * metalness, spread: rough * rough, open: texel.x)
     }
 
     func glowing(_ at: RasterPoint3D, across: RasterPoint3D, down: RasterPoint3D, seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
@@ -115,27 +133,27 @@ struct RasterGlossScene3D {
         points = lights.points.map { (F4($0.place.x, $0.place.y, $0.place.z, 0), $0.place.w, F4($0.color, 0)) }
     }
 
-    func color(_ surface: RasterGloss3D, albedo: RasterQuad3D, emission: RasterQuad3D, world: RasterQuad3D, normal: RasterQuad3D,
+    func color(_ surface: RasterGloss3D, _ finish: RasterGlossFinish3D, albedo: RasterQuad3D, emission: RasterQuad3D, world: RasterQuad3D, normal: RasterQuad3D,
                seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
         guard surface.isLit else { return albedo + emission }
         let towardsEye = (RasterQuad3D(eye) - world).unit, plastic = RasterQuad3D(F4(repeating: RasterLight3D.plasticReflectance))
-        let mirror = plastic + (albedo - plastic) * F4(repeating: surface.metalness), facing = normal.dot(towardsEye), eyed = facing.atLeast(1e-4)
+        let mirror = plastic + (albedo - plastic) * finish.metalness, facing = normal.dot(towardsEye), eyed = facing.atLeast(1e-4)
         var lobes = Lobes()
-        if sun != .zero { Self.light(&lobes, surface, RasterQuad3D(towardsSun), RasterQuad3D(sun), normal, towardsEye, mirror, eyed, seen) }
+        if sun != .zero { Self.light(&lobes, surface, finish.spread, RasterQuad3D(towardsSun), RasterQuad3D(sun), normal, towardsEye, mirror, eyed, seen) }
         for point in points {
             let offset = RasterQuad3D(point.place) - world, squared = offset.dot(offset).atLeast(1e-4)
             let share: F4 = squared / (point.range * point.range), isNear = seen .& (share .< 1)
             guard any(isNear) else { continue }
             let window: F4 = 1 - share * share, power: F4 = window * window / squared
-            Self.light(&lobes, surface, offset / squared.squareRoot(), RasterQuad3D(point.color) * power, normal, towardsEye, mirror, eyed, isNear)
+            Self.light(&lobes, surface, finish.spread, offset / squared.squareRoot(), RasterQuad3D(point.color) * power, normal, towardsEye, mirror, eyed, isNear)
         }
-        let matte = albedo * F4(repeating: 1 - surface.metalness), direct = matte * lobes.diffuse + lobes.specular
-        var color = direct + albedo * RasterQuad3D(ambient) + emission
+        let matte = albedo * (1 - finish.metalness), direct = matte * lobes.diffuse + lobes.specular
+        var color = direct + albedo * RasterQuad3D(ambient) * finish.open + emission
         if surface.fill > 0 {
-            let rough = surface.spread, rim: Float = 1 - 1.1 * rough
-            let bounced = matte * (RasterQuad3D(F4(repeating: 1 - 0.2772 * rough)) + matte * F4(repeating: 0.3631 * rough))
+            let rough = finish.spread, rim: F4 = 1 - 1.1 * rough, even: F4 = 1 - 0.2772 * rough
+            let bounced = matte * (RasterQuad3D(even, even, even) + matte * (0.3631 * rough))
             let level: F4 = 1 - Self.graze(facing.within(1)) * rim
-            color = color + bounced * (level * surface.fill)
+            color = color + bounced * (level * surface.fill * finish.open)
         }
         return color
     }
@@ -147,24 +165,24 @@ struct RasterGlossScene3D {
     }
 
     @inline(__always)
-    private static func peak(_ facing: F4, _ spread: Float) -> F4 {
+    private static func peak(_ facing: F4, _ spread: F4) -> F4 {
         let squared = spread * spread, part: F4 = facing * facing * (squared - 1) + 1
         return squared / (part * part)
     }
 
     @inline(__always)
-    private static func light(_ lobes: inout Lobes, _ surface: RasterGloss3D, _ towards: RasterQuad3D, _ power: RasterQuad3D, _ normal: RasterQuad3D,
+    private static func light(_ lobes: inout Lobes, _ surface: RasterGloss3D, _ spread: F4, _ towards: RasterQuad3D, _ power: RasterQuad3D, _ normal: RasterQuad3D,
                               _ towardsEye: RasterQuad3D, _ mirror: RasterQuad3D, _ eyed: F4, _ seen: SIMDMask<SIMD4<Int32>>) {
         let lit = normal.dot(towards), isLit = seen .& (lit .> 0)
         guard any(isLit) else { return }
         let half = (towards + towardsEye).unit, tilt = normal.dot(half).within(1), turn = towards.dot(half).within(1)
-        let squared = surface.spread * surface.spread, rest = 1 - squared, fresnel = graze(turn)
+        let squared: F4 = spread * spread, rest: F4 = 1 - squared, fresnel = graze(turn)
         let away: F4 = (eyed * eyed * rest + squared).squareRoot(), back: F4 = (lit * lit * rest + squared).squareRoot()
         let shade: F4 = 0.5 / (lit * away + eyed * back)
-        var reflected = (mirror + (RasterQuad3D(F4(repeating: 1)) - mirror) * fresnel) * (peak(tilt, surface.spread) * shade)
+        var reflected = (mirror + (RasterQuad3D(F4(repeating: 1)) - mirror) * fresnel) * (peak(tilt, spread) * shade)
         if surface.coat > 0 {
             let layer: F4 = (0.04 + 0.96 * fresnel) * surface.coat, left: F4 = 1 - layer
-            let shine: F4 = layer * peak(tilt, surface.coatSpread) * 0.25 / (turn * turn).atLeast(1e-4)
+            let shine: F4 = layer * peak(tilt, F4(repeating: surface.coatSpread)) * 0.25 / (turn * turn).atLeast(1e-4)
             reflected = reflected * (left * left) + RasterQuad3D(shine, shine, shine)
         }
         let given = power * lit
@@ -188,6 +206,7 @@ struct RasterGlossBrush3D {
     private var uvX = SIMD2<Float>.zero, uvY = SIMD2<Float>.zero
     private var look: Int32 = -1
     private var surface: RasterGloss3D?
+    private var relief: RasterRelief3D?
 
     init(clear: SIMD4<UInt8>) { paint = RasterLane3D.packed(clear) }
 
@@ -206,6 +225,7 @@ struct RasterGlossBrush3D {
         uv = (a.uv, b.uv, c.uv)
         uvX = a.uv * t.weightX.x + b.uv * t.weightX.y + c.uv * t.weightX.z
         uvY = a.uv * t.weightY.x + b.uv * t.weightY.y + c.uv * t.weightY.z
+        defer { relief = surface?.relief == nil ? nil : RasterRelief3D(a, b, c, isUpsideDown: true) }
         guard t.surface != look else { return }
         look = t.surface
         surface = surfaces[look] ?? gloss.surfaces[Int(look)]
@@ -253,9 +273,15 @@ struct RasterGlossBrush3D {
             if let texture = surface.texture { albedo = albedo * texture.sample(at, across: across, down: down, seen: seen).color }
             emission = surface.glowing(at, across: across, down: down, seen: seen)
         }
-        let facing = RasterQuad3D(normal.0, normal.1, normal.2, shares: shares).unit * F4(repeating: turned)
+        var bent = RasterQuad3D(normal.0, normal.1, normal.2, shares: shares), finish = surface.finishing
+        if surface.relief != nil || surface.finish != nil {
+            let u = shares.mixed(uv.0.x, uv.1.x, uv.2.x), v: F4 = 1 - shares.mixed(uv.0.y, uv.1.y, uv.2.y)
+            if let relief, let texels = surface.relief?.sample(u, v, seen) { bent = relief.normal(bent, texels, scale: surface.reliefScale) }
+            if let texels = surface.finish?.sample(u, v, seen) { finish = surface.finishing(texels) }
+        }
+        let facing = bent.unit * F4(repeating: turned)
         let place = RasterQuad3D(world.0, world.1, world.2, shares: shares)
-        return SceneLight3D.bytes(gloss.color(surface, albedo: albedo, emission: emission, world: place, normal: facing, seen: seen))
+        return SceneLight3D.bytes(gloss.color(surface, finish, albedo: albedo, emission: emission, world: place, normal: facing, seen: seen))
     }
 }
 

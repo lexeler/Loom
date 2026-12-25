@@ -47,6 +47,40 @@ bool loom_host_main_queue_waits(void) {
 }
 #endif
 
+#ifdef _WIN32
+#include <windows.h>
+
+HANDLE _dispatch_get_main_queue_handle_4CF(void);
+
+static PTP_WAIT main_queue_wait;
+static void (*main_queue_filled)(void);
+
+static void CALLBACK report_main_queue(PTP_CALLBACK_INSTANCE instance, void *context, PTP_WAIT wait, TP_WAIT_RESULT result) {
+    SetEvent(_dispatch_get_main_queue_handle_4CF());
+    main_queue_filled();
+}
+
+bool loom_host_watch_main_queue(void (*filled)(void)) {
+    if (!main_queue_wait) {
+        main_queue_filled = filled;
+        main_queue_wait = CreateThreadpoolWait(report_main_queue, NULL, NULL);
+    }
+    return main_queue_wait != NULL;
+}
+
+void loom_host_hold_main_queue(bool held) {
+    if (!main_queue_wait) {
+        return;
+    }
+    HANDLE queue = _dispatch_get_main_queue_handle_4CF();
+    SetThreadpoolWait(main_queue_wait, held ? NULL : queue, NULL);
+    if (held) {
+        WaitForThreadpoolWaitCallbacks(main_queue_wait, FALSE);
+        SetEvent(queue);
+    }
+}
+#endif
+
 #ifdef __ANDROID__
 void loom_specks(LoomSpecks specks) {
     for (size_t i = 0; i < specks.length; i++) {

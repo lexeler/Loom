@@ -312,23 +312,18 @@ public final class LoomClusterLine: LoomLineGeometry {
         let room = width - mark.metrics.width
         let share = truncation == .middle ? room / 2 : room
         var head = clusters.prefix(truncation == .start ? 0 : Self.count(clusters, fitting: share))
-        if truncation == .end { head = head.dropLast(head.reversed().prefix { $0.isWhitespace }.count) }
-        let tail = clusters.dropFirst(head.count).suffix(truncation == .end ? 0 : Self.count(clusters.reversed(), fitting: share)).drop { truncation == .start && $0.isWhitespace }
+        if truncation != .start { head = head.dropLast(head.reversed().prefix { $0.isWhitespace }.count) }
+        let tail = clusters.dropFirst(head.count).suffix(truncation == .end ? 0 : Self.count(clusters.reversed(), fitting: share)).drop { $0.isWhitespace }
         let start = head.last.map { NSMaxRange($0.range) } ?? characterRange.location
         let end = max(start, tail.first?.range.location ?? NSMaxRange(characterRange))
         var levels: [Int]?
         if !clusters.isEmpty, readsRightToLeft || clusters.contains(where: { $0.direction == .rightToLeft }) {
-            var whole = Self.levels(clusters, isRightToLeft: readsRightToLeft)
-            let word = tail.firstIndex { !$0.isWhitespace }
-            let hidden = clusters[head.count..<(word == nil ? clusters.count : tail.startIndex)]
-            var beside = (word == nil ? hidden.firstIndex { !$0.isWhitespace } : hidden.lastIndex { !$0.isWhitespace }) ?? max(0, head.count - 1)
-            if let word, !head.isEmpty {
-                if whole[word] % 2 == 0 {
-                    beside = word
-                    for space in tail.startIndex..<word { whole[space] = whole[word] }
-                    if readsRightToLeft, let last = head.lastIndex(where: { !$0.isWhitespace }), whole[last] == whole[word] {
-                        for space in (last + 1)..<head.count { whole[space] = whole[word] }
-                    }
+            let whole = Self.levels(clusters, isRightToLeft: readsRightToLeft)
+            let hidden = clusters[head.count..<tail.startIndex]
+            var beside = (tail.isEmpty ? hidden.firstIndex { !$0.isWhitespace } : hidden.lastIndex { !$0.isWhitespace }) ?? max(0, head.count - 1)
+            if !tail.isEmpty, !head.isEmpty {
+                if whole[tail.startIndex] % 2 == 0 {
+                    beside = tail.startIndex
                 } else if readsRightToLeft, whole[head.count - 1] == 2 {
                     beside = head.count - 1
                 }
@@ -446,6 +441,7 @@ public struct LoomClusterBreaker {
     private let holdsSpaces: Bool
     private var measuring = false
     public let length: Int
+    public let unchangedBreakLength: Int
 
     public struct Measurer: LoomFlowBreaking {
         public struct Line: LoomFlowLine {
@@ -483,6 +479,7 @@ public struct LoomClusterBreaker {
         }
 
         public var length: Int { breaker.length }
+        public var unchangedBreakLength: Int { breaker.unchangedBreakLength }
 
         public func suggestedCount(at start: Int, width: CGFloat) -> Int {
             breaker.suggestedCount(at: start, width: width)
@@ -525,8 +522,9 @@ public struct LoomClusterBreaker {
         var isHardBreak = lineBreaks == nil ? scalars.map(Self.isHardBreak) : clusters.map {
             Self.isHardBreak(UInt32(units[NSMaxRange($0.range) - 1 - start]))
         }
+        var kept = 0
         if start > 0, let earlier {
-            let kept = earlier.index(at: start)
+            kept = earlier.index(at: start)
             clusters = earlier.clusters[..<kept] + clusters
             isHardBreak = earlier.isHardBreak[..<kept] + isHardBreak
         }
@@ -547,13 +545,35 @@ public struct LoomClusterBreaker {
         holdsSpaces = earlier?.holdsSpaces == true || units.contains { Self.keepsLineTogether(UInt32($0)) }
         if let lineBreaks {
             var next = 0
-            breaks = clusters.map { cluster in
+            let computed = clusters.map { cluster in
                 let end = NSMaxRange(cluster.range)
                 while next < lineBreaks.count, lineBreaks[next] < end { next += 1 }
                 return next < lineBreaks.count && lineBreaks[next] == end
             }
+            breaks = computed
+            if kept > 0, let earlier {
+                var same = 0
+                while same < kept, computed[same] == earlier.breaks[same] { same += 1 }
+                var p = 0
+                while same > 0, p < paragraphs.count, p < earlier.paragraphs.count {
+                    if paragraphs[p].isRightToLeft != earlier.paragraphs[p].isRightToLeft {
+                        same = p == 0 ? 0 : min(same, paragraphs[p - 1].end)
+                        break
+                    }
+                    if paragraphs[p].end >= same { break }
+                    if paragraphs[p].end != earlier.paragraphs[p].end {
+                        same = min(same, min(paragraphs[p].end, earlier.paragraphs[p].end))
+                        break
+                    }
+                    p += 1
+                }
+                unchangedBreakLength = same == 0 ? 0 : NSMaxRange(clusters[same - 1].range)
+            } else {
+                unchangedBreakLength = 0
+            }
             return
         }
+        unchangedBreakLength = 0
         breaks = scalars.indices.map { index in
             if clusters[index].isWhitespace { return !Self.keepsLineTogether(scalars[index]) }
             if scalars[index] == 0x2D, index + 1 < scalars.count, (0x30...0x39).contains(scalars[index + 1]) { return false }

@@ -2,6 +2,8 @@ import Foundation
 import LoomGeometry
 
 public enum LoomFocusTraversal {
+    public static let revealMargin: CGFloat = 8
+
     public static func order(in runtime: LoomRuntime, keeping kept: Element?, isInteractive: (Element) -> Bool) -> [Element] {
         var out: [Element] = []
         func visit(_ e: Element, silent: Bool) {
@@ -110,7 +112,7 @@ public enum LoomFocusTraversal {
         var frame = absoluteFrame(e)
         var child = e
         while let parent = child.parent {
-            if let pin = parent.pinnedRow, pin.row === child { frame.origin.y += pin.dy }
+            if let shift = parent.pinnedShift(of: child) { frame.origin.y += shift }
             child = parent
         }
         return frame
@@ -123,32 +125,32 @@ public enum LoomFocusTraversal {
                 let frame = focusFrame(e)
                 let viewport = focusFrame(ancestor)
                 if ancestor.kind == .hscroll {
-                    if frame.minX < viewport.minX { scroll(ancestor, frame.minX - viewport.minX - 8) }
-                    else if frame.maxX > viewport.maxX { scroll(ancestor, frame.maxX - viewport.maxX + 8) }
+                    if frame.minX < viewport.minX { scroll(ancestor, frame.minX - viewport.minX - revealMargin) }
+                    else if frame.maxX > viewport.maxX { scroll(ancestor, frame.maxX - viewport.maxX + revealMargin) }
                 } else {
                     let top = viewport.minY + ancestor.contentInsetTop, bottom = viewport.maxY - ancestor.contentInsetBottom
-                    if frame.minY < top { scroll(ancestor, frame.minY - top - 8) }
-                    else if frame.maxY > bottom { scroll(ancestor, frame.maxY - bottom + 8) }
+                    if frame.minY < top { scroll(ancestor, frame.minY - top - revealMargin) }
+                    else if frame.maxY > bottom { scroll(ancestor, frame.maxY - bottom + revealMargin) }
                 }
             }
             parent = ancestor.layoutParent
         }
     }
 
-    package static func ring(around e: Element, in runtime: LoomRuntime) -> (frame: CGRect, radius: CGFloat)? {
-        let frame = focusFrame(e)
+    public static func ring(around e: Element, in runtime: LoomRuntime, drawn: ((Element) -> CGRect)? = nil) -> (frame: CGRect, radius: CGFloat)? {
+        let place = drawn ?? focusFrame
+        let frame = place(e)
         var ring = frame.insetBy(dx: -3, dy: -3)
         let radius = max(4, min(e.style.cornerRadius + 3, ring.height / 2))
-        var visible = LoomLazyAnchor.isAttached(e, in: runtime) && !sequence(first: e, next: { $0.parent }).contains { $0.style.hidden }
-        var current = e.layoutParent
-        while visible, let ancestor = current {
+        var top = e
+        while !top.style.hidden, let ancestor = top.parent {
             if ancestor.kind.isScroll {
-                let viewport = focusFrame(ancestor)
-                visible = viewport.intersects(frame)
+                let viewport = place(ancestor)
+                guard viewport.intersects(frame) else { return nil }
                 ring = ring.intersection(viewport.insetBy(dx: -3, dy: -3))
             }
-            current = ancestor.layoutParent
+            top = ancestor
         }
-        return visible ? (ring, radius) : nil
+        return top === runtime.root && !top.style.hidden ? (ring, radius) : nil
     }
 }

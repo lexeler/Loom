@@ -80,6 +80,16 @@ final class SegmentedControlInputTests: XCTestCase {
         XCTAssertNil(input.model.frameGrid)
     }
 
+    func testWithoutAReplayASelectionStartsWithAFrameOfTheScreen() {
+        let frames = LoomScreenFrames()
+        frames.hostTime = { [unowned self] in now }
+        frames.deliver(timestamp: 10, target: 10.1, refresh: 0.1)
+        let input = LoomGlassSegmentedInput(labels: ["Day", "Week"], size: .large, selected: 0, frames: frames, measure: layout)
+        XCTAssertTrue(input.configure(labels: ["Day", "Week"], size: .large, selected: 1, dark: false, key: true))
+        XCTAssertEqual(input.model.state(at: 10.05).rect, input.model.layout.pillFrames[0])
+        XCTAssertEqual(input.model.state(at: 15).rect, input.model.layout.pillFrames[1])
+    }
+
     func testPointsAreMeasuredFromTheCentredControl() {
         let input = input()
         let control = input.model.layout.controlSize

@@ -6,8 +6,8 @@ import LoomNavigation
 final class LoomViewScrolling {
     struct Move {
         weak var scroll: Element?
-        let from: CGFloat
-        let to: CGFloat
+        var from: CGFloat
+        var to: CGFloat
         var shown: CGFloat
         let start: Double
         let duration: Double
@@ -48,6 +48,15 @@ final class LoomViewScrolling {
 
     func index(of element: Element) -> Int? {
         moves.firstIndex { $0.scroll === element }
+    }
+
+    func rest(_ scroll: Element, at target: CGFloat) -> CGFloat {
+        guard let index = index(of: scroll), moves[index].shown == scroll.scrollOffset.y else { return target }
+        let shift = target - moves[index].to
+        moves[index].from += shift
+        moves[index].to = target
+        moves[index].shown = min(max(0, moves[index].shown + shift), scroll.maxScrollOffset)
+        return moves[index].shown
     }
 }
 
@@ -118,6 +127,10 @@ public extension LoomView {
     }
 
     func visualScrollOffset(of element: Element) -> CGPoint { element.scrollOffset }
+    func restingScrollOffset(of element: Element) -> CGFloat {
+        guard let index = scrolling.index(of: element), scrolling.moves[index].shown == element.scrollOffset.y else { return element.scrollOffset.y }
+        return scrolling.moves[index].to
+    }
 
     func scroll(_ element: Element, by dy: CGFloat) { scrollByUser(element, by: dy) }
 
@@ -167,7 +180,7 @@ public extension LoomView {
         followScrolling()
     }
 
-    var pagerBlocksSwipeBack: Bool { runtime.hasPagers && runtime.root.holdsTurnedPager }
+    var pagerBlocksSwipeBack: Bool { runtime.hasPagers && runtime.root.holdsTurnedPager(isRendered: isRendered) }
 
     func ownsHorizontalSwipe(atWindowPoint point: CGPoint, edgeZone: (CGFloat) -> CGFloat) -> Bool {
         let local = convert(point, from: nil)
@@ -179,7 +192,7 @@ public extension LoomView {
         return onUnconsumedScrollWheel(event)
     }
 
-    private func holdsWheel(_ event: LoomInputEvent) -> Bool {
+    @_spi(LoomDesktop) func holdsWheel(_ event: LoomInputEvent) -> Bool {
         let bounces = event.hasPreciseScrollingDeltas && !event.eventPhase.isEmpty && scrollElasticity != .none
         let isHorizontal = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
         return hosted.hit(convert(event.locationInWindow, from: nil)) { element in

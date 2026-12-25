@@ -78,6 +78,7 @@ public extension LoomView {
 
     func shake(id: String, silent: Bool = false) {
         updateIfPending()
+        if let input = element(id: id).flatMap({ slots?.control(of: $0) }) as? LoomNativeTextInput { return input.shake(silent: silent) }
         surface.wantShake(id, silent: silent)
     }
 

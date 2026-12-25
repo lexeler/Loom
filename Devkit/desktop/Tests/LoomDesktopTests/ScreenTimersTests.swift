@@ -217,7 +217,7 @@ final class ScreenTimersTests: XCTestCase {
             XCTAssertTrue(held.runtime.handle("run", []))
             window.ended()
             Desktop.windows[window.id] = nil
-            Desktop.stopLeftTimers()
+            LeftTimers.stop()
             spin(0.2)
             XCTAssertTrue(fired(held))
         }
@@ -236,7 +236,7 @@ final class ScreenTimersTests: XCTestCase {
         XCTAssertTrue(held.runtime.handle("run", []))
         window.ended()
         Desktop.windows[window.id] = nil
-        Desktop.stopLeftTimers()
+        LeftTimers.stop()
         held.clock.advance(to: time + 1)
         XCTAssertFalse(fired(held))
         XCTAssertEqual(ticks(held), 0)

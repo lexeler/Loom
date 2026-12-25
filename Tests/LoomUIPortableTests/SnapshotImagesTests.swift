@@ -29,6 +29,9 @@ final class SnapshotImagesTests: XCTestCase {
         XCTAssertNil(width(images, "missing"))
         XCTAssertTrue(images.handles("photo") && images.handles("icon"))
         XCTAssertFalse(images.handles("missing"))
+        func isReady(_ name: String) -> Bool { images.hasReadyImage(name, size: CGSize(width: 10, height: 10), scale: 2, options: LoomImageOptions()) }
+        XCTAssertTrue(isReady("photo") && isReady("icon"))
+        XCTAssertFalse(isReady("missing"))
         images.set(nil, for: "photo")
         XCTAssertEqual(width(images, "photo"), 1)
         images.fallback = nil

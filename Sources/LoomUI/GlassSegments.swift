@@ -262,6 +262,7 @@ final class SegmentsLayer: LoomLayer {
         native.unmount()
         renderer?.metalGlass.drop(control: self)
         self.native = nil
+        state.reset()
         stage.viewport.isHidden = false
     }
 
@@ -287,7 +288,7 @@ final class SegmentsLayer: LoomLayer {
             lens.reset()
         }
         stage.viewport.isHidden = true
-        if index != nil { state.selectedIndex = index }
+        state.selectedIndex = LoomSegmentSelection.index(of: s.value, count: titles.count, overlapping: s.overlapping)
         control.mount(on: self)
         if let renderer {
             renderer.metalGlass.register(control: control, owner: self)
@@ -313,7 +314,7 @@ final class SegmentsLayer: LoomLayer {
             label.dropAccessory()
             label.rendered = nil
         }
-        content.forgetDecorations()
+        content.icons = []
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
@@ -327,29 +328,17 @@ final class SegmentsLayer: LoomLayer {
         next.icons = LoomSegmentsContent<CGColor>.icons(box?.key.icons ?? options.map(\.icons))
         next.compact = s.compact
         next.compactStyle = box?.key.compactStyle
-        next.overlapping = s.overlapping
-        next.options = s.overlapping ? s.steps : .null
-        let allowsNoSelection = s.overlapping || s.value == -1
-        let index = allowsNoSelection ? LoomSegmentSelection.exactIndex(of: s.value, count: next.titles.count)
-            : LoomSegmentSelection.nearestIndex(of: s.value, count: next.titles.count)
+        let index = LoomSegmentSelection.index(of: s.value, count: next.titles.count, overlapping: s.overlapping)
         let inks = LoomSegmentsInks(backdrop: s.backdrop, darkTheme: theme.isDark)
         let color = inks.isWhite ? LoomTheme.rgb(0xFFFFFF) : theme.color(.token("text"), default: "text")
         let tint = LoomTheme.faded(color, to: inks.pillAlpha)
         next.ink = color
         next.inactiveInk = next.compactStyle.map { theme.color($0.inactiveText, default: "secondary") }
-        let change = content.update(to: next, index: index, selected: selectedIndex, isTracking: isTracking)
-        switch change.tracking {
-        case .continues:
-            break
-        case .restarts:
-            cancelTracking()
-            lens.reset()
-            state.request(nil)
-        case .forgetsPosition:
-            cancelTracking()
-            state.forgetAppliedPosition()
-        }
+        let rebuilds = content.update(to: next)
         state.layout.bounds = bounds
+        let (restarts, change) = state.follow(s.steps, overlapping: s.overlapping, index: index, count: content.titles.count)
+        perform(change)
+        if restarts { lens.reset() }
         state.layout.compact = s.compact
         state.layout.compactStyle = next.compactStyle
         state.layout.elementRightToLeft = e.rightToLeft
@@ -364,7 +353,7 @@ final class SegmentsLayer: LoomLayer {
                 backgroundColor = theme.color(compactStyle.track, default: "surface")
                 cornerRadius = controlHeight / 2
             }
-            if change.rebuildsLabels || labels.count != (box?.boxes.count ?? labels.count) { rebuildLabels(box) }
+            if rebuilds || labels.count != (box?.boxes.count ?? labels.count) { rebuildLabels(box) }
             if let box { drawLabels(box, color: color) }
         }
         for label in labels {
@@ -372,7 +361,8 @@ final class SegmentsLayer: LoomLayer {
         }
         let disabledOpacity = s.disabled ? Float(0.45 * s.opacity) : Float(s.opacity)
         if opacity != disabledOpacity { opacity = disabledOpacity }
-        perform(state.apply(index: index, position: s.position, count: content.titles.count, resets: change.resets, clears: allowsNoSelection))
+        perform(state.apply(index: index, position: s.position, count: content.titles.count, resets: restarts,
+                            clears: LoomSegmentSelection.allowsNone(s.value, overlapping: s.overlapping)))
     }
 
     private func perform(_ change: LoomSegmentsState.Change) {

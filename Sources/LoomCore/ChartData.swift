@@ -25,15 +25,9 @@ public struct ChartSeries: Equatable {
             for b in 0..<count {
                 let lo = b * bs
                 let hi = Swift.min(values.count, lo + bs)
-                var mn = Double.infinity
-                var mx = -Double.infinity
-                for i in lo..<hi {
-                    let v = values[i]
-                    if v < mn { mn = v }
-                    if v > mx { mx = v }
-                }
-                mins[b] = mn
-                maxs[b] = mx
+                let spread = ChartSpread(values, in: lo..<hi)
+                mins[b] = spread.low
+                maxs[b] = spread.high
             }
             self.blockMins = mins
             self.blockMaxs = maxs
@@ -50,11 +44,9 @@ public struct ChartSeries: Equatable {
         var mn = Double.infinity
         var mx = -Double.infinity
         func scan(_ range: Range<Int>) {
-            for i in range {
-                let v = values[i]
-                if v < mn { mn = v }
-                if v > mx { mx = v }
-            }
+            let spread = ChartSpread(values, in: range)
+            if spread.low < mn { mn = spread.low }
+            if spread.high > mx { mx = spread.high }
         }
         let bs = ChartSeries.blockSize
         if !blockMins.isEmpty && hi - lo >= bs * 2 {
@@ -71,6 +63,26 @@ public struct ChartSeries: Equatable {
         }
         guard mn.isFinite && mx.isFinite else { return nil }
         return (mn, mx)
+    }
+}
+
+struct ChartSpread {
+    private(set) var low = Double.infinity
+    private(set) var high = -Double.infinity
+
+    @inline(__always)
+    init(_ values: [Double], in range: Range<Int>) {
+        for value in values[range] {
+            low = value < low ? value : low
+            high = value > high ? value : high
+        }
+    }
+
+    @inline(__always)
+    func first(_ value: Double, in values: [Double], from start: Int) -> Int {
+        var i = start
+        while values[i] != value { i &+= 1 }
+        return i
     }
 }
 

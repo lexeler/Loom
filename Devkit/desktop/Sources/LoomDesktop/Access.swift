@@ -75,9 +75,12 @@ struct Access {
         var names: [String] = []
         var link: String?
         var panel: AnyObject?
+        var owner: AnyObject?
+        var hostedID: UInt64?
+        var marksHost = false
         var act: ((Action, Double) -> Void)?
 
-        var id: UInt64 { UInt64(UInt(bitPattern: ObjectIdentifier(panel ?? element))) }
+        var id: UInt64 { hostedID ?? UInt64(UInt(bitPattern: ObjectIdentifier(owner ?? panel ?? element))) }
 
         func waiting(_ loading: String) -> Node {
             var node = self
@@ -184,7 +187,7 @@ struct Access {
                 found.append(node)
             }
         }
-        if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes(readsSensitive: readsSensitive, in: area.intersection(bounds(e)))) }
+        if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes(readsSensitive: readsSensitive, in: area.intersection(bounds(e)), isEmbedded: true)) }
         if hidesText, Field.takes(e) || [.text, .segments, .timePicker, .codeField, .tokenField].contains(e.kind) { return add(secret(e)) }
         if e.kind == .segments { return add(segments(e)) }
         if e.kind == .timePicker { return add(timeFields(e)) }
@@ -299,7 +302,7 @@ struct Access {
 
     private func segments(_ e: Element) -> [Node] {
         let s = e.style, pose = place(e), frames = screen.segmentFrames(of: e), menu: Allowed = s.onMenu == nil ? [] : .menu
-        let options = LoomSegmentOption.read(s.steps), picked = LoomSegmentSelection.exactIndex(of: s.value, count: options.count)
+        let options = LoomSegmentOption.read(s.steps), picked = LoomSegmentSelection.index(of: s.value, count: options.count, overlapping: s.overlapping)
         let buttons = zip(options, frames).enumerated().map { index, item in
             Node(element: e, screen: screen, part: UInt32(index), role: .radioButton, frame: pose.bounds(item.1), label: item.0.title, help: s.accessibilityHelp, enabled: !s.disabled,
                  on: index == picked, allowed: s.disabled ? [.reveal] : [.press, menu, .reveal])

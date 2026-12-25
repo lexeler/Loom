@@ -796,6 +796,28 @@ final class RowReplayTests: XCTestCase {
         XCTAssertEqual(try scrolled(shimmer, reuses: true).picture, try scrolled(shimmer, reuses: false).picture)
     }
 
+    func testARowThatScrolledAwayLetsGoOfASecret() throws {
+        let size = CGSize(width: 120, height: 200)
+        let document = try LoomCompiler.compile("ScrollView { for n in \(Array(0..<20)) key n { VStack { Text(\"\").secretText(\"code\").frame(width: 80, height: 30) } } }.fillWidth().fillHeight()")
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.setSecretText("a1234", for: "code")
+        var texts: [UInt32] = [], kept: [UInt32]?
+        _ = try picture(Film(size: size, scale: 1, frame: { screen.frame(size, scale: $0, time: 1) }, step: { step in
+            switch step {
+            case 0:
+                XCTAssertFalse(screen.painter.rows.isEmpty)
+                screen.runtime.root.forEachDescendant { if $0.kind == .text { texts.append(screen.painter.look($0).text($0, screen.type, width: $0.frame.width).block.id) } }
+                screen.scroll(CGPoint(x: 60, y: 60), dx: 0, dy: -200, precise: true)
+            case 2: screen.setSecretText(nil, for: "code")
+            case 5: kept = texts.filter { loom_text_ascent($0) > 0 }
+            default: break
+            }
+            return step < 5
+        }))
+        XCTAssertEqual(texts.count, 20)
+        XCTAssertEqual(kept, [])
+    }
+
     func testRowsOnHalfPixelsStayInPlaceWhenTheyScroll() throws {
         for scale in [Float(1.25), 1.5, 1.75] {
             for row in ["Rect().fill(\"red\").frame(width: 30, height: 12)", "Text(\"boxed\").background(\"accent\")", "Divider()", "Text(\"line\").underline()"] {

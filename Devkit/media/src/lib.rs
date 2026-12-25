@@ -6,6 +6,7 @@ mod gif;
 mod heif;
 mod jpeg;
 mod large_png;
+mod png_thumb;
 mod process;
 mod resample;
 mod sound;
@@ -105,6 +106,7 @@ enum Source {
     Pixels(Vec<u8>),
     Frames(Frames),
     Gif(gif::Gif),
+    Webp(webp::Webp),
     Sticker(Arc<Composition>),
     Clip(video::Clip),
     Packed(still::Packed),
@@ -301,6 +303,7 @@ impl Media {
             | Source::Packed(_)
             | Source::Frames(_)
             | Source::Gif(_)
+            | Source::Webp(_)
             | Source::Clip(_) => self.duration as f64 / SECOND as f64,
             Source::Sticker(comp) => self.starts.len() as f64 / f64::from(comp.frame_rate),
         }
@@ -333,6 +336,7 @@ impl Media {
             Source::Clip(clip) => clip.take(index, &self.starts, size.bytes)?,
             Source::Frames(frames) => frames.take(index),
             Source::Gif(gif) => gif.take(index)?,
+            Source::Webp(webp) => webp.take(index)?,
             Source::Pixels(_) | Source::Packed(_) | Source::Sticker(_) => {
                 let mut pixels = vec![0; size.bytes];
                 self.draw(index, size, &mut pixels)?;
@@ -356,6 +360,7 @@ impl Media {
             Source::Packed(packed) => packed.copy_to(out),
             Source::Frames(frames) => frames.render(index, out),
             Source::Gif(gif) => gif.render(index, out)?,
+            Source::Webp(webp) => webp.render(index, out)?,
             Source::Clip(clip) => clip.render(index, &self.starts, out)?,
             Source::Sticker(comp) => stickers::render(comp, index, size, out)?,
         }
@@ -505,6 +510,18 @@ pub fn loom_media_scales(id: u64) -> bool {
 
 pub fn loom_media_frame_index(id: u64, seconds: f64) -> Option<usize> {
     get(id)?.index(seconds)
+}
+
+pub fn loom_media_take_png_path(path: &str, expected: Option<(u32, u32)>, side: u32) -> Option<(u32, u32, Vec<u8>)> {
+    if side == u32::MAX { return None; }
+    let mut file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() < 8 || meta.len() > MAX_INPUT as u64 { return None; }
+    let mut signature = [0; 8];
+    file.read_exact(&mut signature).ok()?;
+    if signature != *b"\x89PNG\r\n\x1a\n" { return None; }
+    let data = read_bounded_with_hint(Cursor::new(signature).chain(file), MAX_INPUT, meta.len() as usize)?;
+    png_thumb::take(&data, expected, side)
 }
 
 pub fn loom_media_take_still(id: u64, side: u32) -> Option<(u32, u32, Vec<u8>)> {

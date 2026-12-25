@@ -38,7 +38,6 @@ struct AACTransform {
     }
 
     private let twiddles: [Points]
-    private let first: (Points, Points)
     private let roots: [Points]
     private let order: [Int]
     private var points: [Points]
@@ -49,7 +48,6 @@ struct AACTransform {
         twiddles = (0..<count).map { place in
             Points((0..<4).map { Double.pi / Double(size) * (Double(place * 4 + $0) + 0.125) }, scale: scale)
         }
-        first = (Points([Double](repeating: root(0), count: 4)), Points([Double](repeating: root(count), count: 4)))
         var roots: [Points] = [], span = 1
         while span < count {
             roots += (0..<span).map { place in Points((0..<4).map { root((place * 4 + $0) * (count / 2 / span)) }) }
@@ -65,17 +63,20 @@ struct AACTransform {
         fold(spectrum, start)
         combine()
         let count = points.count, half = count / 2, signs = SIMD4<Float>(1, -1, 1, -1)
+        let negSigns = SIMD4<Float>(-1, 1, -1, 1)
+        let twiddles = self.twiddles
         for index in 0..<count { points[index] = points[index].turned(by: twiddles[index]) }
         for index in 0..<half {
             let inner = points[half + index], mirrored = points[half - 1 - index], outer = points[index], last = points[count - 1 - index]
-            func write(_ even: SIMD4<Float>, _ odd: SIMD4<Float>, _ signs: SIMD4<Float>, _ part: Int) {
-                output[part * count + 2 * index] = SIMD4(even[0], odd[3], even[1], odd[2]) * signs
-                output[part * count + 2 * index + 1] = SIMD4(even[2], odd[1], even[3], odd[0]) * signs
+            @inline(__always)
+            func write(_ even: SIMD4<Float>, _ odd: SIMD4<Float>, _ s: SIMD4<Float>, _ part: Int) {
+                output[part * count + 2 * index] = SIMD4(even[0], odd[3], even[1], odd[2]) * s
+                output[part * count + 2 * index + 1] = SIMD4(even[2], odd[1], even[3], odd[0]) * s
             }
             write(inner.imaginary, mirrored.real, signs, 0)
             write(outer.real, last.imaginary, signs, 1)
             write(inner.real, mirrored.imaginary, signs, 2)
-            write(outer.imaginary, last.real, signs * -1, 3)
+            write(outer.imaginary, last.real, negSigns, 3)
         }
     }
 
@@ -87,9 +88,10 @@ struct AACTransform {
             return Points(SIMD4(high.0[3], high.0[1], high.1[3], high.1[1]), SIMD4(low.0[0], low.0[2], low.1[0], low.1[2])).turned(by: twiddles[index])
         }
         for index in 0..<part {
-            let even = point(index), odd = point(2 * part + index).turned(by: first.0), later = point(part + index), latest = point(3 * part + index).turned(by: first.0)
-            let sums = (even + odd, (later + latest).turned(by: first.0)), differences = (even - odd, (later - latest).turned(by: first.1))
-            let columns = (sums.0 + sums.1, differences.0 + differences.1, sums.0 - sums.1, differences.0 - differences.1)
+            let even = point(index), odd = point(2 * part + index), later = point(part + index), latest = point(3 * part + index)
+            let sum0 = even + odd, sum1 = later + latest, diff0 = even - odd, diff1Raw = later - latest
+            let diff1 = Points(-diff1Raw.imaginary, diff1Raw.real)
+            let columns = (sum0 + sum1, diff0 + diff1, sum0 - sum1, diff0 - diff1)
             for lane in 0..<4 {
                 points[order[4 * index + lane]] = Points(SIMD4(columns.0.real[lane], columns.1.real[lane], columns.2.real[lane], columns.3.real[lane]),
                                                          SIMD4(columns.0.imaginary[lane], columns.1.imaginary[lane], columns.2.imaginary[lane], columns.3.imaginary[lane]))
@@ -98,9 +100,10 @@ struct AACTransform {
     }
 
     private mutating func combine() {
+        let count = points.count, roots = self.roots
         var span = 1
-        while span < points.count {
-            for start in stride(from: 0, to: points.count, by: 2 * span) {
+        while span < count {
+            for start in stride(from: 0, to: count, by: 2 * span) {
                 for index in 0..<span {
                     let low = points[start + index], high = points[start + index + span].turned(by: roots[span - 1 + index])
                     points[start + index] = low + high

@@ -366,6 +366,11 @@ final class Images {
 
     func picture(_ name: String) -> UInt32? { lookup(name).map(open) }
 
+    func bitmap(_ name: String) -> UInt32? {
+        guard case let .bitmap(id, _)? = art(name) else { return nil }
+        return id
+    }
+
     func kind(_ name: String) -> LoomContentTransition.Picture {
         name.isEmpty ? .none : lookup(name) != nil || art(name) == nil ? .hosted : .plain
     }

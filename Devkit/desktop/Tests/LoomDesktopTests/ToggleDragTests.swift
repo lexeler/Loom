@@ -99,6 +99,22 @@ final class ToggleDragTests: XCTestCase {
         XCTAssertEqual(screen.runtime.value(of: "on"), .bool(false))
     }
 
+    func testASwitchDisabledDuringADragInsideATappableRowGoesBackAndTheRowIsTapped() throws {
+        let screen = try open("""
+        state locked = false
+        on lock() { locked = true }
+        HStack { Spacer(); Toggle(value: false).disabled(locked).frame(width: 44, height: 24) }.frame(width: 100, height: 24).onTap { emit("row") }
+        """, size: CGSize(width: 100, height: 24))
+        events = []
+        screen.down(CGPoint(x: 66, y: 12), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 78, y: 12), held: true)
+        _ = screen.runtime.handle("lock", [])
+        screen.frame(CGSize(width: 100, height: 24), scale: 1, time: 0)
+        screen.up(CGPoint(x: 78, y: 12), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["row"])
+        XCTAssertTrue(screen.painter.toggleChoices.isEmpty)
+    }
+
     func testAMirroredSwitchTurnsOnTowardsTheLeft() throws {
         let source = "Toggle(value: false).flipsForRightToLeft().onChange { emit(\"on\", newValue) }"
         XCTAssertEqual(drag(try open(source, rightToLeft: true), from: 30, by: -12), ["on true"])

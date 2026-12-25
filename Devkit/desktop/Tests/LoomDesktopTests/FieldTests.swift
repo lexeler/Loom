@@ -1044,6 +1044,69 @@ final class FieldTests: XCTestCase {
         return nil
     }
 
+    func testAClickGoesToThePlaceNearestToItWhereTheDirectionTurns() throws {
+        for (text, width) in [("אbc", 300.0), (" aא", 90), ("abc שלום def", 300), ("שלום 12 (abc)", 300)] {
+            let (screen, field) = try directionScreen(text, width: width)
+            func layout() throws -> FieldLayout { FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts) }
+            for offset in 0...field.edit.length {
+                field.place(FieldSpot(offset: offset, line: .max))
+                let caret = try layout().caret(field.edit.caret)
+                for x in [caret.minX - 0.4, caret.minX + 0.4] {
+                    field.place(try layout().spot(CGPoint(x: x, y: caret.midY)))
+                    XCTAssertEqual(try layout().caret(field.edit.caret).minX, caret.minX, accuracy: 1, "\(text) \(offset) \(x)")
+                }
+            }
+        }
+    }
+
+    func testADoubleClickOnEitherLetterOfALigatureTakesItsWord() throws {
+        let (screen, field) = try directionScreen("لا ", width: 130)
+        let layout = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
+        for letter in 0..<2 {
+            for rect in layout.rects(letter..<letter + 1) {
+                XCTAssertEqual(field.unit(2, at: layout.character(under: CGPoint(x: rect.midX, y: rect.midY))), 0..<2, "letter \(letter)")
+            }
+        }
+    }
+
+    func testEndStaysOnALineThatEndsWithALineSeparator() throws {
+        let (screen, field) = try directionScreen("  \u{2028}א", "TextField", ".font(.system(size: 11, design: .monospaced)).lineLimit(8)", width: 130)
+        field.place(FieldSpot(offset: 1, line: .max))
+        let line = try caret(screen, field).minY
+        screen.key("end", modifiers: 0)
+        XCTAssertEqual(field.edit.caret, 2)
+        XCTAssertEqual(try caret(screen, field).minY, line)
+    }
+
+    func testThePlaceAfterALineEndBelongsToTheNewLine() throws {
+        let cases: [(text: String, before: Int, after: Int)] = [
+            ("ab\ncd", 2, 3), ("ab\r\ncd", 2, 4), ("ab\rcd", 2, 3), ("ab\u{2028}cd", 2, 3), ("ab\u{2029}cd", 2, 3), ("ab\u{85}cd", 2, 3),
+            ("ab\nשלום", 2, 3), ("שלום\nab", 4, 5), ("שלום\r\nעולם", 4, 6), ("مرحبا\u{2028}abc", 5, 6), ("ab\r\nمرحبا", 2, 4),
+            ("ab\n\ncd", 2, 3), ("ab\n\ncd", 3, 4), ("ab\r\n\r\ncd", 2, 4), ("שלום\n\nעולם", 4, 5),
+            ("ab\n   \ncd", 2, 3), ("ab\r\n   ", 2, 4), ("שלום\r\n   \r\nab", 4, 6), ("ab\n\tcd", 2, 3), ("שלום\r\n\tעולם", 4, 6), ("ab\n \tשלום", 2, 3),
+            ("ab\n", 2, 3), ("ab\r\n", 2, 4), ("שלום\n", 4, 5), ("ab\u{2028}", 2, 3), ("\n", 0, 1), ("\r\n", 0, 2),
+            ("bc\r\n א\t(\u{200C})         aلا", 2, 4), ("ab\r\n\u{0B}שלום", 2, 4), ("שלום\r\n\u{0C}ab", 4, 6), ("ab\u{2028}\u{2029}cd", 2, 3), ("ab\r\n\u{85}cd", 2, 4)
+        ]
+        for (text, before, after) in cases {
+            for width in [300.0, 130, 60] {
+                let (screen, field) = try directionScreen(text, "TextField", ".lineLimit(8)", width: width)
+                let layout = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
+                let name = "\(text.debugDescription) \(before) \(after) \(width)"
+                let end = layout.caret(before), start = layout.caret(after), area = layout.area
+                XCTAssertGreaterThan(start.minY, end.minY + 1, name)
+                for rect in layout.rects(before..<after) { XCTAssertLessThan(rect.midY, start.minY, name) }
+                let isRightToLeft = layout.isRightToLeft(at: after)
+                if after < field.edit.length, let letter = layout.rects(after..<after + 1).first, start.minY >= CGFloat(layout.top) {
+                    let edge = isRightToLeft ? letter.maxX : letter.minX
+                    XCTAssertEqual(start.minX, min(edge, area.maxX - 1), accuracy: 1.5, name)
+                    XCTAssertEqual(layout.spot(CGPoint(x: isRightToLeft ? edge - 0.1 : edge + 1, y: start.midY)).offset, after, name)
+                }
+                XCTAssertEqual(layout.spot(CGPoint(x: isRightToLeft ? area.maxX - 0.1 : area.minX + 1, y: start.midY)).offset, after, name)
+                XCTAssertNil(try faultsOfWalks(screen, field, fromEveryPlace: true), name)
+            }
+        }
+    }
+
     func testTheArrowsEndInTextsThatAreHardToWalk() throws {
         let spaces = String(repeating: " ", count: 30)
         for (text, modifiers, width) in [
@@ -1056,7 +1119,8 @@ final class FieldTests: XCTestCase {
             ("\u{200F}\u{200F}\u{200F}", "", 300), ("\u{200E}\u{200F}\u{200E}", "", 300), ("\u{200F}", ".lineLimit(8)", 300),
             ("\u{202B}\u{202C}\u{2067}\u{2069}", "", 300), ("a\u{200F}\u{200F}b", ".lineLimit(8)", 300), ("\u{200F}שלום\u{200E}\u{200F}", "", 300),
             ("שלום\r\nab\u{2028}\tשלום\t\n\n", ".lineLimit(8)", 300), ("ab\nשלום\ncd", ".lineLimit(8)", 300), ("שלום\nab\nשלום", ".lineLimit(8)", 300),
-            ("ab\n\nשלום לכולם זו הודעה\n", ".lineLimit(8)", 90), ("123\nשלום\n456", ".lineLimit(8)", 300), ("bc\r\n\u{2028}א\t(\u{200C})         aلا", ".lineLimit(8)", 130)
+            ("ab\n\nשלום לכולם זו הודעה\n", ".lineLimit(8)", 90), ("123\nשלום\n456", ".lineLimit(8)", 300), ("bc\r\n\u{2028}א\t(\u{200C})         aلا", ".lineLimit(8)", 130), ("ם\u{2028}  )\ta\tafi", ".lineLimit(8)", 90),
+            ("\r שלום\u{2028}  )\ta\tمرحباafi", ".lineLimit(8)", 90)
         ] as [(String, String, Double)] {
             let (screen, field) = try directionScreen(text, "TextField", modifiers, width: width)
             XCTAssertNil(try faultsOfWalks(screen, field, fromEveryPlace: true), "\(text.debugDescription) \(modifiers) \(width)")
@@ -1461,6 +1525,24 @@ final class FieldTests: XCTestCase {
         XCTAssertNotNil(child.openMenu)
         window.confirm([.null, .string("Sure?")]) { _ in }
         XCTAssertNil(child.openMenu)
+    }
+
+    func testCommandRightStaysAtTheEndOfAWrappedLine() throws {
+        let command: UInt32 = 8 | 16
+        let text = String(repeating: "é", count: 80)
+        let (screen, field) = try noteScreen(text, ".lineLimit(4)")
+        screen.key("up", modifiers: command)
+        screen.key("end", modifiers: 0)
+        let end = field.edit.caret
+        XCTAssertGreaterThan(end, 0)
+        XCTAssertLessThan(end, field.edit.length)
+        let rect = try XCTUnwrap(screen.caret(field.session, end..<end))
+        screen.key("up", modifiers: command)
+        screen.key("right", modifiers: command)
+        XCTAssertEqual(field.edit.caret, end)
+        XCTAssertEqual(screen.caret(field.session, end..<end), rect)
+        screen.key("backspace", modifiers: command)
+        XCTAssertEqual(field.edit.text, (text as NSString).substring(from: end))
     }
 
     func testWrappedFieldEdgesUseOriginalTextOffsets() throws {

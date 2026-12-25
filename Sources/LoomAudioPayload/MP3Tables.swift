@@ -24,13 +24,14 @@ struct MP3Codebook {
     }
 
     func read(_ bits: inout SoundBits) -> Int {
-        var entry = quick[bits.peek(Self.quickBits)]
+        let window = bits.window
+        var entry = quick[SoundBits.top(window, Self.quickBits)]
         if entry == 0 {
-            let window = bits.peek(Self.longest)
+            let code = SoundBits.top(window, Self.longest)
             var low = 0, high = starts.count
             while high - low > 1 {
                 let middle = (low + high) / 2
-                if starts[middle] <= window { low = middle } else { high = middle }
+                if starts[middle] <= code { low = middle } else { high = middle }
             }
             entry = entries[low]
         }
@@ -170,20 +171,26 @@ struct MP3Factors {
     static let lengths = [(0, 0), (0, 1), (0, 2), (0, 3), (3, 0), (1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (3, 1), (3, 2), (3, 3), (4, 2), (4, 3)]
     static let raised = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 3, 2, 0]
     private static let counts = [
-        [[6, 5, 5, 5], [9, 9, 9, 9], [6, 9, 9, 9]], [[6, 5, 7, 3], [9, 9, 12, 6], [6, 9, 12, 6]], [[11, 10, 0, 0], [18, 18, 0, 0], [15, 18, 0, 0]],
-        [[7, 7, 7, 0], [12, 12, 12, 0], [6, 15, 12, 0]], [[6, 6, 6, 3], [12, 9, 9, 6], [6, 12, 9, 6]], [[8, 8, 5, 0], [15, 12, 9, 0], [6, 18, 9, 0]]
+        ((6, 5, 5, 5), (9, 9, 9, 9), (6, 9, 9, 9)),
+        ((6, 5, 7, 3), (9, 9, 12, 6), (6, 9, 12, 6)),
+        ((11, 10, 0, 0), (18, 18, 0, 0), (15, 18, 0, 0)),
+        ((7, 7, 7, 0), (12, 12, 12, 0), (6, 15, 12, 0)),
+        ((6, 6, 6, 3), (12, 9, 9, 6), (6, 12, 9, 6)),
+        ((8, 8, 5, 0), (15, 12, 9, 0), (6, 18, 9, 0))
     ]
 
-    static func parts(_ code: Int, isIntensity: Bool, shape: Int) -> [(count: Int, length: Int)] {
-        let table: Int, lengths: [Int]
+    static func parts(_ code: Int, isIntensity: Bool, shape: Int) -> ((Int, Int), (Int, Int), (Int, Int), (Int, Int)) {
+        let table: Int, l0: Int, l1: Int, l2: Int, l3: Int
         switch isIntensity ? code >> 1 + 512 : code {
-        case 0..<400: (table, lengths) = (0, [code >> 4 / 5, code >> 4 % 5, code >> 2 & 3, code & 3])
-        case 400..<500: (table, lengths) = (1, [(code - 400) >> 2 / 5, (code - 400) >> 2 % 5, code & 3, 0])
-        case 500..<512: (table, lengths) = (2, [(code - 500) / 3, (code - 500) % 3, 0, 0])
-        case 512..<692: (table, lengths) = (3, [code >> 1 / 36, code >> 1 % 36 / 6, code >> 1 % 6, 0])
-        case 692..<756: (table, lengths) = (4, [(code >> 1 - 180) >> 4, (code >> 1 - 180) >> 2 & 3, (code >> 1 - 180) & 3, 0])
-        default: (table, lengths) = (5, [(code >> 1 - 244) / 3, (code >> 1 - 244) % 3, 0, 0])
+        case 0..<400: (table, l0, l1, l2, l3) = (0, code >> 4 / 5, code >> 4 % 5, code >> 2 & 3, code & 3)
+        case 400..<500: (table, l0, l1, l2, l3) = (1, (code - 400) >> 2 / 5, (code - 400) >> 2 % 5, code & 3, 0)
+        case 500..<512: (table, l0, l1, l2, l3) = (2, (code - 500) / 3, (code - 500) % 3, 0, 0)
+        case 512..<692: (table, l0, l1, l2, l3) = (3, code >> 1 / 36, code >> 1 % 36 / 6, code >> 1 % 6, 0)
+        case 692..<756: (table, l0, l1, l2, l3) = (4, (code >> 1 - 180) >> 4, (code >> 1 - 180) >> 2 & 3, (code >> 1 - 180) & 3, 0)
+        default: (table, l0, l1, l2, l3) = (5, (code >> 1 - 244) / 3, (code >> 1 - 244) % 3, 0, 0)
         }
-        return zip(counts[table][shape], lengths).map { ($0, $1) }
+        let row = counts[table]
+        let c = shape == 0 ? row.0 : shape == 1 ? row.1 : row.2
+        return ((c.0, l0), (c.1, l1), (c.2, l2), (c.3, l3))
     }
 }

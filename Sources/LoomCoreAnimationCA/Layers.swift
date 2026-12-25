@@ -307,6 +307,54 @@ public final class LoomVariableBlur {
     }
 }
 
+public final class LoomBackdropDisplacement {
+    public static let mapName = "loom.displacementMap"
+    public let layer: CALayer
+    private var amount: CGFloat?
+    private var blur: CGFloat?
+
+    public init?(delegate: CALayerDelegate) {
+        guard let cls = LoomVariableBlur.backdropClass, LoomBackdropDisplacement.filter(amount: 0) != nil else { return nil }
+        layer = cls.init()
+        layer.anchorPoint = .zero
+        layer.delegate = delegate
+    }
+
+    private static func filter(amount: CGFloat) -> NSObject? {
+        guard let filter = LoomVariableBlur.filter("displacementMap") else { return nil }
+        filter.setValue(mapName, forKey: "inputSourceSublayerName")
+        filter.setValue(NSValue(point: CGPoint(x: 0.5, y: 0.5)), forKey: "inputOffset")
+        filter.setValue(amount, forKey: "inputAmount")
+        return filter
+    }
+
+    public func update(on host: CALayer, amount: CGFloat, blur: CGFloat, scale: CGFloat) {
+        LoomLayerTransaction.still {
+            if layer.superlayer !== host { host.addSublayer(layer) }
+            if layer.bounds.size != host.bounds.size { layer.bounds = CGRect(origin: .zero, size: host.bounds.size) }
+            if (layer.value(forKey: "scale") as? CGFloat) != scale { layer.setValue(scale, forKey: "scale") }
+            if layer.rasterizationScale != scale { layer.rasterizationScale = scale }
+            if self.blur != blur {
+                self.blur = blur
+                let gaussian = blur > 0 ? LoomVariableBlur.filter("gaussianBlur") : nil
+                gaussian?.setValue(blur, forKey: "inputRadius")
+                layer.filters = gaussian.map { [$0] }
+            }
+            if self.amount != amount {
+                self.amount = amount
+                host.filters = LoomBackdropDisplacement.filter(amount: amount).map { [$0] }
+            }
+        }
+    }
+
+    public func remove(from host: CALayer) {
+        LoomLayerTransaction.still {
+            layer.removeFromSuperlayer()
+            host.filters = nil
+        }
+    }
+}
+
 private final class Stroke: CAShapeLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
@@ -860,8 +908,8 @@ public extension CALayer {
         add(animation, forKey: animation.keyPath)
     }
 
-    func apply(_ curve: LoomCurve, keyPath: String, from: Any, to: Any, key: String? = nil, removeOnCompletion: Bool = true, additive: Bool = false, completion: ((Bool) -> Void)? = nil) {
-        let animation = curve.animation(keyPath: keyPath, from: from, to: to, additive: additive)
+    func apply(_ curve: LoomCurve, keyPath: String, from: Any? = nil, to: Any, key: String? = nil, removeOnCompletion: Bool = true, additive: Bool = false, completion: ((Bool) -> Void)? = nil) {
+        let animation = curve.animation(keyPath: keyPath, from: from ?? (presentation() ?? self).value(forKeyPath: keyPath), to: to, additive: additive)
         animation.fillMode = .forwards
         animation.isRemovedOnCompletion = removeOnCompletion
         animation.delegate = completion.map(LoomAnimationCompletion.init)

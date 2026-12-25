@@ -132,6 +132,7 @@ struct VMValues {
     private var last: Value? = nil
     var probe: LoomEvaluationProbe? = nil
     var membership = ListMembership.inactive
+    var lastIndexOfLower: (text: String, needle: String, index: Int)? = nil
 
     init() {
         storage = []
@@ -233,6 +234,7 @@ struct VMValues {
 
     mutating func trim(to bottom: Int) {
         removeLast(count - Swift.max(0, bottom))
+        if bottom == 0 { lastIndexOfLower = nil }
         if storage.isEmpty && storage.capacity > Self.retainedCapacity {
             storage = []
             storage.reserveCapacity(64)

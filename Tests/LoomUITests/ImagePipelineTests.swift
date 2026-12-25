@@ -175,6 +175,8 @@ final class ImagePipelineTests: XCTestCase {
         var updates: [(Bool, Bool)] = []
         let firstStage = expectation(description: "first stage delivered")
         let finalStage = expectation(description: "final stage delivered")
+        func isReady() -> Bool { pipeline.hasReadyImage("photo:3", size: CGSize(width: 20, height: 10), scale: 2, options: LoomImageOptions(radius: 4)) }
+        XCTAssertFalse(isReady())
         let r = pipeline.loadImage("photo:3", size: CGSize(width: 20, height: 10), scale: 2, options: LoomImageOptions(radius: 4), update: { image, animated in
             updates.append((image != nil, animated))
             if updates.count == 1 {
@@ -190,6 +192,7 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertEqual(updates.first?.1, false)
         XCTAssertEqual(updates.last?.1, true)
         _ = r
+        XCTAssertTrue(isReady())
         var hit: CGImage?
         let again = pipeline.loadImage("photo:3", size: CGSize(width: 20, height: 10), scale: 2, options: LoomImageOptions(radius: 4), update: { image, _ in hit = image })
         XCTAssertNil(again)
@@ -197,6 +200,7 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertGreaterThan(LoomImagePipeline.cachedBytes, 0)
         LoomCaches.purge()
         XCTAssertEqual(LoomImagePipeline.cachedBytes, 0)
+        XCTAssertFalse(isReady())
     }
 
     func testAFailedLoadIsTriedAgainByTheNextRequest() {

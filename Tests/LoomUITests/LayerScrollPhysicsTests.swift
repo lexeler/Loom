@@ -1011,13 +1011,14 @@ final class LayerScrollPhysicsTests: XCTestCase {
         }
     }
 
-    private func rowsOfTheGlide(_ view: LoomView, _ list: Element, delay: Int = 1) -> (created: Int, drawn: Int) {
+    private func rowsOfTheGlide(_ view: LoomView, _ list: Element, delay: Int = 1, each: () -> Void = {}) -> (created: Int, drawn: Int) {
         var created = 0, drawn = 0, frame = 0
         while view.layerScrollMotion.glide.owned {
             if frame % delay == 0 { drawAhead(view) }
             frame += 1
             let rows = Set(list.children.map(ObjectIdentifier.init)), before = TextRasterizer.shared.rendered
             advance(view)
+            each()
             let new = list.children.filter { !rows.contains(ObjectIdentifier($0)) }.count
             guard new > 0 else { continue }
             created += new
@@ -1074,6 +1075,90 @@ final class LayerScrollPhysicsTests: XCTestCase {
         for place in texts.map(\.place) {
             for text in texts { XCTAssertEqual(place.plan(text.box)?.key, text.layer.renderedKey) }
         }
+    }
+
+    private func pictures(_ row: String, before: String = "", after: String = "", speed: CGFloat, change: (LoomView) -> Void = { _ in }) throws -> (created: Int, drawn: Int, ahead: Int, unused: Int, shaped: Int) {
+        TextRasterizer.shared.purge()
+        let view = LoomView(document: try LoomCompiler.compile("\(before)\nScrollView { List(spacing: 8) { for i in range(400) key i { VStack(alignment: .leading) { \(row) }.padding(8).fillWidth() } } }\(after)", trust: .app), frame: NSRect(x: 0, y: 0, width: 300, height: 800), trust: .app)
+        view.hostedViewsFollowScroll = true
+        view.preferLayerBackedListRendering()
+        view.updateNow()
+        view.layerScrollMotion.glide.now = { [unowned self] in self.clock }
+        let scroll = try XCTUnwrap(view.firstScroll()), list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        if speed < 0 { view.scroll(scroll, toOffset: scroll.maxScrollOffset, animated: false) }
+        change(view)
+        view.updateNow()
+        drawAhead(view)
+        let start = TextRasterizer.shared.rendered, layouts = view.textSystem.mainLayouts
+        var shown = Set(longTexts(view).compactMap(\.renderedKey))
+        let known = shown.count
+        try flick(view, speed: speed)
+        let (created, drawn) = rowsOfTheGlide(view, list) { shown.formUnion(self.longTexts(view).compactMap(\.renderedKey)) }
+        let rendered = TextRasterizer.shared.rendered - start
+        return (created, drawn, rendered - drawn, rendered - (shown.count - known), view.textSystem.mainLayouts - layouts)
+    }
+
+    private let paragraph = "Text(\"**Post \\(i)** with `code`, *italic* and [a link](https://t.me) in a paragraph that wraps onto several lines\").markdown(.rich).font(size: 14)"
+
+    func testAGlideDrawsEachTextInTheColorOfItsRow() throws {
+        let spans = "Text(spans: [[\"text\": \"Post \\(i)\", \"bold\": true, \"color\": \"#ff0000\"], [\"text\": \" in a paragraph of several parts that wraps onto several lines\"]]).font(size: 14)"
+        let color = "color(i % 3 == 0 ? \"#ffffff\" : \"#203040\")", some = "color(i % 4 == 0 ? \"#ff0000\" : null)"
+        let cases: [(row: String, before: String, after: String)] = [
+            ("\(paragraph).\(color).fillWidth()", "", ""),
+            ("\(spans).\(color).fillWidth()", "", ""),
+            ("\(paragraph).\(some).fillWidth()", "", ".color(\"#203040\")"),
+            ("\(spans).\(some).fillWidth()", "state on = true", ".color(on ? \"#203040\" : \"#ffffff\")"),
+            ("VStack { \(paragraph).\(some).fillWidth() }.\(color).fillWidth()", "", ""),
+            ("VStack { \(paragraph).color(null).fillWidth() }.\(color).fillWidth()", "", ""),
+            ("VStack { \(paragraph).color(tint).fillWidth() }.\(color).fillWidth()", "state tint = null", ""),
+            ("VStack { \(paragraph).color(tint).fillWidth() }.\(color).fillWidth()", "state tint = \"#ff0000\"", ""),
+            ("VStack { \(paragraph).color(\"#ff0000\").fillWidth() }.\(color).fillWidth()", "", ""),
+            ("\(paragraph).color(i % 4 == 1 ? \"#ff0000\" : null).fillWidth()", "", ""),
+            ("Card(out: i % 3 == 0) { \(paragraph).fillWidth() }", "component Card(out) { VStack { content }.color(out ? \"#ffffff\" : \"#203040\").fillWidth() }", "")]
+        for (row, before, after) in cases {
+            for speed: CGFloat in [12000, -12000] {
+                let glide = try pictures(row, before: before, after: after, speed: speed), label = "\(row) \(after) \(speed)"
+                XCTAssertGreaterThan(glide.created, 16, label)
+                XCTAssertLessThan(Double(glide.drawn), Double(glide.created) * 0.25, label)
+                XCTAssertLessThan(Double(glide.unused), Double(glide.ahead) * 0.2, label)
+                XCTAssertLessThan(glide.shaped, 4, label)
+            }
+        }
+    }
+
+    func testAGlideFollowsAChangeOfTheColorAroundItsList() throws {
+        for speed: CGFloat in [12000, -12000] {
+            let glide = try pictures("\(paragraph).fillWidth()", before: "state on = true", after: ".color(on ? \"#203040\" : \"#ffffff\")", speed: speed) { $0.runtime.set("on", .bool(false)) }
+            XCTAssertGreaterThan(glide.created, 16, "\(speed)")
+            XCTAssertLessThan(Double(glide.drawn), Double(glide.created) * 0.25, "\(speed)")
+            XCTAssertLessThan(glide.shaped, 4, "\(speed)")
+        }
+    }
+
+    func testAGlideDrawsNothingAheadForATextThatNeedsNoPicture() throws {
+        let row = "Text(spans: [[\"text\": \"Post \\(i) \"], [\"text\": \"\u{1F600}\", \"emoji\": \"42\"], [\"text\": \" with a custom emoji in a paragraph that wraps onto several lines\"]]).font(size: 14).color(.accent).fillWidth()"
+        let glide = try pictures(row, speed: 12000)
+        XCTAssertGreaterThan(glide.created, 10)
+        XCTAssertEqual(glide.ahead, 0)
+    }
+
+    func testAGlideDrawsOnlyTheBranchThatARowShows() throws {
+        let row = "if i % 3 == 0 { \(paragraph).padding(leading: 4, trailing: 12).fillWidth() } else { \(paragraph).padding(leading: 12, trailing: 4).fillWidth() }"
+        let glide = try pictures(row, speed: 12000)
+        XCTAssertGreaterThan(glide.ahead, 40)
+        XCTAssertLessThan(glide.unused, 4)
+    }
+
+    func testAGlideThatItsRowsShiftDrawsTheRowsThatItReaches() throws {
+        let row = "\(paragraph).fillWidth(); if i < 300 { Rect().fillWidth().frame(height: 200) }"
+        let glide = try pictures(row, speed: -12000)
+        XCTAssertGreaterThan(glide.ahead, 20)
+        XCTAssertLessThan(glide.unused, 4)
+    }
+
+    func testRowsWithoutATextDoNotKeepTheNextTextsFromBeingDrawn() throws {
+        let row = "if i < 2 || i >= 44 { \(paragraph).fillWidth() } else { Rect().fillWidth().frame(height: 60) }"
+        XCTAssertGreaterThan(try pictures(row, speed: 12000).ahead, 45)
     }
 
     func testWithGPUIAGlideDrawsNothingAhead() throws {
@@ -1336,5 +1421,219 @@ final class LayerScrollPhysicsTests: XCTestCase {
         XCTAssertNotEqual(last.place.plan(last.box)?.key, plan.key)
         XCTAssertEqual(try XCTUnwrap(rasterizer.hit(plan.key, box: last.box)).dataProvider?.data as Data?, expected)
         XCTAssertNil(rasterizer.hit(try XCTUnwrap(last.place.plan(last.box)).key, box: last.box))
+    }
+
+    private static let photoGrid = """
+    state columns = 4
+    ScrollView {
+        LazyGrid(columns: columns, spacing: 0, rowSpacing: 0) {
+            for i in range(4000) key i { Image("peer:\\(i)").frame(width: 100, height: 100) }
+        }
+    }
+    """
+
+    private func makePhotoGrid(_ images: FakeImageSource, _ source: String = photoGrid) throws -> (LoomView, NSWindow, Element) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 400), images: images)
+        window.contentView = view
+        view.updateNow()
+        view.layerScrollMotion.glide.now = { [unowned self] in self.clock }
+        return (view, window, try XCTUnwrap(view.firstScroll()))
+    }
+
+    private func rest(_ view: LoomView) {
+        var frames = 0
+        while view.layerScrollMotion.glide.owned, frames < 400 {
+            advance(view)
+            RunLoop.main.run(until: Date())
+            frames += 1
+        }
+        XCTAssertFalse(view.layerScrollMotion.glide.owned)
+    }
+
+    private func photoRows(_ images: FakeImageSource) -> Set<Int> { Set(images.loads.compactMap { Int($0.name.dropFirst(5)) }.map { $0 / 4 }) }
+
+    private func shownRows(_ scroll: Element) -> [Int] { Array(Int(scroll.scrollOffset.y / 100)...Int((scroll.scrollOffset.y + 399) / 100)) }
+
+    func testAFastFlingAsksOnlyForThePhotosThatStayInTheWindow() throws {
+        let images = FakeImageSource()
+        let (view, window, scroll) = try makePhotoGrid(images)
+        try flick(view, speed: 14_000)
+        let plan = try XCTUnwrap(view.layerScrollMotion.glide.plan)
+        rest(view)
+        let end = Int(scroll.scrollOffset.y / 100), asked = photoRows(images)
+        let passed = (12..<end).filter { LoomScrollCourse.glide(plan).stay(from: CGFloat($0 * 100), to: CGFloat($0 * 100 + 100), in: 400, at: plan.anchorTime) < 0.09 }
+        XCTAssertGreaterThan(passed.count, 20)
+        XCTAssertEqual(passed.filter(asked.contains), [])
+        XCTAssertTrue(asked.isSuperset(of: shownRows(scroll)))
+        window.contentView = nil
+    }
+
+    private func assertNoEmptyPhoto(_ view: LoomView, _ scroll: Element, line: UInt = #line) throws {
+        let content = try XCTUnwrap(scroll.renderObject as? ScrollLayer).content, window = CGRect(x: 0, y: scroll.scrollOffset.y, width: 400, height: 400)
+        var shown = 0, empty: [String] = []
+        view.runtime.root.forEachDescendant {
+            guard let photo = $0.renderObject as? ImageLayer, photo.convert(photo.bounds, to: content).intersects(window) else { return }
+            shown += 1
+            if photo.contents == nil { empty.append($0.style.image) }
+        }
+        XCTAssertGreaterThanOrEqual(shown, 16, line: line)
+        XCTAssertEqual(empty, [], "at \(scroll.scrollOffset.y)", line: line)
+    }
+
+    func testAFastFlingShowsEveryPhotoThatIsReady() throws {
+        let images = FakeImageSource()
+        images.ready = true
+        let (view, window, scroll) = try makePhotoGrid(images)
+        try flick(view, speed: 14_000)
+        while view.layerScrollMotion.glide.owned {
+            advance(view)
+            try assertNoEmptyPhoto(view, scroll)
+        }
+        XCTAssertGreaterThan(scroll.scrollOffset.y, 4000)
+        XCTAssertTrue(photoRows(images).isSuperset(of: 0...(shownRows(scroll).last ?? 0)))
+        window.contentView = nil
+    }
+
+    func testAGridThatZoomsInAFastFlingShowsEveryPhotoThatIsReady() throws {
+        let images = FakeImageSource()
+        images.ready = true
+        let (view, window, scroll) = try makePhotoGrid(images, """
+        state columns = 4
+        ScrollView {
+            LazyGrid(columns: columns, spacing: 0, rowSpacing: 0) {
+                for i in range(4000) key i { Image("peer:\\(i)").frame(width: 400 / columns, height: 400 / columns) }
+            }
+        }
+        """)
+        try flick(view, speed: 14_000)
+        for columns in [5, 8, 4] {
+            view.runtime.set("columns", .int(columns))
+            view.updateNow()
+            for _ in 0..<6 {
+                advance(view)
+                try assertNoEmptyPhoto(view, scroll)
+            }
+        }
+        XCTAssertTrue(view.layerScrollMotion.glide.owned)
+        window.contentView = nil
+    }
+
+    func testASlowFlingAsksForEveryPhoto() throws {
+        let images = FakeImageSource()
+        let (view, window, scroll) = try makePhotoGrid(images)
+        try flick(view, speed: 3000)
+        rest(view)
+        XCTAssertGreaterThan(scroll.scrollOffset.y, 700)
+        XCTAssertTrue(photoRows(images).isSuperset(of: 0...(shownRows(scroll).last ?? 0)))
+        window.contentView = nil
+    }
+
+    private func waitForPhotos(_ view: LoomView, _ scroll: Element, _ images: FakeImageSource) {
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while !photoRows(images).isSuperset(of: shownRows(scroll)), Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            advance(view)
+        }
+        XCTAssertTrue(photoRows(images).isSuperset(of: shownRows(scroll)))
+    }
+
+    func testATouchThatStopsAFastFlingAsksForThePhotosInTheWindow() throws {
+        let images = FakeImageSource()
+        let (view, window, scroll) = try makePhotoGrid(images)
+        try flick(view, speed: 14_000)
+        advance(view, frames: 10)
+        XCTAssertFalse(photoRows(images).isSuperset(of: shownRows(scroll)))
+        try send(view, 0, phase: 128)
+        XCTAssertFalse(view.layerScrollMotion.glide.owned)
+        waitForPhotos(view, scroll, images)
+        window.contentView = nil
+    }
+
+    func testFingersThatHoldAFastListAskForThePhotosInTheWindow() throws {
+        let images = FakeImageSource()
+        let (view, window, scroll) = try makePhotoGrid(images)
+        try send(view, 0, phase: 128)
+        for event in 0..<12 {
+            clock += frame
+            try send(view, -14_000 * CGFloat(frame), phase: event == 0 ? 1 : 2)
+            view.layerScrollMotion.tick(frame)
+        }
+        XCTAssertFalse(view.layerScrollMotion.glide.owned)
+        XCTAssertFalse(photoRows(images).isSuperset(of: shownRows(scroll)))
+        waitForPhotos(view, scroll, images)
+        window.contentView = nil
+    }
+
+    func testAFastFlingThatTurnsBackHasEveryPhotoWhereItStops() throws {
+        let images = FakeImageSource()
+        let (view, window, scroll) = try makePhotoGrid(images)
+        try flick(view, speed: 14_000)
+        advance(view, frames: 40)
+        let turn = scroll.scrollOffset.y
+        try flick(view, speed: -8000)
+        rest(view)
+        XCTAssertLessThan(scroll.scrollOffset.y, turn)
+        XCTAssertGreaterThan(scroll.scrollOffset.y, 800)
+        XCTAssertTrue(photoRows(images).isSuperset(of: shownRows(scroll)))
+        window.contentView = nil
+    }
+
+    func testAJumpInAFastFlingAsksForThePhotosWhereItLands() throws {
+        let images = FakeImageSource()
+        let (view, window, scroll) = try makePhotoGrid(images)
+        try flick(view, speed: 14_000)
+        advance(view, frames: 10)
+        view.scroll(scroll, by: 40_000)
+        XCTAssertGreaterThan(scroll.scrollOffset.y, 40_000)
+        rest(view)
+        XCTAssertTrue(photoRows(images).isSuperset(of: shownRows(scroll)))
+        window.contentView = nil
+    }
+
+    func testAGridThatChangesInAFastFlingHasEveryPhotoInTheFrameWhereItStops() throws {
+        let images = FakeImageSource()
+        let (view, window, scroll) = try makePhotoGrid(images)
+        try flick(view, speed: 14_000)
+        advance(view, frames: 10)
+        view.runtime.set("columns", .int(2))
+        view.updateNow()
+        while view.layerScrollMotion.glide.owned { advance(view) }
+        let photos = Set(images.loads.map(\.name)), rows = shownRows(scroll)
+        XCTAssertTrue(photos.isSuperset(of: ((rows.first ?? 0) * 2...(rows.last ?? 0) * 2 + 1).map { "peer:\($0)" }))
+        window.contentView = nil
+    }
+
+    func testAPinnedHeaderAsksForItsPhotoWhileTheRowsFlyPast() throws {
+        let images = FakeImageSource()
+        let (view, window, scroll) = try makePhotoGrid(images, """
+        ScrollView { List { for i in range(4000) key i { Image("peer:\\(i)").frame(width: 400, height: 100).sticky(i == 30) } } }
+        """)
+        try flick(view, speed: 14_000)
+        while scroll.scrollOffset.y < 3400, view.layerScrollMotion.glide.owned { advance(view) }
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while !images.loads.contains(where: { $0.name == "peer:30" }), Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            advance(view)
+        }
+        XCTAssertTrue(images.loads.contains { $0.name == "peer:30" })
+        XCTAssertFalse(images.loads.contains { $0.name == "peer:\(Int(scroll.scrollOffset.y / 100) + 2)" })
+        window.contentView = nil
+    }
+
+    func testAFastFlingAsksAtOnceForPhotosThatWereShown() throws {
+        let images = FakeImageSource()
+        let (view, window, scroll) = try makePhotoGrid(images)
+        view.scroll(scroll, by: 6000)
+        XCTAssertTrue(photoRows(images).isSuperset(of: shownRows(scroll)))
+        view.scroll(scroll, by: 3000)
+        images.loads = []
+        try flick(view, speed: -14_000)
+        advance(view, frames: 20)
+        XCTAssertLessThan(scroll.scrollOffset.y, 6000)
+        XCTAssertTrue(photoRows(images).isSuperset(of: 60...63))
+        XCTAssertTrue(photoRows(images).isDisjoint(with: 70...75))
+        window.contentView = nil
     }
 }

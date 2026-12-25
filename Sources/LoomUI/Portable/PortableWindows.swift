@@ -1,6 +1,7 @@
 #if LOOM_PORTABLE
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 import LoomNavigation
 
 public protocol LoomWindowPresenter: AnyObject {
@@ -78,18 +79,21 @@ public final class LoomPopoverSurface {
     private let view: LoomHostView
     private let shadow = LoomMenuShadowLayer(radius: 4, opacity: 0.3)
     private let shade: LoomLayerView
+    private let opening = LoomHostView(frame: .zero)
+    private var ground: LoomHostView
     private let tinted: Bool
     private let restore: () -> Void
 
     public init(_ host: LoomHost, in parent: LoomHost, frame: CGRect, corner: CGFloat, background: LoomColor) {
         let view = host.hostView ?? LoomHostView(frame: frame), old = (view.frame, view.autoresizingMask, view.cornerRadius, view.masksToBounds, view.backgroundColor)
-        (self.view, shade) = (view, LoomLayerView(shadow))
+        (self.view, ground, shade) = (view, view, LoomLayerView(shadow))
         tinted = view.backgroundColor.alpha == 0
         restore = { (view.frame, view.autoresizingMask, view.cornerRadius, view.masksToBounds, view.backgroundColor) = old }
         (view.autoresizingMask, view.masksToBounds) = ([], true)
         tint(background)
         move(to: frame, corner: corner)
-        for part in [shade, view] { parent.hostView?.addSubview(part) }
+        opening.isEventLess = true
+        for part in [shade, opening, view] { parent.hostView?.addSubview(part) }
     }
 
     public func move(to frame: CGRect, corner: CGFloat) {
@@ -97,20 +101,66 @@ public final class LoomPopoverSurface {
         shadow.update(roundedRect: shade.bounds, cornerRadius: corner)
     }
 
-    public func tint(_ background: LoomColor) { if tinted { view.backgroundColor = background } }
+    public func tint(_ background: LoomColor) { if tinted { ground.backgroundColor = background } }
 
     public func appear(_ motion: Motion, from source: CGRect, of owner: LoomHost, completion: @escaping (Bool) -> Void) {
-        shade.fade(from: 0, to: 1, .named("easeOut", 0.2), completion: nil)
-        view.fade(from: 0, to: 1, .named("easeOut", 0.2), completion: completion)
+        guard let owner = owner.hostView, let parent = view.superview, let layer = view.layer else { return completion(true) }
+        let frame = view.frame, start = owner.convert(source, to: parent), fade = LoomAnimationTiming.named("easeOut", 0.2)
+        shade.fade(from: 0, to: 1, fade, completion: nil)
+        guard motion != .reveal else { return reveal(layer, from: start, completion) }
+        view.fade(from: 0, to: 1, fade, completion: completion)
+        guard motion == .classic else { return }
+        for part in [layer, shadow] {
+            spring(0.4, on: part) { left in
+                LoomLayerKeyframes.Pose(offset: CGPoint(x: (start.midX - frame.midX) * left, y: (start.midY - frame.midY) * left), scale: CGSize(width: 1 - 0.9 * left, height: 1 - 0.9 * left))
+            }
+        }
+    }
+
+    private func reveal(_ layer: SimpleLayer, from start: CGRect, _ completion: @escaping (Bool) -> Void) {
+        let mask = SimpleLayer(), opening = opening
+        var earlier: SimpleLayer?
+        (mask.name, mask.backgroundColor) = (LoomKeyframeMirrorSampling.maskName, .black)
+        spring(0.25, on: layer, { [weak view] left in
+            guard let view else { return LoomLayerKeyframes.Pose() }
+            func mix(_ from: CGFloat, _ to: CGFloat) -> CGFloat { to + (from - to) * left }
+            let end = view.frame
+            opening.frame = CGRect(x: mix(start.minX, end.minX), y: mix(start.minY, end.minY), width: mix(start.width, end.width), height: mix(start.height, end.height))
+            mask.frame = opening.frame.offsetBy(dx: -end.minX, dy: -end.minY)
+            (mask.cornerRadius, opening.cornerRadius) = (view.cornerRadius, view.cornerRadius)
+            return LoomLayerKeyframes.Pose()
+        }, completion: { [self] finished in
+            layer.removeKeyframes()
+            layer.mask = earlier
+            ground(on: view)
+            opening.frame = .zero
+            completion(finished)
+        })
+        (earlier, layer.mask) = (layer.mask, mask)
+        ground(on: opening)
+    }
+
+    private func ground(on next: LoomHostView) {
+        guard next !== ground else { return }
+        if next.backgroundColor.alpha == 0 { next.backgroundColor = ground.backgroundColor }
+        ground.backgroundColor = .clear
+        ground = next
+    }
+
+    private func spring(_ response: Double, on layer: SimpleLayer, _ look: @escaping (_ left: CGFloat) -> LoomLayerKeyframes.Pose, completion: ((Bool) -> Void)? = nil) {
+        let spring = LoomSpringCurve(omega: 2 * .pi / response, damping: 1)
+        layer.play(for: spring.settlingTime(distance: 1, tolerance: 0.001, rate: 10), holds: false, { look(CGFloat(spring.remaining(at: $0))) }, completion: completion)
     }
 
     public func fade(completion: @escaping () -> Void) {
-        shade.fade(from: Double(shade.shownOpacity), to: 0, .named("easeOut", 0.15), completion: nil)
-        view.fade(from: view.shownOpacity, to: 0, .named("easeOut", 0.15)) { _ in completion() }
+        let curve = LoomAnimationTiming.named("easeOut", 0.15)
+        [shade, opening].forEach { $0.fade(from: $0.shownOpacity, to: 0, curve, completion: nil) }
+        view.fade(from: view.shownOpacity, to: 0, curve) { _ in completion() }
     }
 
     public func remove() {
-        for part in [shade, view] { part.removeFromSuperview() }
+        [view.layer, shadow].forEach { $0?.removeKeyframes() }
+        for part in [shade, opening, view] { part.removeFromSuperview() }
         view.alphaValue = 1
         restore()
     }

@@ -374,7 +374,7 @@ public final class P3World {
         if d.bullet { flags |= P3BodyFlags.bullet }
         if d.sleepEnabled { flags |= P3BodyFlags.sleepEnabled }
         if d.fixedRotation { flags |= P3BodyFlags.fixedRotation }
-        let rot = simd_length(d.rotation.vector) > 1e-6 ? simd_normalize(d.rotation) : p3Identity
+        let rot = p3Rotation(d.rotation)
         var st = P3BodyState()
         st.v = d.type == .static ? .zero : clampSpeed(d.linearVelocity)
         st.w = d.type == .static || d.fixedRotation ? .zero : d.angularVelocity
@@ -534,7 +534,7 @@ public final class P3World {
 
     public func setTransform(_ body: Int32, position: V3, rotation: Quat) {
         guard isValid(body), p3Valid(position), p3Valid(rotation) else { return }
-        let requested = simd_length(rotation.vector) > 1e-6 ? simd_normalize(rotation) : p3Identity
+        let requested = p3Rotation(rotation)
         let previous = sims[body].q.vector
         let aligned = simd_dot(requested.vector, previous) < 0 ? -requested.vector : requested.vector
         let turned = simd_length(aligned - previous) > 1e-6
@@ -634,7 +634,7 @@ public final class P3World {
 
     private func placeShape(_ body: Int32, _ geometry: P3Geometry, _ d: P3ShapeDef) -> Int32 {
         guard isValid(body), canInsertShapes(1), validShapeDefinition(d) else { return rejectAdmission("Invalid shape geometry, reference or capacity") }
-        let local = P3Transform(p: d.position, q: simd_length(d.rotation.vector) > 1e-6 ? simd_normalize(d.rotation) : p3Identity)
+        let local = P3Transform(p: d.position, q: p3Rotation(d.rotation))
         let lim = def.limits
         switch geometry {
         case let .sphere(r):
@@ -1439,13 +1439,13 @@ public final class P3World {
                 let i = Int(awakeList[k])
                 let state = st[i]
                 sm[i].c = sm[i].c0 + state.dp
-                sm[i].q = simd_normalize(state.dqQuat * sm[i].q0)
+                sm[i].q = state.dq == p3Identity.vector ? sm[i].q0 : simd_normalize(state.dqQuat * sm[i].q0)
                 sm[i].force = .zero
                 sm[i].torque = .zero
                 let v = state.v, w = state.w
                 let maxExtent = sm[i].maxExtent
                 let travels = state.flags & P3BodyFlags.kinematic != 0
-                    && ((v != .zero && sm[i].c != sm[i].c0) || (w != .zero && sm[i].q.vector != simd_normalize(sm[i].q0).vector))
+                    && ((v != .zero && sm[i].c != sm[i].c0) || (w != .zero && state.dq != p3Identity.vector && sm[i].q.vector != simd_normalize(sm[i].q0).vector))
                 if travels || state.flags & P3BodyFlags.sleepEnabled == 0 || lenSq3(v) > threshold * threshold || lenSq3(w) * maxExtent * maxExtent > threshold * threshold {
                     sm[i].sleepTime = 0
                 } else {

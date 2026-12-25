@@ -163,4 +163,35 @@ final class BitmapPlanTests: XCTestCase {
         XCTAssertEqual(shared, 0)
         XCTAssertGreaterThan(made, 0)
     }
+
+    func testPoolReusesMultipleSurfacesPerSlotUpToCapAndClearsOnRemoveAll() {
+        let pool = LoomBitmapPool<Int, Surface>(limit: 4, perSlot: 3)
+        let t1 = pool.take(7)
+        let t2 = pool.take(7)
+        let t3 = pool.take(7)
+        let t4 = pool.take(7)
+        XCTAssertNil(t1.surface)
+        XCTAssertNil(t2.surface)
+        XCTAssertNil(t3.surface)
+        XCTAssertTrue(t1.slot === t2.slot && t2.slot === t3.slot)
+
+        let s1 = Surface(), s2 = Surface(), s3 = Surface(), s4 = Surface()
+        pool.put(s1, in: t1.slot)
+        pool.put(s2, in: t2.slot)
+        pool.put(s3, in: t3.slot)
+        pool.put(s4, in: t4.slot)
+
+        let r1 = pool.take(7).surface
+        let r2 = pool.take(7).surface
+        let r3 = pool.take(7).surface
+        let r4 = pool.take(7).surface
+        XCTAssertTrue(r1 === s3)
+        XCTAssertTrue(r2 === s2)
+        XCTAssertTrue(r3 === s1)
+        XCTAssertNil(r4)
+
+        pool.put(s1, in: t1.slot)
+        pool.removeAll()
+        XCTAssertNil(pool.take(7).surface)
+    }
 }

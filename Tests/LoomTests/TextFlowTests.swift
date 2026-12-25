@@ -245,6 +245,20 @@ final class TextFlowTests: XCTestCase {
         XCTAssertEqual(breaker.balancedWidth(45), 30)
     }
 
+    func testNoSpaceStandsBesideTheEllipsis() {
+        let cases: [(String, CGFloat, LoomTextTruncation, String)] = [
+            ("abc defg hij", 90, .middle, "abc…hij"), ("abc defg hij", 90, .end, "abc defg…"), ("abc defg hij", 100, .start, "…defg hij"),
+            ("abc defg hij", 70, .middle, "abc…hij"), ("abc defg hij", 30, .middle, "a…j"), ("a      b", 70, .middle, "a…b"),
+            ("ab 🔥 cd 🔥 ef", 90, .middle, "ab 🔥…🔥 ef"), ("אבג דהוז חטי", 90, .middle, "יטח…גבא"), ("אבג long חטי", 90, .middle, "יטח…גבא"),
+        ]
+        for (text, width, truncation, expected) in cases {
+            let line = breaker(text).lastLine(at: 0, count: 1, width: width, truncation: truncation) { breaker("…").rest(at: 0) }.line
+            let shown = line.glyphs.map { $0.isToken ? "…" : (text as NSString).substring(with: $0.range) }.joined()
+            XCTAssertEqual(shown, expected, "\(truncation) \(width) \(text)")
+            XCTAssertEqual(line.flowWidth, CGFloat(expected.count) * 10, "\(truncation) \(width) \(text)")
+        }
+    }
+
     #if canImport(AppKit) && canImport(CoreText)
     private final class CoreTextShaper: LoomTextShaper {
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
@@ -304,6 +318,25 @@ final class TextFlowTests: XCTestCase {
                     XCTAssertEqual(line.cut?.lowerBound == 0, mode == .start)
                     XCTAssertEqual(line.cut?.upperBound == text.utf16.count, mode == .end)
                 }
+            }
+        }
+    }
+
+    func testAnEllipsisInTheMiddleHasNoSpaceBesideItAsInCoreText() throws {
+        let shaper = CoreTextShaper(), style = LoomClusterStyle(font: font), attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+        for text in ["Annual report 2024 (final).pdf", "Договор № 15 от 25.12.2024.png", "Anna Kowalska – Support", "Family  🔥  (Work)", "안녕하세요 내일 역에서 만나요", "one two three four five six"] {
+            let native = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+            let portable = LoomClusterText([.init(text, style: style)], shaper: shaper).breaker()
+            for width in stride(from: 30, to: Int(native.flowWidth), by: 1) {
+                let expected = try XCTUnwrap(CTLineCreateTruncatedLine(native, Double(width), .middle, token))
+                let line = portable.lastLine(at: 0, count: 1, width: CGFloat(width), truncation: .middle) {
+                    LoomClusterText([.init("…", style: style)], shaper: shaper).breaker().rest(at: 0)
+                }.line
+                XCTAssertEqual(line.flowWidth, expected.flowWidth, accuracy: 0.01, "\(width) \(text)")
+                let cut = try XCTUnwrap(line.cut), units = Array(text.utf16)
+                XCTAssertNotEqual(units[..<cut.lowerBound].last, 0x20, "\(width) \(text)")
+                XCTAssertNotEqual(units[cut.upperBound...].first, 0x20, "\(width) \(text)")
             }
         }
     }

@@ -18,6 +18,14 @@ final class ScreenCheckTests: XCTestCase {
         try check(name).findings.map(\.line).sorted()
     }
 
+    func testOneBlankListRowFrameIsReportedOnce() throws {
+        let report = try check("flash")
+        let findings = report.findings.filter { $0.data == "mock" }
+        XCTAssertEqual(findings.map(\.kind), ["flashes"])
+        XCTAssertEqual(findings.map(\.line), [6])
+        XCTAssertTrue(try check("flash-fixed").findings.isEmpty)
+    }
+
     func testRowsThatGrowLaterAreReported() throws {
         XCTAssertEqual(try lines("grows"), [8, 9])
         XCTAssertEqual(try lines("grows-fixed"), [])
@@ -70,7 +78,7 @@ final class ScreenCheckTests: XCTestCase {
     func testUnknownNamesAndOptionsOfAWindowAreRefused() throws {
         XCTAssertThrowsError(try Options(["a.loom", "--data", "none"]))
         XCTAssertThrowsError(try Options(["a.loom", "--check", "--shot", "a.png"]))
-        for option in [["--data", "some"], ["--steps", "jump"], ["--find", "flashes"]] {
+        for option in [["--data", "some"], ["--steps", "jump"], ["--find", "unknown-kind"]] {
             let options = try Options([file("grows").path, "--check"] + option)
             XCTAssertThrowsError(try ScreenCheck.run(file("grows"), options: options))
         }

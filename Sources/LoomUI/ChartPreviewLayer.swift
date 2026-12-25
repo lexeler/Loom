@@ -89,8 +89,8 @@ final class ChartPreviewLayer: LoomLayer {
         layoutSelectionChrome()
     }
 
-    func selectAdjacentPage(_ offset: Int) -> ClosedRange<Double>? {
-        guard let next = preview.selectAdjacentPage(offset) else { return nil }
+    func take(_ step: ChartAccessibility.Step) -> ClosedRange<Double>? {
+        guard let next = preview.take(step) else { return nil }
         layoutSelectionChrome()
         return next
     }

@@ -21,18 +21,120 @@ public final class LoomNavMesh {
         var endVertex: Int32
     }
 
-    private struct Link {
-        var mid: SIMD3<Float>
-        var source: Int32
-        var target: Int32
-    }
+    private struct NavHeap {
+        private var nodes: [Int32] = []
+        private var scores: [Float] = []
 
-    private struct Visit {
-        var entry = SIMD3<Float>.zero
-        var cost: Float = 0
-        var parent: Int32 = -1
-        var opened: UInt32 = 0
-        var closed: UInt32 = 0
+        var isEmpty: Bool { nodes.isEmpty }
+        var capacity: Int { nodes.capacity }
+
+        mutating func reserve(_ n: Int) {
+            nodes.reserveCapacity(n)
+            scores.reserveCapacity(n)
+        }
+
+        mutating func removeAll() {
+            nodes.removeAll(keepingCapacity: true)
+            scores.removeAll(keepingCapacity: true)
+        }
+
+        @inline(__always)
+        private mutating func siftUp(from start: Int, node: Int32, score: Float, positions: inout [Int32]) {
+            var child = start
+            while child > 0 {
+                let parent = (child - 1) >> 2
+                let pScore = scores[parent]
+                if score < pScore {
+                    let pNode = nodes[parent]
+                    nodes[child] = pNode
+                    scores[child] = pScore
+                    positions[Int(pNode)] = Int32(child)
+                    child = parent
+                } else {
+                    break
+                }
+            }
+            nodes[child] = node
+            scores[child] = score
+            positions[Int(node)] = Int32(child)
+        }
+
+        @inline(__always)
+        private mutating func siftDown(from start: Int, node: Int32, score: Float, positions: inout [Int32]) {
+            let count = nodes.count
+            var index = start
+            while true {
+                let first = (index << 2) + 1
+                if first >= count { break }
+                let best: Int
+                let bestScore: Float
+                if first + 3 < count {
+                    let s0 = scores[first], s1 = scores[first + 1], s2 = scores[first + 2], s3 = scores[first + 3]
+                    let b01 = s1 < s0 ? first + 1 : first
+                    let m01 = s1 < s0 ? s1 : s0
+                    let b23 = s3 < s2 ? first + 3 : first + 2
+                    let m23 = s3 < s2 ? s3 : s2
+                    best = m23 < m01 ? b23 : b01
+                    bestScore = m23 < m01 ? m23 : m01
+                } else {
+                    var b = first
+                    var bs = scores[first]
+                    var c = first + 1
+                    while c < count {
+                        let s = scores[c]
+                        if s < bs { bs = s; b = c }
+                        c += 1
+                    }
+                    best = b
+                    bestScore = bs
+                }
+                if bestScore < score {
+                    let bNode = nodes[best]
+                    nodes[index] = bNode
+                    scores[index] = bestScore
+                    positions[Int(bNode)] = Int32(index)
+                    index = best
+                } else {
+                    break
+                }
+            }
+            nodes[index] = node
+            scores[index] = score
+            positions[Int(node)] = Int32(index)
+        }
+
+        @inline(__always)
+        mutating func push(node: Int32, score: Float, positions: inout [Int32]) {
+            let index = nodes.count
+            nodes.append(node)
+            scores.append(score)
+            siftUp(from: index, node: node, score: score, positions: &positions)
+        }
+
+        @inline(__always)
+        mutating func update(node: Int32, score: Float, positions: inout [Int32]) {
+            let index = Int(positions[Int(node)])
+            let oldScore = scores[index]
+            if score < oldScore {
+                siftUp(from: index, node: node, score: score, positions: &positions)
+            } else if score > oldScore {
+                siftDown(from: index, node: node, score: score, positions: &positions)
+            }
+        }
+
+        @inline(__always)
+        mutating func pop(positions: inout [Int32]) -> Int32 {
+            let topNode = nodes[0]
+            let lastIndex = nodes.count - 1
+            let lastNode = nodes[lastIndex]
+            let lastScore = scores[lastIndex]
+            nodes.removeLast()
+            scores.removeLast()
+            if lastIndex > 0 {
+                siftDown(from: 0, node: lastNode, score: lastScore, positions: &positions)
+            }
+            return topNode
+        }
     }
 
     private let vertices: [SIMD3<Float>]
@@ -40,13 +142,19 @@ public final class LoomNavMesh {
     private let grid: Grid
 
     private let linkFirst: [Int32]
-    private let links: [Link]
+    private let linkTarget: [Int32]
+    private let linkSource: [Int32]
+    private let linkMid: [SIMD3<Float>]
     let linkLeft: [SIMD3<Float>]
     let linkRight: [SIMD3<Float>]
     private let components: [UInt16]
 
-    private var heap = LoomPathHeap()
-    private var visits: [Visit]
+    private var heap = NavHeap()
+    private var visitState: [UInt32]
+    private var visitCost: [Float]
+    private var visitParent: [Int32]
+    private var visitHeapPos: [Int32]
+    private var visitEntry: [SIMD3<Float>]
     private var searchGeneration: UInt32 = 0
     private var visitStamps: [UInt32]
     private var visitGeneration: UInt32 = 0
@@ -55,7 +163,7 @@ public final class LoomNavMesh {
     private var portalRights: [SIMD3<Float>] = []
 
     public var polygonCount: Int { polygons.count }
-    public var portalCount: Int { links.count / 2 }
+    public var portalCount: Int { linkTarget.count / 2 }
 
     public init(polygons: [[SIMD3<Float>]], climb: Float = 0.35, weld: Float = 0.01) {
         self.climb = climb.isFinite ? max(0, min(climb, 1e6)) : 0.35
@@ -64,18 +172,22 @@ public final class LoomNavMesh {
         grid = Grid(self.polygons, weld: self.weld)
         let portals = Self.portals(between: self.polygons, vertices: vertices, grid: grid, climb: self.climb, weld: self.weld)
         let count = self.polygons.count
-        (linkFirst, links, linkLeft, linkRight) = Self.linked(portals, polygonCount: count)
+        (linkFirst, linkTarget, linkSource, linkMid, linkLeft, linkRight) = Self.linked(portals, polygonCount: count)
         chain.reserveCapacity(count + 1)
-        components = Self.connected(linkFirst: linkFirst, links: links, pending: &chain)
-        visits = [Visit](repeating: Visit(), count: count)
+        components = Self.connected(linkFirst: linkFirst, linkTarget: linkTarget, pending: &chain)
+        visitState = [UInt32](repeating: 0, count: count)
+        visitCost = [Float](repeating: 0, count: count)
+        visitParent = [Int32](repeating: -1, count: count)
+        visitHeapPos = [Int32](repeating: 0, count: count)
+        visitEntry = [SIMD3<Float>](repeating: .zero, count: count)
         visitStamps = [UInt32](repeating: 0, count: count)
         portalLefts.reserveCapacity(count + 2)
         portalRights.reserveCapacity(count + 2)
-        heap.reserve(links.count + 16)
+        heap.reserve(count + 16)
     }
 
     var scratchCapacities: [Int] {
-        [heap.capacity, chain.capacity, portalLefts.capacity, portalRights.capacity, visits.capacity]
+        [heap.capacity, chain.capacity, portalLefts.capacity, portalRights.capacity, visitState.capacity]
     }
 
     @inline(__always)
@@ -90,8 +202,10 @@ public final class LoomNavMesh {
     }
 
     private static func admitted(_ input: [[SIMD3<Float>]]) -> ([Polygon], [SIMD3<Float>]) {
+        let cap = min(input.count, maxPolygons)
         var polygons: [Polygon] = [], vertices: [SIMD3<Float>] = []
-        polygons.reserveCapacity(min(input.count, maxPolygons))
+        polygons.reserveCapacity(cap)
+        vertices.reserveCapacity(cap * 4)
         var points = [SIMD3<Float>](repeating: .zero, count: maxPolygonPoints)
         for polygon in input {
             if polygons.count >= maxPolygons { break }
@@ -163,21 +277,21 @@ public final class LoomNavMesh {
     }
 
     private struct Grid {
-        var originX: Float = 0, originZ: Float = 0, cell: Float = 1
+        var originX: Float = 0, originZ: Float = 0, cell: Float = 1, invCell: Float = 1
         var cellsX = 1, cellsZ = 1
         var first: [Int32] = [0, 0]
         var polygons: [Int32] = []
 
         @inline(__always)
         func column(_ x: Float) -> Int {
-            let value = (x - originX) / cell
+            let value = (x - originX) * invCell
             if !(value >= 1) { return 0 }
             return value >= Float(cellsX - 1) ? cellsX - 1 : Int(value)
         }
 
         @inline(__always)
         func row(_ z: Float) -> Int {
-            let value = (z - originZ) / cell
+            let value = (z - originZ) * invCell
             if !(value >= 1) { return 0 }
             return value >= Float(cellsZ - 1) ? cellsZ - 1 : Int(value)
         }
@@ -191,6 +305,7 @@ public final class LoomNavMesh {
                     cellsX = columns
                     cellsZ = rows
                     self.cell = size
+                    self.invCell = 1 / size
                     return
                 }
                 size *= 1.5
@@ -316,7 +431,7 @@ public final class LoomNavMesh {
         return portals
     }
 
-    private static func linked(_ portals: [Portal], polygonCount: Int) -> ([Int32], [Link], [SIMD3<Float>], [SIMD3<Float>]) {
+    private static func linked(_ portals: [Portal], polygonCount: Int) -> ([Int32], [Int32], [Int32], [SIMD3<Float>], [SIMD3<Float>], [SIMD3<Float>]) {
         var first = [Int32](repeating: 0, count: polygonCount + 1)
         for portal in portals {
             first[Int(portal.source) + 1] += 1
@@ -325,28 +440,35 @@ public final class LoomNavMesh {
         for index in 0..<polygonCount { first[index + 1] += first[index] }
         var cursor = first
         let total = portals.count * 2
-        var links = [Link](repeating: Link(mid: .zero, source: 0, target: 0), count: total)
+        var targets = [Int32](repeating: 0, count: total)
+        var sources = [Int32](repeating: 0, count: total)
+        var mids = [SIMD3<Float>](repeating: .zero, count: total)
         var lefts = [SIMD3<Float>](repeating: .zero, count: total)
         var rights = lefts
         for portal in portals {
-            let there = Int(cursor[Int(portal.source)]), back = Int(cursor[Int(portal.target)])
-            cursor[Int(portal.source)] += 1
-            cursor[Int(portal.target)] += 1
+            let src = Int(portal.source), dst = Int(portal.target)
+            let there = Int(cursor[src]), back = Int(cursor[dst])
+            cursor[src] += 1
+            cursor[dst] += 1
             let mid = (portal.left + portal.right) * 0.5
-            links[there] = Link(mid: mid, source: portal.source, target: portal.target)
-            links[back] = Link(mid: mid, source: portal.target, target: portal.source)
+            targets[there] = portal.target
+            sources[there] = portal.source
+            mids[there] = mid
+            targets[back] = portal.source
+            sources[back] = portal.target
+            mids[back] = mid
             lefts[there] = portal.left
             rights[there] = portal.right
             lefts[back] = portal.right
             rights[back] = portal.left
         }
-        return (first, links, lefts, rights)
+        return (first, targets, sources, mids, lefts, rights)
     }
 
-    private static func connected(linkFirst: [Int32], links: [Link], pending: inout [Int32]) -> [UInt16] {
+    private static func connected(linkFirst: [Int32], linkTarget: [Int32], pending: inout [Int32]) -> [UInt16] {
         var components = [UInt16](repeating: .max, count: linkFirst.count - 1)
         var remaining = components.count
-        for start in components.indices where components[start] == .max {
+        for start in 0..<components.count where components[start] == .max {
             let component = UInt16(start)
             components[start] = component
             remaining -= 1
@@ -354,7 +476,7 @@ public final class LoomNavMesh {
             while remaining > 0, let vertex = pending.popLast() {
                 let polygon = Int(vertex)
                 for link in Int(linkFirst[polygon])..<Int(linkFirst[polygon + 1]) {
-                    let next = links[link].target
+                    let next = linkTarget[link]
                     if components[Int(next)] == .max {
                         components[Int(next)] = component
                         remaining -= 1
@@ -578,48 +700,87 @@ public final class LoomNavMesh {
     }
 
     private func search(from startPolygon: Int, startPoint: SIMD3<Float>, to goalPolygon: Int, goalPoint: SIMD3<Float>) -> Bool {
-        if searchGeneration == UInt32.max {
-            for index in visits.indices { visits[index] = Visit() }
+        if searchGeneration >= UInt32.max - 2 {
+            for index in 0..<visitState.count { visitState[index] = 0 }
             searchGeneration = 0
         }
-        searchGeneration += 1
-        let stamp = searchGeneration
-        var visits = self.visits
-        self.visits = []
-        var queue = LoomPathHeap()
+        searchGeneration += 2
+        let openStamp = searchGeneration - 1
+        let closeStamp = searchGeneration
+        var state = self.visitState
+        var costs = self.visitCost
+        var parents = self.visitParent
+        var positions = self.visitHeapPos
+        var entries = self.visitEntry
+        self.visitState = []
+        self.visitCost = []
+        self.visitParent = []
+        self.visitHeapPos = []
+        self.visitEntry = []
+        var queue = NavHeap()
         swap(&queue, &heap)
         defer {
-            self.visits = visits
+            self.visitState = state
+            self.visitCost = costs
+            self.visitParent = parents
+            self.visitHeapPos = positions
+            self.visitEntry = entries
             heap = queue
         }
         queue.removeAll()
-        visits[startPolygon] = Visit(entry: startPoint, opened: stamp)
-        queue.push(node: Int32(startPolygon), score: simd_distance(startPoint, goalPoint), cost: 0)
+        state[startPolygon] = openStamp
+        costs[startPolygon] = 0
+        parents[startPolygon] = -1
+        entries[startPolygon] = startPoint
+        queue.push(node: Int32(startPolygon), score: simd_distance(startPoint, goalPoint), positions: &positions)
+        let linkFirst = self.linkFirst
+        let linkTarget = self.linkTarget
+        let linkMid = self.linkMid
         var found = false
         while !queue.isEmpty {
-            let (node, nodeCost) = queue.pop()
-            let current = Int(node)
-            if visits[current].closed == stamp || nodeCost > visits[current].cost { continue }
-            visits[current].closed = stamp
+            let current = Int(queue.pop(positions: &positions))
+            state[current] = closeStamp
             if current == goalPolygon {
                 found = true
                 break
             }
-            let position = visits[current].entry
-            for index in Int(linkFirst[current])..<Int(linkFirst[current + 1]) {
-                let link = links[index]
-                let next = Int(link.target)
-                if visits[next].closed == stamp { continue }
-                let limit = visits[next].opened == stamp ? visits[next].cost : .infinity
-                var nextCost = nodeCost + simd_distance(position, link.mid)
-                if !(nextCost < limit) { continue }
-                let score = nextCost + simd_distance(link.mid, goalPoint)
-                if next == goalPolygon {
-                    if !(score < limit) { continue }
-                    nextCost = score
+            let nodeCost = costs[current]
+            let position = entries[current]
+            let begin = Int(linkFirst[current])
+            let end = Int(linkFirst[current + 1])
+            for index in begin..<end {
+                let target = linkTarget[index]
+                let next = Int(target)
+                let nextState = state[next]
+                if nextState == closeStamp { continue }
+                let mid = linkMid[index]
+                if nextState != openStamp {
+                    var nextCost = nodeCost + simd_distance(position, mid)
+                    let score = nextCost + simd_distance(mid, goalPoint)
+                    if next == goalPolygon { nextCost = score }
+                    state[next] = openStamp
+                    costs[next] = nextCost
+                    parents[next] = Int32(index)
+                    entries[next] = mid
+                    queue.push(node: target, score: score, positions: &positions)
+                } else {
+                    let limit = costs[next]
+                    let gap = limit - nodeCost
+                    if gap <= 0 { continue }
+                    let d2 = simd_distance_squared(position, mid)
+                    if d2 > gap * gap { continue }
+                    var nextCost = nodeCost + d2.squareRoot()
+                    if !(nextCost < limit) { continue }
+                    let score = nextCost + simd_distance(mid, goalPoint)
+                    if next == goalPolygon {
+                        if !(score < limit) { continue }
+                        nextCost = score
+                    }
+                    costs[next] = nextCost
+                    parents[next] = Int32(index)
+                    entries[next] = mid
+                    queue.update(node: target, score: score, positions: &positions)
                 }
-                visits[next] = Visit(entry: link.mid, cost: nextCost, parent: Int32(index), opened: stamp)
-                queue.push(node: link.target, score: score, cost: nextCost)
             }
         }
         guard found else { return false }
@@ -627,10 +788,10 @@ public final class LoomNavMesh {
         var current = goalPolygon
         var steps = 0
         while current != startPolygon && steps <= polygonCount {
-            let link = visits[current].parent
+            let link = parents[current]
             if link < 0 { return false }
             chain.append(link)
-            current = Int(links[Int(link)].source)
+            current = Int(linkSource[Int(link)])
             steps += 1
         }
         guard current == startPolygon else { return false }

@@ -215,7 +215,7 @@ public enum LoomPortableAST {
         guard let diff = LoomTextMerge.unifiedDiff(from: old, to: new, name: name + ".loom") else {
             return "the change is too large to diff"
         }
-        let lines = diff.components(separatedBy: "\n")
+        let lines = LoomTextMerge.lines(diff)
         guard lines.count > maxDiffLines else { return diff }
         return lines.prefix(maxDiffLines).joined(separator: "\n") + "\n… \(lines.count - maxDiffLines) more diff lines"
     }

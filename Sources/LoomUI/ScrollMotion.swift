@@ -79,6 +79,8 @@ extension LoomView {
         return (e.scrollOffset.y + layer.residualOffsetY(), LoomScrollNavigationPlan.flightRemaining(end: flight.end, now: layer.localTime))
     }
 
+    public func restingScrollOffset(of e: Element) -> CGFloat { e.scrollOffset.y }
+
     func catchNavigation(_ e: Element) {
         guard (e.renderObject as? ScrollLayer)?.activeNavigation != nil else { return }
         scrollByUser(e, by: 0)

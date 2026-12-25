@@ -46,10 +46,18 @@ final class KeptTimer {
 }
 
 extension Screen {
+    #if !LOOM_PORTABLE
+    var shownSize: CGSize { size }
+    #endif
+
+    func sendMediaEvents() {
+        for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
+    }
+
     var keepsTimers: Bool { (openedSession?.runtime.trust ?? trust) == .app && document.meta["keepsTimers"]?.isTruthy == true }
 
     var isAttached: Bool {
-        if Desktop.windows.values.contains(where: { $0.screen === self }) { return true }
+        if RenderWindows.all.contains(where: { $0.screen === self }) { return true }
         guard let hosting, let root = hosting.parent.runtime.root else { return false }
         return (hosting.element === root || hosting.element.isDescendant(of: root)) && hosting.parent.isAttached
     }
@@ -60,13 +68,13 @@ extension Screen {
             guard let self else { return }
             var root = self
             while let parent = root.parent { root = parent }
-            Desktop.window(of: root).perform(fire)
+            RenderWindows.holding(root).perform(fire)
         }
         return { timer.cancel() }
     }
 }
 
-extension Desktop {
+enum LeftTimers {
     private struct Timed {
         weak var screen: Screen?
         var wasAttached: Bool
@@ -74,12 +82,12 @@ extension Desktop {
 
     private static var timed: [Timed] = []
 
-    static func followTimers(of screen: Screen) {
+    static func follow(_ screen: Screen) {
         timed.removeAll { $0.screen == nil || $0.screen === screen }
         if !screen.keepsTimers { timed.append(Timed(screen: screen, wasAttached: screen.isAttached)) }
     }
 
-    static func stopLeftTimers() {
+    static func stop() {
         guard !timed.isEmpty else { return }
         timed = timed.compactMap { entry in
             guard let screen = entry.screen else { return nil }

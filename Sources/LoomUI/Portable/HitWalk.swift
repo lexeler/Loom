@@ -13,12 +13,14 @@ extension LoomHitWalkHost {
         if e.style.hidden { return nil }
         if e.kind.isTransparent {
             let pin = e.isLazy ? e.pinnedRow : nil
-            if let pin = pin, let r = walkHit(pin.row, CGPoint(x: p.x, y: p.y - pin.dy), match) { return r }
+            if let pin {
+                for view in e.pinnedViews.reversed() { if let r = walkHit(view, CGPoint(x: p.x, y: p.y - pin.dy), match) { return r } }
+            }
             if e.isLazy, let window = Self.lazyHitWindow(e, p), let rows = e.lazyRows {
-                for i in window.reversed() { if let c = rows[i], c !== pin?.row, let r = walkHit(c, p, match) { return r } }
+                for i in window.reversed() { if let c = rows[i], pin == nil || e.pinnedShift(of: c) == nil, let r = walkHit(c, p, match) { return r } }
                 return nil
             }
-            for c in e.children.reversed() where c !== pin?.row { if let r = walkHit(c, p, match) { return r } }
+            for c in e.children.reversed() where e.pinnedShift(of: c) == nil { if let r = walkHit(c, p, match) { return r } }
             return nil
         }
         guard e.frame.contains(p) else { return nil }
@@ -33,12 +35,14 @@ extension LoomHitWalkHost {
         if e.style.hidden { return nil }
         if e.kind.isTransparent {
             let pin = e.isLazy ? e.pinnedRow : nil
-            if let pin = pin, let r = walkPosingHit(pin.row, CGPoint(x: p.x, y: p.y - pin.dy), careful, match) { return r }
+            if let pin {
+                for view in e.pinnedViews.reversed() { if let r = walkPosingHit(view, CGPoint(x: p.x, y: p.y - pin.dy), careful, match) { return r } }
+            }
             if e.isLazy, let window = Self.lazyHitWindow(e, p), let rows = e.lazyRows {
-                for i in window.reversed() { if let c = rows[i], c !== pin?.row, let r = walkPosingHit(c, p, careful, match) { return r } }
+                for i in window.reversed() { if let c = rows[i], pin == nil || e.pinnedShift(of: c) == nil, let r = walkPosingHit(c, p, careful, match) { return r } }
                 return nil
             }
-            for c in e.children.reversed() where c !== pin?.row { if let r = walkPosingHit(c, p, careful, match) { return r } }
+            for c in e.children.reversed() where e.pinnedShift(of: c) == nil { if let r = walkPosingHit(c, p, careful, match) { return r } }
             return nil
         }
         var p = p
