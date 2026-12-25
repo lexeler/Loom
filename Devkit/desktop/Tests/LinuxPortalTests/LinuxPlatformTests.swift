@@ -121,6 +121,31 @@ final class LinuxPlatformTests: XCTestCase {
         XCTAssertEqual(Set(bus.cameraTokens).count, 2)
     }
 
+    func testAWaylandSessionOffersTheOneSourceOfThePortalForSharingTheScreen() {
+        let wayland = ["XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0"]
+        func sharing(_ types: UInt32?, _ environment: [String: String], bus: Bool = true) -> PlatformScreenSharing? {
+            let cast = ScreenCast(types: types)
+            return LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle(), screenCast: bus ? cast : nil, environment: environment).screenSharing
+        }
+        XCTAssertEqual(sharing(3, wayland)?.sources().map(\.id), ["desktop_capturer_pipewire"])
+        XCTAssertEqual(sharing(1, wayland)?.sources().map(\.id), ["desktop_capturer_pipewire"])
+        XCTAssertEqual(sharing(0, wayland)?.sources().map(\.id), [])
+        XCTAssertEqual(sharing(nil, wayland)?.sources().map(\.id), [])
+        XCTAssertNil(sharing(3, [:]), "no Wayland session")
+        XCTAssertNil(sharing(3, ["XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"]), "an X11 session lists its own screens")
+        XCTAssertNil(sharing(3, wayland, bus: false), "without the portal there is nothing to ask")
+    }
+
+    func testWhatTheServicesUnderThePlatformShareIsPassedOn() {
+        let base = Platform.current
+        let listed = ListedSharing()
+        Platform.install(Platform.headless(screenSharing: listed))
+        defer { Platform.install(base) }
+        let wayland = ["XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0"]
+        XCTAssertTrue(LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle(), screenCast: ScreenCast(types: 3), environment: wayland).screenSharing === listed, "the list under it comes first, also in a Wayland session")
+        XCTAssertTrue(LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle(), environment: [:]).screenSharing === listed)
+    }
+
     func testMemoryWarningsOfThePortalReachTheMainQueueAndWakeTheWindow() {
         let bus = DesktopPortal(), wake = HostMainQueue.wake
         defer { HostMainQueue.wake = wake }
@@ -333,6 +358,18 @@ final class LinuxPlatformTests: XCTestCase {
         func update(_ item: StatusNotifierItemDescriptor) { shown = item }
         func remove() { shown = nil }
         func observe(_ handler: @escaping (StatusNotifierEvent) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+    }
+
+    private final class ListedSharing: PlatformScreenSharing {
+        func sources() -> [PlatformShareSource] { [] }
+        func observeSources(_ handler: @escaping ([PlatformShareSource]) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+        func preview(of id: String, _ settings: PlatformSharePreviewSettings) -> PlatformSharePreview? { nil }
+    }
+
+    private final class ScreenCast: PortalScreenCastBus {
+        let types: UInt32?
+        init(types: UInt32?) { self.types = types }
+        func availableSourceTypes(reply: @escaping (UInt32?) -> Void) { reply(types) }
     }
 
     private final class DesktopPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus, PortalNetworkBus, PortalContrastBus {

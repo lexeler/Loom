@@ -17,6 +17,7 @@ use zbus::{
 
 mod location;
 mod network;
+mod screencast;
 mod settings;
 mod shortcuts;
 
@@ -372,6 +373,18 @@ pub fn loom_portal_network(id: u32, callback: extern "C" fn(u32, bool, bool, boo
         let (available, metered, connectivity) = status.unwrap_or_default();
         callback(id, status.is_some(), available, metered, connectivity);
     }, "loom network status").detach();
+}
+
+#[ffi_export]
+pub fn loom_portal_screencast(id: u32, callback: extern "C" fn(u32, bool, u32)) {
+    let Some((connection, generation)) = portal(|p| (p.connection.inner().clone(), p.owner_generation)) else {
+        return callback(id, false, 0);
+    };
+    let executor = connection.executor().clone();
+    executor.spawn(async move {
+        let types = screencast::source_types(&connection, generation).await;
+        callback(id, types.is_some(), types.unwrap_or_default());
+    }, "loom screencast source types").detach();
 }
 
 #[ffi_export]

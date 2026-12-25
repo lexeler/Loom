@@ -3,7 +3,7 @@ import Foundation
 import PlatformLinux
 import PlatformServices
 
-public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus, PortalContrastBus {
+public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus, PortalContrastBus, PortalScreenCastBus {
     private typealias Listeners<Value> = [UInt32: (handle: String, handler: (Value) -> Void)]
 
     private static let lock = NSLock()
@@ -25,6 +25,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     private var hasHighContrast = false
     private var networkReaders: [UInt32: (PortalNetworkStatus?) -> Void] = [:]
     private var networkObservers: [UInt32: () -> Void] = [:]
+    private var screenCastReaders: [UInt32: (UInt32?) -> Void] = [:]
     private var bindings: Listeners<PortalShortcutResponse> = [:]
     private var signals: [UInt32: (PortalShortcutSignal) -> Void] = [:]
     private var warnings: [UInt32: (UInt8) -> Void] = [:]
@@ -163,6 +164,20 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
             guard let bus = HostPortalBus.connected else { return }
             let reply = bus.lock.withLock { bus.networkReaders.removeValue(forKey: id) }
             reply?(known ? PortalNetworkStatus(isAvailable: available, isMetered: metered, connectivity: connectivity) : nil)
+            HostMainQueue.wake()
+        }
+    }
+
+    public func availableSourceTypes(reply: @escaping (UInt32?) -> Void) {
+        let id = lock.withLock {
+            let id = nextID()
+            screenCastReaders[id] = reply
+            return id
+        }
+        loom_portal_screencast(id) { id, known, types in
+            guard let bus = HostPortalBus.connected else { return }
+            let reply = bus.lock.withLock { bus.screenCastReaders.removeValue(forKey: id) }
+            reply?(known ? types : nil)
             HostMainQueue.wake()
         }
     }
