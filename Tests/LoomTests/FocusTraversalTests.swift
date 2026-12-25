@@ -153,6 +153,30 @@ final class FocusTraversalTests: XCTestCase {
         XCTAssertNil(LoomFocusTraversal.ring(around: button, in: runtime, drawn: away))
     }
 
+    func testAHiddenOrRemovedViewHasNoRing() throws {
+        let session = try session("""
+        state own = false
+        state outer = false
+        state shown = true
+        ScrollView { VStack(spacing: 0) { if shown { HStack { Button("Close") {}.hidden(own) }.hidden(outer) } } }
+        """)
+        let runtime = session.runtime
+        let button = try XCTUnwrap(order(runtime).first)
+        func ring() -> CGRect? {
+            _ = session.layout(in: size)
+            return LoomFocusTraversal.ring(around: button, in: runtime)?.frame
+        }
+        XCTAssertNotNil(ring())
+        for name in ["own", "outer"] {
+            runtime.set(name, .bool(true))
+            XCTAssertNil(ring(), name)
+            runtime.set(name, .bool(false))
+            XCTAssertNotNil(ring(), name)
+        }
+        runtime.set("shown", .bool(false))
+        XCTAssertNil(ring())
+    }
+
     func testRevealUsesTheUpdatedInnerOffsetBeforeScrollingTheParent() throws {
         let session = try session("""
         ScrollView {

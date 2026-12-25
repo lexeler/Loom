@@ -138,16 +138,15 @@ public enum LoomFocusTraversal {
         let frame = place(e)
         var ring = frame.insetBy(dx: -3, dy: -3)
         let radius = max(4, min(e.style.cornerRadius + 3, ring.height / 2))
-        var visible = LoomLazyAnchor.isAttached(e, in: runtime) && !sequence(first: e, next: { $0.parent }).contains { $0.style.hidden }
-        var current = e.layoutParent
-        while visible, let ancestor = current {
+        var top = e
+        while !top.style.hidden, let ancestor = top.parent {
             if ancestor.kind.isScroll {
                 let viewport = place(ancestor)
-                visible = viewport.intersects(frame)
+                guard viewport.intersects(frame) else { return nil }
                 ring = ring.intersection(viewport.insetBy(dx: -3, dy: -3))
             }
-            current = ancestor.layoutParent
+            top = ancestor
         }
-        return visible ? (ring, radius) : nil
+        return top === runtime.root && !top.style.hidden ? (ring, radius) : nil
     }
 }
