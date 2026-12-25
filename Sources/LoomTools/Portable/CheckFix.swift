@@ -91,7 +91,8 @@ enum LoomCheckFix {
                 fixed.append("\(issue.file):\(issue.line ?? 0):\(issue.column ?? 0)")
             }
         }
-        var next = fixed.isEmpty ? report : try checkAgain()
+        var next = report
+        if !fixed.isEmpty { next = try checkAgain() }
         if !failures.isEmpty { next = next.adding(issues: failures) }
         var head = fixed.isEmpty ? [] : ["--fix: repaired \(fixed.count) place\(fixed.count == 1 ? "" : "s") in \(fixedFiles) file\(fixedFiles == 1 ? "" : "s")"]
         head += fixed.prefix(12).map { "  repaired \($0)" }

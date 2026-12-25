@@ -318,7 +318,8 @@ public enum LoomPortableCheck {
                           registry: providedRegistry, trust: trust, strings: providedStrings, theme: theme)
         }
         let report = try once()
-        return fix ? try LoomCheckFix.apply(to: report, checkAgain: once) : report
+        guard fix else { return report }
+        return try LoomCheckFix.apply(to: report, checkAgain: once)
     }
 
     private static func checkOnce(
@@ -459,6 +460,7 @@ public enum LoomPortableCheck {
         let sidecars = files.filter { file in [".test.loom", ".mock.loom", ".mock.json"].contains { file.lastPathComponent.hasSuffix($0) } }.count
         let counts = sidecars > 0 ? " (\(files.count - sidecars) screens, \(sidecars) sidecars)" : ""
         let summary = "Checked \(checked)/\(files.count) files\(counts), \(errors) errors, \(warnings) warnings" + (skipped > 0 ? ", \(skipped) skipped" : "")
+            + (issues.contains { $0.fix != nil } ? ", \(issues.filter { $0.fix != nil }.count) can be repaired with --fix" : "")
         let costLines = costs.keys.sorted().flatMap { file -> [String] in
             guard let cost = costs[file], costs.count == 1 || costRegressions[file] != nil else { return [] }
             return [cost.text(file: file)] + cost.top.map(\.text)

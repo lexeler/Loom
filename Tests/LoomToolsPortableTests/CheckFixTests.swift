@@ -71,7 +71,10 @@ final class CheckFixTests: XCTestCase {
     func testAFileWithAByteOrderMarkKeepsIt() throws {
         let text = "Text(\"a\").keyframes(opacity: [1, 0], duration: 0.2)\n"
         let data = Data([0xEF, 0xBB, 0xBF] + Array(text.utf8))
-        let result = try XCTUnwrap(LoomCheckFix.rewrite(data, with: [CompileFix(offset: 11, old: "keyframes", new: "opacity(0).keyframes")]))
+        // the offset is counted in the text as Foundation reads it, with or without the mark
+        let read = try XCTUnwrap(String(data: data, encoding: .utf8))
+        let offset = read.utf16.distance(from: read.utf16.startIndex, to: read.range(of: "keyframes")!.lowerBound.samePosition(in: read.utf16)!)
+        let result = try XCTUnwrap(LoomCheckFix.rewrite(data, with: [CompileFix(offset: offset, old: "keyframes", new: "opacity(0).keyframes")]))
         XCTAssertEqual([UInt8](result.data.prefix(3)), [0xEF, 0xBB, 0xBF])
         XCTAssertEqual(String(decoding: result.data.dropFirst(3), as: UTF8.self), text.replacingOccurrences(of: "keyframes", with: "opacity(0).keyframes"))
     }
@@ -82,6 +85,7 @@ final class CheckFixTests: XCTestCase {
         let file = try write(fade, to: try folder())
         let before = check(file)
         XCTAssertTrue(before.stdout.contains("these keyframes end at opacity 0"), before.stdout)
+        XCTAssertTrue(before.stdout.contains("1 can be repaired with --fix"), before.stdout)
         XCTAssertEqual(try bytes(file), Array(fade.utf8), "without --fix nothing is written")
 
         let fixed = check(file, fix: true)
