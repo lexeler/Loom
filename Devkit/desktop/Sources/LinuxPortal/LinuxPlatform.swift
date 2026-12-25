@@ -5,6 +5,7 @@ import PlatformLinux
 import PlatformServices
 
 public final class LinuxPlatform: PlatformServicing {
+    public static var filmEncoders: PlatformMovieEncoders?
     private static var idle: LinuxIdleTime?
     private let base: PlatformServicing
     private let fprintVerification: FprintUserVerification?
@@ -97,22 +98,22 @@ public final class LinuxPlatform: PlatformServicing {
         CameraRecording(base: base, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession)
     }
 
+    private var openFilm: PlatformMovieOpener? {
+        Self.filmEncoders.map { encoders in { PortableMovieWriter($0, $1, encoders) } }
+    }
+
     public func makeStoryCamera() -> PlatformStoryCamera? { recording.storyCamera() }
 
     public func cameraVideoRecorder(queue: DispatchQueue) -> PlatformCameraVideoRecorder? {
-        let films = HostFilms(base: base)
-        return films.canBeWritten ? PortableCameraRecorder(queue: queue, makeWriter: films.open) : nil
+        openFilm.map { PortableCameraRecorder(queue: queue, makeWriter: $0) }
     }
 
     public var videoMessageMovies: PlatformVideoMessageMovies? {
-        let films = HostFilms(base: base)
-        guard let editing = base.mediaEditing, films.canBeWritten else { return nil }
-        return recording.roundMessages(makeWriter: films.open) { HostFilmJoin.start(editing, $0, range: $1, to: $2, completion: $3) }
+        guard let editing = base.mediaEditing, let openFilm else { return nil }
+        return recording.roundMessages(makeWriter: openFilm) { HostFilmJoin.start(editing, $0, range: $1, to: $2, completion: $3) }
     }
 
     public var mediaEditing: PlatformMediaEditing? { base.mediaEditing }
-    public func makeAACEncoder(_ configuration: PlatformAACEncoderConfiguration) -> PlatformAACEncoder? { base.makeAACEncoder(configuration) }
-    public func makeH264Encoder(_ configuration: PlatformH264EncoderConfiguration) -> PlatformH264Encoder? { base.makeH264Encoder(configuration) }
 
     public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
 

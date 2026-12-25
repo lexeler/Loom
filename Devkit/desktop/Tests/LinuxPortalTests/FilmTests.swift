@@ -54,10 +54,12 @@ final class FilmTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         before = Platform.current
         Platform.install(program)
+        LinuxPlatform.filmEncoders = program.encoders
     }
 
     override func tearDownWithError() throws {
         before.map(Platform.install)
+        LinuxPlatform.filmEncoders = nil
         try FileManager.default.removeItem(at: folder)
     }
 
@@ -125,7 +127,7 @@ final class FilmTests: XCTestCase {
 
     private func film(_ name: String, levels: Range<Int>, loudAt: Int, turn: PlatformVideoFrame.Turn = .none) throws -> URL {
         let url = folder.appendingPathComponent(name), first = try frame(UInt8(levels.lowerBound), turn: turn)
-        let writer = try XCTUnwrap(HostFilms(base: program).open(url, PlatformMovieFormat(first, soundRate: 48_000)))
+        let writer = try XCTUnwrap(PortableMovieWriter(url, PlatformMovieFormat(first, soundRate: 48_000), program.encoders))
         for (index, level) in levels.enumerated() {
             let picture = try frame(UInt8(level), turn: turn), time = try XCTUnwrap(PlatformVideoTime(ticks: Int64(index), timescale: 30))
             XCTAssertEqual(patiently { writer.append(picture, at: time) }, .written)
@@ -369,7 +371,7 @@ final class FilmTests: XCTestCase {
     }
 
     func testWithoutEncodersTheCameraOpensForPhotos() throws {
-        program.encodes = false
+        LinuxPlatform.filmEncoders = nil
         let platform = try platform(), story = try XCTUnwrap(platform.makeStoryCamera())
         XCTAssertNil(platform.cameraVideoRecorder(queue: queue))
         XCTAssertNil(platform.videoMessageMovies)

@@ -1,8 +1,15 @@
 import Foundation
-import PlatformLinux
 import PlatformServices
 
 final class FilmProgram: PlatformServicing, PlatformMediaDecoding {
+    private final class Sample: PlatformVideoBuffer {
+        let frame: PlatformVideoFrame
+        let time: PlatformVideoTime
+        var presentationTime: Double { time.seconds }
+
+        init(frame: PlatformVideoFrame, time: PlatformVideoTime) { (self.frame, self.time) = (frame, time) }
+    }
+
     private final class Pictures: PlatformH264Encoder {
         private static let configuration = Data([1, 66, 0, 0x1f, 0xff, 0xe1, 0, 4, 0x67, 66, 0, 1, 1, 0, 4, 0x68, 0xeb, 0xec, 0xb2])
         private let timescale: Int32
@@ -12,10 +19,10 @@ final class FilmProgram: PlatformServicing, PlatformMediaDecoding {
 
         init(_ configuration: PlatformH264EncoderConfiguration, _ onPicture: @escaping () -> Void) { (timescale, self.onPicture) = (configuration.timescale, onPicture) }
 
-        func prepareBuffer(from sampleBuffer: AnyObject) -> PlatformVideoBuffer? { sampleBuffer as? LinuxVideoSample }
+        func prepareBuffer(from sampleBuffer: AnyObject) -> PlatformVideoBuffer? { sampleBuffer as? Sample }
 
         func encode(_ buffer: PlatformVideoBuffer, completion: @escaping (PlatformH264Output) -> Void) -> Bool {
-            guard let sample = buffer as? LinuxVideoSample else { return false }
+            guard let sample = buffer as? Sample else { return false }
             onPicture()
             let time = Int64((sample.time.seconds * Double(timescale)).rounded())
             queue.async {
@@ -98,18 +105,17 @@ final class FilmProgram: PlatformServicing, PlatformMediaDecoding {
     }
 
     let base = Platform.headless()
-    var encodes = true
     var edits = true
     var onPicture: () -> Void = {}
 
-    func makeH264Encoder(_ configuration: PlatformH264EncoderConfiguration) -> PlatformH264Encoder? { encodes ? Pictures(configuration, onPicture) : nil }
-    func makeAACEncoder(_ configuration: PlatformAACEncoderConfiguration) -> PlatformAACEncoder? { Sounds() }
+    var encoders: PlatformMovieEncoders {
+        PlatformMovieEncoders(picture: { [self] in Pictures($0, onPicture) }, sound: { _ in Sounds() }, sample: { Sample(frame: $0, time: $1) })
+    }
 
     var mediaEditing: PlatformMediaEditing? {
         guard edits else { return nil }
-        let samples = PlatformMediaSampleMaker(picture: { LinuxVideoSample(frame: $0, time: $1) }, sound: { PlatformAudioSample(samples: $0, channels: $1, sampleRate: $2, time: $3) })
-        let encoders = PlatformMovieEncoders(picture: makeH264Encoder, sound: makeAACEncoder, sample: samples.picture)
-        return PortableMediaEditing(decoder: self, pictures: pictures, samples: samples) { PortableMovieWriter($0, $1, encoders) }
+        let samples = PlatformMediaSampleMaker(picture: { Sample(frame: $0, time: $1) }, sound: { PlatformAudioSample(samples: $0, channels: $1, sampleRate: $2, time: $3) })
+        return PortableMediaEditing(decoder: self, pictures: pictures, samples: samples) { PortableMovieWriter($0, $1, self.encoders) }
     }
 
     func contents(of url: URL) -> PlatformMediaContents? {
