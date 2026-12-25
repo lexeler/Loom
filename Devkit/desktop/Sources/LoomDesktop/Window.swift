@@ -169,6 +169,12 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     }
 }
 
+func pluginTakesText(_ kind: UInt32, _ text: String) -> Bool {
+    guard kind == 0 || kind == Screen.repeatedText, text.count == 1, Desktop.screen?.editing != true else { return false }
+    let name = text.lowercased()
+    return Desktop.stage?.pluginsTakeKey(name, modifiers: (name == text ? 0 : 1) | (kind == 0 ? 0 : 32), down: true) == true
+}
+
 func span(_ start: UInt32, _ end: UInt32) -> Range<Int>? { start == .max || end < start ? nil : Int(start)..<Int(end) }
 
 private func cancelHostScroll() {
@@ -182,6 +188,7 @@ func listen() {
     loom_host_text_input({ kind, session, start, end, text, from, to in
         defer { RunLoopAlarm.follow() }
         let range = span(start, end), text = String(cString: text), selected = span(from, to)
+        if pluginTakesText(kind, text) { return }
         if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected) == true { return }
         Desktop.screen?.edit(kind, session: session, range: range, text: text, selected: selected)
     }, { session, start, end in

@@ -269,6 +269,27 @@ final class PluginHooksTests: XCTestCase {
         XCTAssertEqual(probe.log, [])
     }
 
+    func testAPluginHearsATypedLetterAsAKeyUnlessTextIsEdited() throws {
+        prepareDesktopText()
+        let probe = Probe()
+        let view = try show(Self.shapes, probe)
+        XCTAssertFalse(pluginTakesText(0, "w"))
+        XCTAssertFalse(stage.pluginsTakeKey("w", modifiers: 0, down: false))
+        XCTAssertEqual(probe.log, ["down w", "up w"])
+        probe.eats = ["key"]
+        XCTAssertTrue(pluginTakesText(0, "W"))
+        XCTAssertTrue(pluginTakesText(Screen.repeatedText, "w"))
+        for (kind, text) in [(0, "ab"), (1, "w"), (0, "")] as [(UInt32, String)] { XCTAssertFalse(pluginTakesText(kind, text)) }
+        XCTAssertEqual(probe.log.count, 4)
+        let editor = LoomTypesetEditor()
+        editor.attach(to: view)
+        for kind: UInt32 in 1...2 { mouse(kind, 60, 200, 0, 1, 0) }
+        settle()
+        XCTAssertTrue(stage.isTyping)
+        XCTAssertFalse(pluginTakesText(0, "w"))
+        XCTAssertEqual(probe.log.count, 4)
+    }
+
     func testTheHandlersOfTheWindowComeBeforeAPlugin() throws {
         let probe = Probe()
         _ = try show(Self.list, probe)
