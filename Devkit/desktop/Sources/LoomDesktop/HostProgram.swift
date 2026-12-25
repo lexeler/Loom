@@ -78,9 +78,43 @@ public final class LoomHostProgram {
     }
 }
 
+/// The window that `LoomHostPictures` stands in: it asks the host for nothing. Cursors, links, the clipboard, drags and the field of an input
+/// method go nowhere, and the session of the field that has the keyboard is kept, so that typed text can find it.
+private final class PicturesWindow: LoomRenderWindow {
+    let id: UInt32 = 0
+    private(set) var session: UInt32 = 0
+    var screen: Screen? { Desktop.screen }
+    var shown: [Screen] { Desktop.screen.map { [$0] } ?? [] }
+    var stage: DesktopStage? { Desktop.stage }
+    var isActive: Bool { true }
+    var isOccluded: Bool { false }
+    var isFullScreen: Bool? { nil }
+    var pointer: PointerCapture { .system }
+
+    func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
+    func retitle(_ title: String) {}
+    func redraw() {}
+    func wake(after seconds: Double) {}
+    func pace(_ seconds: Double) {}
+    func shield(_ isShielded: Bool) {}
+    func show(cursor: UInt32) {}
+    func hold(cursor: UInt32?) {}
+    func publish(_ field: RenderedField) { session = field.session }
+    func offerSelection(_ text: String) {}
+    func pasteSelection() {}
+    func copy(_ text: String) {}
+    func paste() {}
+    func open(link: String) {}
+    func dragFiles(_ paths: [String], from screen: Screen) -> Bool { false }
+}
+
 /// Pictures of a LoomView drawn by the software painter, for a program that has no window: no display, no file and no GPU is touched.
 /// The program makes one of these, adds its LoomViews to `window.root`, asks for `picture(scale:)` whenever it wants to show a frame, and
-/// passes the input it received to `pointer`, `wheel`, `key` and `type`. A process has one at a time.
+/// passes the input it received to `pointer`, `wheel`, `key` and `type`. Only the first LoomView of the window is drawn.
+///
+/// A process has one at a time: a second `init` throws while the first lives. It belongs to the thread that made it (the text system of the
+/// fonts is that thread's), and every call from another thread stops the program. Make it before the program gives up its files, because
+/// the fonts are read then. Anything that opens a link, changes the cursor, reaches the clipboard or starts a drag is dropped.
 public final class LoomHostPictures {
     public enum Pointer: UInt32 {
         case move = 0, down, up, leave = 3
@@ -92,57 +126,122 @@ public final class LoomHostPictures {
         public static let shift = Modifiers(rawValue: 1), control = Modifiers(rawValue: 2), option = Modifiers(rawValue: 4), command = Modifiers(rawValue: 8)
     }
 
+    private struct Before {
+        var drawsFrames: Bool
+        var renderWindow: LoomRenderWindow
+        var borrowsFonts: Bool
+    }
+
+    private static weak var live: LoomHostPictures?
+
     public let window: LoomViewWindow
     private let stage: DesktopStage
-    private let borrowsFonts: Bool
-    private var scale: CGFloat = 1
+    private let host = PicturesWindow()
+    private let before: Before
+    private let thread = Thread.current
 
-    /// Installs the software surface for every LoomView made after this, so make the views after it.
+    /// Installs the software surface for every LoomView made after this, so make the views after it. Throws when another one is alive,
+    /// and leaves nothing behind when it throws.
     public init(size: CGSize, title: String) throws {
-        borrowsFonts = loom_ink_begin()
+        guard Self.live == nil else { throw Failure("a LoomHostPictures is alive already: a process has one at a time") }
+        let before = Before(drawsFrames: Desktop.drawsFrames, renderWindow: RenderWindows.current, borrowsFonts: loom_ink_begin())
         DesktopStage.install()
-        window = LoomViewWindow(size: size)
-        stage = try DesktopStage(window, title: title)
+        let window = LoomViewWindow(size: size)
+        do {
+            stage = try DesktopStage(window, title: title)
+        } catch {
+            Self.restore(before)
+            throw error
+        }
+        self.window = window
+        self.before = before
+        RenderWindows.current = host
         stage.show()
         Desktop.drawsFrames = true
+        Self.live = self
     }
 
     deinit {
+        precondition(Thread.current === thread, "LoomHostPictures is ended on the thread that made it")
+        Self.restore(before)
+    }
+
+    private static func restore(_ before: Before) {
         (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
         LoomView.makeSurface = nil
         LoomHostMotion.onNeedsFrame = nil
-        if borrowsFonts { loom_ink_end() }
+        RenderWindows.current = before.renderWindow
+        Desktop.drawsFrames = before.drawsFrames
+        if before.borrowsFonts { loom_ink_end() }
+    }
+
+    /// The screen of a LoomView of the window whose field has the keyboard.
+    private var typing: Screen? {
+        window.root.subviews.lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.painter.field != nil }
+    }
+
+    /// The field that has the keyboard, as the host would be told; 0 when none has it.
+    var keyboardSession: UInt32 { typing?.painter.field?.session ?? host.session }
+
+    private func onItsThread() {
+        precondition(Thread.current === thread, "LoomHostPictures is used on the thread that made it")
     }
 
     /// The window's content changes size here; the next picture has this size.
-    public func resize(to size: CGSize) { window.root.frame.size = size }
+    public func resize(to size: CGSize) {
+        onItsThread()
+        window.root.frame.size = size
+    }
 
-    /// Runs the document one frame and returns the picture of the first LoomView in the window, `size * scale` pixels, premultiplied BGRA.
-    public func picture(scale: CGFloat) -> LoomPixelImage? {
-        self.scale = scale
+    /// Runs the document one frame and returns the picture of the first LoomView in the window, `size * scale` pixels, premultiplied BGRA;
+    /// nil when the window has no LoomView or the picture cannot be made. `time` is the clock of the frame in seconds: animations and
+    /// timers advance with it, so a program passes real time and a test passes the time it wants.
+    public func picture(scale: CGFloat, at time: Double = LoomHostClock.now) -> LoomPixelImage? {
+        onItsThread()
         let size = window.root.frame.size
-        frame(Float(size.width), Float(size.height), Float(scale), LoomHostClock.now)
+        frame(Float(size.width), Float(size.height), Float(scale), time)
         return window.root.subviews.lazy.compactMap { $0 as? LoomView }.first?.snapshotImage(scale: scale)
     }
 
     public func pointer(_ kind: Pointer, at point: CGPoint, button: Int = 0, clicks: Int = 1, modifiers: Modifiers = []) {
+        onItsThread()
         mouse(kind.rawValue, Float(point.x), Float(point.y), UInt32(max(0, min(2, button))), UInt32(max(1, min(3, clicks))), modifiers.rawValue)
     }
 
     public func wheel(at point: CGPoint, dx: Double, dy: Double, precise: Bool = false) {
+        onItsThread()
         scroll(Float(point.x), Float(point.y), Float(dx), Float(dy), precise)
     }
 
     /// A key by its name ("enter", "escape", "left", "a", ...); false for a name the host does not know.
     @discardableResult
     public func key(_ name: String, modifiers: Modifiers = []) -> Bool {
+        onItsThread()
         guard let index = Screen.keys.firstIndex(of: name) else { return false }
         LoomDesktop.key(0, UInt32(index), modifiers.rawValue)
         return true
     }
 
-    public func type(_ text: String) { Desktop.screen?.paste(text) }
+    public func keyUp(_ name: String) {
+        onItsThread()
+        LoomDesktop.keyUp(name)
+    }
 
-    public func keyUp(_ name: String) { LoomDesktop.keyUp(name) }
+    /// Text as the keyboard types it, character by character, into the field that has the keyboard: the way of the characters of a window,
+    /// not of a paste (the document's paste hook is not asked).
+    public func type(_ text: String) {
+        onItsThread()
+        for character in text {
+            let typed = String(character)
+            if letterOffered(0, typed) { continue }
+            let session = keyboardSession
+            if let screen = typing {
+                screen.edit(0, session: session, range: nil, text: typed, selected: nil)
+            } else {
+                if Desktop.stage?.takesText(0, session: session, text: typed) == true { continue }
+                Desktop.screen?.edit(0, session: session, range: nil, text: typed, selected: nil)
+            }
+        }
+    }
 }
 #endif

@@ -60,6 +60,89 @@ final class HostPicturesTests: XCTestCase {
         XCTAssertGreaterThan(dark, 20)
     }
 
+    private func red(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> Bool { pixel(image, x, y) == [0, 0, 255, 255] }
+    private func green(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> Bool { pixel(image, x, y) == [0, 255, 0, 255] }
+
+    func testTheWheelScrollsTheView() throws {
+        _ = try show("ScrollView { VStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 40, height: 100) Rect().fill(\"#00ff00\").frame(width: 40, height: 100) } }.fillWidth().fillHeight()",
+                     size: CGSize(width: 40, height: 50))
+        XCTAssertTrue(red(try XCTUnwrap(pictures.picture(scale: 1)), 20, 25))
+        pictures.wheel(at: CGPoint(x: 20, y: 25), dx: 0, dy: -100, precise: true)
+        _ = pictures.picture(scale: 1)
+        XCTAssertTrue(green(try XCTUnwrap(pictures.picture(scale: 1)), 20, 25))
+    }
+
+    func testThePointerEntersAndLeaves() throws {
+        _ = try show("state hot = false\nRect().fill(hot ? \"#00ff00\" : \"#ff0000\").fillWidth().fillHeight().onHover { hot = hovering }")
+        XCTAssertTrue(red(try XCTUnwrap(pictures.picture(scale: 1)), 20, 10))
+        pictures.pointer(.move, at: CGPoint(x: 20, y: 10))
+        XCTAssertTrue(green(try XCTUnwrap(pictures.picture(scale: 1)), 20, 10))
+        pictures.pointer(.leave, at: CGPoint(x: 20, y: 10))
+        XCTAssertTrue(red(try XCTUnwrap(pictures.picture(scale: 1)), 20, 10))
+    }
+
+    func testTextIsTypedIntoTheFieldThatHasTheKeyboard() throws {
+        let view = try show("state name = \"\"\nVStack(alignment: .leading, spacing: 0) { TextField(\"Name\", text: $name).id(\"field\").frame(width: 120, height: 24) Text(name).id(\"shown\") }",
+                            size: CGSize(width: 120, height: 60))
+        _ = pictures.picture(scale: 1)
+        let field = view.rect(of: try XCTUnwrap(view.element(id: "field")))
+        let inside = CGPoint(x: field.midX, y: field.midY)
+        for kind in [LoomHostPictures.Pointer.move, .down, .up] { pictures.pointer(kind, at: inside) }
+        _ = pictures.picture(scale: 1)
+        let screen = view.surface as? Screen
+        XCTAssertNotNil(screen?.painter.field, "the press gave the keyboard to the field")
+        XCTAssertNotEqual(pictures.keyboardSession, 0, "the field was published")
+        XCTAssertEqual(screen?.painter.field?.session, pictures.keyboardSession)
+        pictures.type("h\u{00E9}y")
+        _ = pictures.picture(scale: 1)
+        XCTAssertEqual(view.element(id: "shown")?.style.text, "h\u{00E9}y")
+    }
+
+    func testAKeyIsHeldAndReleased() throws {
+        _ = try show("Rect()")
+        XCTAssertTrue(pictures.key("left", modifiers: [.shift]))
+        pictures.keyUp("left")
+    }
+
+    func testAnimationsFollowTheTimeOfThePicture() throws {
+        _ = try show("state on = false\nRect().fill(\"#ff0000\").frame(width: 10, height: 10).offset(x: on ? 100 : 0).animation(duration: 1, curve: \"linear\").onTap { on = !on }",
+                     size: CGSize(width: 120, height: 20))
+        let start = 1_000.0
+        XCTAssertTrue(red(try XCTUnwrap(pictures.picture(scale: 1, at: start)), 5, 5))
+        for kind in [LoomHostPictures.Pointer.move, .down, .up] { pictures.pointer(kind, at: CGPoint(x: 5, y: 5)) }
+        XCTAssertTrue(red(try XCTUnwrap(pictures.picture(scale: 1, at: start + 0.01)), 5, 5))
+        let end = try XCTUnwrap(pictures.picture(scale: 1, at: start + 2))
+        XCTAssertFalse(red(end, 5, 5))
+        XCTAssertTrue(red(end, 105, 5))
+    }
+
+    func testTheScaleMayChangeBetweenPictures() throws {
+        _ = try show("Rect().fill(\"#0000ff\").fillWidth().fillHeight()")
+        XCTAssertEqual(try XCTUnwrap(pictures.picture(scale: 1)).width, 40)
+        XCTAssertEqual(try XCTUnwrap(pictures.picture(scale: 2)).width, 80)
+        XCTAssertEqual(try XCTUnwrap(pictures.picture(scale: 1)).width, 40)
+    }
+
+    func testAWindowWithoutAViewHasNoPicture() throws {
+        pictures = try LoomHostPictures(size: CGSize(width: 40, height: 20), title: "Pictures")
+        XCTAssertNil(pictures.picture(scale: 1))
+    }
+
+    func testOneIsAliveAtATimeAndTheNextOneStartsClean() throws {
+        let (drew, window) = (Desktop.drawsFrames, RenderWindows.current)
+        pictures = try LoomHostPictures(size: CGSize(width: 40, height: 20), title: "First")
+        XCTAssertThrowsError(try LoomHostPictures(size: CGSize(width: 40, height: 20), title: "Second"))
+        // the refused one has not taken down what the first one installed
+        XCTAssertNotNil(LoomView.makeSurface)
+        XCTAssertTrue(Desktop.drawsFrames)
+        XCTAssertFalse(RenderWindows.current === window)
+        pictures = nil
+        XCTAssertEqual(Desktop.drawsFrames, drew)
+        XCTAssertTrue(RenderWindows.current === window)
+        _ = try show("Rect().fill(\"#0000ff\").fillWidth().fillHeight()")
+        XCTAssertEqual(pixel(try XCTUnwrap(pictures.picture(scale: 1)), 20, 10), [255, 0, 0, 255])
+    }
+
     func testAnUnknownKeyIsRefused() throws {
         _ = try show("Rect()")
         XCTAssertFalse(pictures.key("nonsense"))
