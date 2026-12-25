@@ -2942,6 +2942,49 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil(first())
     }
 
+    func testTheCommandKeysOfASearchFieldReachItsApp() throws {
+        let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
+        let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30),
+                                    style: .init(background: .clear, searchImage: image, clearImage: image, placeholder: "Search", textColor: .black, placeholderColor: .black))
+        let chrome = "state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")"
+        let presentation = field.makeLoomPresentation(document: try LoomCompiler.compile(chrome))
+        presentation.frame = CGRect(x: 0, y: 0, width: 200, height: 30)
+        try show(presentation)
+        func press(_ name: String, _ modifiers: UInt32 = 0) throws {
+            key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), modifiers)
+            settle()
+        }
+        var asked: [LoomFieldCommand] = [], takesThem = true
+        field.onEditCommand = { asked.append($0); return takesThem }
+        field.focus()
+        settle()
+        field.setString("ab")
+        settle()
+        try press("end")
+        for name in ["backspace", "enter", "escape"] { try press(name) }
+        XCTAssertEqual(asked, [.deleteBackward, .submit, .cancel])
+        XCTAssertEqual([field.query, field.state == .focus ? "focus" : "none"], ["ab", "focus"])
+        takesThem = false
+        try press("backspace")
+        XCTAssertEqual(field.query, "a")
+        try press("backspace", 4)
+        try press("backspace", 8 | 16)
+        XCTAssertEqual(asked, [.deleteBackward, .submit, .cancel, .deleteBackward])
+        let editor = try XCTUnwrap((field.textInput as? LoomViewInput)?.view?.surface as? Screen)
+        XCTAssertTrue(editor.imeSetComposingText("ni", cursor: 1, session: try XCTUnwrap(editor.painter.field?.editor.sessionID)))
+        settle()
+        try press("escape")
+        XCTAssertEqual(asked.count, 4)
+        XCTAssertEqual(field.state, .focus)
+        field.setString("ab")
+        settle()
+        try press("escape")
+        XCTAssertEqual(asked.last, .cancel)
+        XCTAssertEqual(field.query, "")
+        XCTAssertEqual(field.state, .none)
+        XCTAssertFalse(field.isResponder)
+    }
+
     func testAHostFindsATokenWhereAClickTakesIt() throws {
         let people = (1...30).map { "[\"id\": \($0), \"title\": \"P\($0)\"]" }.joined(separator: ", ")
         let source = "state query = \"\"\nVStack(spacing: 0, alignment: .leading) { Rect().frame(width: 40, height: 30) TokenField(\"To\", text: $query, tokens: [\(people)]).padding(6).frame(width: 180).id(\"people\") }"

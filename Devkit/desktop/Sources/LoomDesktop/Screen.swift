@@ -966,6 +966,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var hostLeavesOut: (Element) -> Bool { hostingView?.leavesOutAccessibilityRow() ?? { _ in false } }
     private func hostShows(_ e: Element) -> Bool { hostingView?.prepareAccessibilityRowAction(e) != false }
     private func hostKeepsFocus(at p: CGPoint) -> Bool { hostingView?.preservesPointerFocus?(p) == true }
+    private static let fieldCommands: [String: LoomFieldCommand] = ["escape": .cancel, "backspace": .deleteBackward, "enter": .submit]
+    private func hostTakes(_ name: String) -> Bool { Self.fieldCommands[name].map { hostingView?.onHostFieldCommand?($0) == true } ?? false }
     private func checksWindowPointer(_ e: Element) -> Bool { hostingView?.checksWindowPointer(e) == true }
     private func pressedHit(_ e: Element, at p: CGPoint) -> CGPoint? { hostingView.map { $0.pressedHit(e, at: p) } ?? hit(p, { $0 === e })?.local }
     private func windowPointerHit(_ e: Element, at p: CGPoint) -> CGPoint? {
@@ -976,6 +978,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var hostLeavesOut: (Element) -> Bool { { _ in false } }
     private func hostShows(_ e: Element) -> Bool { true }
     private func hostKeepsFocus(at p: CGPoint) -> Bool { false }
+    private func hostTakes(_ name: String) -> Bool { false }
     private func checksWindowPointer(_ e: Element) -> Bool { false }
     private func pressedHit(_ e: Element, at p: CGPoint) -> CGPoint? { hit(p, { $0 === e })?.local }
     private func windowPointerHit(_ e: Element, at p: CGPoint) -> CGPoint? { nil }
@@ -4076,6 +4079,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             edited(field) { if ["backspace", "escape"].contains(name) { $0.cancel() } else { $0.unmark() } }
             if ["backspace", "escape"].contains(name) { return }
         }
+        if !command, !word, hostTakes(name) { return }
         if e.kind == .codeField, name != "escape" { return codeKey(name, e, field, modifiers: modifiers) }
         if !word, !command, !extending || name == "backspace", stepTokens(field, e, name) { return }
         let edit = field.edit, selection = edit.selection
