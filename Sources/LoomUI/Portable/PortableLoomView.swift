@@ -675,7 +675,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         updateNow()
     }
 
-    public override var shownColor: LoomColor { backgroundColor.alpha > 0 ? backgroundColor : theme.color(ColorRef(string: backgroundToken), default: "clear") }
+    public override var shownColor: LoomColor {
+        let own = (backing as? LoomViewLayer)?.shownBackground ?? backgroundColor
+        return own.alpha > 0 ? own : theme.color(ColorRef(string: backgroundToken), default: "clear")
+    }
     public var paintsDocument: Bool { runtime.root.hasChildren || !runtime.root.kind.isTransparent }
     private var imageSourceChanged = false
     private var measuredImageScale: CGFloat?
@@ -1244,6 +1247,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             self?.measureChildDocument(element, maxWidth: maxWidth) ?? self?.mediaMeasure?(element, maxWidth)
         }
         if let explicitLayoutDirection { _ = turnLayout(rightToLeft: explicitLayoutDirection == .rightToLeft) }
+    }
+
+    public override func accessibilityLabel() -> String? { accessibility.label }
+
+    public override func setAccessibilityLabel(_ label: String?) {
+        guard accessibility.label != label else { return }
+        accessibility.label = label
+        LoomHostMotion.requestFrame()
     }
 
     public override func accessibilityParent() -> Any? {
