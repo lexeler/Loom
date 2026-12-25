@@ -103,6 +103,23 @@ final class NativeControlFactoryTests: XCTestCase {
         }
     }
 
+    func testAViewAboveNativesTakesThePressFromAHostedControl() throws {
+        for (cover, wins) in [("", false), (".aboveNatives()", true)] {
+            made = []
+            let view = try show("""
+            state name = ""
+            state taps = 0
+            ZStack {
+                TextField("Name", text: $name).frame(width: 300, height: 200).id("name")
+                Button("Send") { taps = taps + 1 }.frame(width: 100, height: 40)\(cover)
+            }
+            """, context())
+            let field = try XCTUnwrap(made.first).field, middle = CGPoint(x: 150, y: 100)
+            XCTAssertTrue(view.hitTest(middle) === (wins ? view : field), cover)
+            XCTAssertTrue(view.hitTest(CGPoint(x: 5, y: 5)) === field, cover)
+        }
+    }
+
     func testTypingWritesTheBindingAndSubmittingRunsTheAction() throws {
         let view = try show(form, context())
         let input = try XCTUnwrap(made.first)

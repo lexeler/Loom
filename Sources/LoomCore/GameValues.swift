@@ -156,7 +156,7 @@ public enum LoomGameValues {
             ("cols", .int(sheet.columns)), ("margin", .int(sheet.margin)), ("spacing", .int(sheet.spacing)),
             ("clips", .list(sheet.clips.map { c in
                 .list([.string(c.name), .list(c.frames.map { .int(Int($0)) }), .double(Double(c.fps)), .bool(c.loop), .string(c.next ?? ""),
-                       .list(c.events.map { .list([.int(Int($0.frame)), .string($0.name)]) })])
+                       .list(c.events.map { .list([.int(Int($0.frame)), .string($0.name)]) })] + (c.holds.isEmpty ? [] : [.list(c.holds.map { .double($0) })]))
             })),
         ]
         if let pixels { pairs.append(("pixels", pixels)) }
@@ -166,14 +166,18 @@ public enum LoomGameValues {
     public static func spriteSheet(_ v: Value?) -> (sheet: LoomSpriteSheet, pixels: LoomPixelArt?)? {
         guard case let .record(r)? = v else { return nil }
         let clips: [LoomSpriteClip] = (r["clips"]?.asList ?? []).prefix(LoomSpriteSheet.maxClips).compactMap { item in
-            guard let f = item.asList, f.count == 6, let name = f[0].asString else { return nil }
+            guard let f = item.asList, f.count == 6 || f.count == 7, let name = f[0].asString else { return nil }
             let frames = (f[1].asList ?? []).prefix(LoomSpriteSheet.maxFramesPerClip).map { Int32(int($0, 0, 0...65_535)) }
             let events = (f[5].asList ?? []).prefix(LoomSpriteSheet.maxEventsPerClip).compactMap { e -> LoomSpriteEvent? in
                 guard let p = e.asList, p.count == 2, let n = p[1].asString else { return nil }
                 return LoomSpriteEvent(frame: Int32(int(p[0], 0, 0...65_535)), name: String(n.prefix(64)))
             }
+            let holds = (f.count == 7 ? f[6].asList ?? [] : []).prefix(LoomSpriteSheet.maxFramesPerClip).map { h -> Double in
+                let value = h.asDouble ?? 0
+                return value.isFinite ? value : 0
+            }
             let next = string(f[4])
-            return LoomSpriteClip(name: String(name.prefix(64)), frames: Array(frames), fps: float(f[2], 10), loop: f[3].isTruthy, next: next.isEmpty ? nil : next, events: events)
+            return LoomSpriteClip(name: String(name.prefix(64)), frames: Array(frames), fps: float(f[2], 10), holds: holds, loop: f[3].isTruthy, next: next.isEmpty ? nil : next, events: events)
         }
         let sheet = LoomSpriteSheet(image: string(r["image"]), frameWidth: int(r["fw"], 16, 1...4096), frameHeight: int(r["fh"], 16, 1...4096),
                                     columns: int(r["cols"], 1, 1...4096), margin: int(r["margin"], 0, 0...1024), spacing: int(r["spacing"], 0, 0...1024), clips: clips)

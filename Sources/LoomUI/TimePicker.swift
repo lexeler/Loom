@@ -15,7 +15,7 @@ extension LoomView {
     }
 
     func timePicker(at p: CGPoint) -> TimePickerLayer? {
-        guard renderer.timePickersCount > 0, let e = hit(runtime.root, p, { $0.kind == .timePicker })?.0 else { return nil }
+        guard renderer.timePickersCount > 0, let e = uncoveredControl(.timePicker, at: p) else { return nil }
         return e.renderObject as? TimePickerLayer
     }
 

@@ -14,7 +14,7 @@ Without arguments it opens a list of screens. Escape returns to the list unless 
 
 On Windows messages go to the terminal it is started from. A start from Explorer opens no console on Windows 11 24H2 or later, older versions still show an empty one.
 
-Video needs `ffmpeg` with libvpx beside the program or on PATH. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
+Video and HEIC or AVIF photos need `ffmpeg` beside the program or on PATH, with libvpx for WebM and the decoders named in [loom_media](../media/README.md) for HEVC and AV1. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
 
 On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device: the built-in sounds and the document's own. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. A sound on a body of a `Physics` container or on a node of the first `Scene3D` is heard from its place, in 3D by the camera, and a paused world or scene pauses the sound. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
 
@@ -340,10 +340,10 @@ On Linux and Windows, a capture-enabled build can run [document tests](../../Sou
 
 ```sh
 ./LoomDesktop --test ../../Sources/LoomCompiler/Docs/recipes/chat.recipe.test.loom --filter "opens at the bottom"
-./LoomDesktop --test my.loom --scenario offline --prelude prelude.loom
+./LoomDesktop --test my.loom --scenario offline --prelude prelude.loom --strings en.lproj/Localizable.strings
 ```
 
-Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. The runner uses the desktop renderer’s measurements. Use `--fixture` and `--element` with `--shot` separately from `--test`.
+Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. The runner uses the desktop renderer’s measurements. `--strings` names the file with the texts of `l10n(…)`, in UTF-8 or UTF-16; without it a test sees the keys, unless a `Localizable.strings` lies in the folder of the screen or up to three folders above. Use `--fixture` and `--element` with `--shot` separately from `--test`.
 
 `--shot` draws without a window and saves a PNG. The steps before it go through GPUI's event dispatch in order:
 

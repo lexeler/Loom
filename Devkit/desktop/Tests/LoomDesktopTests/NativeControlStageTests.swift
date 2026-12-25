@@ -99,6 +99,23 @@ final class NativeControlStageTests: XCTestCase {
         XCTAssertEqual(view.focusedFieldId, "city")
     }
 
+    func testAClickReachesAViewAboveNativesAndNotTheHostedControlUnderIt() throws {
+        for (cover, taps) in [("", 0), (".aboveNatives()", 1)] {
+            let (view, _) = try show("""
+            state name = ""
+            state taps = 0
+            ZStack {
+                TextField("Name", text: $name).frame(width: 200, height: 80).id("name")
+                Rect().fill("#336699").frame(width: 100, height: 40).onTap { taps = taps + 1 }\(cover)
+            }
+            """, context(hosted: Input()))
+            for _ in 0..<2 { frame(Float(size.width), Float(size.height), 1, LoomHostClock.now) }
+            stage.screen.down(CGPoint(x: 100, y: 40), button: 0, clicks: 1, modifiers: 0)
+            stage.screen.up(CGPoint(x: 100, y: 40), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(view.runtime.value(of: "taps"), .int(taps), cover)
+        }
+    }
+
     func testTheScreenReaderFindsTheFieldOnlyOnce() throws {
         let (view, screen) = try show(source, context(hosted: Input()))
         XCTAssertEqual(screen.accessNodes().map(\.label), ["City"])

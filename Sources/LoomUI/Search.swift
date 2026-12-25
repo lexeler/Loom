@@ -539,7 +539,7 @@ public final class LoomSearchField: LoomSearchEditor {
 
 extension LoomView {
     func searchField(at p: CGPoint) -> LoomSearchField? {
-        guard searchFieldControls > 0, let e = hit(runtime.root, p, { $0.kind == .searchField })?.0 else { return nil }
+        guard searchFieldControls > 0, let e = uncoveredControl(.searchField, at: p) else { return nil }
         return (natives[ObjectIdentifier(e)] as? LoomSearchFieldControl)?.search
     }
 

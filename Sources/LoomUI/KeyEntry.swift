@@ -7,7 +7,7 @@ extension LoomView {
     }
 
     func keyEntry(at p: CGPoint) -> KeyEntryLayer? {
-        guard renderer.keyEntriesCount > 0, let e = hit(runtime.root, p, { $0.kind == .keyEntry })?.0 else { return nil }
+        guard renderer.keyEntriesCount > 0, let e = uncoveredControl(.keyEntry, at: p) else { return nil }
         return e.renderObject as? KeyEntryLayer
     }
 

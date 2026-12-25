@@ -3,7 +3,8 @@
 mod colors;
 mod frames;
 mod gif;
-mod large;
+mod heif;
+mod jpeg;
 mod large_png;
 mod process;
 mod resample;
@@ -25,7 +26,7 @@ use colors::Colors;
 use flate2::read::GzDecoder;
 use frames::Frames;
 use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
-use large::LargePhoto;
+use jpeg::Jpeg;
 use safer_ffi::{prelude::*, slice};
 use std::{
     cell::RefCell,
@@ -156,8 +157,12 @@ impl Media {
         if data.starts_with(b"\x1aE\xdf\xa3") {
             return video::decode(data, "matroska", "libvpx-vp9");
         }
-        if data.get(4..8) == Some(b"ftyp") {
-            return video::decode(data, "mov", "h264");
+        if matches!(data.get(4..8), Some(b"ftyp" | b"wide" | b"mdat" | b"moov")) {
+            return refusing(if heif::is_picture(data) {
+                heif::decode(data)
+            } else {
+                video::film(data)
+            });
         }
         let mut limits = Limits::default();
         limits.max_image_width = Some(MAX_EDGE);
@@ -176,7 +181,8 @@ impl Media {
                 decoder.set_limits(limits).ok()?;
                 Self::photo(decoder)
             }
-            ImageFormat::Png | ImageFormat::Jpeg => {
+            ImageFormat::Jpeg => Self::photo(Jpeg::new(data)?),
+            ImageFormat::Png => {
                 let mut reader = ImageReader::with_format(Cursor::new(data), format);
                 reader.limits(limits);
                 let decoder = reader.into_decoder().ok().filter(|decoder| {
@@ -185,9 +191,7 @@ impl Media {
                 });
                 match decoder {
                     Some(decoder) => Self::photo(decoder),
-                    None if format == ImageFormat::Jpeg => Self::photo(LargePhoto::new(data)?),
-                    None if format == ImageFormat::Png => large_png::decode(data),
-                    None => None,
+                    None => large_png::decode(data),
                 }
             }
             _ => None,
@@ -371,8 +375,8 @@ thread_local! {
     static REFUSAL: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-fn refusing(sticker: Result<Media, String>) -> Option<Media> {
-    sticker.map_err(|reason| REFUSAL.set(Some(reason))).ok()
+fn refusing(opened: Result<Media, String>) -> Option<Media> {
+    opened.map_err(|reason| REFUSAL.set(Some(reason))).ok()
 }
 
 pub fn loom_media_refusal() -> Option<String> {
@@ -406,7 +410,11 @@ pub fn loom_media_open_path(utf8: slice::Ref<'_, u8>) -> u64 {
         let path = std::str::from_utf8(&utf8).ok()?;
         let file = File::open(path).ok()?;
         let meta = file.metadata().ok()?;
-        if !meta.is_file() || meta.len() > MAX_INPUT as u64 {
+        if !meta.is_file() {
+            return None;
+        }
+        if meta.len() > MAX_INPUT as u64 {
+            REFUSAL.set(Some("larger than 32 MiB".into()));
             return None;
         }
         let data = read_bounded_with_hint(file, MAX_INPUT, meta.len() as usize)?;

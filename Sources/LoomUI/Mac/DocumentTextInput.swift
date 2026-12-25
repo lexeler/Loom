@@ -1231,7 +1231,7 @@ final class LoomTokenAccessibility: NSAccessibilityElement {
 
 extension LoomView {
     func tokenField(at p: CGPoint) -> LoomTokenizedView? {
-        guard tokenFieldControls > 0, let e = hit(runtime.root, p, { $0.kind == .tokenField })?.0 else { return nil }
+        guard tokenFieldControls > 0, let e = uncoveredControl(.tokenField, at: p) else { return nil }
         return (natives[ObjectIdentifier(e)] as? LoomTokenFieldControl)?.field
     }
 
