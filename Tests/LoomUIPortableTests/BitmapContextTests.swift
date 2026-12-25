@@ -124,5 +124,96 @@ final class BitmapContextTests: XCTestCase {
         XCTAssertEqual([image.bytes(0, 0), image.bytes(1, 0)], [SIMD4(0, 102, 255, 255), .zero])
         XCTAssertNil(LoomRasterSpace.context(width: 0, height: 4))
     }
+
+    private func picture(_ rows: [[SIMD4<UInt8>]]) throws -> LoomPixelImage {
+        try XCTUnwrap(LoomPixelGrid(width: rows[0].count, height: rows.count, bytesPerRow: rows[0].count * 4, pixels: rows.joined().flatMap { [$0.x, $0.y, $0.z, $0.w] }).image)
+    }
+
+    private func colors(_ context: LoomDrawingContext) throws -> [[SIMD4<UInt8>]] {
+        let grid = try XCTUnwrap(context.makeImage().flatMap { LoomPixelGrid($0) })
+        return (0 ..< grid.height).map { y in (0 ..< grid.width).map { grid.bytes($0, y) } }
+    }
+
+    private let blue = SIMD4<UInt8>(255, 0, 0, 255), green = SIMD4<UInt8>(0, 255, 0, 255), red = SIMD4<UInt8>(0, 0, 255, 255), none = SIMD4<UInt8>.zero
+
+    func testClearEmptiesOnlyItsRectInTheMovedAndScaledSpace() throws {
+        let context = try context()
+        context.fill(page)
+        context.saveGState()
+        context.translateBy(x: 2, y: 1)
+        context.scaleBy(x: 2, y: 1)
+        context.clear(CGRect(x: 0, y: 0, width: 1.25, height: 1))
+        context.restoreGState()
+        let all = full(1, 1, 1, 1, 1, 1, 1, 1)
+        XCTAssertEqual(try alphas(context), [all, all, [255, 255, 0, 0, 128, 255, 255, 255], all])
+    }
+
+    func testClearStaysInsideTheClip() throws {
+        let row = try filled(1) { $0.fill(page); $0.clip(to: [CGRect(x: 1, y: 0, width: 2, height: 1), CGRect(x: 4, y: 0, width: 1.5, height: 1)]); $0.clear(page); $0.clip(to: .zero) }
+        XCTAssertEqual(row, [[255, 0, 0, 255, 0, 128, 255, 255]])
+    }
+
+    func testClearLooksAtNeitherTheColorNorTheBlendMode() throws {
+        let context = try context(1)
+        context.fill(page)
+        context.setFillColor(LoomColor(red: 1, green: 0, blue: 0, alpha: 0.5))
+        context.setBlendMode(.destinationIn)
+        context.clear(CGRect(x: 0, y: 0, width: 3, height: 1))
+        XCTAssertEqual(try alphas(context), [full(0, 0, 0, 1, 1, 1, 1, 1)])
+    }
+
+    func testAPictureStandsUprightAndTurnsOverInAFlippedSpace() throws {
+        let image = try picture([[blue, green], [red, none]])
+        let upright = try context(2)
+        upright.draw(image, in: CGRect(x: 1, y: 0, width: 2, height: 2))
+        XCTAssertEqual(try colors(upright).map { Array($0[0 ..< 4]) }, [[none, blue, green, none], [none, red, none, none]])
+        let flipped = try context(2)
+        flipped.translateBy(x: 0, y: 2)
+        flipped.scaleBy(x: 1, y: -1)
+        flipped.draw(image, in: CGRect(x: 1, y: 0, width: 2, height: 2))
+        XCTAssertEqual(try colors(flipped).map { Array($0[0 ..< 4]) }, [[none, red, none, none], [none, blue, green, none]])
+    }
+
+    func testAPictureKeepsWhatLiesUnderItAndStaysInsideTheClip() throws {
+        let context = try context(1), half = SIMD4<UInt8>(0, 0, 128, 128)
+        context.setFillColor(LoomColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 2, height: 1))
+        context.clip(to: CGRect(x: 1, y: 0, width: 2, height: 1))
+        context.draw(try picture([[half, half, half, half]]), in: CGRect(x: 0, y: 0, width: 4, height: 1))
+        XCTAssertEqual(try colors(context)[0][0 ..< 4], [blue, SIMD4(127, 0, 128, 255), half, none])
+    }
+
+    func testACropShowsThePartOfThePictureThatLiesInTheContext() throws {
+        let image = try picture([[blue, blue, blue], [blue, green, red], [blue, blue, blue]])
+        let part = try XCTUnwrap(LoomRaster.image(in: CGRect(x: 0, y: 0, width: 2, height: 1), scale: 1, flipped: false) { context in
+            context.clear(CGRect(x: 0, y: 0, width: 2, height: 1))
+            context.interpolationQuality = .high
+            context.setBlendMode(.normal)
+            context.draw(image, in: CGRect(x: -1, y: -1, width: 3, height: 3))
+        })
+        let grid = try XCTUnwrap(LoomPixelGrid(part))
+        XCTAssertEqual([grid.width, grid.height], [2, 1])
+        XCTAssertEqual([grid.bytes(0, 0), grid.bytes(1, 0)], [green, red])
+    }
+
+    func testTheQualityAndTheBlendModeBelongToTheSavedState() throws {
+        let context = try context(1), image = try picture([[blue, red]]), wide = CGRect(x: 0, y: 0, width: 8, height: 1)
+        XCTAssertEqual(context.interpolationQuality, .automatic)
+        context.saveGState()
+        context.interpolationQuality = .none
+        context.setBlendMode(.copy)
+        context.draw(image, in: wide)
+        XCTAssertEqual(try colors(context)[0], [blue, blue, blue, blue, red, red, red, red])
+        context.setFillColor(LoomColor(red: 0, green: 0, blue: 0, alpha: 0))
+        context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        XCTAssertEqual(try colors(context)[0][0], none)
+        context.restoreGState()
+        XCTAssertEqual(context.interpolationQuality, .automatic)
+        context.setFillColor(LoomColor(red: 0, green: 0, blue: 0, alpha: 0))
+        context.fill(wide)
+        XCTAssertEqual(try colors(context)[0][1], blue)
+        context.draw(image, in: wide)
+        XCTAssertNotEqual(try colors(context)[0][3], blue)
+    }
 }
 #endif

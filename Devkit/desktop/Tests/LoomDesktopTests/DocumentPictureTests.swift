@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
@@ -136,7 +136,7 @@ final class DocumentPictureTests: XCTestCase {
     }
 
     func testADocumentBecomesAPicture() throws {
-        let stamp = try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: (0 ..< 4).flatMap { _ in [255, 0, 0, 255] as [UInt8] }))
+        let stamp = try XCTUnwrap(LoomPixelImage.made(width: 2, height: 2, bytesPerRow: 8, pixels: (0 ..< 4).flatMap { _ in [255, 0, 0, 255] as [UInt8] }))
         let source = "ZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 20, height: 20); Path(\"M0 0h1v1h-1zM20 0h20v10h-20zM39 19h1v1h-1z\").fill(\"#00ff00\").frame(width: 40, height: 20); Image(\"stamp\").frame(width: 10, height: 10).offset(x: 30, y: 10) }.frame(width: 40, height: 20)"
         let image = try XCTUnwrap(ink(source, images: ["stamp": stamp]).renderedImage(scale: 2))
         XCTAssertEqual([image.width, image.height], [80, 40])

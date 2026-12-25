@@ -204,6 +204,8 @@ final class PortableMenuPanelTests: XCTestCase {
                           rim: rim, shadow: shadow, glassHostsContent: false, rasterizesVeil: false)
         }
         XCTAssertEqual(menu(.glass).backdrop, .blur, "without system glass the panel blurs, as on the Mac")
+        XCTAssertEqual(menu(.glass).materialView?.backgroundColor.alpha, 1, "nothing shows through a menu that can't blur")
+        XCTAssertNil(menu(.veil).materialView)
         XCTAssertTrue(menu(.veil, rim: false).paintedOverlays.isEmpty)
         XCTAssertEqual(menu(.veil).paintedOverlays.compactMap { $0.borderColor?.alpha }, [0.1, 0.85])
         let soft = try part(menu(.veil, rim: false, shadow: .menu), 0), glass = try part(menu(.veil, rim: false, shadow: .glassMenu), 0)

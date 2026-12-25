@@ -320,7 +320,7 @@ final class Environment: LoomEnvironment {
             let base = String(key.dropLast("_other".count))
             template = strings[base + (count.magnitude == 1 ? "_one" : "_other")] ?? strings[key] ?? strings[base + "_countable"]
         } else {
-            template = count.flatMap({ strings[key + ($0 == 1 ? "_one" : "_other")] ?? strings[key + "_countable"] }) ?? strings[key]
+            template = strings[key] ?? count.flatMap { strings[key + ($0 == 1 ? "_one" : "_other")] ?? strings[key + "_countable"] }
         }
         return template.flatMap { VM.fill($0, args.map(\.text)) }
     }

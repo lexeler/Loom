@@ -68,7 +68,7 @@ def main() -> None:
         )
         (root / "gpui/Cargo.toml").write_text(
             '[package]\nname = "loom-gpui"\nversion = "0.1.0"\nedition = "2024"\n'
-            "[features]\ncapture = []\ndesktop = []\n"
+            "[features]\ncapture = []\ndesktop = []\npipewire-camera = []\n"
         )
         (root / "webkit/src/main.rs").write_text("fn main() {}\n")
         (root / "webkit/Cargo.toml").write_text(
