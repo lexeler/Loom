@@ -653,6 +653,22 @@ final class CardTests: XCTestCase {
         }
     }
 
+    func testTheTypeFocusOfAModalComesBeforeItsFirstField() throws {
+        for (meta, focused) in [("\"search\"", "search"), ("\"off\"", "first"), ("\"missing\"", "first"), ("\"search\"\nmeta autoFocus = false", "")] {
+            _ = try openModal("""
+            meta typeFocus = \(meta)
+            state text = ""
+            VStack {
+                TextField("First", text: $text).id("first")
+                TextField("Off", text: $text).id("off").disabled(true)
+                SearchField("Find", text: $text).id("search")
+                Text(focusedField)
+            }
+            """)
+            XCTAssertEqual(top?.runtime.value(of: "$focusedField"), .string(focused), meta)
+        }
+    }
+
     func testAModalFocusesOnlyOnce() throws {
         _ = try openModal("state text = \"\"\nTextField(\"Text\", text: $text).id(\"field\")")
         XCTAssertEqual(top?.holdsKeyboard, true)

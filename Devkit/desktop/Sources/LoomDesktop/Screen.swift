@@ -680,7 +680,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if let wanted = wantedFocus, hasKeyboard() {
             wantedFocus = nil
-            if wanted.id != nil || !holdsKeyboard, focusField(wanted.id, selectAll: wanted.selectAll) { root = layout(in: size) }
+            if wanted.id == nil ? focusFirstField() : focusField(wanted.id, selectAll: wanted.selectAll) { root = layout(in: size) }
         }
         if !wantedShakes.isEmpty {
             let wanted = wantedShakes
@@ -3997,19 +3997,24 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if wantedFocus == nil { wantedFocus = (nil, false) }
     }
 
+    private func focusFirstField() -> Bool {
+        guard !holdsKeyboard else { return false }
+        return meta("typeFocus")?.asString.map { focusField($0, selectAll: false, reveals: false) } == true || focusField(nil, selectAll: false, reveals: false)
+    }
+
     func endEditing() {
         wantedFocus = nil
         leaving = painter.field
         loom_host_redraw()
     }
 
-    private func focusField(_ id: String?, selectAll: Bool) -> Bool {
+    private func focusField(_ id: String?, selectAll: Bool, reveals: Bool = true) -> Bool {
         var found: Element?
         forEachVisibleField(pickers: true) { e in
             if found == nil, !e.style.disabled, id == nil || Self.chain(e).contains(where: { $0.style.id == id }) { found = e }
         }
         guard let found, hasKeyboard() else { return false }
-        if id != nil { unrevealed = found }
+        if reveals { unrevealed = found }
         if found.kind == .timePicker {
             if painter.timeEntry?.element !== found { blurAll() }
             focus(found, field: 0)
