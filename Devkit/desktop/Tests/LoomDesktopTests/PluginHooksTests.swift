@@ -273,21 +273,57 @@ final class PluginHooksTests: XCTestCase {
         prepareDesktopText()
         let probe = Probe()
         let view = try show(Self.shapes, probe)
-        XCTAssertFalse(pluginTakesText(0, "w"))
+        XCTAssertFalse(pluginTakesText(0, "w", session: 0))
         XCTAssertFalse(stage.pluginsTakeKey("w", modifiers: 0, down: false))
         XCTAssertEqual(probe.log, ["down w", "up w"])
         probe.eats = ["key"]
-        XCTAssertTrue(pluginTakesText(0, "W"))
-        XCTAssertTrue(pluginTakesText(Screen.repeatedText, "w"))
-        for (kind, text) in [(0, "ab"), (1, "w"), (0, "")] as [(UInt32, String)] { XCTAssertFalse(pluginTakesText(kind, text)) }
+        XCTAssertTrue(pluginTakesText(0, "W", session: 0))
+        XCTAssertTrue(pluginTakesText(Screen.repeatedText, "w", session: 0))
+        for (kind, text) in [(0, "ab"), (1, "w"), (0, "")] as [(UInt32, String)] { XCTAssertFalse(pluginTakesText(kind, text, session: 0)) }
+        XCTAssertFalse(pluginTakesText(0, "w", session: 7))
         XCTAssertEqual(probe.log.count, 4)
         let editor = LoomTypesetEditor()
         editor.attach(to: view)
         for kind: UInt32 in 1...2 { mouse(kind, 60, 200, 0, 1, 0) }
         settle()
         XCTAssertTrue(stage.isTyping)
-        XCTAssertFalse(pluginTakesText(0, "w"))
+        XCTAssertFalse(pluginTakesText(0, "w", session: 0))
         XCTAssertEqual(probe.log.count, 4)
+    }
+
+    private final class Page: LoomHostView, PaintedPane {
+        var picture: UInt32?
+        let cursor: UInt32 = 0
+        var text: PaneText? = PaneText(caret: CGRect(x: 0, y: 0, width: 1, height: 16), fontSize: 12, ink: Ink(0, 0, 0, 1), paper: Ink(1, 1, 1, 1), isSecret: false, composed: "")
+        var edits: [PaneEdit] = []
+        func edit(_ change: PaneEdit) { edits.append(change) }
+        func place(_: CGRect, clip _: CGRect, in _: UInt32) {}
+        func unplace() {}
+        func takeFocus(step _: Int32) {}
+        func focusChanged(_: Bool) {}
+        func mouse(_: UInt32, at _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32) {}
+        func scroll(at _: CGPoint, dx _: Double, dy _: Double, modifiers _: UInt32) {}
+    }
+
+    func testAPaneThatHasTheFocusKeepsItsKeysFromAPlugin() throws {
+        let probe = Probe(), page = Page(frame: CGRect(x: 230, y: 20, width: 100, height: 100))
+        probe.eats = ["key"]
+        _ = try show(Self.list, probe)
+        window.root.addSubview(page)
+        settle()
+        window.makeFirstResponder(page)
+        settle()
+        for down in [true, false] { XCTAssertFalse(stage.pluginsTakeKey("w", modifiers: 0, down: down)) }
+        XCTAssertFalse(pluginTakesText(0, "w", session: 0))
+        try press("left")
+        XCTAssertTrue(stage.publishText(on: stage.screen))
+        XCTAssertTrue(stage.takesText(0, session: Screen.nextSession() - 1, text: "w"))
+        XCTAssertEqual(page.edits, [.insert("w")])
+        XCTAssertEqual(probe.log, [])
+        window.makeFirstResponder(nil)
+        settle()
+        try press("left")
+        XCTAssertEqual(probe.log, ["down left"])
     }
 
     func testTheHandlersOfTheWindowComeBeforeAPlugin() throws {

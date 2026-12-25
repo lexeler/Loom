@@ -1173,7 +1173,7 @@ final class DesktopStage: LoomWindowSystem {
     private func cardTakesKey(_ name: String) -> Bool { Desktop.card.map { $0.hasKeys || name == "escape" } ?? false }
 
     func pluginsTakeKey(_ name: String, modifiers: UInt32, down: Bool) -> Bool {
-        guard !down || !isTyping && !cardTakesKey(name), Desktop.screen?.showsMenu != true, let view = keyView, view.hasPlugins, let event = keyEvent(name, modifiers: modifiers, kind: down ? .keyDown : .keyUp) else { return false }
+        guard !(window.focusTarget is PlacedPane), !down || !isTyping && !cardTakesKey(name), Desktop.screen?.showsMenu != true, let view = keyView, view.hasPlugins, let event = keyEvent(name, modifiers: modifiers, kind: down ? .keyDown : .keyUp) else { return false }
         return view.pluginTakesKey(event, down: down)
     }
 
