@@ -1,7 +1,7 @@
 import Foundation
 import LoomGeometry
 
-struct Area {
+struct Area: Equatable {
     static let nowhere = Area(left: .infinity, top: .infinity, right: -.infinity, bottom: -.infinity)
     static let everywhere = Area(left: -.infinity, top: -.infinity, right: .infinity, bottom: .infinity)
 
@@ -22,6 +22,8 @@ struct Area {
     var isEmpty: Bool { !(width > 0 && height > 0) }
     var rect: CGRect { CGRect(x: left, y: top, width: width, height: height) }
 
+    func moved(_ dx: Double, _ dy: Double) -> Area { Area(left: left + dx, top: top + dy, right: right + dx, bottom: bottom + dy) }
+
     func isInside(_ o: Area) -> Bool { left >= o.left && top >= o.top && right <= o.right && bottom <= o.bottom }
 
     func touches(_ o: Area, within margin: Double = 0) -> Bool {
@@ -30,6 +32,10 @@ struct Area {
 
     func widened(to step: Double) -> Area {
         Area(left: (left / step).rounded(.down) * step, top: (top / step).rounded(.down) * step, right: (right / step).rounded(.up) * step, bottom: (bottom / step).rounded(.up) * step)
+    }
+
+    func wider(_ margin: Double) -> Area {
+        Area(left: left - margin, top: top - margin, right: right + margin, bottom: bottom + margin)
     }
 
     func shared(_ o: Area) -> Area {

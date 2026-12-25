@@ -169,7 +169,8 @@ final class NativeSlotRegistryTests: XCTestCase {
         let space = try XCTUnwrap(LoomColorSpace(name: LoomColorSpace.sRGB))
         layer.mount(in: host)
         layer.update(element, size: size, scale: 2, space: space, theme: .light)
-        XCTAssertTrue(layer.mountLayer === artwork.nativeContent)
+        let content: LoomNativeContentProvider = artwork
+        XCTAssertTrue(layer.mountLayer === content.nativeContent)
         XCTAssertTrue(artwork.host === host)
         XCTAssertEqual(layer.mountLayer.frame.size, size)
         XCTAssertEqual(artwork.source, "video")

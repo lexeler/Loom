@@ -114,7 +114,7 @@ open class ScrollView: LoomHostView {
     }
 
     private func takesWheel(_ event: LoomInputEvent) -> Bool {
-        guard let superview, !isHiddenOrHasHiddenAncestor, let hit = superview.hitTest(superview.convert(event.locationInWindow, from: nil)), hit.isDescendant(of: self) else { return false }
+        guard !isHiddenOrHasHiddenAncestor, let hit = window?.root.hitTest(event.locationInWindow), hit.isDescendant(of: self) else { return false }
         return scrolls(event)
     }
 }

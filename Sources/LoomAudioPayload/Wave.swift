@@ -107,14 +107,14 @@ private struct WaveFormat {
             let start = audio.lowerBound - data.startIndex
             let bytes = data.span.extracting(start..<(start + audio.count))
             switch width {
-            case 1: valid = fill(&samples) { UInt64(bytes[$0]) }
-            case 2: valid = fill(&samples) { UInt64(LoomWireBytes.u16(bytes, at: $0)) }
-            case 3: valid = fill(&samples) { UInt64(LoomWireBytes.u16(bytes, at: $0)) | UInt64(bytes[$0 + 2]) << 16 }
-            case 4: valid = fill(&samples) { UInt64(LoomWireBytes.u32(bytes, at: $0)) }
-            default: valid = fill(&samples) { UInt64(LoomWireBytes.u32(bytes, at: $0)) | UInt64(LoomWireBytes.u32(bytes, at: $0 + 4)) << 32 }
+            case 1: valid = fill(&samples, width: 1) { UInt64(bytes[$0]) }
+            case 2: valid = fill(&samples, width: 2) { UInt64(LoomWireBytes.u16(bytes, at: $0)) }
+            case 3: valid = fill(&samples, width: 3) { UInt64(LoomWireBytes.u16(bytes, at: $0)) | UInt64(bytes[$0 + 2]) << 16 }
+            case 4: valid = fill(&samples, width: 4) { UInt64(LoomWireBytes.u32(bytes, at: $0)) }
+            default: valid = fill(&samples, width: 8) { UInt64(LoomWireBytes.u32(bytes, at: $0)) | UInt64(LoomWireBytes.u32(bytes, at: $0 + 4)) << 32 }
             }
         } else {
-            valid = fill(&samples) { offset in
+            valid = fill(&samples, width: width) { offset in
                 (0..<width).reduce(0) { $0 | UInt64(data[audio.lowerBound + offset + $1]) << ($1 * 8) }
             }
         }
@@ -123,13 +123,20 @@ private struct WaveFormat {
     }
 
     @inline(__always)
-    private func fill(_ samples: inout [Float], word: (Int) -> UInt64) -> Bool {
+    private func fill(_ samples: inout [Float], width: Int, word: (Int) -> UInt64) -> Bool {
+        floatingPoint ? fill(&samples, width: width, floatingPoint: true, word: word)
+            : fill(&samples, width: width, floatingPoint: false, word: word)
+    }
+
+    @inline(__always)
+    private func fill(_ samples: inout [Float], width: Int, floatingPoint: Bool, word: (Int) -> UInt64) -> Bool {
         let frames = samples.count / channels, stride = channels * width
         var valid = true
         for channel in 0..<channels {
+            let first = channel &* width, plane = channel &* frames
             for frame in 0..<frames {
-                let (sample, fits) = convert(word(frame &* stride &+ channel &* width))
-                samples[channel &* frames &+ frame] = sample
+                let (sample, fits) = convert(word(first &+ frame &* stride), width: width, floatingPoint: floatingPoint)
+                samples[plane &+ frame] = sample
                 valid = fits && valid
             }
         }
@@ -137,7 +144,7 @@ private struct WaveFormat {
     }
 
     @inline(__always)
-    private func convert(_ word: UInt64) -> (sample: Float, valid: Bool) {
+    private func convert(_ word: UInt64, width: Int, floatingPoint: Bool) -> (sample: Float, valid: Bool) {
         if floatingPoint {
             let value = width == 4 ? Double(Float(bitPattern: UInt32(truncatingIfNeeded: word))) : Double(bitPattern: word)
             return (Float(value), abs(value) <= Double(LoomAudioPayload.maxAmplitude))

@@ -2,12 +2,14 @@ mod below;
 mod flat;
 mod lens;
 mod panel;
+mod sprite;
 mod still;
 mod stretch;
 
 pub(super) use below::{mix_below, paint_below};
 pub(in crate::desktop) use below::{Look, Place, Texels};
 pub(super) use flat::{cut_corners, flatten};
+use still::EDGE_CELLS;
 use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, layer, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
     blend::{self, Blend, Tint},
@@ -15,8 +17,9 @@ use crate::desktop::{
     passes,
     shade::{Content, Kind, Shade},
     shader,
+    shader_code::in_parts,
     text::{self, Mark, finite},
-    turn::{MAX_CLIPS, Turned},
+    turn::{MAX_CLIPS, Placement, Turned},
     window::loom_host_redraw,
 };
 use gpui::{BgraImage, Bounds, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
@@ -24,13 +27,57 @@ use safer_ffi::prelude::*;
 use std::{
     array::from_fn,
     collections::{HashMap, hash_map::Entry},
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{BuildHasherDefault, Hasher},
     rc::Rc,
     sync::{Arc, LazyLock},
     time::Duration,
 };
+
+#[derive(Default)]
+struct FastHash(u64);
+
+fn mix_word(hash: u64, word: u64) -> u64 {
+    (hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95)
+}
+
+impl Hasher for FastHash {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = self.0;
+        let (blocks, rest) = bytes.as_chunks::<32>();
+        if !blocks.is_empty() {
+            let mut lanes = [hash; 4];
+            for block in blocks {
+                for (lane, word) in lanes.iter_mut().zip(block.as_chunks::<8>().0) {
+                    *lane = mix_word(*lane, u64::from_le_bytes(*word));
+                }
+            }
+            hash = lanes.into_iter().fold(hash, mix_word);
+        }
+        let (words, tail) = rest.as_chunks::<8>();
+        for word in words {
+            hash = mix_word(hash, u64::from_le_bytes(*word));
+        }
+        let mut last = [0; 8];
+        last[..tail.len()].copy_from_slice(tail);
+        self.0 = mix_word(hash, u64::from_le_bytes(last) ^ (bytes.len() as u64) << 56);
+    }
+
+    fn write_usize(&mut self, value: usize) {
+        self.0 = mix_word(self.0, value as u64);
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.0 = mix_word(self.0, u64::from(value));
+    }
+
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHash>>;
 use tiny_skia::{
-    Color, FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin, LinearGradient, Mask, Paint, PathBuilder, Pattern, Pixmap, PixmapRef, Point, Rect, Shader, SpreadMode,
+    Color, FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin, LinearGradient, Mask, Paint, PathBuilder, Pattern, Pixmap, PixmapPaint, PixmapRef, Point, Rect, Shader, SpreadMode,
     Stroke, StrokeDash, Transform,
 };
 
@@ -41,8 +88,10 @@ const MAX_SIDE: f32 = 1024.;
 const MIN_SIGMA: f32 = 0.25;
 const MAX_PARTS: usize = 4096;
 const SHADOW_AREA: usize = 1 << 20;
+const TAPS: [[f32; 2]; 4] = [[0.125, 0.375], [-0.125, -0.375], [0.375, -0.125], [-0.375, 0.125]];
 const MAX_TURNED_SIDE: f32 = 4096.;
 const MAX_TURNED_AREA: f32 = 8_388_608.;
+const PARALLEL_AREA: u32 = 65_536;
 const BOUNDLESS: f32 = 65_536.;
 const FAR: f32 = 1e5;
 const STILL_AREA: f32 = 4. * MAX_SIDE * MAX_SIDE;
@@ -126,14 +175,17 @@ pub(super) struct Layers {
     open: Vec<Capture>,
     lenses: lens::Lenses,
     drawn: Vec<Drawn>,
-    held: HashMap<Vec<u32>, Held<Arc<RenderImage>>>,
-    turned: HashMap<Vec<u32>, Held<(u64, Rc<EffectImage>)>>,
-    canvases: HashMap<Vec<u32>, Canvas>,
+    held: FastMap<Vec<u32>, Held<Arc<RenderImage>>>,
+    turned: FastMap<Vec<u32>, Held<(u64, Rc<EffectImage>)>>,
+    canvases: FastMap<Vec<u32>, Canvas>,
+    flats: FastMap<Vec<u32>, still::Flat>,
     is_moving: bool,
     sources: Sources,
     glyphs: Glyphs,
+    sprites: sprite::Sprites,
     panels: panel::Panels,
     clips: Vec<(Bounds<Pixels>, [f32; 4])>,
+    depth: Option<[f32; 3]>,
     passes: Vec<f32>,
     fill_pixels: usize,
     flat_pixels: usize,
@@ -212,6 +264,10 @@ impl Layers {
         }
     }
 
+    pub(super) fn forget_glyphs(&mut self) {
+        self.glyphs.clear();
+    }
+
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(Arc<RenderImage>)) {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.image);
@@ -219,8 +275,10 @@ impl Layers {
         self.lenses.sweep();
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
         self.canvases.retain(|_, canvas| std::mem::take(&mut canvas.used));
+        self.flats.retain(|_, flat| std::mem::take(&mut flat.used));
         self.sources.sweep();
         self.glyphs.retain(|_, glyph| std::mem::take(&mut glyph.used));
+        self.sprites.sweep();
     }
 }
 
@@ -557,9 +615,9 @@ impl Group {
                     ink.sign(key);
                 }
                 Part::Turned(turned) => {
-                    let (id, t) = (turned.id, turned.place);
+                    let id = turned.id;
                     key.extend([7, id as u32, (id >> 32) as u32]);
-                    key.extend([t.sx, t.kx, t.ky, t.sy, t.tx - left, t.ty - top].map(f32::to_bits));
+                    key.extend(turned.place.moved(-left, -top).bits());
                     key.extend([turned.opacity.to_bits(), turned.clips.len() as u32]);
                     for (clip, radii) in &turned.clips {
                         place(clip, key);
@@ -567,10 +625,7 @@ impl Group {
                     }
                 }
                 Part::Glyph { origin, params, color } => {
-                    let mut hash = DefaultHasher::new();
-                    (params.font_id, params.glyph_id).hash(&mut hash);
-                    let hash = hash.finish();
-                    key.extend([4, hash as u32, (hash >> 32) as u32, f32::from(params.font_size).to_bits()]);
+                    key.extend([4, params.font_id.0 as u32, params.glyph_id.0, f32::from(params.font_size).to_bits()]);
                     key.extend([grid(origin[0] - left), grid(origin[1] - top), u32::from(Rgba::from(*color))]);
                 }
             }
@@ -588,6 +643,10 @@ impl Group {
     }
 
     fn draw_sized(&self, size: [u32; 2], resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
+        self.draw_within(&[], size, resolution, drawn, sources, glyphs, detailed)
+    }
+
+    fn draw_within(&self, cells: &[[i32; 4]], size: [u32; 2], resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
         if self.mixed_area(resolution) > MIXED_AREA {
             return None;
         }
@@ -597,12 +656,14 @@ impl Group {
         let [x, y] = self.start.unwrap_or_default();
         let view = Transform::from_row(sx, 0., 0., sy, -left * sx - x as f32, -top * sy - y as f32);
         let near = self.start.map(|_| rect(left + (x - 1) as f32 / sx, top + (y - 1) as f32 / sy, (size[0] + 2) as f32 / sx, (size[1] + 2) as f32 / sy));
+        let areas: Vec<_> = cells.iter().map(|[l, t, r, b]| rect(left + (l - EDGE_CELLS) as f32 / sx, top + (t - EDGE_CELLS) as f32 / sy, (r - l + 2 * EDGE_CELLS) as f32 / sx, (b - t + 2 * EDGE_CELLS) as f32 / sy)).collect();
+        let is_far = |area: &Bounds<Pixels>| near.is_some_and(|near| !near.intersects(area)) || !cells.is_empty() && !areas.iter().any(|near| near.intersects(area));
         let mut mask: Option<(Bounds<Pixels>, Mask)> = None;
         let mut kept: Vec<Pixmap> = Vec::new();
         let is_sharp = self.is_sharp && resolution > 0.;
         let place = |bounds: &Bounds<Pixels>| if is_sharp { as_painted(*bounds, resolution) } else { *bounds };
         for ((clip, part), area) in self.parts.iter().zip(&self.areas) {
-            if near.is_some_and(|near| !near.intersects(area)) && !matches!(part, Part::Layer(..)) {
+            if is_far(area) && !matches!(part, Part::Layer(..)) {
                 continue;
             }
             let clip = &if is_sharp { layer::whole_pixels(*clip, resolution) } else { *clip };
@@ -652,7 +713,7 @@ impl Group {
                     let reach = blur::REACH * sigma;
                     let place = [area[0] - reach, area[1] - reach, area[2] + reach, area[3] + reach];
                     let is_stamped = sources.shadow([area[2] - area[0], area[3] - area[1]], sides(radii), *sigma, *color, resolution, |map_of_shadow| {
-                        stamp(&mut map, map_of_shadow, place, place, [0.; 4], 1., view, mask);
+                        stamp(&mut map, map_of_shadow, place, place, [0.; 4], 1., view, mask, cells);
                     });
                     if !is_stamped {
                         let mut path = PathBuilder::new();
@@ -667,11 +728,11 @@ impl Group {
                     let most = if detailed { (side as u32).clamp(blur::SOURCE_SIDE, MAX_TURNED_SIDE as u32).next_power_of_two() } else { blur::SOURCE_SIDE };
                     let source = source(sources, data, most)?;
                     let area = edges(&bounds.intersect(image));
-                    stamp(&mut map, source, edges(image), area, sides(radii), *opacity, view, mask);
+                    stamp(&mut map, source, edges(image), area, sides(radii), *opacity, view, mask, cells);
                 }
                 Part::Blend(blend, bounds, radii, ink) => {
                     let [l, t, r, b] = edges(bounds);
-                    let place = Bounds { origin: point((l - left) * sx, (t - top) * sy), size: gpui::size((r - l) * sx, (b - t) * sy) };
+                    let place = Bounds { origin: point((l - left) * sx - x as f32, (t - top) * sy - y as f32), size: gpui::size((r - l) * sx, (b - t) * sy) };
                     let radii = radii.clamp_radii_for_quad_size(bounds.size).map(|radius| f32::from(*radius) * resolution);
                     let look = match ink {
                         Ink::Solid(color) => blend.look(place, radii, 0., &[(0., *color)]),
@@ -692,9 +753,6 @@ impl Group {
                 }
                 Part::Turned(turned) => {
                     let (EffectContents::Pixels(pixels), [width, height]) = (&turned.picture.contents, turned.picture.texture.size) else { return None };
-                    let shader = Pattern::new(PixmapRef::from_bytes(pixels, width, height)?, SpreadMode::Pad, FilterQuality::Bilinear, turned.opacity, turned.place);
-                    let paint = Paint { shader, anti_alias: true, ..Paint::default() };
-                    let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., width as f32, height as f32)?).transform(turned.place)?;
                     let mut rounds: Option<Mask> = None;
                     for (clip, radii) in &turned.clips {
                         let mut path = PathBuilder::new();
@@ -708,7 +766,17 @@ impl Group {
                             rounds.insert(Mask::new(size[0], size[1])?).fill_path(&path, FillRule::Winding, true, view);
                         }
                     }
-                    map.fill_path(&path, &paint, FillRule::Winding, view, rounds.as_ref().or(mask));
+                    let source = PixmapRef::from_bytes(pixels, width, height)?;
+                    if turned.place.is_flat() {
+                        let shader = Pattern::new(source, SpreadMode::Pad, FilterQuality::Bilinear, turned.opacity, turned.place.flat);
+                        let paint = Paint { shader, anti_alias: true, ..Paint::default() };
+                        let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., width as f32, height as f32)?).transform(turned.place.flat)?;
+                        map.fill_path(&path, &paint, FillRule::Winding, view, rounds.as_ref().or(mask));
+                    } else {
+                        let Some((sheet, [x, y])) = projected(&turned.place, source, &turned.bounds().intersect(&self.bounds).intersect(clip), [left + x as f32 / sx, top + y as f32 / sy], [sx, sy], size) else { continue };
+                        let paint = PixmapPaint { opacity: turned.opacity, ..PixmapPaint::default() };
+                        map.draw_pixmap(x, y, sheet.as_ref(), &paint, Transform::identity(), rounds.as_ref().or(mask));
+                    }
                 }
                 Part::Glyph { origin, params, color } => {
                     let mut params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
@@ -734,25 +802,62 @@ impl Group {
 }
 
 fn combine(map: &mut Pixmap, layer: Layer, kept: &[Pixmap]) {
-    let share = |v: u8, part: f32| f32::from(v) * part;
     let pixels = map.data_mut().as_chunks_mut::<4>().0;
     let first = kept[0].data().as_chunks::<4>().0;
-    if let Layer::Mix(blend, opacity) = layer {
-        return blend.mix_layer(opacity, pixels, first);
-    }
-    let second = kept.last().unwrap_or(&kept[0]).data().as_chunks::<4>().0;
-    for ((drawn, first), second) in pixels.iter_mut().zip(first).zip(second) {
-        let alpha = f32::from(drawn[3]) / 255.;
-        *drawn = [0, 1, 2, 3].map(|i| {
-            let v = match layer {
-                Layer::Keep { .. } | Layer::Mix(..) => f32::from(drawn[i]),
-                Layer::Mask => share(first[i], 1. - alpha) + share(second[i], alpha),
-                Layer::Over(opacity) => share(drawn[i], opacity) + share(first[i], 1. - alpha * opacity),
-                Layer::Erase => share(first[i], 1. - alpha),
-                Layer::Outside => share(drawn[i], 1. - f32::from(first[3]) / 255.),
-            };
-            (v + 0.5) as u8
-        });
+    match layer {
+        Layer::Keep { .. } => {}
+        Layer::Mix(blend, opacity) => blend.mix_layer(opacity, pixels, first),
+        Layer::Mask => {
+            let second = kept.last().unwrap_or(&kept[0]).data().as_chunks::<4>().0;
+            for ((drawn, first), second) in pixels.iter_mut().zip(first).zip(second) {
+                match drawn[3] {
+                    0 => *drawn = *first,
+                    255 => *drawn = *second,
+                    a => {
+                        let alpha = f32::from(a) / 255.;
+                        let inv = 1. - alpha;
+                        *drawn = [0, 1, 2, 3].map(|i| (f32::from(first[i]) * inv + f32::from(second[i]) * alpha + 0.5) as u8);
+                    }
+                }
+            }
+        }
+        Layer::Over(opacity) => {
+            for (drawn, first) in pixels.iter_mut().zip(first) {
+                if *drawn == [0, 0, 0, 0] {
+                    *drawn = *first;
+                    continue;
+                }
+                if opacity == 1. && drawn[3] == 255 {
+                    continue;
+                }
+                let inv = 1. - (f32::from(drawn[3]) / 255.) * opacity;
+                *drawn = [0, 1, 2, 3].map(|i| (f32::from(drawn[i]) * opacity + f32::from(first[i]) * inv + 0.5) as u8);
+            }
+        }
+        Layer::Erase => {
+            for (drawn, first) in pixels.iter_mut().zip(first) {
+                match drawn[3] {
+                    0 => *drawn = *first,
+                    255 => *drawn = [0, 0, 0, 0],
+                    a => {
+                        let inv = 1. - f32::from(a) / 255.;
+                        *drawn = first.map(|v| (f32::from(v) * inv + 0.5) as u8);
+                    }
+                }
+            }
+        }
+        Layer::Outside => {
+            for (drawn, first) in pixels.iter_mut().zip(first) {
+                match first[3] {
+                    0 => {}
+                    255 => *drawn = [0, 0, 0, 0],
+                    a => {
+                        let inv = 1. - f32::from(a) / 255.;
+                        *drawn = drawn.map(|v| (f32::from(v) * inv + 0.5) as u8);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -831,13 +936,13 @@ fn emoji(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> 
     Some((Bounds::new(place.origin, size), pixels))
 }
 
-fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32; 4], radii: [f32; 4], opacity: f32, view: Transform, mask: Option<&Mask>) {
+fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32; 4], radii: [f32; 4], opacity: f32, view: Transform, mask: Option<&Mask>, cells: &[[i32; 4]]) {
     let (across, down) = ((r - l) / picture.width() as f32, (b - t) / picture.height() as f32);
     let mut path = PathBuilder::new();
     rounded(&mut path, area, radii);
     let Some(path) = path.finish().and_then(|path| path.transform(view)) else { return };
     let place = Transform::from_row(across, 0., 0., down, l, t).post_concat(view);
-    let (path, rule) = stretch::stretch(map, picture, place, opacity, mask, &path, radii, view).map_or((path, FillRule::Winding), |rim| (rim, FillRule::EvenOdd));
+    let (path, rule) = stretch::stretch(map, picture, place, opacity, mask, &path, radii, view, cells).map_or((path, FillRule::Winding), |rim| (rim, FillRule::EvenOdd));
     let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, opacity, place);
     map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, rule, Transform::identity(), mask);
 }
@@ -1164,7 +1269,7 @@ impl FillChain<'_> {
         let [w, h] = size;
         let mut destination = Pixmap::new(w, h)?;
         let area = [0., 0., w as f32, h as f32];
-        stamp(&mut destination, source, area, area, [0.; 4], 1., Transform::identity(), None);
+        stamp(&mut destination, source, area, area, [0.; 4], 1., Transform::identity(), None, &[]);
         Some(destination)
     }
 
@@ -1398,6 +1503,60 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
     true
 }
 
+fn spread(texel: [u8; 4]) -> u64 {
+    let wide = u64::from(u32::from_le_bytes(texel));
+    let wide = (wide | wide << 16) & 0x0000_ffff_0000_ffff;
+    (wide | wide << 8) & 0x00ff_00ff_00ff_00ff
+}
+
+fn projected(place: &Placement, picture: PixmapRef, area: &Bounds<Pixels>, [left, top]: [f32; 2], [sx, sy]: [f32; 2], size: [u32; 2]) -> Option<(Pixmap, [i32; 2])> {
+    let back = place.back(1., [1.; 2])?.map(|[a, b, c]| [a / sx, b / sy, c]);
+    let [l, t, r, b] = edges(area);
+    let span = |low: f32, high: f32, start: f32, scale: f32, side: u32| {
+        let cell = |v: f32| ((v - start) * scale).clamp(0., side as f32);
+        let first = cell(low).floor() as u32;
+        (first, cell(high).ceil() as u32 - first)
+    };
+    let ((x0, width), (y0, height)) = (span(l, r, left, sx, size[0]), span(t, b, top, sy, size[1]));
+    let mut sheet = Pixmap::new(width, height)?;
+    let (columns, rows) = (picture.width() as usize, picture.height() as usize);
+    let texels = picture.data().as_chunks::<4>().0;
+    let far = [columns, rows].map(|side| side as f32 * 256.);
+    let taps = back.map(|[a, b, _]| TAPS.map(|[dx, dy]| a * dx + b * dy));
+    in_parts(sheet.data_mut().as_chunks_mut().0, width as usize, width * height >= PARALLEL_AREA, |first, part| {
+        for (y, line) in part.chunks_exact_mut(width as usize).enumerate() {
+            let y = top * sy + (y0 as usize + first + y) as f32 + 0.5;
+            for (x, pixel) in line.iter_mut().enumerate() {
+                let x = left * sx + (x0 + x as u32) as f32 + 0.5;
+                let [across, down, depth]: [[f32; 4]; 3] = from_fn(|i| {
+                    let middle = back[i][0] * x + back[i][1] * y + back[i][2];
+                    taps[i].map(|tap| middle + tap)
+                });
+                let (us, vs): ([f32; 4], [f32; 4]) = (from_fn(|i| across[i] / depth[i] * 256.), from_fn(|i| down[i] / depth[i] * 256.));
+                let shown: [bool; 4] = from_fn(|i| (depth[i] > 0.) & (us[i] >= 0.) & (us[i] <= far[0]) & (vs[i] >= 0.) & (vs[i] <= far[1]));
+                if shown == [false; 4] {
+                    continue;
+                }
+                let (us, vs): ([u32; 4], [u32; 4]) = (us.map(|u| (u as u32).saturating_add(128)), vs.map(|v| (v as u32).saturating_add(128)));
+                let mut sum = 0x0080_0080_0080_0080;
+                for i in (0..4).filter(|i| shown[*i]) {
+                    let (right, below) = ((us[i] >> 8) as usize, (vs[i] >> 8) as usize);
+                    let (above, below) = (&texels[below.saturating_sub(1) * columns..][..columns], &texels[below.min(rows - 1) * columns..][..columns]);
+                    let (left, right) = (right.saturating_sub(1), right.min(columns - 1));
+                    let (fx, fy) = (us[i] & 255, vs[i] & 255);
+                    let both = (fx * fy + 128) >> 8;
+                    let [fx, fy, both] = [fx, fy, both].map(u64::from);
+                    let tap = spread(above[left]) * (256 + both - fx - fy) + spread(above[right]) * (fx - both) + spread(below[left]) * (fy - both) + spread(below[right]) * both;
+                    sum += (tap >> 2) & 0x3fff_3fff_3fff_3fff;
+                }
+                let bytes = sum.to_le_bytes();
+                *pixel = [bytes[1], bytes[3], bytes[5], bytes[7]];
+            }
+        }
+    });
+    Some((sheet, [x0 as i32, y0 as i32]))
+}
+
 fn boundless() -> Bounds<Pixels> {
     rect(-BOUNDLESS, -BOUNDLESS, 2. * BOUNDLESS, 2. * BOUNDLESS)
 }
@@ -1519,16 +1678,25 @@ fn unmix(s: &mut super::Stage, start: usize) {
     }
 }
 
-fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<flat::RoundedArea>, opacity: f32) -> bool {
+fn turn_layer(s: &mut super::Stage, start: usize, turn: Placement, clips: Vec<flat::RoundedArea>, opacity: f32) -> bool {
     let Some(mut group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
-    if group.draws_exactly(t, &s.conics, &s.layers) {
+    if turn.is_flat() && group.draws_exactly(turn.flat, &s.conics, &s.layers) {
         return false;
+    }
+    if group.mixes() && (loom_glass_supported() || !turn.is_flat() || !turn.flat.has_skew()) {
+        return false;
+    }
+    if (turn.is_flat() || loom_glass_supported())
+        && let Some(sprite::Placed { id, picture, place, alpha }) = sprite::zooming_emoji(s, start, &group, turn)
+    {
+        s.frame.items.truncate(start);
+        let clip = s.clips.last().copied().unwrap_or_else(boundless);
+        let turned = Turned::new(id, place, picture, clips, opacity * alpha, clip);
+        s.push(Some(turned.bounds()), Shape::Turned(Rc::new(turned)));
+        return loom_glass_supported() || flat::flatten(s, start, None, &[], 1.);
     }
     if !loom_glass_supported() {
-        return flat::flatten(s, start, Some(t), &clips, opacity);
-    }
-    if group.mixes() {
-        return false;
+        return flat::flatten(s, start, Some(turn), &clips, opacity);
     }
     let scale = s.scale;
     let fits = |b: &Bounds<Pixels>| {
@@ -1536,7 +1704,7 @@ fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<flat:
         w.max(h) <= MAX_TURNED_SIDE && w * h <= MAX_TURNED_AREA
     };
     if !fits(&group.bounds) {
-        let Some(seen) = s.clips.last().and_then(|clip| seen(t, clip)) else { return false };
+        let Some(seen) = s.clips.last().filter(|_| turn.is_flat()).and_then(|clip| seen(turn.flat, clip)) else { return false };
         group.bounds = group.bounds.intersect(&seen);
         if group.bounds.is_empty() || !fits(&group.bounds) {
             return false;
@@ -1568,8 +1736,8 @@ fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<flat:
     };
     s.layers.put_scratch_key(key);
     s.frame.items.truncate(start);
-    let place = t.pre_translate(left, top).pre_scale(1. / scale, 1. / scale);
-    let turned = Turned { id, place, picture, clips, opacity };
+    let clip = s.clips.last().copied().unwrap_or_else(boundless);
+    let turned = Turned::new(id, turn.on_grid(left, top, scale), picture, clips, opacity, clip);
     s.push(Some(turned.bounds()), Shape::Turned(Rc::new(turned)));
     true
 }
@@ -1587,16 +1755,22 @@ pub fn loom_turn_clip(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
 }
 
 #[ffi_export]
+pub fn loom_turn_depth(p: f32, q: f32, r: f32) {
+    stage(|s| s.layers.depth = Some([p, q, r]));
+}
+
+#[ffi_export]
 pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32, opacity: f32) -> bool {
     stage(|s| {
+        let depth = s.layers.depth.take().unwrap_or([0., 0., 1.]);
         if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
             return false;
         }
         let Some(Capture { start, outer: Some(outer) }) = s.layers.open.pop() else { return false };
         s.clips = outer;
-        let t = Transform::from_row(a, b, c, d, tx, ty);
+        let turn = Placement { flat: Transform::from_row(a, b, c, d, tx, ty), depth };
         let clips = std::mem::take(&mut s.layers.clips);
-        let done = start >= s.frame.items.len() || t.is_finite() && opacity > 0. && opacity <= 1. && clips.len() <= MAX_CLIPS && turn_layer(s, start, t, clips, opacity);
+        let done = start >= s.frame.items.len() || turn.is_finite() && opacity > 0. && opacity <= 1. && clips.len() <= MAX_CLIPS && turn_layer(s, start, turn, clips, opacity);
         s.frame.items.truncate(if done { s.frame.items.len() } else { start });
         s.layers.forget(start);
         done
@@ -2085,6 +2259,54 @@ mod tests {
         assert!(!loom_blur_end(4.));
         assert!(!loom_blur_end(4.));
         assert_eq!((count(), held()), (7, 1));
+        reset();
+    }
+
+    #[test]
+    fn a_picture_with_depth_fills_a_sheet_with_a_partial_pixel() {
+        let mut white = Pixmap::new(100, 50).unwrap();
+        white.fill(tiny_skia::Color::WHITE);
+        let place = Placement { flat: Transform::from_scale(1.001, 1.), depth: [1e-9, 0., 1.] };
+        let shown = |sx: f32| projected(&place, white.as_ref(), &rect(0., 0., 100.1, 50.), [0.; 2], [sx, 1.], [101, 50]).unwrap().0.pixel(100, 25).unwrap().alpha();
+        assert_eq!((shown(101. / 100.1), shown(1.)), (255, 0));
+    }
+
+    #[test]
+    fn without_effects_a_blend_in_an_upright_stretched_view_reads_the_window() {
+        let _guard = exclusive();
+        reset();
+        start();
+        let supported = loom_glass_supported();
+        set_window_effects(false);
+        let turned = |a: f32, b: f32, depth: f32| {
+            assert!(loom_turn_begin());
+            loom_blend(1, false);
+            square(10., 10.);
+            loom_blend(0, false);
+            loom_turn_depth(depth, 0., 1.);
+            loom_turn_end(a, b, 0., 1., if a < 0. { 100. } else { 0. }, 0., 1.)
+        };
+        assert_eq!([turned(2., 0., 0.), turned(2., 0., 0.001), turned(2., 0.5, 0.001), turned(2., 0.5, 0.), turned(-1., 0., 0.)], [false, false, false, true, false]);
+        set_window_effects(supported);
+        reset();
+    }
+
+    #[test]
+    fn without_effects_a_view_with_depth_keeps_its_soft_edge() {
+        let _guard = exclusive();
+        reset();
+        start();
+        let supported = loom_glass_supported();
+        set_window_effects(false);
+        for (left, zoom) in [(0.4, 1.), (0., 4.)] {
+            assert!(loom_turn_begin());
+            loom_quad(left, 0., 40., 40., 0., 0., 0., 0., 0xff0000ff, 0., 0);
+            loom_turn_depth(0.001, 0., 1.);
+            assert!(loom_turn_end(zoom, 0., 0., 1., 20.7, 0., 1.));
+            let (place, image) = images().pop().unwrap();
+            assert_eq!(at(&image, 0., 0.5)[3], 0, "{place:?}");
+        }
+        set_window_effects(supported);
         reset();
     }
 
@@ -2599,7 +2821,7 @@ mod tests {
         assert!(loom_turn_end(-1., 0., 0., 1., 200., 0., 1.));
         let outer = turned().pop().unwrap();
         assert_eq!(turned().len(), 1);
-        let [left, top] = [outer.place.tx, outer.place.ty];
+        let [left, top] = [outer.place.flat.tx, outer.place.flat.ty];
         let pixel = |x: f32, y: f32| texel(&outer, (left - x) as u32, (y - top) as u32);
         assert_eq!((pixel(20., 20.), pixel(120., 120.), pixel(60., 60.)), ([255, 0, 0, 255], [200, 0, 0, 255], [0; 4]));
         reset();
@@ -3575,5 +3797,43 @@ mod mixing {
         let (shader, processor) = (shot("shapes", 320., || on_the_screen(shapes)), shot("shapes", 320., || in_a_picture(shapes)));
         let far = shader.pixels().zip(processor.pixels()).filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 3)).count();
         assert!(far < 200, "{far} pixels, the furthest {:?}", furthest(&shader, &processor));
+    }
+
+    #[test]
+    fn combine_fast_paths_match_general_formula() {
+        use super::{IntSize, Layer, Pixmap, combine};
+        let levels = [0u8, 1, 64, 127, 128, 191, 254, 255];
+        let mut drawn_bytes = Vec::new();
+        let mut first_bytes = Vec::new();
+        let mut second_bytes = Vec::new();
+        for &a in &levels {
+            for &b in &levels {
+                drawn_bytes.extend_from_slice(&[a / 2, a / 3, a, a]);
+                first_bytes.extend_from_slice(&[b / 3, b / 2, b, b]);
+                second_bytes.extend_from_slice(&[b, b / 4, b / 2, b]);
+            }
+        }
+        let side = levels.len() as u32;
+        let first = Pixmap::from_vec(first_bytes, IntSize::from_wh(side, side).unwrap()).unwrap();
+        let second = Pixmap::from_vec(second_bytes, IntSize::from_wh(side, side).unwrap()).unwrap();
+        for (index, layer) in [Layer::Mask, Layer::Over(1.), Layer::Over(0.5), Layer::Erase, Layer::Outside, Layer::Keep { clears: false }].into_iter().enumerate() {
+            let mut fast = Pixmap::from_vec(drawn_bytes.clone(), IntSize::from_wh(side, side).unwrap()).unwrap();
+            combine(&mut fast, layer, &[first.clone(), second.clone()]);
+            let mut reference = drawn_bytes.clone();
+            for ((d, f), s) in reference.as_chunks_mut::<4>().0.iter_mut().zip(first.data().as_chunks::<4>().0).zip(second.data().as_chunks::<4>().0) {
+                let alpha = f32::from(d[3]) / 255.;
+                *d = [0, 1, 2, 3].map(|i| {
+                    let v = match layer {
+                        Layer::Keep { .. } | Layer::Mix(..) => f32::from(d[i]),
+                        Layer::Mask => f32::from(f[i]) * (1. - alpha) + f32::from(s[i]) * alpha,
+                        Layer::Over(opacity) => f32::from(d[i]) * opacity + f32::from(f[i]) * (1. - alpha * opacity),
+                        Layer::Erase => f32::from(f[i]) * (1. - alpha),
+                        Layer::Outside => f32::from(d[i]) * (1. - f32::from(f[3]) / 255.),
+                    };
+                    (v + 0.5) as u8
+                });
+            }
+            assert_eq!(fast.data(), reference.as_slice(), "layer {index}");
+        }
     }
 }

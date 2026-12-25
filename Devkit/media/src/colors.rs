@@ -5,25 +5,57 @@ use moxcms::{
 };
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::Arc,
+    sync::{Arc, LazyLock, Mutex},
 };
 
 const MAX_PROFILE: usize = 4 << 20;
+const MAX_CACHED_PROFILE: usize = 64 << 10;
+const MAX_CACHED_PROFILES: usize = 8;
 const RUN: usize = 4096;
 
+#[derive(Clone)]
 pub(super) enum Colors {
-    Table(Box<[u8; 256]>),
+    Table(Arc<[u8; 256]>),
     Transform(Arc<Transform8BitExecutor>),
 }
+
+type CachedProfile = ((usize, bool, Vec<u8>), Option<Colors>);
+
+static PROFILE_CACHE: LazyLock<Mutex<Vec<CachedProfile>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 impl Colors {
     pub(super) fn of<const N: usize>(decoder: &mut impl ImageDecoder) -> Option<Self> {
         let is_gray = !decoder.color_type().has_color();
-        let profile = decoder.icc_profile().ok()??;
+        Self::profile::<N>(&decoder.icc_profile().ok()??, is_gray)
+    }
+
+    pub(super) fn profile<const N: usize>(profile: &[u8], is_gray: bool) -> Option<Self> {
         if profile.len() > MAX_PROFILE {
             return None;
         }
-        catch_unwind(AssertUnwindSafe(|| Self::new::<N>(&profile, is_gray))).ok()?
+        Self::cached::<N>(profile, is_gray)
+    }
+
+    fn cached<const N: usize>(profile: &[u8], is_gray: bool) -> Option<Self> {
+        if profile.len() <= MAX_CACHED_PROFILE
+            && let Ok(cache) = PROFILE_CACHE.lock()
+            && let Some((_, colors)) = cache.iter().find(|((n, gray, bytes), _)| *n == N && *gray == is_gray && bytes.as_slice() == profile)
+        {
+            return colors.clone();
+        }
+        let built = catch_unwind(AssertUnwindSafe(|| Self::new::<N>(profile, is_gray))).ok()?;
+        if profile.len() <= MAX_CACHED_PROFILE
+            && let Ok(mut cache) = PROFILE_CACHE.lock()
+        {
+            if let Some((_, colors)) = cache.iter().find(|((n, gray, bytes), _)| *n == N && *gray == is_gray && bytes.as_slice() == profile) {
+                return colors.clone();
+            }
+            if cache.len() >= MAX_CACHED_PROFILES {
+                cache.remove(0);
+            }
+            cache.push(((N, is_gray, profile.to_vec()), built.clone()));
+        }
+        built
     }
 
     fn new<const N: usize>(profile: &[u8], is_gray: bool) -> Option<Self> {
@@ -45,7 +77,7 @@ impl Colors {
             let levels: [u8; 256] = std::array::from_fn(|level| level as u8);
             let mut shown = [0; 768];
             transform.transform(&levels, &mut shown).ok()?;
-            let table = Box::new(std::array::from_fn(|level| shown[level * 3]));
+            let table = Arc::new(std::array::from_fn(|level| shown[level * 3]));
             return (!alike(&levels, &*table)).then_some(Self::Table(table));
         }
         let steps = [0, 32, 64, 128, 192, 255];
@@ -70,7 +102,7 @@ impl Colors {
                 }
             }
             Self::Transform(transform) => {
-                let mut run = vec![0; RUN * N];
+                let mut run = [0u8; RUN * 4];
                 for pixels in pixels.chunks_mut(RUN * N) {
                     let run = &mut run[..pixels.len()];
                     run.copy_from_slice(pixels);
@@ -197,6 +229,22 @@ mod tests {
                 assert_eq!(pixels[at + 3], 255);
             }
         }
+    }
+
+    #[test]
+    fn repeated_icc_profiles_share_cached_transform_and_stay_bounded() {
+        let profile = ColorProfile::new_display_p3().encode().unwrap();
+        let first = Colors::cached::<3>(&profile, false).unwrap();
+        let second = Colors::cached::<3>(&profile, false).unwrap();
+        match (first, second) {
+            (Colors::Transform(a), Colors::Transform(b)) => assert!(Arc::ptr_eq(&a, &b)),
+            _ => panic!("expected cached transform"),
+        }
+        for i in 0..(MAX_CACHED_PROFILES + 4) {
+            let dummy = vec![i as u8; 32];
+            assert!(Colors::cached::<3>(&dummy, false).is_none());
+        }
+        assert!(PROFILE_CACHE.lock().unwrap().len() <= MAX_CACHED_PROFILES);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if !os(Android)
 import Foundation
 import Loom3D
 import protocol LoomUI.LoomModelAssetSource

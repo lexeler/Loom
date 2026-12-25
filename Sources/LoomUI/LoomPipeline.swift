@@ -74,8 +74,8 @@ final class LoomPipeline {
     private func adoptUndrawnText(_ root: Element, identity: Int) -> Int {
         var reshaped = 0
         root.forEachDescendant { e in
-            guard let b = e.textLayout as? TextBox, LoomPipelinePolicy.shouldInvalidateThemedText(
-                themed: b.themed, hasHost: b.key.host != nil, boxPaletteIdentity: b.paletteIdentity, targetIdentity: identity), !textSystem.adopt(b) else { return }
+            guard let b = e.textLayout as? TextBox, textSystem.standsInForRegisteredText(b, e) || LoomPipelinePolicy.shouldInvalidateThemedText(
+                themed: b.themed, hasHost: b.key.host != nil, boxPaletteIdentity: b.paletteIdentity, targetIdentity: identity) && !textSystem.adopt(b) else { return }
             e.invalidateLayout()
             e.dirty.insert(.layout)
             reshaped += 1

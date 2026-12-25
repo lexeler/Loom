@@ -382,6 +382,7 @@ open class LoomScreenHost: LoomController {
     public var hostedTransitionLock: ((Bool) -> Void)?
     public var hostedNavigation: ((LoomNavigationHost?) -> Void)?
     public var hostedHeaderOverflow: ((CGFloat, ContainedViewLayoutTransition) -> Void)?
+    public var hostedHeaderOffset: ((CGFloat, LoomCurve?) -> Void)?
     public var hostedSwipe: ((LoomSwipeTracker, LoomScreenHost, Bool) -> Void)?
     public var hostedTransition: ((LoomScreenHost, ViewControllerStyle, Bool) -> Void)?
     public var hostedNavigationBackdrop: LoomNativeControl?
@@ -421,12 +422,14 @@ open class LoomScreenHost: LoomController {
         if navigationController?.controller === self { navigationController?.back() }
     }
 
-    open func updateContainerContentInsets(_ insets: NSEdgeInsets, transition: ContainedViewLayoutTransition) {
-        containerContentInsets = insets
-    }
+    open func updateContainerContentInsets(_ insets: NSEdgeInsets) { containerContentInsets = insets }
+
+    open func updateContainerContentInsets(_ insets: NSEdgeInsets, transition: ContainedViewLayoutTransition) { updateContainerContentInsets(insets) }
+
+    open func updateFrame(_ frame: CGRect, inset: CGFloat, curve: LoomCurve?) { updateFrame(frame, curve: curve) }
 
     open func updateFrame(_ frame: CGRect, inset: CGFloat, transition: ContainedViewLayoutTransition) {
-        updateFrame(frame, transition: transition)
+        updateFrame(frame, inset: inset, curve: transition.curve)
     }
 
     open func applyAppearance(_ theme: AnyObject) {
@@ -495,9 +498,11 @@ public extension LoomScreenHost {
         if relayout, isLoaded() { viewDidResized(view.frame.size) }
     }
 
-    func updateFrame(_ frame: CGRect, transition: ContainedViewLayoutTransition) {
-        if isLoaded() { LoomViewSlot(view).move(to: frame, curve: transition.curve) }
+    func updateFrame(_ frame: CGRect, curve: LoomCurve?) {
+        if isLoaded() { LoomViewSlot(view).move(to: frame, curve: curve) }
     }
+
+    func updateFrame(_ frame: CGRect, transition: ContainedViewLayoutTransition) { updateFrame(frame, curve: transition.curve) }
 
     var backgroundColor: LoomColor {
         get { view.background }

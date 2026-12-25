@@ -56,6 +56,7 @@ public final class LoomJournal {
     }
 
     public func write(to output: URL) throws {
-        try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]).write(to: output, options: .atomic)
+        try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
+            .write(to: output, options: output.deletingLastPathComponent().allowsAtomicWrites ? .atomic : [])
     }
 }

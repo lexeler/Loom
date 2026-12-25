@@ -122,6 +122,35 @@ impl Input {
     }
 
     fn open(self) -> Option<Media> {
+        if self.decoder == "h264" && !self.is_fragmented {
+            if let Some((full, frames)) = self.preview() {
+                if frames.len() == full.starts.len() {
+                    return Media::animation(full.starts, full.duration, frames);
+                }
+                if frames.fits(full.starts.len()) {
+                    return self.cached(full, Some(frames));
+                }
+                return self.streamed(full);
+            }
+        }
+        self.open_whole()
+    }
+
+    fn preview(&self) -> Option<(Timeline, Frames)> {
+        let (prefix, packets) = thread::scope(|scope| {
+            let packets = scope.spawn(|| packet_times(&self.packets()?));
+            let prefix = self.whole(Arc::default(), MIN_SHOWN);
+            (prefix, packets.join().ok().flatten())
+        });
+        let (frames, info) = prefix?;
+        let frames = frames?;
+        let shown = timeline(&info, MIN_SHOWN)?;
+        let full = packet_timeline(&packets?, &shown)?;
+        (shown.starts.len() == frames.len() && full.duration <= MAX_DURATION)
+            .then_some((full, frames))
+    }
+
+    fn open_whole(self) -> Option<Media> {
         let count = Arc::new(OnceLock::new());
         let (whole, packets) = thread::scope(|scope| {
             let packets = scope.spawn(|| {
@@ -129,7 +158,7 @@ impl Input {
                 let _ = count.set(times.len());
                 Some(times)
             });
-            let whole = self.whole(Arc::clone(&count));
+            let whole = self.whole(Arc::clone(&count), MAX_FRAMES + 1);
             (whole, packets.join().ok().flatten())
         });
         let (frames, info) = whole?;
@@ -147,8 +176,12 @@ impl Input {
             .or_else(|| timeline(&self.decoded()?, MAX_CLIP_FRAMES))
     }
 
-    fn whole(&self, count: Arc<OnceLock<usize>>) -> Option<(Option<Frames>, String)> {
-        let mut command = self.command(None, MAX_FRAMES + 1);
+    fn whole(
+        &self,
+        count: Arc<OnceLock<usize>>,
+        limit: usize,
+    ) -> Option<(Option<Frames>, String)> {
+        let mut command = self.command(None, limit);
         command.args([
             "-f",
             "tee",
@@ -174,6 +207,10 @@ impl Input {
     }
 
     fn streamed(self, timeline: Timeline) -> Option<Media> {
+        self.cached(timeline, None)
+    }
+
+    fn cached(self, timeline: Timeline, cache: Option<Frames>) -> Option<Media> {
         let Timeline {
             size,
             first,
@@ -188,6 +225,7 @@ impl Input {
                 input: self,
                 first,
                 player: Arc::default(),
+                cache: cache.map(|frames| Mutex::new(Some(frames))),
             }),
         })
     }
@@ -222,17 +260,57 @@ pub(super) struct Clip {
     input: Input,
     first: i64,
     player: Arc<Seat>,
+    cache: Option<Mutex<Option<Frames>>>,
 }
 
 impl Clip {
     pub(super) fn render(&self, index: usize, starts: &[u64], out: &mut [u8]) -> Option<()> {
+        if let Some(cache) = &self.cache {
+            let mut cache = cache.lock().ok()?;
+            if let Some(frames) = cache.as_mut() {
+                if index < frames.len() + MAX_SKIP {
+                    if self.fill(frames, index, starts).is_some() {
+                        frames.render(index, out);
+                        return Some(());
+                    }
+                    *cache = None;
+                }
+            }
+        }
         self.show(index, starts, out.len(), |pixels| {
             out.copy_from_slice(pixels);
         })
     }
 
     pub(super) fn take(&self, index: usize, starts: &[u64], bytes: usize) -> Option<Vec<u8>> {
+        if let Some(cache) = &self.cache {
+            let mut cache = cache.lock().ok()?;
+            if let Some(frames) = cache.as_mut() {
+                if index < frames.len() + MAX_SKIP {
+                    if self.fill(frames, index, starts).is_some() {
+                        return Some(frames.take(index));
+                    }
+                    *cache = None;
+                }
+            }
+        }
         self.show(index, starts, bytes, std::mem::take)
+    }
+
+    fn fill(&self, frames: &mut Frames, index: usize, starts: &[u64]) -> Option<()> {
+        if index < frames.len() {
+            return Some(());
+        }
+        while frames.len() <= index {
+            let pixels = self.show(frames.len(), starts, frames.size.bytes, std::mem::take)?;
+            let _ = frames.push_premultiplied(pixels)?;
+        }
+        if frames.len() == starts.len() {
+            self.player.lock().ok()?.take();
+            let size = frames.size;
+            *frames = std::mem::replace(frames, Frames::new(size)).finish();
+        }
+        Some(())
     }
 
     fn show<T>(
@@ -683,6 +761,46 @@ mod tests {
         );
         assert_streams_like_whole("sample.mp4", "mov", "h264", &[3, 1, 4, 0]);
         assert_streams_like_whole("sample.webm", "matroska", "libvpx-vp9", &[3, 1, 4, 0]);
+    }
+
+    #[test]
+    fn a_short_clip_caches_only_the_frames_it_needs() {
+        let file = NamedTempFile::new().unwrap();
+        let mut command = process::command();
+        command.args([
+            "-i", "fixtures/long.mp4", "-map", "0:v:0", "-frames:v", "90",
+            "-c:v", "copy", "-movflags", "faststart", "-f", "mp4", "-y",
+        ]).arg(file.path());
+        let result = process::run(
+            command,
+            |output| read_bounded(output, MAX_INFO),
+            |info| read_bounded(info, MAX_INFO),
+        ).unwrap();
+        assert!(result.0.is_some());
+        let data = std::fs::read(file.path()).unwrap();
+        let baseline = Input::new(&data, "mov", "h264").unwrap().open_whole().unwrap();
+        let actual = Input::new(&data, "mov", "h264").unwrap().open().unwrap();
+        assert_eq!(actual.starts, baseline.starts);
+        assert_eq!(actual.duration, baseline.duration);
+        let Source::Clip(clip) = &actual.source else { panic!("expected lazy clip") };
+        let cached = || clip.cache.as_ref().unwrap().lock().unwrap().as_ref().unwrap().len();
+        assert_eq!(cached(), MIN_SHOWN);
+        let last = actual.starts.len() - 1;
+        assert!(last >= MIN_SHOWN + MAX_SKIP);
+        let time = |index: usize| actual.starts[index] as f64 / SECOND as f64;
+        let check = |index| {
+            let (_, _, expected) = baseline.take(time(index), u32::MAX).unwrap();
+            let (_, _, observed) = actual.take(time(index), u32::MAX).unwrap();
+            assert_eq!(expected, observed, "frame {index}");
+        };
+        check(last);
+        assert_eq!(cached(), MIN_SHOWN);
+        check(MIN_SHOWN);
+        assert_eq!(cached(), MIN_SHOWN + 1);
+        for index in 0..actual.starts.len() { check(index); }
+        assert_eq!(cached(), actual.starts.len());
+        assert!(clip.player.lock().unwrap().is_none());
+        for index in [last, 0, MIN_SHOWN, 1, last] { check(index); }
     }
 
     #[test]

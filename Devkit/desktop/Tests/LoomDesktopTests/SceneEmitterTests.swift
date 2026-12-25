@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 import CLoomHost
 @testable import LoomDesktop
 import LoomCompiler
@@ -60,4 +59,3 @@ final class SceneEmitterTests: XCTestCase {
         XCTAssertEqual(try centre(screen), SIMD4(126, 64, 32, 127))
     }
 }
-#endif

@@ -284,6 +284,32 @@ final class DocumentTests: XCTestCase {
         XCTAssertEqual(try runFixtures(), "3 passed, 0 failed")
     }
 
+    func testADisabledRowStillTellsWhyAndADisabledButtonOrSwitchStaysStill() throws {
+        try write("rows.loom", """
+        state on = false
+        VStack {
+            HStack { Text("Row") }.onTap { emit("why") }.disabled(true).id("row")
+            Button("Button") { emit("pressed") }.disabled(true).id("button")
+            Toggle(isOn: $on).disabled(true).id("switch")
+            Text("Plain").disabled(true).id("plain")
+        }
+        """)
+        try write("rows.test.loom", """
+        test "taps" {
+            tap("row")
+            expectEvent("why", count: 1)
+            tap("button")
+            expectEvent("pressed", count: 0)
+            tap("switch")
+            expect(!on)
+            tap("plain")
+            expectEvent("why", count: 1)
+        }
+        """)
+        let summary = try runFixtures()
+        XCTAssertTrue(summary.contains("1 passed, 0 failed"), summary)
+    }
+
     func testFailureLocationsAndContinuationAfterCompilationFails() throws {
         try write("bad.loom", "VStack {")
         try write("bad.test.loom", #"test "compile" { expect(true) }"#)

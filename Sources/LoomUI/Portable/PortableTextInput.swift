@@ -3,21 +3,9 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
-public func performSubviewRemoval(_ view: LoomHost, animated: Bool, duration: Double = 0.2, completed: ((Bool) -> Void)? = nil) {
-    guard animated, let host = view.hostView else {
-        if animated { completed?(true) }
-        return view.removeFromSuperview()
-    }
-    host.fade(from: host.shownOpacity, to: 0, .named("easeOut", duration)) { [weak host] finished in
-        completed?(finished)
-        host?.removeFromSuperview()
-    }
-}
-
 #if !(canImport(AppKit) && canImport(CoreText))
 extension LoomTypesetter {
     public struct Text {
-        private static let linePadding: CGFloat = 5
         private let label: LoomCoreTextBackend.Label
 
         public init(_ string: String, font: LoomFont? = nil, kern: CGFloat = 0) {
@@ -26,14 +14,14 @@ extension LoomTypesetter {
 
         public var layoutSize: CGSize { containerSize(width: .greatestFiniteMagnitude) }
 
-        public func containerSize(width: CGFloat) -> CGSize {
-            let padding = Self.linePadding * 2
-            guard label.length > 0, width > padding else { return CGSize(width: padding, height: 0) }
-            var options = TextSystem.AttributedParagraphOptions()
-            options.rules = .textView
-            let size = TextSystem.AttributedParagraph(label).shape(width: width - padding, options: options).size
-            return CGSize(width: size.width + padding, height: size.height)
+        public func containerSize(width: CGFloat) -> CGSize { laid(width).containerSize }
+
+        public func containerLayout(width: CGFloat) -> (size: CGSize, lastLine: NSRange?) {
+            let layout = laid(width)
+            return (layout.containerSize, label.length > 0 ? layout.line(at: label.length - 1).range : nil)
         }
+
+        private func laid(_ width: CGFloat) -> TextEditorTypesetterLayout { TextEditorTypesetterLayout(label, width: width, padding: 5) }
     }
 }
 

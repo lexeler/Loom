@@ -623,13 +623,13 @@ public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeRepl
 
     public mutating func reserveCapacity(_ n: Int) {}
 
-    package mutating func renumber(_ places: [Int32]) {
+    package mutating func renumber(_ places: [Int32], from start: Int32 = 0) {
         guard let first = list.first else {
-            if run > 0 { base = places[Int(base)] }
+            if run > 0 { base = places[Int(base - start)] }
             return
         }
-        for index in list.indices { list[index] = places[Int(list[index])] }
-        if NodeChildren.isRun(list, from: places[Int(first)]) { self = NodeChildren(list) }
+        for index in list.indices { list[index] = places[Int(list[index] - start)] }
+        if NodeChildren.isRun(list, from: places[Int(first - start)]) { self = NodeChildren(list) }
     }
 
     public static func == (a: NodeChildren, b: NodeChildren) -> Bool {
@@ -869,6 +869,12 @@ public struct Document: Hashable {
     }
 
     public init(title: String = "", state: [StateSlot] = [], exprs: [Expr] = [], actions: [Action] = [], nodes: [Node] = [], root: Int32 = 0, functions: [String] = [], handlers: [Handler] = [], sources: [Source] = [], meta: LoomRecord = LoomRecord(), vectors: [LoomVector] = []) {
+        var linked = exprs
+        Expr.link(&linked)
+        self.init(title: title, state: state, linked: linked, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
+    }
+
+    init(title: String, state: [StateSlot], linked exprs: [Expr], actions: [Action], nodes: [Node], root: Int32, functions: [String], handlers: [Handler], sources: [Source], meta: LoomRecord, vectors: [LoomVector]) {
         self.vectors = vectors
         self.sources = sources
         self.meta = meta
@@ -878,7 +884,6 @@ public struct Document: Hashable {
         self.state = state
         self.slotIndex = LoomSlotIndex(state)
         self.exprs = exprs
-        Expr.link(&self.exprs)
         self.actions = actions
         self.hasAsyncActions = actions.contains(where: \.isAsync)
         self.nodes = nodes

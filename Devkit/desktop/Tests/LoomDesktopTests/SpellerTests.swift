@@ -51,16 +51,16 @@ final class SpellerTests: XCTestCase {
     func testCheckingATextListsItsMistakes() throws {
         try write(["en_US.aff": "SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n", "en_US.dic": "2\nhello\nworld/S\n", "ru_RU.aff": "SET UTF-8\nTRY аеи\n", "ru_RU.dic": "1\nпривет\n"]) { folder in
             let environment = environment(folder, "en_US.UTF-8")
-            XCTAssertEqual(try Speller.check("Hello wrolds, првиет qqqqqq", environment: environment, home: folder), ["wrolds: worlds, world", "првиет: привет", "qqqqqq"])
-            XCTAssertEqual(try Speller.check("Hello worlds, привет", environment: environment, home: folder), [])
-            XCTAssertEqual(try Speller.check("12:30 👍", environment: environment, home: folder), [])
-            XCTAssertThrowsError(try Speller.check("γεια σου", environment: environment, home: folder))
+            XCTAssertEqual(try Speller.check("Hello wrolds, првиет qqqqqq", environment: environment, home: folder, system: nil), ["wrolds: worlds, world", "првиет: привет", "qqqqqq"])
+            XCTAssertEqual(try Speller.check("Hello worlds, привет", environment: environment, home: folder, system: nil), [])
+            XCTAssertEqual(try Speller.check("12:30 👍", environment: environment, home: folder, system: nil), [])
+            XCTAssertThrowsError(try Speller.check("γεια σου", environment: environment, home: folder, system: nil))
         }
     }
 
     func testABrokenDictionaryIsAnError() throws {
         try write(["en_US.aff": "SET KLINGON\n", "en_US.dic": "1\nhello\n"]) { folder in
-            XCTAssertThrowsError(try Speller.check("hello", environment: environment(folder, "en_US.UTF-8"), home: folder))
+            XCTAssertThrowsError(try Speller.check("hello", environment: environment(folder, "en_US.UTF-8"), home: folder, system: nil))
         }
     }
 
@@ -68,7 +68,7 @@ final class SpellerTests: XCTestCase {
         try write(["en_US.aff": "SET UTF-8\n", "en_US.dic": "1\nhello\n"]) { folder in
             var environment = environment(folder, "en_US.UTF-8")
             environment["LOCALAPPDATA"] = folder.path
-            let first = Speller.make(environment: environment, home: folder), loaded = expectation(description: "loaded")
+            let first = Speller.make(environment: environment, home: folder, system: nil), loaded = expectation(description: "loaded")
             first.onChange = { loaded.fulfill() }
             XCTAssertEqual(first.misspellings(in: "hello loomish"), [])
             wait(for: [loaded], timeout: 20)
@@ -86,7 +86,7 @@ final class SpellerTests: XCTestCase {
             XCTAssertEqual(guesses, ["hello"])
             first.learn("loomish")
             XCTAssertEqual(first.misspellings(in: "hello loomish Loomish"), [])
-            let second = Speller.make(environment: environment, home: folder), again = expectation(description: "again")
+            let second = Speller.make(environment: environment, home: folder, system: nil), again = expectation(description: "again")
             second.onChange = { again.fulfill() }
             _ = second.misspellings(in: "loomish")
             wait(for: [again], timeout: 20)
@@ -101,7 +101,7 @@ final class SpellerTests: XCTestCase {
             let file = folder.appendingPathComponent("LoomDesktop/spelling.txt"), old = Data("\u{FEFF}loomish\r\ngpui\r\n".utf8) + Data([0xFF, 0x0A]) + Data("wayland".utf8)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try old.write(to: file)
-            let checker = Speller.make(environment: environment, home: folder, inBackground: false)
+            let checker = Speller.make(environment: environment, home: folder, inBackground: false, system: nil)
             XCTAssertEqual(checker.misspellings(in: "a hello"), [])
             XCTAssertEqual(checker.misspellings(in: "hello loomish gpui wayland vulkan"), [27..<33])
             checker.learn("vulkan")

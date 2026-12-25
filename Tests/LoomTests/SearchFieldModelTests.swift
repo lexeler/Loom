@@ -87,7 +87,7 @@ final class SearchFieldModelTests: XCTestCase {
             LoomSearchFieldReplacement(text, range: NSRange(location: location, length: length), fieldIsEmpty: empty).isAccepted
         }
         XCTAssertFalse(accepts("\n"))
-        XCTAssertFalse(accepts("\n", at: 2, empty: false))
+        for breaks in ["\n", "\r\n", "\n\n", "\u{2028}"] { XCTAssertFalse(accepts(breaks, at: 2, length: 3, empty: false)) }
         XCTAssertFalse(accepts(" "))
         XCTAssertFalse(accepts("\u{00a0}\t"))
         XCTAssertTrue(accepts(" ", empty: false))

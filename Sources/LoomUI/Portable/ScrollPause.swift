@@ -19,7 +19,7 @@ extension Element {
     }
 
     func moveStrip(by dx: CGFloat) -> Bool {
-        let x = min(max(0, scrollOffset.x + dx), max(0, contentSize.width - frame.width))
+        let x = stripOffset(movedBy: dx)
         guard x != scrollOffset.x else { return false }
         scrollOffset.x = x
         return true

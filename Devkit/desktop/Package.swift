@@ -39,7 +39,7 @@ let measures: [Target.Dependency] = [.product(name: "LoomBenchSupport", package:
 let measures: [Target.Dependency] = []
 #endif
 
-let documentHost = Target.Dependency.product(name: "LoomUI", package: "Loom", condition: .when(platforms: [.linux, .windows]))
+let documentHost = Target.Dependency.product(name: "LoomUI", package: "Loom")
 
 let package = Package(
     name: "LoomDesktop",
@@ -51,11 +51,11 @@ let package = Package(
         .target(name: "WindowsClipboard", dependencies: ["CLoomHost"]),
         .testTarget(name: "WindowsClipboardTests", dependencies: ["WindowsClipboard"], linkerSettings: secondTestLink),
         .testTarget(name: "SurfaceLifecycleTests", dependencies: ["CLoomHost"], linkerSettings: secondTestLink),
-        .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop", documentHost, .product(name: "LoomWireBytes", package: "Loom"), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows]))], swiftSettings: capture, linkerSettings: hostLink),
+        .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop", documentHost, .product(name: "LoomWireBytes", package: "Loom"), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows]))], exclude: ["CheckScreens"], swiftSettings: capture, linkerSettings: hostLink),
         .executableTarget(name: "LoomDesktopMain", dependencies: ["LoomDesktop"], linkerSettings: rpaths),
         .target(
             name: "LoomDesktop",
-            dependencies: ["CLoomHost", documentHost, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomLayoutPlans", package: "Loom"), .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomAudioPayload", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom3D", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom2D", package: "Loom", condition: .when(platforms: [.linux, .windows]))] + measures,
+            dependencies: ["CLoomHost", documentHost, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomLayoutPlans", package: "Loom"), .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomAudioPayload", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom3D", package: "Loom"), .product(name: "Loom2D", package: "Loom")] + measures,
             swiftSettings: capture,
             linkerSettings: hostLibrary
         ),
@@ -93,7 +93,8 @@ if let rust = Context.environment["LOOM_ANDROID"] {
     package.dependencies.append(.package(name: "PlatformServices", path: services))
     #if os(Windows)
     package.dependencies.append(.package(name: "PlatformIsolation", path: services + "/../PlatformIsolation"))
-    package.targets.first { $0.name == "WindowsClipboard" }?.dependencies.append(.product(name: "IsolatedProcess", package: "PlatformIsolation"))
+    package.targets.first { $0.name == "WindowsClipboard" }?.dependencies += [.product(name: "IsolatedProcess", package: "PlatformIsolation"), .product(name: "LoomAudioPayload", package: "Loom")]
+    package.targets.first { $0.name == "WindowsClipboardTests" }?.dependencies.append(.product(name: "LoomAudioPayload", package: "Loom"))
     #endif
     package.targets += [
         .target(name: "HostInput", dependencies: ["CLoomHost"]),

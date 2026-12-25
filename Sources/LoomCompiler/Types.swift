@@ -1,6 +1,6 @@
 import LoomCore
 
-indirect enum LoomType: Equatable, CustomStringConvertible {
+indirect enum LoomType: Hashable, CustomStringConvertible {
     case named(String)
     case list(LoomType)
     case dictionary(LoomType, LoomType)
@@ -489,7 +489,7 @@ extension Codegen {
             case "splitWhitespace": return .list(.named("string"))
             case "codepoints": return .list(.named("int"))
             case "fromCodepoints": return .optional(.named("string"))
-            case "emojiStripSkinTone", "emojiWithSkinTone", "emojiNormalize":
+            case "emojiStripSkinTone", "emojiWithSkinTone", "emojiNormalize", "keyLabel":
                 return .named("string")
             case "dateParts": return .optional(.named("record"))
             case "uses12HourClock": return .optional(.named("bool"))

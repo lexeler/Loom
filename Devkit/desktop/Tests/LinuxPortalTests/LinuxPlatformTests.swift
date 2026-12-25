@@ -1,3 +1,4 @@
+import HostInput
 import PlatformLinux
 import PlatformServices
 import XCTest
@@ -18,6 +19,15 @@ final class LinuxPlatformTests: XCTestCase {
         XCTAssertEqual(platform.distanceString(meters: 1_500), base.distanceString(meters: 1_500))
         let helper = IsolatedHelper(name: "helper", operations: [.echo])
         XCTAssertTrue(platform.isolatedService(helper) === base.isolatedService(helper))
+    }
+
+    func testTextIsMeasuredWithTheInstalledFonts() throws {
+        let fonts = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle()).fonts
+        XCTAssertTrue(fonts is LinuxFonts)
+        let face = fonts.typeface(named: nil, size: 20)
+        try XCTSkipIf(face.glyphCount == 0, "no known font is installed")
+        XCTAssertLessThan(face.width(of: "ii"), face.width(of: "WW"))
+        XCTAssertFalse(face.renders("\u{10FFFF}"))
     }
 
     func testTheUsageOfThisProcessComesFromTheKernel() throws {
@@ -141,7 +151,7 @@ final class LinuxPlatformTests: XCTestCase {
 
     func testNetworkPathFollowsThePortalUntilCancelled() {
         let bus = DesktopPortal()
-        let platform: PlatformServicing = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle())
+        let platform: PlatformServicing = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle(), address: { nil })
         var paths: [PlatformNetworkPath] = []
         let observation = platform.network.observePath(on: .main) { path in
             XCTAssertTrue(Thread.isMainThread)
@@ -160,6 +170,25 @@ final class LinuxPlatformTests: XCTestCase {
         XCTAssertEqual(paths.count, 3)
         observation.cancel()
         XCTAssertNil(bus.networkChanged)
+    }
+
+    func testAnotherNetworkIsReportedWhileThePortalStaysConnected() {
+        let bus = DesktopPortal(), cable = Data([10, 0, 0, 2]), radio = Data([192, 168, 1, 7])
+        var address: Data? = cable
+        let platform = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle(), address: { address })
+        var paths: [PlatformNetworkPath] = []
+        let observation = platform.network.observePath(on: .main) { paths.append($0) }
+        settle()
+        address = radio
+        bus.networkChanged?()
+        settle()
+        XCTAssertEqual(paths, [cable, radio].map { PlatformNetworkPath(isConnected: true, isMetered: false, address: $0) })
+        observation.cancel()
+    }
+
+    func testTheAddressComesFromTheRoutesOfTheSystem() {
+        XCTAssertEqual(HostAddress.current(), HostAddress.current())
+        XCTAssertTrue([nil, 16].contains(HostAddress.current()?.count))
     }
 
     func testAppearanceAndReducedMotionFollowThePortal() {

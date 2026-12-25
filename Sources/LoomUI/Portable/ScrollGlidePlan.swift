@@ -21,6 +21,9 @@ public enum LoomLayerScrolling {
 
     @_spi(LoomTools) public static func wheelDistance(_ event: LoomInputEvent, strip: Element? = nil) -> CGFloat {
         var delta = event.scrollingDeltaY
+        if let strip, !event.hasPreciseScrollingDeltas, abs(delta) >= abs(event.scrollingDeltaX), let distance = strip.passingWheelDistance(delta) {
+            return distance * stripLineScroll
+        }
         if let strip, strip.style.stripWheel || strip.style.pager || delta == 0 { delta = event.scrollingDeltaX }
         return -(event.hasPreciseScrollingDeltas ? delta : delta * (strip == nil ? lineScroll : stripLineScroll))
     }

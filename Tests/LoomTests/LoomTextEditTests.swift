@@ -113,6 +113,58 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(edit.text, "e\u{301}x")
     }
 
+    func testDroppedTextIsOneUndoStep() {
+        for (offset, copied, text, selection) in [(8, false, "two one three", 4..<8), (13, false, "two threeone ", 9..<13), (4, false, "one two three", 0..<4),
+                                                  (8, true, "one two one three", 8..<12), (0, true, "one one two three", 0..<4)] {
+            var edit = LoomTextEdit("one two three")
+            edit.select(0..<4)
+            XCTAssertTrue(edit.drop("one ", at: offset, moving: copied ? nil : 0..<4))
+            XCTAssertEqual(edit.text, text)
+            XCTAssertEqual(edit.selection, selection, text)
+            guard text != "one two three" else {
+                XCTAssertEqual(edit.undoDepth, 0)
+                continue
+            }
+            XCTAssertEqual(edit.undoDepth, 1)
+            edit.revert()
+            XCTAssertEqual(edit.text, "one two three")
+            XCTAssertEqual(edit.selection, 0..<4)
+        }
+    }
+
+    func testDroppedTextNeverSplitsALetterAndIsNeverLost() {
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", text = "ab\(family)שלום", length = text.utf16.count
+        for offset in 0...length {
+            var edit = LoomTextEdit(text)
+            XCTAssertTrue(edit.drop("x", at: offset))
+            XCTAssertTrue(edit.text.contains(family), "\(offset)")
+            XCTAssertEqual(edit.length, length + 1)
+            var full = LoomTextEdit(text, limit: text.count)
+            XCTAssertTrue(full.drop("ab", at: offset, moving: 0..<2))
+            XCTAssertEqual(full.length, length)
+            XCTAssertFalse(full.drop("x", at: offset))
+            XCTAssertEqual(full.length, length)
+        }
+        var digits = LoomTextEdit("12")
+        digits.allow = "[0-9]"
+        XCTAssertFalse(digits.drop("x", at: 1))
+        XCTAssertEqual(digits, { var edit = LoomTextEdit("12"); edit.allow = "[0-9]"; return edit }())
+        var line = LoomTextEdit("ab")
+        XCTAssertTrue(line.drop("x\ny", at: 1))
+        XCTAssertEqual(line.text, "ax yb")
+        line.mark(with: "に")
+        XCTAssertFalse(line.drop("x", at: 0))
+    }
+
+    func testADropIntoAFieldWithLittleRoomCutsTheDroppedText() {
+        var edit = LoomTextEdit("abc def", limit: 9)
+        XCTAssertTrue(edit.drop("two ", at: 4))
+        XCTAssertEqual(edit.text, "abc twdef")
+        XCTAssertEqual(edit.selected, "tw")
+        edit.revert()
+        XCTAssertEqual(edit.text, "abc def")
+    }
+
     func testPreeditThenCommitIsOneUndoStep() {
         var edit = LoomTextEdit("ab")
         edit.place(1)
@@ -259,6 +311,23 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(edit.undoDepth, 0)
         edit.redo()
         XCTAssertEqual(edit.text, "hello world!")
+    }
+
+    func testPastingOnlyLineBreaksPreservesSelectionAndRedo() {
+        var edit = LoomTextEdit("hello world")
+        edit.replace(with: "!")
+        edit.revert()
+        edit.select(6..<11)
+        let before = edit
+
+        for breaks in ["\n", "\r\n\r\n", "\u{85}", "\u{2028}"] {
+            edit.replace(with: edit.pasted(breaks))
+            XCTAssertEqual(edit, before)
+        }
+
+        edit.multiline = true
+        edit.replace(with: edit.pasted("\r\n"))
+        XCTAssertEqual(edit.text, "hello \n")
     }
 
     func testFilteredMarkPreservesPreeditButEmptyMarkClearsIt() {
@@ -424,6 +493,16 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(LoomTextEdit("end. Next").word(at: 0), 0..<3)
         XCTAssertEqual(LoomTextEdit("'quoted'").word(at: 3), 1..<7)
         XCTAssertEqual(LoomTextEdit("x..y").word(at: 0), 0..<1)
+        for word in ["צה\"ל", "צה\u{5F4}ל", "ג'ירפה", "רח'", "רח\u{5F3}", "\u{661}\u{662}\u{66B}\u{663}", "\u{661}\u{66C}\u{662}\u{663}\u{664}", "co\u{AD}operate", "col\u{B7}legi"] {
+            let edit = LoomTextEdit("\(word) x"), length = word.utf16.count
+            XCTAssertEqual((0..<length).map(edit.word(at:)), Array(repeating: 0..<length, count: length), word)
+            XCTAssertEqual(edit.word(from: 0, forward: true), length, word)
+            XCTAssertEqual(edit.word(from: length, forward: false), 0, word)
+        }
+        XCTAssertEqual(LoomTextEdit("a\"b").word(at: 0), 0..<1)
+        XCTAssertEqual(LoomTextEdit("\"של\"").word(at: 1), 1..<3)
+        XCTAssertEqual(LoomTextEdit("a' b").word(at: 0), 0..<1)
+        XCTAssertEqual(LoomTextEdit("\u{661}\u{66B} ").word(at: 0), 0..<1)
     }
 
     func testARunOfTypingOrDeletingIsOneUndoStep() {

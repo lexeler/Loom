@@ -4,7 +4,7 @@ extension Screen {
     func keyUp(_ name: String) { releaseKey(Self.documented[name] ?? name.lowercased()) }
 }
 
-#if os(Linux) || os(Windows)
+#if !os(Android)
 import Loom2D
 
 extension Screen {

@@ -21,7 +21,16 @@ final class Bench: SceneStage {
         let megaCycles: Double?
         let megaInstructions: Double?
         let peakMegabytes: Double
+        let stages: StageTimes.Report
+        let graphics: Graphics?
+        let window: Window
         var settled: SettledMemory?
+    }
+
+    struct Window: Encodable {
+        let width: Double
+        let height: Double
+        let scale: Double
     }
 
     private static let warmUp = 30
@@ -32,7 +41,9 @@ final class Bench: SceneStage {
     private let frames: Int
     private let output: URL
     private let pictures: BenchPictures
+    private let limit: CGSize
     private var size: CGSize
+    private var scale = 1.0
     private var index = -Bench.warmUp - 1
     private var ticked = false
     private var painted = 0
@@ -42,17 +53,28 @@ final class Bench: SceneStage {
     private var report: Report?
     private var footprints: [Double] = []
 
-    init(_ name: String, frames: Int, output: URL) throws {
+    init(_ name: String, frames: Int, output: URL, limit: CGSize?) throws {
         guard frames <= Int.max - Self.warmUp - Self.settle - SettledMemory.frames else { throw Failure("--frames is too large") }
         scenario = try .named(name)
         data = SeededData(seed: scenario.seed)
-        size = scenario.size
+        self.limit = limit ?? CGSize(width: CGFloat.infinity, height: .infinity)
+        size = Self.fitted(scenario.size, self.limit)
         self.frames = frames
         self.output = output
-        screen = try Screen(document: try scenario.document(), title: name, size: scenario.size, state: scenario.state(&data))
+        screen = try Screen(document: try scenario.document(), title: name, size: size, state: scenario.state(&data))
         screen.clock.uptime = { 0 }
         pictures = try BenchPictures()
         screen.images.host = pictures.picture
+        StageTimes.current = StageTimes(frames: frames)
+        loom_host_on_stage { StageTimes.current.enter(Int($0)) }
+    }
+
+    private static func fitted(_ size: CGSize, _ limit: CGSize) -> CGSize {
+        CGSize(width: min(size.width, limit.width), height: min(size.height, limit.height))
+    }
+
+    private func point(_ p: CGPoint) -> CGPoint {
+        CGPoint(x: p.x * min(1, limit.width / scenario.size.width), y: p.y * min(1, limit.height / scenario.size.height))
     }
 
     private var time: Double { Double(index + Self.warmUp) / 120 }
@@ -66,8 +88,9 @@ final class Bench: SceneStage {
         if !ticked { _ = tick() }
         ticked = false
         let start = ContinuousClock.now
-        pictures.show(frame: (index + Self.warmUp) / 2, scale: scale)
-        screen.frame(size, scale: scale, time: time)
+        self.scale = scale
+        timed(.bench) { pictures.show(frame: (index + Self.warmUp) / 2, scale: scale) }
+        timed(.layout) { screen.frame(size, scale: scale, time: time) }
         guard (0..<frames).contains(index) else { return }
         painted += 1
         spent[index] += (.now - start) / .milliseconds(1)
@@ -76,6 +99,7 @@ final class Bench: SceneStage {
     func tick() -> Double {
         index += 1
         ticked = true
+        StageTimes.current.start(frame: index)
         if index == 0 { (usage, began) = (Usage(), .now) }
         if index == frames + Self.settle { report = measured() }
         if let report {
@@ -84,10 +108,10 @@ final class Bench: SceneStage {
         }
         let start = ContinuousClock.now
         #if os(Linux)
-        pictures.deliverPhotos()
+        timed(.bench) { pictures.deliverPhotos() }
         #endif
         if (0..<frames).contains(index) {
-            scenario.step(self, index)
+            timed(.handlers) { scenario.step(self, index) }
             spent.append((.now - start) / .milliseconds(1))
         }
         return time
@@ -96,7 +120,8 @@ final class Bench: SceneStage {
     private func measured() -> Report {
         let now = Usage(), system = ProcessInfo.processInfo.operatingSystemVersionString
         return Report(scenario: scenario.name, system: system, frames: frames, painted: painted, frameMs: spent, wallMs: (.now - began) / .milliseconds(1),
-                      processMs: (now.seconds - usage.seconds) * 1000, megaCycles: now.cycles > 0 ? Double(now.cycles - usage.cycles) / 1e6 : nil, megaInstructions: now.instructions > 0 ? Double(now.instructions - usage.instructions) / 1e6 : nil, peakMegabytes: now.peakMegabytes)
+                      processMs: (now.seconds - usage.seconds) * 1000, megaCycles: now.cycles > 0 ? Double(now.cycles - usage.cycles) / 1e6 : nil, megaInstructions: now.instructions > 0 ? Double(now.instructions - usage.instructions) / 1e6 : nil, peakMegabytes: now.peakMegabytes,
+                      stages: StageTimes.report(), graphics: Graphics.read(), window: Window(width: size.width, height: size.height, scale: scale))
     }
 
     private func finish(_ measured: Report) {
@@ -114,12 +139,12 @@ final class Bench: SceneStage {
     func set(_ slot: String, _ value: Value, animation: Double) { screen.change(animation) { $0.set(slot, value) } }
     func apply(_ slot: String, _ operations: [LoomListOp], animation: Double) { screen.change(animation) { _ = $0.applyListOps(slot, operations) } }
     func count(_ slot: String) -> Int { screen.count(slot) }
-    func wheel(_ dy: Double, dx: Double, phase: Int64, at point: CGPoint) { screen.scroll(point, dx: dx, dy: dy, precise: true) }
-    func hover(at point: CGPoint) { screen.move(point, held: false) }
-    func press(at point: CGPoint) { screen.down(point, button: 0, clicks: 1, modifiers: 0) }
-    func drag(to point: CGPoint) { screen.move(point, held: true) }
+    func wheel(_ dy: Double, dx: Double, phase: Int64, at point: CGPoint) { screen.scroll(self.point(point), dx: dx, dy: dy, precise: true) }
+    func hover(at point: CGPoint) { screen.move(self.point(point), held: false) }
+    func press(at point: CGPoint) { screen.down(self.point(point), button: 0, clicks: 1, modifiers: 0) }
+    func drag(to point: CGPoint) { screen.move(self.point(point), held: true) }
     func beginResize() {}
-    func resize(to size: CGSize) { self.size = size }
+    func resize(to size: CGSize) { self.size = Self.fitted(size, limit) }
     func switchTheme(dark: Bool) { screen.repaint(dark: dark) }
 }
 

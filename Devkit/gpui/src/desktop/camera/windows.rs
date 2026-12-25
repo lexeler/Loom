@@ -21,8 +21,9 @@ use ::windows::{
             MF_MT_VIDEO_ROTATION, MF_MT_YUV_MATRIX, MFNominalRange_0_255, MFVideoTransferMatrix_BT601,
         },
     },
-    core::{AgileReference, GUID, HRESULT, HSTRING, Interface, Result},
+    core::{AgileReference, Error, GUID, HRESULT, HSTRING, Interface, Result},
 };
+use loom_win32_shell::webcam::{Picture, Webcam};
 use safer_ffi::prelude::*;
 use std::{
     cell::Cell,
@@ -34,16 +35,30 @@ use std::{
 };
 
 thread_local! {
-    static PIXELS: Cell<Option<Buffer>> = const { Cell::new(None) };
+    static PIXELS: Cell<Option<Pixels>> = const { Cell::new(None) };
+}
+
+enum Pixels {
+    Buffer(Buffer),
+    Bytes(Vec<u8>),
 }
 
 #[ffi_export]
 pub fn loom_camera_read(mut bytes: c_slice::Mut<'_, u8>) -> bool {
-    PIXELS.take().is_some_and(|buffer| {
-        buffer.Length().is_ok_and(|size| size as usize == bytes.len())
-            && DataReader::FromBuffer(&buffer)
-                .and_then(|reader| reader.ReadBytes(&mut bytes))
-                .is_ok()
+    PIXELS.take().is_some_and(|pixels| match pixels {
+        Pixels::Buffer(buffer) => {
+            buffer.Length().is_ok_and(|size| size as usize == bytes.len())
+                && DataReader::FromBuffer(&buffer)
+                    .and_then(|reader| reader.ReadBytes(&mut bytes))
+                    .is_ok()
+        }
+        Pixels::Bytes(pixels) => {
+            let fits = pixels.len() == bytes.len();
+            if fits {
+                bytes.copy_from_slice(&pixels);
+            }
+            fits
+        }
     })
 }
 
@@ -56,7 +71,13 @@ pub fn loom_camera_start(
     finish: extern "C" fn(u32, u32),
 ) {
     let camera = Camera { id, active, frame };
-    if let Err(error) = camera.start(link.to_str(), finish) {
+    let link = link.to_str();
+    let started = if link.is_empty() || link.starts_with(r"\\?\") {
+        camera.start(link, finish)
+    } else {
+        camera.start_webcam(link.to_owned(), finish)
+    };
+    if let Err(error) = started {
         finish(id, status(error.code()));
     }
 }
@@ -121,6 +142,54 @@ impl Camera {
             })
             .map_err(|_| E_FAIL)?;
         Ok(())
+    }
+
+    fn start_webcam(self, link: String, finish: extern "C" fn(u32, u32)) -> Result<()> {
+        std::thread::Builder::new()
+            .spawn(move || {
+                let result = winsafe::CoInitializeEx(winsafe::co::COINIT::MULTITHREADED)
+                    .map_err(|_| E_FAIL.into())
+                    .and_then(|_apartment| self.watch(&link));
+                finish(self.id, result.map_or_else(|error: Error| status(error.code()), |()| 0));
+            })
+            .map_err(|_| E_FAIL)?;
+        Ok(())
+    }
+
+    fn watch(&self, link: &str) -> Result<()> {
+        if !self.active() {
+            return Ok(());
+        }
+        let webcam = Webcam::open(link)?;
+        let mut delivered = super::Instant::now();
+        while self.active() {
+            if let Some(picture) = webcam.next(WAIT)? {
+                self.show(picture);
+                delivered = super::Instant::now();
+            } else if delivered.elapsed() >= STALL {
+                return Err(E_FAIL.into());
+            }
+        }
+        Ok(())
+    }
+
+    fn show(&self, picture: Picture) {
+        if picture.time.checked_mul(100).is_none_or(|time| time < 0) || !self.active() {
+            return;
+        }
+        PIXELS.set(Some(Pixels::Bytes(picture.nv12)));
+        (self.frame)(
+            self.id,
+            LoomCameraFrame {
+                width: picture.width,
+                height: picture.height,
+                rotation: 0,
+                bt601: picture.height <= 576,
+                full: false,
+                time: picture.time,
+            },
+        );
+        PIXELS.set(None);
     }
 
     fn stream(&self, capture: &MediaCapture) -> Result<()> {
@@ -224,7 +293,7 @@ impl Camera {
         if buffer.Length()? != count {
             return Err(E_BOUNDS.into());
         }
-        PIXELS.set(Some(buffer));
+        PIXELS.set(Some(Pixels::Buffer(buffer)));
         (self.frame)(
             self.id,
             LoomCameraFrame {

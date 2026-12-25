@@ -178,9 +178,8 @@ final class LiveStubsTests: XCTestCase {
         XCTAssertFalse(registry.declarationsChanged)
 
         try write("[\"demo\"]", to: declarations)
-        XCTAssertTrue(waitUntil { publishedDocument(registry) != nil })
+        XCTAssertTrue(waitUntil { librariesChanged == 1 && publishedDocument(registry) != nil })
         XCTAssertTrue(registry.declarationsChanged)
-        XCTAssertEqual(librariesChanged, 1)
         XCTAssertNotNil(registry.libraries.function("demo.greeting", kind: .source))
         XCTAssertTrue(try XCTUnwrap(publishedDocument(registry)).functions.contains("demo.greeting"))
 
@@ -192,8 +191,7 @@ final class LiveStubsTests: XCTestCase {
         try write(Self.screenSource.replacingOccurrences(of: "\"initial\"", with: "\"again\""), to: directory.appendingPathComponent("screen.loom"))
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         try write("[\"demo\"]", to: declarations)
-        XCTAssertTrue(waitUntil { publishedDocument(registry)?.state.first { $0.name == "greeting" }?.initial == .string("again") })
-        XCTAssertEqual(librariesChanged, 3)
+        XCTAssertTrue(waitUntil { librariesChanged == 3 && publishedDocument(registry)?.state.first { $0.name == "greeting" }?.initial == .string("again") })
     }
 
     func testStubServesMockDataToSourcesPureFunctionsAndAsyncCalls() throws {

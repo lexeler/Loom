@@ -1,6 +1,7 @@
 import Foundation
+@_spi(LoomDesktop) import LoomCompiler
 import LoomCore
-#if os(Linux) || os(Windows)
+#if !os(Android)
 import protocol LoomUI.LoomModelAssetSource
 #endif
 
@@ -36,28 +37,37 @@ struct Options {
     static let testUsage = ""
     #endif
 
+    #if os(Android)
+    private static let modelsUsage = ""
+    #else
+    private static let modelsUsage = " [--models file.json]"
+    #endif
+
     #if os(Linux) || os(Windows)
-    private static let modelsUsage = " [--models file.json] [--sounds file.json|folder] [--overrides folder]"
+    private static let filesUsage = " [--sounds file.json|folder] [--overrides folder]"
     private static let watchUsage = " [--watch]"
     private static let spellUsage = """
 
            LoomDesktop --spell text
     """
     #else
-    private static let modelsUsage = ""
+    private static let filesUsage = ""
     private static let watchUsage = ""
     private static let spellUsage = ""
     #endif
 
     static let usage = """
     usage: LoomDesktop [screen.loom] [--mock file.json] [--prelude prelude.loom] [--scenario name] [--theme file.json[:name]]
-                       [--icons folder|set.lvt] [--strings file.strings] [--media file.json]\(modelsUsage) [--size WxH] [--min-size WxH] [--place file.json] [--scale n] [--verbose] [--fixture]\(watchUsage)
+                       [--icons folder|set.lvt] [--strings file.strings] [--media file.json]\(modelsUsage)\(filesUsage) [--size WxH] [--min-size WxH] [--place file.json] [--scale n] [--verbose] [--fixture]\(watchUsage)
                        [--shot out.png] [--element id] [--tree out.json] [--click x,y] [--tap id] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
                        [--key-down name] [--key-up name]
                        [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
                        [--mouse-down x,y] [--mouse-drag x,y] [--mouse-up x,y]
                        [--bench scenario --json out.json] [--frames 240]
+
+           LoomDesktop screen.loom --check [--data mock,none,one,many] [--steps open,scroll,resize,close] [--find rows-jump] [--json report.json]
+               (close has no frames of its own yet: the screen is released at the end of every run)
     """ + testUsage + spellUsage
 
     let screen: URL?
@@ -67,6 +77,10 @@ struct Options {
     var question: String?
     var query: String?
     var validate = false
+    var check = false
+    var checkData: [String]?
+    var checkSteps: [String]?
+    var checkKinds: [String]?
     var journal: URL?
     var profile = false
     var top: Int?
@@ -92,8 +106,10 @@ struct Options {
     var icons: URL?
     var strings: URL?
     var media: URL?
-    #if os(Linux) || os(Windows)
+    #if !os(Android)
     var models: LoomModelAssetSource?
+    #endif
+    #if os(Linux) || os(Windows)
     var sounds: SoundFiles?
     var overrides: URL?
     #endif
@@ -118,7 +134,7 @@ struct Options {
     let home: Bool
 
     private static func start() -> URL? {
-        guard var base = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent() else { return nil }
+        guard var base = Bundle.main.executableURL.map({ LoomScreenBuild.sourceFile($0).deletingLastPathComponent() }) else { return nil }
         while base.pathComponents.count > 1 {
             let page = base.appendingPathComponent("demo/home.loom")
             if FileManager.default.fileExists(atPath: page.path) { return page }
@@ -175,6 +191,11 @@ struct Options {
             if argument == "--fixture" {
                 seenOptions.append(argument)
                 isFixture = true
+                continue
+            }
+            if argument == "--check" {
+                seenOptions.append(argument)
+                check = true
                 continue
             }
             if argument == "--watch" {
@@ -271,6 +292,9 @@ struct Options {
                 guard let count = Int(value), count > 0 else { throw Failure("--tokens needs a positive integer") }
                 tokens = count
             #endif
+            case "--data": checkData = value.split(separator: ",").map(String.init)
+            case "--steps": checkSteps = value.split(separator: ",").map(String.init)
+            case "--find": checkKinds = value.split(separator: ",").map(String.init)
             case "--mock": mock = URL(fileURLWithPath: value)
             case "--prelude": prelude = URL(fileURLWithPath: value)
             case "--scenario": scenario = value
@@ -286,8 +310,10 @@ struct Options {
             case "--icons": icons = URL(fileURLWithPath: value)
             case "--strings": strings = URL(fileURLWithPath: value)
             case "--media": media = URL(fileURLWithPath: value)
-            #if os(Linux) || os(Windows)
+            #if !os(Android)
             case "--models": models = try SceneModels(URL(fileURLWithPath: value))
+            #endif
+            #if os(Linux) || os(Windows)
             case "--sounds": sounds = try SoundFiles(URL(fileURLWithPath: value))
             case "--overrides":
                 var isFolder: ObjCBool = false
@@ -388,7 +414,13 @@ struct Options {
         guard contracts == nil else { throw Failure("--contracts requires --previews") }
         guard out == nil || previews != nil else { throw Failure("--out requires --previews") }
         let toolMode = inspect || query != nil || validate || journal != nil || profile || budget || record || previews != nil
-        if inspect {
+        if check {
+            let allowed = ["--check", "--data", "--steps", "--find", "--json", "--prelude", "--scenario", "--mock", "--size", "--scale", "--theme", "--strings", "--media", "--icons"]
+            if let otherOption = seenOptions.first(where: { !allowed.contains($0) }) { throw Failure("--check cannot be combined with \(otherOption)") }
+            guard screen != nil else { throw Failure("--check requires a screen") }
+        } else if checkData != nil || checkSteps != nil || checkKinds != nil {
+            throw Failure("--data, --steps and --find require --check")
+        } else if inspect {
             if let otherOption = seenOptions.first(where: { !["--inspect", "--element", "--question", "--prelude", "--scenario", "--width", "--tokens"].contains($0) }) {
                 throw Failure("--inspect cannot be combined with \(otherOption)")
             }
@@ -501,8 +533,10 @@ struct Options {
         var next = try Options([file.path])
         (next.prelude, next.theme, next.explicitThemeName) = (prelude, theme, explicitThemeName)
         (next.icons, next.strings, next.media, next.watch) = (icons, strings, media, watch)
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         next.models = models
+        #endif
+        #if os(Linux) || os(Windows)
         next.sounds = sounds
         next.overrides = overrides
         #endif

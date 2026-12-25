@@ -105,7 +105,7 @@ final class HostApplication: LinuxWindowWatchHost {
         set { base.icon = newValue }
     }
     var isRightToLeft: Bool { base.isRightToLeft }
-    var deviceModelName: String { base.deviceModelName }
+    var deviceModelName: String { base.deviceModelName.isEmpty ? LinuxDeviceModel.current : base.deviceModelName }
     func dispatchModalEvent(for window: AnyObject) -> Bool { false }
     func sendAction(named name: String, from sender: AnyObject?) -> Bool { base.sendAction(named: name, from: sender) }
     func setActivationPolicy(_ policy: PlatformActivationPolicy) { base.setActivationPolicy(policy) }

@@ -270,4 +270,37 @@ final class LayerScrollFrameRateTests: XCTestCase {
         }
         XCTAssertEqual(e.overscrollY, 0)
     }
+
+    private func pinnedScroll(_ count: Int) -> (ScrollLayer, [CALayer]) {
+        let layer = ScrollLayer()
+        layer.frame = CGRect(x: 0, y: 0, width: 200, height: 400)
+        let pins = (0..<count).map { _ -> CALayer in
+            let pin = CALayer()
+            pin.zPosition = 1
+            layer.content.addSublayer(pin)
+            return pin
+        }
+        return (layer, pins)
+    }
+
+    func testPinnedLayersComeToRestWhenAGlideIsDropped() {
+        for held in [false, true] {
+            let (layer, pins) = pinnedScroll(2)
+            layer.issueGlide(LoomGlideTrack(times: [0, 0.5], offsets: [0, 100], position: layer.content.position.y), screenRate: 60)
+            if held { layer.holdGlidePins(model: 40) }
+            for pin in pins { XCTAssertEqual(pin.animationKeys()?.count, held ? 2 : 1) }
+            layer.dropResiduals()
+            for pin in pins { XCTAssertEqual(pin.animationKeys() ?? [], []) }
+        }
+    }
+
+    func testAPinnedLayerComesToRestAfterAnotherListLetGoOfItsHeader() {
+        let (layer, pins) = pinnedScroll(2)
+        layer.issueGlide(LoomGlideTrack(times: [0, 0.5], offsets: [0, 100], position: layer.content.position.y), screenRate: 60)
+        layer.syncPinned([], unpinned: [pins[0]])
+        XCTAssertEqual(pins[0].animationKeys() ?? [], [])
+        XCTAssertEqual(pins[1].animationKeys()?.count, 1)
+        layer.dropResiduals()
+        XCTAssertEqual(pins[1].animationKeys() ?? [], [])
+    }
 }

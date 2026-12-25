@@ -95,7 +95,7 @@ final class DocsExampleTests: XCTestCase {
         for _ in 0..<24 {
             var warnings: [String] = []
             do {
-                _ = try LoomCompiler.compile((added + [source]).joined(separator: "\n"), warnings: { warnings.append($0.message) })
+                _ = try LoomCompiler.compile((added + [source]).joined(separator: "\n"), performanceChecks: true, warnings: { warnings.append($0.message) })
                 return example.isPart ? nil : warnings.first
             } catch {
                 let message = (error as? CompileError)?.message ?? "\(error)", words = message.split(separator: " ")

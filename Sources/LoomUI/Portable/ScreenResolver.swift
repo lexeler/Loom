@@ -371,7 +371,7 @@ public struct LoomScreenResolver {
 
     private func compileOverrideSource(id: String, source: String, prelude: String?, libraries: LoomLibraries) throws -> Document {
         let modules = LoomCompilation.mayImportModules(source) ? overrideModuleResolver(for: id) : nil
-        let sourceID = directory?.appendingPathComponent(id + ".loom").standardizedFileURL.resolvingSymlinksInPath().path
+        let sourceID = directory?.appendingPathComponent(id + ".loom").resolvedFile.path
         return try LoomCompilation.document(source, prelude: prelude, libraries: libraries, trust: documentTrust, modules: modules, sourceID: sourceID)
     }
 

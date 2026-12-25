@@ -31,12 +31,12 @@ extension Screen {
 
     var focusRing: KeyboardFocus.Ring? {
         guard let e = focused else { return nil }
-        let frame = window(e).bounds(CGRect(origin: .zero, size: e.frame.size))
+        let frame = stableWindow(e).bounds(CGRect(origin: .zero, size: e.frame.size))
         var ring = frame.insetBy(dx: -3, dy: -3), parent = e.parent
         let radius = max(4, min(Double(e.style.cornerRadius) + 3, Double(ring.height) / 2))
         while let x = parent {
             if x.kind.isScroll {
-                let port = window(x).bounds(CGRect(origin: .zero, size: x.frame.size))
+                let port = stableWindow(x).bounds(CGRect(origin: .zero, size: x.frame.size))
                 guard port.intersects(frame) else { return nil }
                 ring = ring.intersection(port.insetBy(dx: -3, dy: -3))
             }
@@ -61,11 +61,7 @@ extension Screen {
             activate(e, center, window(e).apply(center), 0, flipping: e.kind == .toggle ? e : nil)
         case let .adjust(direction):
             guard !e.style.disabled else { return true }
-            let style = e.style
-            let isStepSlider = e.kind == .stepSlider
-            let current = isStepSlider ? Double(shownStep(e)) : currentValue(style)
-            let increment = isStepSlider ? 1 : style.step.flatMap { $0 > 0 ? $0 : nil } ?? (style.maxValue - style.minValue) / 20
-            step(e, to: current + Double(direction) * increment)
+            step(e, by: direction)
         }
         return true
     }

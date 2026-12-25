@@ -53,6 +53,7 @@ struct LoomStripWheel<Event: LoomInputEvent> {
 
     private static func takes(_ event: Event, _ strip: Element) -> Bool {
         !strip.style.stripWheel || isHorizontal(event)
+            || (!event.hasPreciseScrollingDeltas && event.eventPhase.isEmpty && strip.passingWheelDistance(event.scrollingDeltaY) != nil)
     }
 
     private static func isHorizontal(_ event: Event) -> Bool {

@@ -81,5 +81,11 @@ final class HostTextRegistryTests: XCTestCase {
         XCTAssertEqual(FontSpec(.systemFont(ofSize: 9, weight: .ultraLight)).weight, "ultraLight")
         XCTAssertEqual(FontSpec(.monospacedDigitSystemFont(ofSize: 9, weight: .regular)).digits, true)
     }
+
+    func testAFontKeepsItsDesignAsADescription() {
+        XCTAssertNil(FontSpec(.systemFont(ofSize: 9)).designName)
+        for design in ["rounded", "serif", "monospaced", "app"] { XCTAssertEqual(FontSpec(LoomFont.systemFont(ofSize: 9).designed(design, size: 9)).designName, design) }
+        XCTAssertEqual(FontSpec(.monospacedSystemFont(ofSize: 9, weight: .regular)).designName, "monospaced")
+    }
 }
 #endif

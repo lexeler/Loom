@@ -111,13 +111,14 @@ struct GPUIEmission {
     }
 
     private func fits(_ space: GPUIMirrorSpace, in frame: UInt64) -> Bool {
-        space.projection == nil && self.frame + 1 == frame && flipped == space.flipped
+        space.projection == nil && self.frame + 1 == frame && flipped == space.flipped && (!isSnapped || surface.isIdentity == space.surface.isIdentity)
     }
 
     func move(to space: GPUIMirrorSpace, in frame: UInt64, scale: CGFloat) -> Move? {
         guard fits(space, in: frame), natives.isEmpty || surface == space.surface else { return nil }
-        guard local != space.local || clip != space.clip else { return Move(extent: extent) }
-        guard natives.isEmpty, let shift = shift(to: space, scale: scale) else { return nil }
+        let shift = shift(to: space, scale: scale)
+        guard shift != .zero || clip != space.clip else { return Move(extent: extent) }
+        guard natives.isEmpty, let shift else { return nil }
         let moved = extent.offsetBy(dx: shift.x, dy: shift.y)
         if !space.clip.intersects(moved), unsupported == 0 { return Move(shift: shift, extent: moved, leaves: true) }
         return isSettled(at: moved, in: space.clip) ? Move(shift: shift, extent: moved) : nil
@@ -129,7 +130,7 @@ struct GPUIEmission {
         var next = Rewrap(content: items, extent: extent)
         if pushesTransform {
             guard case let .transform(old)? = known[items.lowerBound].wrapper, known[items.upperBound - 1].wrapper == .endTransform,
-                  let new = space.pushed()?.transform else { return nil }
+                  let new = space.pushed()?.transform, !isSnapped || !old.isIdentity || new.isIdentity else { return nil }
             next.extent = extent.isNull ? .null : extent.applying(old.inverted()).applying(new)
             next.transform = new
             next.content = items.lowerBound + 1 ..< items.upperBound - 1

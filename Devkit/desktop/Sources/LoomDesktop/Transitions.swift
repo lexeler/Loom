@@ -112,6 +112,8 @@ final class Transitions {
         return motion.pose(at: time)
     }
 
+    func changes(_ e: Element) -> Bool { !isEmpty && (pose(e) != nil || leaving.contains { $0.host === e }) }
+
     func drop(_ e: Element) { moving[ObjectIdentifier(e)] = nil }
 
     func leaving(before e: Element) -> [Element] { before.isEmpty ? [] : before[ObjectIdentifier(e)] ?? [] }

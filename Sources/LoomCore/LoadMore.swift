@@ -5,6 +5,16 @@ extension Element {
         guard kind == .hscroll, rightToLeft, !isPager else { return x }
         return max(0, contentSize.width - frame.width) - x
     }
+
+    public func stripOffset(movedBy dx: CGFloat) -> CGFloat {
+        min(max(0, scrollOffset.x + dx), max(0, contentSize.width - frame.width))
+    }
+
+    public func passingWheelDistance(_ dy: CGFloat) -> CGFloat? {
+        guard kind == .hscroll, style.stripPassesWheel, dy != 0 else { return nil }
+        let distance = rightToLeft ? dy : -dy
+        return stripOffset(movedBy: distance) == scrollOffset.x ? nil : distance
+    }
 }
 
 public struct LoomLoadMore: Equatable {

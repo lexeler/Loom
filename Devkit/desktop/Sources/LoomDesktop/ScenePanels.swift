@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if !os(Android)
 import CLoomHost
 import Foundation
 import Loom3D
@@ -20,11 +20,11 @@ final class PictureSheet {
 
     deinit { loom_panel_close(id) }
 
-    func draw(_ size: CGSize, scale: Double, with painter: Painter, _ paint: (Canvas) -> Void) -> Result {
+    func draw(_ size: CGSize, scale: Double, with painter: Painter? = nil, _ paint: (Canvas) -> Void) -> Result {
         loom_panel_begin(Float(size.width), Float(size.height))
         var canvas = Canvas()
         canvas.scale = scale
-        _ = painter.glass.capture { paint(canvas) }
+        if let painter { _ = painter.glass.capture { paint(canvas) } } else { paint(canvas) }
         let made = loom_panel_end(id, Float(scale))
         guard made.state != 0 else { return .failed }
         guard made.state == 2 else { return .unchanged }
@@ -98,12 +98,15 @@ final class ScenePanels: ElementBodies {
         return driver.letsPointerThrough(panel)
     }
 
-    func placement(of element: Element) -> BodyPlacement? {
+    func placement(of element: Element) -> BodyPlacement? { placement(of: element, stableAnchor: nil) }
+
+    func placement(of element: Element, stableAnchor: CGPoint?) -> BodyPlacement? {
         guard element.style.panel3d != .null else { return bodies?.placement(of: element) }
         if element === painted { return BodyPlacement(pose: Affine()) }
         guard let projection = driver?.panelProjection(of: element) else { return nil }
         let middle = CGPoint(x: element.frame.width / 2, y: element.frame.height / 2)
-        guard let tangent = pointer.flatMap(projection.unproject).flatMap(projection.tangent) ?? projection.tangent(at: middle) else { return nil }
+        let anchor = stableAnchor ?? pointer.flatMap(projection.unproject)
+        guard let tangent = anchor.flatMap(projection.tangent) ?? projection.tangent(at: middle) else { return nil }
         return BodyPlacement(pose: Affine(a: tangent.a, b: tangent.b, c: tangent.c, d: tangent.d, tx: tangent.tx, ty: tangent.ty))
     }
 

@@ -888,6 +888,21 @@ final class CardTests: XCTestCase {
         }
     }
 
+    func testTheKeysGoToTheOpenMenuOfAFieldInAPopover() throws {
+        _ = try openPopover()
+        let field = try place("own")
+        for (kind, button) in [(0, 0), (1, 1), (2, 1)] as [(UInt32, UInt32)] { mouse(kind, Float(field.midX), Float(field.midY), button, 1, 0) }
+        draw()
+        let document = try XCTUnwrap(top)
+        XCTAssertNotNil(document.openMenu)
+        XCTAssertEqual(Desktop.screen?.editing, true)
+        try press("down")
+        XCTAssertNotNil(document.openMenu?.selected)
+        try press("escape")
+        XCTAssertNil(document.openMenu)
+        XCTAssertNotNil(Desktop.card)
+    }
+
     func testOnlyTheUpperModalDimsThePage() throws {
         func dims() -> [Int] {
             Desktop.layers.compactMap(\.card).map { count($0) { [$0.foreground, $0.background].contains(ColorRef(string: "#00000099")) } }

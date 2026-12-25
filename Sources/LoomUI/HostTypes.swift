@@ -42,6 +42,8 @@ public extension LoomView {
     static var scrollInverted: () -> Bool = { System.isScrollInverted }
     static var isScrollInverted: Bool { scrollInverted() }
 
+    func layer(of element: Element) -> CALayer? { element.appKitLayer }
+
     var pressTapEvent: LoomInputEvent? { LoomOpeningPress.event(for: self) }
 
     internal static func fieldKeyName(_ selector: Selector, event: LoomInputEvent?) -> String? {

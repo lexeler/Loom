@@ -421,6 +421,84 @@ final class ReorderTests: XCTestCase {
         XCTAssertEqual(events, [])
     }
 
+    private func counted(_ ids: [String], count: Int) -> Value {
+        .list(ids.map { .record(["id": .string($0), "count": .int(count)]) })
+    }
+
+    private func openCounted(_ list: String) throws -> Screen {
+        try open("""
+        state rows = []
+        on count(value) { rows[0].count = value }
+        VStack(spacing: 0) {
+            \(list)(spacing: 0) {
+                for row in rows key row.id { Rect().frame(width: 200, height: 40).id(row.id).opacity(1 - row.count * 0.1) }.onMove { emit("move", from, to) }
+            }
+            Spacer()
+        }
+        """, state: ["rows": counted(["a", "b", "c", "d"], count: 0)])
+    }
+
+    func testChangingARowsValueKeepsTheDrag() throws {
+        for list in ["VStack", "List"] {
+            for wholeList in [false, true] {
+                let screen = try openCounted(list), name = "\(list), whole list \(wholeList)"
+                let update = { (count: Int) in
+                    screen.change(0) {
+                        if wholeList { $0.set("rows", self.counted(["a", "b", "c", "d"], count: count)) } else { _ = $0.handle("count", [.int(count)]) }
+                    }
+                }
+                press(screen, 100, 20)
+                drag(screen, 100, 110)
+                XCTAssertEqual(column(screen), "bcad", name)
+                update(1)
+                settle(screen)
+                XCTAssertEqual(screen.reorder?.drag.phase, .dragging, name)
+                XCTAssertEqual(column(screen), "bcad", name)
+                update(2)
+                drag(screen, 100, 150)
+                XCTAssertEqual(column(screen), "bcda", name)
+                release(screen, 100, 150)
+                update(3)
+                settle(screen)
+                XCTAssertEqual(events, ["move 0 3"], name)
+                XCTAssertNil(screen.reorder, name)
+                update(4)
+                settle(screen)
+                XCTAssertEqual(column(screen), "abcd", name)
+            }
+        }
+    }
+
+    func testAValueChangedAfterEscapeShowsTheListOrder() throws {
+        let screen = try openCounted("VStack")
+        press(screen, 100, 20)
+        drag(screen, 100, 110)
+        screen.change(0) { _ = $0.handle("count", [.int(1)]) }
+        XCTAssertTrue(screen.takes("escape", modifiers: 0))
+        settle(screen)
+        XCTAssertEqual(column(screen), "abcd")
+        release(screen, 100, 110)
+        settle(screen)
+        XCTAssertEqual(events, [])
+    }
+
+    func testChangingTheRowOrderStillEndsTheDrag() throws {
+        for list in ["VStack", "List"] {
+            for ids in [["a", "b", "d", "c"], ["a", "b", "c"]] {
+                let screen = try openCounted(list)
+                press(screen, 100, 20)
+                drag(screen, 100, 110)
+                screen.change(0) { $0.set("rows", self.counted(ids, count: 0)) }
+                settle(screen)
+                XCTAssertNil(screen.reorder)
+                release(screen, 100, 110)
+                settle(screen)
+                XCTAssertEqual(events, [])
+                XCTAssertEqual(column(screen), ids.joined().padding(toLength: 4, withPad: "-", startingAt: 0))
+            }
+        }
+    }
+
     func testAStripScrollsWhileThePointerIsPastItsEdge() throws {
         let screen = try open("""
         VStack(alignment: .leading, spacing: 0) { ScrollView(.horizontal) { HStack(spacing: 0) { for chip in range(20) key chip { Rect().frame(width: 50, height: 40).id("\\(chip)") }.onMove { emit("move", from, to) } } }.frame(width: 160, height: 40); Spacer() }

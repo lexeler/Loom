@@ -137,6 +137,43 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertEqual(updates, 0)
     }
 
+    func testAListKnowsWhichOfItsRowsAreShown() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        state hidden = false
+        ScrollView { VStack(spacing: 0) { Rect().frame(height: 40); List(spacing: 0) { for item in range(400) key item { Rect().frame(height: 20).fillWidth() } }.hidden(hidden); List(spacing: 0) { for item in range(3) key item { Rect().frame(height: 20).fillWidth() } } } }.fillWidth().fillHeight()
+        """), measurer: FixedMeasurer(), visibleRowsOnly: true)
+        let size = CGSize(width: 200, height: 100), scroll = try first(.scroll, session.layout(in: size))
+        func shown() -> [Range<Int>] { session.runtime.lazyForEaches.map(\.renderedRange) }
+        XCTAssertEqual(shown(), [0..<3, 0..<0])
+        scroll.scrollOffset.y = 1_050
+        _ = session.layout(in: size)
+        XCTAssertEqual(shown(), [50..<56, 0..<0])
+        scroll.scrollOffset.y = 8_000
+        _ = session.layout(in: size)
+        XCTAssertEqual(shown(), [398..<400, 0..<3])
+        session.runtime.set("hidden", .bool(true))
+        _ = session.layout(in: size)
+        XCTAssertEqual(shown().first, 0..<0)
+    }
+
+    func testOnlyAnUpdateOfTheRowsIsAChangeOfAList() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        state count = 400
+        state shift = 0
+        ScrollView { VStack(spacing: 0) { Rect().frame(height: 10 + shift); List(spacing: 0) { for item in range(count) key item { Rect().frame(height: 20).fillWidth() } } } }.fillWidth().fillHeight()
+        """), measurer: FixedMeasurer(), visibleRowsOnly: true)
+        let size = CGSize(width: 200, height: 200), root = session.layout(in: size)
+        XCTAssertFalse(session.listsChanged)
+        session.followsLists = true
+        root.layoutChildren.first?.scrollOffset.y = 4000
+        session.runtime.set("shift", .int(5))
+        _ = session.layout(in: size)
+        XCTAssertFalse(session.listsChanged)
+        session.runtime.set("count", .int(390))
+        _ = session.layout(in: size)
+        XCTAssertTrue(session.listsChanged)
+    }
+
     func testSizeIsTheHeightOfTheDocumentAtAWidth() throws {
         let document = try LoomCompiler.compile("""
         state rows = 1
@@ -325,6 +362,50 @@ final class LayoutSessionTests: XCTestCase {
         session.runtime.set("messages", .list([]))
         _ = session.layout(in: size)
         XCTAssertNil(dropped)
+    }
+
+    func testGridAnchorColumnsMatchCheckingEveryCell() {
+        for headers in [[], [0], [3, 4, 5, 14, 16, 29], [0, 7, 17, 18, 30]] {
+            let sections = GridSectionCursor(headers)
+            for columns in [1, 2, 3, 7, 64] {
+                for lower in 0...30 {
+                    for upper in lower...30 {
+                        let span = lower...upper
+                        var cursor = sections, visited: [Int] = []
+                        sections.forEachFirstColumn(in: span, columns: columns) { visited.append($0) }
+                        XCTAssertEqual(visited, span.filter { cursor.column($0, columns: columns) == 0 })
+                    }
+                }
+            }
+        }
+    }
+
+    func testRealizedGridOrderAfterReverseScrollAndMovesWithAHeldCell() throws {
+        let session = try makeSession("""
+        state photos = []
+        ScrollView { LazyGrid(columns: 5, spacing: 0, cellHeight: 40) {
+            for p in photos key p.id { Text(str(p.id)).frame(height: 40).id(str(p.id)) }
+        } }
+        """, ["photos": .list(Self.messages(2_000))])
+        let scroll = try first(.scroll, session.layout(in: Self.chatSize))
+        let grid = try XCTUnwrap(session.runtime.lazyForEaches.first)
+        let held = try XCTUnwrap(grid.children.first)
+        session.keptElements = [held]
+        func checkOrder(_ offset: CGFloat) throws {
+            scroll.scrollOffset.y = offset
+            _ = session.layout(in: Self.chatSize)
+            let realized = try XCTUnwrap(grid.lazyRows).compactMap { $0 }
+            XCTAssertEqual(grid.children.map(ObjectIdentifier.init), realized.map(ObjectIdentifier.init))
+        }
+        try checkOrder(8_000)
+        XCTAssertTrue(grid.children.first === held)
+        XCTAssertLessThan(grid.children.count, 300)
+        try checkOrder(7_200)
+        session.keptElements = []
+        try checkOrder(0)
+        XCTAssertTrue(session.runtime.applyListOps("photos", [.move(key: .int(1), to: 8, from: 1)]))
+        try checkOrder(0)
+        XCTAssertEqual(grid.children[8].key, .int(1))
     }
 
     func testVisibleGridCellsMatchAFullLayout() throws {

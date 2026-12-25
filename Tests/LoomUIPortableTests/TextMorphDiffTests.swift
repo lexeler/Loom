@@ -34,6 +34,17 @@ final class TextMorphDiffTests: XCTestCase {
         XCTAssertEqual(pairs("1,234 members", "1,235 members"), [0: 0, 1: 1, 2: 2, 3: 3, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10, 11: 11, 12: 12])
     }
 
+    func testTheSameWordSplitIntoOtherLettersIsPairedAsFarAsBothGo() {
+        let joined = "\u{16D68}", split = "\u{16D67}\u{16D67}"
+        XCTAssertEqual(joined, split)
+        for (a, b) in [(joined, split), (split, joined), ("a " + split, "b " + joined), (split + " a", joined + " b")] {
+            for (key, value) in pairs(a, b) {
+                XCTAssertLessThan(key, a.utf16.count)
+                XCTAssertLessThan(value, b.utf16.count)
+            }
+        }
+    }
+
     func testGraphemesOfARangeStayInsideTheRange() {
         let s = "ab 👍🏽 cd 🇷🇺 ef" as NSString
         XCTAssertEqual(TextMorphDiff.graphemes(s, in: NSRange(location: 3, length: 4)).map(\.location), [3])
@@ -151,5 +162,19 @@ final class TextMorphDiffTests: XCTestCase {
             mix(-1)
         }
         XCTAssertEqual(hash, 0x934d_b075_527e_a916)
+    }
+
+    func testMovedWordsPairInEverySpelling() {
+        let words = ["café", "привет", "мир", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+        for count in [3, 8, 9, 12] {
+            let kept = Array(words.prefix(count))
+            let old = (["old"] + kept + ["gone"]).joined(separator: " ")
+            let new = (["fresh", "start"] + kept + ["added", "here"]).joined(separator: " ").replacingOccurrences(of: "é", with: "e\u{301}")
+            let found = pairs(old, new)
+            for word in kept {
+                let from = (old as NSString).range(of: word), to = (new as NSString).range(of: word)
+                XCTAssertEqual(found[from.location], to.location, "\(word) of \(count)")
+            }
+        }
     }
 }

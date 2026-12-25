@@ -13,7 +13,7 @@ extension LoomFontWeight {
 public extension FontSpec {
     init(_ font: LoomFont) {
         self.init(size: font.pointSize, weight: font.face.weight.name, monospaced: font.face.isMonospaced ? true : nil, digits: font.face.hasFixedDigits ? true : nil,
-                  design: UInt8(Self.designNames.firstIndex(of: font.face.design) ?? 0), features: font.face.features.isEmpty ? nil : font.face.features)
+                  design: Self.designCode(.string(font.face.design)), features: font.face.features.isEmpty ? nil : font.face.features)
     }
 }
 
@@ -45,6 +45,11 @@ public extension LoomHostTextLayout {
                                          frame: CGRect(x: origin.x + run.minX, y: origin.y - ascent, width: run.maxX - run.minX, height: ascent + descent), baseline: origin.y)
             }
         }
+    }
+
+    var textStyles: [LoomSurfaceTextStyle] {
+        lines.flatMap(\.glyphs).filter { !$0.isToken }.map { LoomSurfaceTextStyle($0.range, font: $0.style.font, underline: $0.style.underline, strikethrough: $0.style.strikethrough) }
+            + links.map { LoomSurfaceTextStyle($0.range, link: $0.target) }
     }
 
     func character(at point: CGPoint) -> (nearest: Int, under: Int, isInside: Bool) {

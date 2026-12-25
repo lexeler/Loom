@@ -24,14 +24,14 @@ impl Packed {
     }
 
     pub(super) fn copy_to(&self, out: &mut [u8]) {
-        let Self { is_gray, .. } = *self;
-        out.copy_from_slice(
-            &Self {
-                pixels: self.pixels.clone(),
-                is_gray,
-            }
-            .widened(),
-        );
+        let count = self.pixels.len();
+        let bytes = self.pixels.as_flattened();
+        let dst = out.as_chunks_mut::<4>().0;
+        if self.is_gray {
+            widen_row::<1>(bytes[..count].as_chunks::<1>().0, dst);
+        } else {
+            widen_row::<3>(bytes[..count * 3].as_chunks::<3>().0, dst);
+        }
     }
 
     pub(super) fn shrunk(&self, width: u32, step: u32) -> Vec<u8> {

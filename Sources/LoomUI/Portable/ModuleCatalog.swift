@@ -55,7 +55,7 @@ public final class LoomSourceCatalog {
     public func update(screens next: [String: URL], validate: Validate? = nil) {
         var found: [String: URL] = [:]
         var ambiguous: Set<String> = []
-        let folders = Set(next.values.map { $0.deletingLastPathComponent().standardizedFileURL })
+        let folders = Set(next.values.map { $0.deletingLastPathComponent().standardizedFile })
         for folder in folders {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             for name in names where name.hasSuffix(".loom") && !name.hasPrefix(".") && !name.hasSuffix(".default.loom") && !name.hasSuffix(".test.loom") && !name.hasSuffix(".mock.loom") {
@@ -122,7 +122,7 @@ public final class LoomSourceCatalog {
 
     public func source(of id: String) -> LoomServedSource? {
         guard let url = url(of: id) else { return nil }
-        let file = url.standardizedFileURL.resolvingSymlinksInPath()
+        let file = url.resolvedFile
         guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), info.isRegularFile == true,
               let size = info.fileSize, size <= LoomRuntimeLimits.sourceBytes, let data = try? Data(contentsOf: file) else { return nil }
         if let validate {

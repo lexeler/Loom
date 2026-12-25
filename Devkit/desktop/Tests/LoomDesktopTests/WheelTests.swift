@@ -143,6 +143,30 @@ final class WheelTests: XCTestCase {
         }
     }
 
+    func testAPassingStripGivesThePlainWheelToThePageAtItsEnd() throws {
+        for direction in ["leftToRight", "rightToLeft"] {
+            let screen = try open("""
+            ScrollView { VStack(spacing: 0) {
+                ScrollView(.horizontal, wheel: "pass") { Rect().frame(width: 130, height: 100) }.frame(width: 100, height: 100).id("strip").layoutDirection(.\(direction))
+                Rect().frame(width: 100, height: 400)
+            } }.frame(width: 100, height: 100)
+            """)
+            screen.frame(size, scale: 1, time: 0)
+            let strip = try XCTUnwrap(screen.hit(point) { $0.kind == .hscroll }).element, page = try XCTUnwrap(screen.hit(point) { $0.kind == .scroll }).element
+            func travelled() -> CGFloat { strip.leadingScrollOffset(strip.scrollOffset.x) }
+            XCTAssertEqual(travelled(), 0, direction)
+            XCTAssertTrue(screen.scroll(point, dx: 0, dy: -20, precise: false))
+            XCTAssertEqual(travelled(), 20, direction)
+            XCTAssertTrue(screen.scroll(point, dx: 0, dy: -20, precise: false))
+            XCTAssertEqual(travelled(), 30, direction)
+            XCTAssertEqual(page.scrollOffset.y, 0, direction)
+            XCTAssertTrue(screen.scroll(point, dx: 0, dy: -20, precise: false))
+            XCTAssertEqual(page.scrollOffset.y, 20, direction)
+            XCTAssertTrue(screen.scroll(point, dx: 0, dy: -10, precise: true))
+            XCTAssertEqual([travelled(), page.scrollOffset.y], [30, 30], direction)
+        }
+    }
+
     func testSwallowsScrollStopsTheWheelAnEmbeddedScreenDoesNotUse() throws {
         let window = try open("ZStack { \(list)\nZStack { Media(\"screen:child\").frame(width: 100, height: 100) }.swallowsScroll() }")
         let child = try open("Rect().frame(width: 100, height: 100)")

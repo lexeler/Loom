@@ -2,6 +2,22 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
+extension [UInt8] {
+    subscript(pixel start: Int) -> SIMD4<UInt8> {
+        @inline(__always) get {
+            precondition(start >= 0 && start < count - 3)
+            return SIMD4(self[start], self[start &+ 1], self[start &+ 2], self[start &+ 3])
+        }
+        @inline(__always) set {
+            precondition(start >= 0 && start < count - 3)
+            self[start] = newValue.x
+            self[start &+ 1] = newValue.y
+            self[start &+ 2] = newValue.z
+            self[start &+ 3] = newValue.w
+        }
+    }
+}
+
 struct LoomPixelGrid {
     let width: Int
     let height: Int
@@ -14,24 +30,28 @@ struct LoomPixelGrid {
 
     var colorsFitAlpha: Bool {
         for y in 0 ..< height {
-            let row = y * bytesPerRow
-            for x in 0 ..< width {
-                let start = row + x * 4, alpha = pixels[start + 3]
-                if pixels[start] > alpha || pixels[start + 1] > alpha || pixels[start + 2] > alpha { return false }
+            var start = y * bytesPerRow
+            for _ in 0 ..< width {
+                let color = pixels[pixel: start]
+                if color.w < 255, color.x > color.w || color.y > color.w || color.z > color.w { return false }
+                start &+= 4
             }
         }
         return true
     }
 
-    func bytes(_ x: Int, _ y: Int) -> SIMD4<UInt8> {
-        let start = max(0, min(height - 1, y)) * bytesPerRow + max(0, min(width - 1, x)) * 4
-        return SIMD4(pixels[start], pixels[start + 1], pixels[start + 2], pixels[start + 3])
+    static func isOpaque(_ row: ArraySlice<UInt8>) -> Bool {
+        stride(from: row.startIndex + 3, to: row.endIndex, by: 4).allSatisfy { row[$0] == 255 }
     }
 
-    func pixel(_ x: Int, _ y: Int) -> SIMD4<Float> {
-        let color = bytes(x, y)
-        return SIMD4(Float(color.x), Float(color.y), Float(color.z), Float(color.w)) / 255
+    func bytes(_ x: Int, _ y: Int) -> SIMD4<UInt8> {
+        pixels[pixel: max(0, min(height - 1, y)) * bytesPerRow + max(0, min(width - 1, x)) * 4]
     }
+
+    func pixel(_ x: Int, _ y: Int) -> SIMD4<Float> { Self.color(bytes(x, y)) }
+
+    @inline(__always)
+    static func color(_ bytes: SIMD4<UInt8>) -> SIMD4<Float> { SIMD4<Float>(SIMD4<Int32>(truncatingIfNeeded: bytes)) / 255 }
 
     func smooth(_ x: CGFloat, _ y: CGFloat) -> SIMD4<Float> {
         let left = (x - 0.5).rounded(.down), top = (y - 0.5).rounded(.down)
@@ -43,47 +63,83 @@ struct LoomPixelGrid {
     }
 
     @inline(__always)
-    static func level(_ value: Float) -> UInt8 { level(Double(value)) }
-
-    @inline(__always)
-    static func level(_ value: Double) -> UInt8 {
-        let inside = max(0, min(255, value)), whole = Int32(inside)
-        return UInt8(truncatingIfNeeded: inside - Double(whole) >= 0.5 ? whole &+ 1 : whole)
+    static func levels(_ color: SIMD4<Float>) -> SIMD4<UInt8> {
+        let below = SIMD4(repeating: 255).replacing(with: color, where: color .< 255), inside = SIMD4<Float>.zero.replacing(with: below, where: below .>= 0)
+        let whole: Float = 12_582_912, near = inside + whole
+        let level = near + SIMD4<Float>.zero.replacing(with: SIMD4(repeating: 1), where: inside - (near - whole) .>= 0.5)
+        return SIMD4<UInt8>(truncatingIfNeeded: SIMD4(level.x.bitPattern, level.y.bitPattern, level.z.bitPattern, level.w.bitPattern))
     }
 
     func resampled(columns: [LoomPixelTaps], rows: [LoomPixelTaps]) -> LoomPixelGrid {
         let left = columns.map(\.first).min() ?? 0, right = columns.map { $0.first + $0.weights.count }.max() ?? 0, row = columns.count * 4
-        var result = [UInt8](repeating: 0, count: row * rows.count), sums = [Double](repeating: 0, count: (right - left) * 4)
-        let places = columns.allSatisfy { $0.weights == [1] } ? columns.map { $0.first * 4 } : nil
+        let places = columns.map { $0.first - left }, reach = columns.map(\.weights.count).max() ?? 0
+        let weights = (0 ..< reach).map { tap in columns.map { tap < $0.weights.count ? $0.weights[tap] : 0 } }
+        let copiesColumns = columns.allSatisfy { $0.weights == [1] }
+        var line = [SIMD4<Double>](repeating: .zero, count: right - left + reach), sums = [SIMD4<Double>](repeating: .zero, count: columns.count)
+        var result = [UInt8](repeating: 0, count: row * rows.count)
         for (y, down) in rows.enumerated() {
-            if let places, down.weights == [1] {
-                for (x, place) in places.enumerated() {
-                    let start = down.first * bytesPerRow + place, target = y * row + x * 4, alpha = pixels[start + 3]
-                    for channel in 0 ..< 3 { result[target + channel] = min(alpha, pixels[start + channel]) }
-                    result[target + 3] = alpha
-                }
+            let start = down.first * bytesPerRow + left * 4
+            if copiesColumns, down.weights == [1] {
+                Self.copy(pixels, from: start, places, to: &result, at: y * row)
                 continue
             }
-            for index in 0 ..< sums.count { sums[index] = 0 }
-            for (line, weight) in down.weights.enumerated() {
-                let start = (down.first + line) * bytesPerRow + left * 4
-                for index in 0 ..< sums.count { sums[index] += Double(pixels[start + index]) * weight }
+            for (index, weight) in down.weights.enumerated() {
+                Self.add(pixels, from: start + index * bytesPerRow, count: right - left, weight, to: &line, isFirst: index == 0)
             }
-            for (x, across) in columns.enumerated() {
-                var sum = SIMD4<Double>.zero
-                var start = (across.first - left) * 4
-                for weight in across.weights {
-                    sum += SIMD4(sums[start], sums[start + 1], sums[start + 2], sums[start + 3]) * weight
-                    start += 4
-                }
-                let alpha = Self.level(sum.w), target = y * row + x * 4
-                result[target] = min(alpha, Self.level(sum.x))
-                result[target + 1] = min(alpha, Self.level(sum.y))
-                result[target + 2] = min(alpha, Self.level(sum.z))
-                result[target + 3] = alpha
-            }
+            for (tap, weights) in weights.enumerated() { Self.gather(line, places, tap, weights, in: &sums) }
+            Self.write(sums, to: &result, at: y * row)
         }
         return LoomPixelGrid(width: columns.count, height: rows.count, bytesPerRow: row, pixels: result)
+    }
+
+    private static func copy(_ pixels: [UInt8], from start: Int, _ places: [Int], to result: inout [UInt8], at target: Int) {
+        var to = target
+        for place in places {
+            let color = pixels[pixel: start &+ place &* 4]
+            result[pixel: to] = SIMD4(min(color.x, color.w), min(color.y, color.w), min(color.z, color.w), color.w)
+            to &+= 4
+        }
+    }
+
+    private static func add(_ pixels: [UInt8], from start: Int, count: Int, _ weight: Double, to line: inout [SIMD4<Double>], isFirst: Bool) {
+        var from = start
+        if isFirst {
+            for index in 0 ..< count {
+                line[index] = SIMD4<Double>(SIMD4<Int32>(truncatingIfNeeded: pixels[pixel: from])) * weight
+                from &+= 4
+            }
+        } else {
+            for index in 0 ..< count {
+                line[index] += SIMD4<Double>(SIMD4<Int32>(truncatingIfNeeded: pixels[pixel: from])) * weight
+                from &+= 4
+            }
+        }
+    }
+
+    private static func gather(_ line: [SIMD4<Double>], _ places: [Int], _ tap: Int, _ weights: [Double], in sums: inout [SIMD4<Double>]) {
+        if tap == 0 {
+            for index in sums.indices { sums[index] = line[places[index]] * weights[index] }
+        } else {
+            for index in sums.indices { sums[index] += line[places[index] &+ tap] * weights[index] }
+        }
+    }
+
+    private static func write(_ sums: [SIMD4<Double>], to result: inout [UInt8], at start: Int) {
+        var to = start
+        for sum in sums {
+            result[pixel: to] = levels(sum)
+            to &+= 4
+        }
+    }
+
+    @inline(__always)
+    static func levels(_ sum: SIMD4<Double>) -> SIMD4<UInt8> {
+        let whole = 6_755_399_441_055_744.0, near = sum + whole
+        let level = near + SIMD4<Double>.zero.replacing(with: SIMD4(repeating: 1), where: sum - (near - whole) .>= 0.5)
+        let color = SIMD4<Int32>(Int32(truncatingIfNeeded: level.x.bitPattern), Int32(truncatingIfNeeded: level.y.bitPattern),
+                                 Int32(truncatingIfNeeded: level.z.bitPattern), Int32(truncatingIfNeeded: level.w.bitPattern))
+        let alpha = SIMD4<Int32>(repeating: max(0, min(255, color.w))), under = color.replacing(with: alpha, where: color .> alpha)
+        return SIMD4<UInt8>(truncatingIfNeeded: under.replacing(with: SIMD4<Int32>.zero, where: under .< 0))
     }
 }
 
@@ -114,6 +170,12 @@ struct LoomPixelTaps {
         (first, weights) = (start, shares.map { $0 / total })
     }
 
+    static func pixel(at position: Double) -> Int? {
+        guard abs(position) < 1e9 else { return nil }
+        let left = (position - 0.5).rounded(.down), blend = blend(position - 0.5 - left)
+        return blend == 0 ? Int(left) : blend == 1 ? Int(left) + 1 : nil
+    }
+
     static func blend(_ part: Double) -> Double { blends[Int((max(0, min(1, part)) * 8).rounded())] }
 
     private static func lanczos(_ distance: Double) -> Double {
@@ -130,7 +192,7 @@ struct LoomPixelSampler {
     private let place: CGAffineTransform
     private let size: CGSize
     private let origin: CGPoint
-    private let corner: (x: Int, y: Int)?
+    private var corner: (x: Int, y: Int)?
 
     init?(_ grid: LoomPixelGrid, in rect: CGRect, quality: LoomPictureDrawing.Quality, place: CGAffineTransform, visible: CGRect) {
         guard rect.width > 0, rect.height > 0, grid.width > 0, grid.height > 0 else { return nil }
@@ -173,18 +235,46 @@ struct LoomPixelSampler {
         let rows = span((rect.maxY - shown.maxY) / rect.height, (rect.maxY - shown.minY) / rect.height, height)
         self.grid = grid.resampled(columns: taps(columns, width, from: grid.width), rows: taps(rows, height, from: grid.height))
         origin = CGPoint(x: CGFloat(columns.lowerBound), y: CGFloat(rows.lowerBound))
+        guard place.b == 0, place.c == 0 else { return }
+        func shift(_ range: Range<Int>, _ position: (Int) -> CGFloat) -> Int? {
+            guard let first = LoomPixelTaps.pixel(at: Double(position(range.lowerBound))) else { return nil }
+            let shift = range.lowerBound - first
+            return range.allSatisfy { LoomPixelTaps.pixel(at: Double(position($0))) == $0 - shift } ? shift : nil
+        }
+        let left = Int(visible.minX), top = Int(visible.minY)
+        if let x = shift(left ..< Int(visible.maxX), { point(x: $0, y: top).x }), let y = shift(top ..< Int(visible.maxY), { point(x: left, y: $0).y }) { corner = (x, y) }
     }
 
     var isCopied: Bool { corner != nil }
 
-    func bytes(x: Int, y: Int) -> SIMD4<UInt8> { corner.map { grid.bytes(x - $0.x, y - $0.y) } ?? .zero }
+    func row(_ columns: Range<Int>, y: Int) -> ArraySlice<UInt8>? {
+        guard let corner, columns.lowerBound >= corner.x, columns.upperBound - corner.x <= grid.width, y >= corner.y, y - corner.y < grid.height else { return nil }
+        let start = (y - corner.y) * grid.bytesPerRow + (columns.lowerBound - corner.x) * 4
+        return grid.pixels[start ..< start + columns.count * 4]
+    }
+
+    func fill(_ colors: inout [SIMD4<Float>], columns: Range<Int>, y: Int, opacity: Float, where coverage: [Float]) {
+        guard let row = row(columns, y: y) else {
+            for (index, x) in columns.enumerated() where coverage[index] > 0 { colors[index] = color(x: x, y: y) * opacity }
+            return
+        }
+        var from = row.startIndex
+        for index in colors.indices {
+            colors[index] = LoomPixelGrid.color(grid.pixels[pixel: from]) * opacity
+            from &+= 4
+        }
+    }
 
     func color(x: Int, y: Int) -> SIMD4<Float> {
         if let corner { return grid.pixel(x - corner.x, y - corner.y) }
+        let place = point(x: x, y: y)
+        guard abs(place.x) < 1e9, abs(place.y) < 1e9 else { return .zero }
+        return nearest ? grid.pixel(Int(place.x.rounded(.down)), Int(place.y.rounded(.down))) : grid.smooth(place.x, place.y)
+    }
+
+    private func point(x: Int, y: Int) -> CGPoint {
         let point = CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5).applying(place)
-        let u = (point.x - rect.minX) / rect.width * size.width - origin.x, v = (rect.maxY - point.y) / rect.height * size.height - origin.y
-        guard abs(u) < 1e9, abs(v) < 1e9 else { return .zero }
-        return nearest ? grid.pixel(Int(u.rounded(.down)), Int(v.rounded(.down))) : grid.smooth(u, v)
+        return CGPoint(x: (point.x - rect.minX) / rect.width * size.width - origin.x, y: (rect.maxY - point.y) / rect.height * size.height - origin.y)
     }
 }
 
@@ -289,12 +379,45 @@ struct LoomShapeCoverage {
             if !shape.contains(closest) { return 0 }
         }
         func holds(_ dx: CGFloat, _ dy: CGFloat) -> Bool { shape.contains(CGPoint(x: left + dx, y: top + dy).applying(place)) }
+        return Self.share { holds($0.x, $0.y) }
+    }
+
+    private static func share(_ holds: (CGPoint) -> Bool) -> Float {
         var hits = 0
-        let side = CGFloat(Self.grid)
-        for row in 0 ..< Self.grid {
-            for column in 0 ..< Self.grid where holds((CGFloat(column) + 0.5) / side, (CGFloat(row) + 0.5) / side) { hits += 1 }
+        let side = CGFloat(grid)
+        for row in 0 ..< grid {
+            for column in 0 ..< grid where holds(CGPoint(x: (CGFloat(column) + 0.5) / side, y: (CGFloat(row) + 0.5) / side)) { hits += 1 }
         }
-        return Float(hits) / Float(Self.grid * Self.grid)
+        return Float(hits) / Float(grid * grid)
+    }
+
+    static func joined(_ areas: [LoomShapeCoverage], evenOdd: Bool, width: Int, height: Int) -> [Float] {
+        var whole = [Int32](repeating: 0, count: width * height), parts = whole, values = [Float](repeating: 0, count: whole.count)
+        for area in areas {
+            let columns = area.columns(in: width)
+            var row = area.row(over: columns)
+            for y in area.rows(in: height) {
+                area.fill(&row, columns: columns, y: y)
+                for (index, x) in columns.enumerated() where row.values[index] > 0 {
+                    if row.values[index] == 1 { whole[y * width + x] += 1 } else { (parts[y * width + x], values[y * width + x]) = (parts[y * width + x] + 1, row.values[index]) }
+                }
+            }
+        }
+        for index in values.indices {
+            let covers = evenOdd ? whole[index] % 2 == 1 : whole[index] > 0
+            if parts[index] == 0 || covers && !evenOdd {
+                values[index] = covers ? 1 : 0
+            } else if parts[index] > 1 {
+                let corner = CGPoint(x: CGFloat(index % width), y: CGFloat(index / width))
+                values[index] = share { spot in
+                    let count = areas.filter { $0.shape.contains(CGPoint(x: corner.x + spot.x, y: corner.y + spot.y).applying($0.place)) }.count
+                    return evenOdd ? count % 2 == 1 : count > 0
+                }
+            } else if covers {
+                values[index] = 1 - values[index]
+            }
+        }
+        return values
     }
 }
 
@@ -308,6 +431,11 @@ struct LoomLinearRamp {
         let dx = end.x - start.x, dy = end.y - start.y, length = dx * dx + dy * dy
         guard !colors.isEmpty, length > 0, length.isFinite else { return nil }
         (self.colors, self.start, self.place, axis) = (colors, start, place, CGPoint(x: dx / length, y: dy / length))
+    }
+
+    func fill(_ colors: inout [SIMD4<Float>], columns: Range<Int>, y: Int, opacity: Float) {
+        let isLevel = axis.x == 0 && place.b == 0
+        for (index, x) in columns.enumerated() { colors[index] = isLevel && index > 0 ? colors[0] : color(x: x, y: y) * opacity }
     }
 
     func color(x: Int, y: Int) -> SIMD4<Float> {
@@ -331,6 +459,15 @@ struct LoomSoftwarePicture {
         let sampler: LoomPixelSampler
     }
 
+    struct Clip {
+        let columns: Range<Int>
+        let rows: Range<Int>
+        let mask: [Float]?
+        let isCrisp: Bool
+
+        static func crisp(_ value: Float) -> Float { value > 1 / 512 ? 1 : 0 }
+    }
+
     let width: Int
     let height: Int
     let bytesPerRow: Int
@@ -352,6 +489,10 @@ struct LoomSoftwarePicture {
             }
             if mask == nil || cut != nil { draw(step, transform: step.transform.concatenating(base), cut: cut, grid: grid) }
         }
+    }
+
+    mutating func paint(_ content: LoomPictureDrawing.Content, transform: CGAffineTransform, clip: Clip, grid: (LoomPixelImage) -> LoomPixelGrid?) {
+        draw(.init(content: content, blend: .normal, opacity: 1, transform: transform, mask: nil), transform: transform, cut: nil, clip: clip, grid: grid)
     }
 
     var grid: LoomPixelGrid {
@@ -379,7 +520,7 @@ struct LoomSoftwarePicture {
         return Cut(area: area, sampler: sampler)
     }
 
-    private mutating func draw(_ step: LoomPictureDrawing.Step, transform: CGAffineTransform, cut: Cut?, grid: (LoomPixelImage) -> LoomPixelGrid?) {
+    private mutating func draw(_ step: LoomPictureDrawing.Step, transform: CGAffineTransform, cut: Cut?, clip: Clip? = nil, grid: (LoomPixelImage) -> LoomPixelGrid?) {
         let shape: LoomShapeCoverage.Shape?, source: Source?
         switch step.content {
         case let .clear(rect):
@@ -399,91 +540,79 @@ struct LoomSoftwarePicture {
         }
         let area = shape.flatMap { LoomShapeCoverage($0, transform: transform) }
         guard shape == nil || area != nil else { return }
-        let columns = area?.columns(in: width) ?? 0 ..< width, opacity = Float(max(0, min(1, step.opacity)))
+        let columns = (area?.columns(in: width) ?? 0 ..< width).clamped(to: clip?.columns ?? 0 ..< width), opacity = Float(max(0, min(1, step.opacity)))
         guard !columns.isEmpty else { return }
-        let clears = source == nil
         var row = area?.row(over: columns), cutRow = cut?.area.row(over: columns)
-        var coverage = [Float](repeating: 1, count: columns.count), colors = [SIMD4<Float>](repeating: .zero, count: columns.count)
-        let replaces = step.blend == .copy && !isOpaque
+        var coverage = [Float](repeating: 1, count: columns.count), colors = [SIMD4<Float>](repeating: .zero, count: columns.count), shades = colors
+        let replaces = step.blend == .copy && !isOpaque, filled = SIMD4<UInt8>(0, 0, 0, isOpaque ? 255 : 0)
         var plain: SIMD4<UInt8>?, copied: LoomPixelSampler?
         switch source {
-        case nil: plain = levels(.zero)
+        case nil: plain = filled
         case let .color(color)?:
             let color = color * opacity
             for index in colors.indices { colors[index] = color }
-            if step.blend == .copy || step.blend == .normal && color.w == 1 { plain = levels(color * 255) }
+            if step.blend == .copy || step.blend == .normal && color.w == 1 { plain = LoomPixelGrid.levels(color * 255) | filled }
         case let .picture(sampler)? where sampler.isCopied && opacity == 1 && (step.blend == .normal || replaces): copied = sampler
         default: break
         }
-        for y in area?.rows(in: height) ?? 0 ..< height {
+        for y in (area?.rows(in: height) ?? 0 ..< height).clamped(to: clip?.rows ?? 0 ..< height) {
             if let area, row != nil { area.fill(&row!, columns: columns, y: y) }
             if let cut, cutRow != nil {
                 cut.area.fill(&cutRow!, columns: columns, y: y)
-                for (index, x) in columns.enumerated() { coverage[index] = (row?.values[index] ?? 1) * (cutRow!.values[index] * cut.sampler.color(x: x, y: y).w) }
+                cut.sampler.fill(&shades, columns: columns, y: y, opacity: 1, where: cutRow!.values)
+                for index in coverage.indices { coverage[index] = (row?.values[index] ?? 1) * (cutRow!.values[index] * shades[index].w) }
             } else if let row {
                 coverage = row.values
             }
-            let start = y * bytesPerRow + columns.lowerBound * 4
-            if let plain {
-                for index in coverage.indices {
-                    if coverage[index] == 1 {
-                        put(plain, at: start + index * 4)
-                    } else if coverage[index] > 0 {
-                        blend(clears ? nil : colors[index], step.blend, coverage: coverage[index], at: start + index * 4)
-                    }
-                }
-                continue
+            if let clip {
+                if clip.isCrisp { for index in coverage.indices { coverage[index] = Clip.crisp(coverage[index]) } }
+                if let mask = clip.mask { for (index, x) in columns.enumerated() { coverage[index] *= mask[y * width + x] } }
             }
-            if let copied {
-                for (index, x) in columns.enumerated() where coverage[index] > 0 {
-                    let bytes = copied.bytes(x: x, y: y)
-                    if coverage[index] == 1, replaces || bytes.w == 255 {
-                        put(bytes, at: start + index * 4)
-                    } else {
-                        blend(SIMD4<Float>(Float(bytes.x), Float(bytes.y), Float(bytes.z), Float(bytes.w)) / 255, step.blend, coverage: coverage[index], at: start + index * 4)
-                    }
-                }
+            let start = y * bytesPerRow + columns.lowerBound * 4
+            if let bytes = copied?.row(columns, y: y), coverage.allSatisfy({ $0 == 1 }), replaces || LoomPixelGrid.isOpaque(bytes) {
+                pixels.replaceSubrange(start ..< start + bytes.count, with: bytes)
                 continue
             }
             switch source {
-            case let .ramp(ramp)?:
-                for (index, x) in columns.enumerated() where coverage[index] > 0 { colors[index] = ramp.color(x: x, y: y) * opacity }
-            case let .picture(sampler)?:
-                for (index, x) in columns.enumerated() where coverage[index] > 0 { colors[index] = sampler.color(x: x, y: y) * opacity }
+            case let .ramp(ramp)?: ramp.fill(&colors, columns: columns, y: y, opacity: opacity)
+            case let .picture(sampler)?: sampler.fill(&colors, columns: columns, y: y, opacity: opacity, where: coverage)
             default: break
             }
-            for index in coverage.indices where coverage[index] > 0 {
-                blend(colors[index], step.blend, coverage: coverage[index], at: start + index * 4)
+            let mix = Mix(colors: colors, coverage: coverage, plain: plain, filled: filled)
+            guard source != nil else {
+                mix.draw(on: &pixels, at: start) { _, _ in .zero }
+                continue
+            }
+            switch step.blend {
+            case .normal: mix.draw(on: &pixels, at: start) { $0 + $1 * (1 - $0.w) }
+            case .copy: mix.draw(on: &pixels, at: start) { color, _ in color }
+            case .softLight: mix.draw(on: &pixels, at: start, Self.softLight)
+            case .sourceIn: mix.draw(on: &pixels, at: start) { $0 * $1.w }
+            case .destinationIn: mix.draw(on: &pixels, at: start) { $1 * $0.w }
             }
         }
     }
 
-    private func levels(_ color: SIMD4<Float>) -> SIMD4<UInt8> {
-        SIMD4(LoomPixelGrid.level(color.x), LoomPixelGrid.level(color.y), LoomPixelGrid.level(color.z), isOpaque ? 255 : LoomPixelGrid.level(color.w))
-    }
+    private struct Mix {
+        let colors: [SIMD4<Float>]
+        let coverage: [Float]
+        let plain: SIMD4<UInt8>?
+        let filled: SIMD4<UInt8>
 
-    @inline(__always)
-    private mutating func put(_ color: SIMD4<UInt8>, at start: Int) {
-        pixels[start] = color.x
-        pixels[start + 1] = color.y
-        pixels[start + 2] = color.z
-        pixels[start + 3] = color.w
-    }
-
-    @inline(__always)
-    private mutating func blend(_ source: SIMD4<Float>?, _ mode: LoomPictureDrawing.Blend, coverage: Float, at start: Int) {
-        let under = SIMD4(Float(pixels[start]), Float(pixels[start + 1]), Float(pixels[start + 2]), Float(pixels[start + 3])) / 255
-        var result = SIMD4<Float>.zero
-        if let source {
-            switch mode {
-            case .normal: result = source + under * (1 - source.w)
-            case .copy: result = source
-            case .softLight: result = Self.softLight(source, over: under)
-            case .sourceIn: result = source * under.w
-            case .destinationIn: result = under * source.w
+        func draw(on pixels: inout [UInt8], at start: Int, _ blend: (_ color: SIMD4<Float>, _ under: SIMD4<Float>) -> SIMD4<Float>) {
+            var at = start
+            for index in coverage.indices {
+                let part = coverage[index]
+                if part == 1, let plain {
+                    pixels[pixel: at] = plain
+                } else if part > 0 {
+                    let under = LoomPixelGrid.color(pixels[pixel: at]), color = blend(colors[index], under)
+                    let mixed = part < 1 ? under * (1 - part) + color * part : color
+                    pixels[pixel: at] = LoomPixelGrid.levels(mixed * 255) | filled
+                }
+                at &+= 4
             }
         }
-        put(levels((coverage < 1 ? under * (1 - coverage) + result * coverage : result) * 255), at: start)
     }
 
     private static func softLight(_ source: SIMD4<Float>, over under: SIMD4<Float>) -> SIMD4<Float> {

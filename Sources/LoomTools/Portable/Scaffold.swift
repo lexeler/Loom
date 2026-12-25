@@ -4,7 +4,7 @@ import LoomUI
 
 package enum LoomScaffold {
     package static func create(kind: String, path: String?, in directory: URL) throws -> [URL] {
-        let target = URL(fileURLWithPath: path ?? "example.\(kind)", relativeTo: directory).standardizedFileURL
+        let target = URL(fileURLWithPath: path ?? "example.\(kind)", relativeTo: directory).standardizedFile
         let name = target.lastPathComponent
         guard ["screen", "component", "plugin"].contains(kind) else { throw LoomToolError("choose screen, component or plugin") }
         guard LoomScreenID.isValid(name), !["test", "mock", "default"].contains(name.split(separator: ".").last.map(String.init) ?? "") else {

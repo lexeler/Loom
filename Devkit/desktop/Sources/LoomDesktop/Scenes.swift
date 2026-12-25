@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if !os(Android)
 import CLoomHost
 import Foundation
 import Loom2D
@@ -135,8 +135,16 @@ final class Scenes {
         }, redraw: { loom_host_redraw() })
     }
 
+    private var models: LoomModelAssetSource? {
+        #if os(macOS)
+        screen.options?.models
+        #else
+        screen.hostingView?.models ?? screen.options?.models
+        #endif
+    }
+
     private func driver() -> SceneDriver3D {
-        SceneDriver3D(trust: screen.runtime.trust, materials: materials, models: screen.hostingView?.models ?? screen.options?.models, handlers: handlers,
+        SceneDriver3D(trust: screen.runtime.trust, materials: materials, models: models, handlers: handlers,
                       animationEventParameters: animationEventParameters) { [weak screen] name, args in
             _ = screen?.runtime.handle(name, args)
         }

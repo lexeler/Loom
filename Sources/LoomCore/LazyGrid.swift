@@ -135,6 +135,22 @@ struct GridSectionCursor {
         isHeader(index) ? nil : (index - start) % columns
     }
 
+    func forEachFirstColumn(in span: ClosedRange<Int>, columns: Int, _ visit: (Int) -> Void) {
+        var section = headers.lowerBound(of: span.lowerBound)
+        var first = section == 0 ? 0 : headers[section - 1] + 1
+        while first <= span.upperBound {
+            let end = section < headers.count ? min(headers[section], span.upperBound + 1) : span.upperBound + 1
+            let skip = max(0, span.lowerBound - first)
+            var index = first + (skip + columns - 1) / columns * columns
+            while index < end {
+                visit(index)
+                index += columns
+            }
+            first = end + 1
+            section += 1
+        }
+    }
+
     mutating func hasSibling(atLeast height: CGFloat, for index: Int, columns: Int, heights: [CGFloat]) -> Bool {
         guard let column = column(index, columns: columns) else { return false }
         let first = index - column

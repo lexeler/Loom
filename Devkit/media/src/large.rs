@@ -13,6 +13,10 @@ const MAX_FILE_PIXELS: usize = 48 << 20;
 const MAX_COEFFICIENT_BYTES: usize = 160 << 20;
 const PIXELS_PER_BYTE: usize = 256;
 
+pub(super) fn fits_file(pixels: usize, bytes: usize) -> bool {
+    pixels <= MAX_FILE_PIXELS && pixels / PIXELS_PER_BYTE <= bytes
+}
+
 pub(super) struct LargePhoto<'a> {
     decoder: JpegDecoder<ZCursor<&'a [u8]>>,
     scale: JpegScale,
@@ -31,7 +35,7 @@ impl<'a> LargePhoto<'a> {
         let (width, height) = decoder.dimensions()?;
         let is_large = Size::new(u32::try_from(width).ok()?, u32::try_from(height).ok()?).is_none();
         let pixels = width.checked_mul(height)?;
-        if !is_large || pixels > MAX_FILE_PIXELS || pixels / PIXELS_PER_BYTE > data.len() {
+        if !is_large || !fits_file(pixels, data.len()) {
             return None;
         }
         let info = decoder.info()?;

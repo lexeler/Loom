@@ -1,38 +1,68 @@
 enum GLTFBC7 {
-    private static let weights2: [Int] = [0, 21, 43, 64]
-    private static let weights3: [Int] = [0, 9, 18, 27, 37, 46, 55, 64]
-    private static let weights4: [Int] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64]
-
     private struct Bits {
-        var lo: UInt64
-        var hi: UInt64
-        var pos: Int
+        var low: UInt64
+        var high: UInt64
 
         @inline(__always)
-        mutating func read(_ count: Int) -> Int {
-            let value: UInt64
-            if pos < 64 {
-                value = lo &>> pos
-                if pos &+ count > 64 {
-                    let combined = value | (hi &<< (64 &- pos))
-                    pos &+= count
-                    return Int(combined & ((1 &<< count) &- 1))
-                }
-            } else {
-                value = hi &>> (pos &- 64)
-            }
-            pos &+= count
-            return Int(value & ((1 &<< count) &- 1))
+        mutating func read(_ count: Int) -> UInt64 {
+            let value = low & ((1 &<< UInt64(truncatingIfNeeded: count)) &- 1)
+            skip(count)
+            return value
         }
 
         @inline(__always)
-        mutating func weight(_ width: Int, anchor: Bool) -> Int {
-            let index = read(anchor ? width &- 1 : width)
-            switch width {
-            case 2: return weights2[index]
-            case 3: return weights3[index]
-            default: return weights4[index]
+        mutating func skip(_ count: Int) {
+            let count = UInt64(truncatingIfNeeded: count)
+            low = low &>> count | (high &<< 1) &<< (63 &- count)
+            high &>>= count
+        }
+    }
+
+    private struct Weights {
+        private var indices: UInt64
+        private let mask, spare, scale, width: UInt64
+
+        @inline(__always)
+        init(_ bits: inout Bits, width: Int, anchors: UInt16) {
+            var anchors = anchors, indices = bits.low, count = 16 &* width
+            while anchors != 0 {
+                let place = UInt64(truncatingIfNeeded: (anchors.trailingZeroBitCount &+ 1) &* width &- 1), below = (1 as UInt64) &<< place &- 1
+                indices = indices & below | (indices & ~below) &<< 1
+                anchors &= anchors &- 1
+                count &-= 1
             }
+            bits.skip(count)
+            self.indices = indices
+            self.width = UInt64(truncatingIfNeeded: width)
+            (mask, spare, scale) = width == 2 ? (3, 1, 21846) : width == 3 ? (7, 3, 9363) : (15, 7, 4370)
+        }
+
+        @inline(__always)
+        mutating func next() -> UInt64 {
+            let index = indices & mask
+            indices &>>= width
+            return ((index &<< 6 &+ spare) &* scale) &>> 16
+        }
+    }
+
+    private struct Line {
+        private let start: UInt64
+        private let change: UInt64
+
+        @inline(__always)
+        init(from start: UInt64, to end: UInt64) {
+            self.start = start &<< 6 &+ 0x0020_0020_0020_0020
+            change = end &- start
+        }
+
+        @inline(__always)
+        func color(_ weight: UInt64) -> UInt64 {
+            ((start &+ change &* weight) &>> 6) & 0x00FF_00FF_00FF_00FF
+        }
+
+        @inline(__always)
+        static func pixel(_ color: UInt64) -> UInt32 {
+            UInt32(truncatingIfNeeded: color) | UInt32(truncatingIfNeeded: color &>> 32) &<< 8
         }
     }
 
@@ -40,12 +70,6 @@ enum GLTFBC7 {
     private static func loadU64(_ bytes: [UInt8], _ at: Int) -> UInt64 {
         UInt64(bytes[at]) | UInt64(bytes[at &+ 1]) &<< 8 | UInt64(bytes[at &+ 2]) &<< 16 | UInt64(bytes[at &+ 3]) &<< 24 |
             UInt64(bytes[at &+ 4]) &<< 32 | UInt64(bytes[at &+ 5]) &<< 40 | UInt64(bytes[at &+ 6]) &<< 48 | UInt64(bytes[at &+ 7]) &<< 56
-    }
-
-    @inline(__always)
-    private static func blend4(_ a: SIMD4<Int32>, _ b: SIMD4<Int32>, _ w: Int32) -> UInt32 {
-        let v = (a &* (64 &- w) &+ b &* w &+ 32) &>> 6
-        return UInt32(truncatingIfNeeded: v[0] | (v[1] &<< 8) | (v[2] &<< 16) | (v[3] &<< 24))
     }
 
     private enum PBits { case none, pair, endpoint }
@@ -100,86 +124,78 @@ enum GLTFBC7 {
         (0x40804080, 0x8009), (0xa9a8a9a8, 0x9001), (0xaaaaaa44, 0x8009), (0x2a4a5254, 0x0109)
     ]
 
+    private typealias Ends = SIMD8<UInt32>
+
     @inline(__always)
-    private static func endpoints(_ mode: Mode, _ bits: inout Bits) -> SIMD32<UInt8> {
-        let count = mode.subsets &* 2, channels = mode.alpha == 0 ? 3 : 4
-        var values = SIMD32<UInt8>(repeating: 255)
-        for c in 0..<channels {
-            let width = c == 3 ? mode.alpha : mode.rgb
-            for e in 0..<count { values[e &* 4 &+ c] = UInt8(truncatingIfNeeded: bits.read(width)) }
+    private static func ends(_ bits: inout Bits, _ width: Int, _ count: Int) -> Ends {
+        let field = UInt32(truncatingIfNeeded: bits.read(width &* count)), step = UInt32(truncatingIfNeeded: width)
+        return (Ends(repeating: field) &>> (Ends(0, 1, 2, 3, 4, 5, 0, 0) &* step)) & (1 &<< step &- 1)
+    }
+
+    @inline(__always)
+    private static func lines(_ mode: Mode, _ bits: inout Bits) -> (Line, Line, Line) {
+        let count = mode.subsets &* 2
+        var red = ends(&bits, mode.rgb, count), green = ends(&bits, mode.rgb, count), blue = ends(&bits, mode.rgb, count)
+        var alpha = mode.alpha == 0 ? Ends(repeating: 255) : ends(&bits, mode.alpha, count)
+        var last = Ends.zero, extra = 0
+        if mode.pBits != .none {
+            let field = Ends(repeating: UInt32(truncatingIfNeeded: bits.read(mode.pBits == .pair ? mode.subsets : count)))
+            last = (field &>> (mode.pBits == .pair ? Ends(0, 0, 1, 1, 0, 0, 0, 0) : Ends(0, 1, 2, 3, 4, 5, 0, 0))) & 1
+            extra = 1
         }
-        let extra = mode.pBits == .none ? 0 : 1
-        var p = 0
-        for e in 0..<count {
-            if mode.pBits == .endpoint || (mode.pBits == .pair && e & 1 == 0) { p = bits.read(1) }
-            for c in 0..<channels {
-                let width = (c == 3 ? mode.alpha : mode.rgb) &+ extra
-                let value = (Int(values[e &* 4 &+ c]) &<< extra) | p
-                values[e &* 4 &+ c] = UInt8(truncatingIfNeeded: (value &<< (8 &- width)) | (value &>> (2 &* width &- 8)))
-            }
+        @inline(__always)
+        func whole(_ ends: Ends, _ width: Int) -> Ends {
+            let value = ends &<< UInt32(truncatingIfNeeded: extra) | last, width = UInt32(truncatingIfNeeded: width &+ extra)
+            return value &<< (8 &- width) | value &>> (2 &* width &- 8)
         }
-        return values
+        (red, green, blue) = (whole(red, mode.rgb), whole(green, mode.rgb), whole(blue, mode.rgb))
+        if mode.alpha > 0 { alpha = whole(alpha, mode.alpha) }
+        let even = red | blue &<< 16, odd = green | alpha &<< 16
+        @inline(__always)
+        func line(_ first: Int) -> Line {
+            Line(from: UInt64(even[first]) | UInt64(odd[first]) &<< 32, to: UInt64(even[first &+ 1]) | UInt64(odd[first &+ 1]) &<< 32)
+        }
+        return (line(0), line(2), line(4))
     }
 
     static func decode(_ bytes: [UInt8], at offset: Int, into pixels: inout [UInt32], start: Int, stride: Int) -> Bool {
         guard offset >= 0, offset <= bytes.count - 16 else { return false }
         let index = bytes[offset].trailingZeroBitCount
         guard index < modes.count else { return false }
-        var bits = Bits(lo: loadU64(bytes, offset), hi: loadU64(bytes, offset &+ 8), pos: index &+ 1)
+        var bits = Bits(low: loadU64(bytes, offset), high: loadU64(bytes, offset &+ 8))
+        bits.skip(index &+ 1)
         let mode = modes[index]
         let partition: Partition
         switch mode.subsets {
-        case 2: partition = two[bits.read(mode.partition)]
-        case 3: partition = three[bits.read(mode.partition)]
+        case 2: partition = two[Int(bits.read(mode.partition))]
+        case 3: partition = three[Int(bits.read(mode.partition))]
         default: partition = (0, 1)
         }
-        let rotation = mode.secondary == 0 ? 0 : bits.read(2)
-        let swapWeights = index == 4 && bits.read(1) != 0
-        let colors = endpoints(mode, &bits)
+        let rotation = mode.secondary == 0 ? 0 : UInt32(truncatingIfNeeded: bits.read(2))
+        let swapsWeights = index == 4 && bits.read(1) != 0
+        let lines = lines(mode, &bits)
+        var primary = Weights(&bits, width: mode.primary, anchors: partition.anchors)
         if mode.secondary == 0 {
-            let primary = mode.primary
-            let anchors = Int(partition.anchors)
             var subsets = partition.subsets
-            var i = 0
             for y in 0..<4 {
-                let line = start &+ y &* stride
+                let row = start &+ y &* stride
                 for x in 0..<4 {
-                    let w = Int32(bits.weight(primary, anchor: anchors & (1 &<< i) != 0))
-                    let base = Int(subsets & 3) &* 8
-                    let a = SIMD4<Int32>(Int32(colors[base]), Int32(colors[base &+ 1]), Int32(colors[base &+ 2]), Int32(colors[base &+ 3]))
-                    let b = SIMD4<Int32>(Int32(colors[base &+ 4]), Int32(colors[base &+ 5]), Int32(colors[base &+ 6]), Int32(colors[base &+ 7]))
-                    pixels[line &+ x] = blend4(a, b, w)
+                    let line = subsets & 3 == 0 ? lines.0 : subsets & 3 == 1 ? lines.1 : lines.2
+                    pixels[row &+ x] = Line.pixel(line.color(primary.next()))
                     subsets &>>= 2
-                    i &+= 1
                 }
             }
             return true
         }
-        var channels = SIMD4(0, 1, 2, 3)
-        if rotation != 0 {
-            channels[rotation - 1] = 3
-            channels[3] = rotation - 1
-        }
-        let a = SIMD4<Int32>(Int32(colors[0]), Int32(colors[1]), Int32(colors[2]), Int32(colors[3]))
-        let b = SIMD4<Int32>(Int32(colors[4]), Int32(colors[5]), Int32(colors[6]), Int32(colors[7]))
-        var primary = SIMD16<UInt8>()
-        for i in 0..<16 { primary[i] = UInt8(truncatingIfNeeded: bits.weight(mode.primary, anchor: i == 0)) }
-        var i = 0
+        var secondary = Weights(&bits, width: mode.secondary, anchors: 1)
+        if swapsWeights { swap(&primary, &secondary) }
+        let turned = (rotation &+ 3) & 3 &* 8, alpha: UInt64 = 0xFFFF_0000_0000_0000
         for y in 0..<4 {
-            let line = start &+ y &* stride
+            let row = start &+ y &* stride
             for x in 0..<4 {
-                let first = Int32(primary[i])
-                let second = Int32(bits.weight(mode.secondary, anchor: i == 0))
-                let rgbW = swapWeights ? second : first
-                let alphaW = swapWeights ? first : second
-                let w = SIMD4<Int32>(rgbW, rgbW, rgbW, alphaW)
-                let v = (a &* (64 &- w) &+ b &* w &+ 32) &>> 6
-                let c0 = UInt32(truncatingIfNeeded: v[0]) &<< UInt32(channels[0] &* 8)
-                let c1 = UInt32(truncatingIfNeeded: v[1]) &<< UInt32(channels[1] &* 8)
-                let c2 = UInt32(truncatingIfNeeded: v[2]) &<< UInt32(channels[2] &* 8)
-                let c3 = UInt32(truncatingIfNeeded: v[3]) &<< UInt32(channels[3] &* 8)
-                pixels[line &+ x] = c0 | c1 | c2 | c3
-                i &+= 1
+                let pixel = Line.pixel(lines.0.color(primary.next()) & ~alpha | lines.0.color(secondary.next()) & alpha)
+                let change = (pixel &>> 24 ^ pixel &>> turned) & 255
+                pixels[row &+ x] = pixel ^ (change &<< 24 | change &<< turned)
             }
         }
         return true

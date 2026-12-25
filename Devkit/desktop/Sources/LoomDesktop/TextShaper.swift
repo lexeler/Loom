@@ -56,6 +56,7 @@ final class HostTextShaper: LoomTextShaper {
     private var indices: [Cut: Int] = [:]
     private(set) var paragraphs = ParagraphCache()
     private var remembers = true
+    let measuredTexts = LoomMeasuredTexts()
     static let capacity = 1024
 
     func withoutRemembering<T>(_ body: () -> T) -> T {
@@ -122,7 +123,7 @@ final class HostTextShaper: LoomTextShaper {
             } else {
                 for cluster in shaped {
                     result.append(LoomGlyphCluster(range: NSRange(location: location + cluster.range.location, length: cluster.range.length),
-                                                   advance: cluster.advance, rightToLeft: cluster.rightToLeft))
+                                                   advance: cluster.advance, rightToLeft: cluster.rightToLeft, hasColor: cluster.hasColor))
                 }
             }
             location += string.utf16.count
@@ -140,6 +141,14 @@ final class HostTextShaper: LoomTextShaper {
         if start == bytes.startIndex { return paragraph(key) }
         appendLine(through: text.endIndex)
         return result
+    }
+
+    func mask(of text: String, _ face: Face, italic: Bool, scale: Float, x: Float) -> LoomTextMask? {
+        let cut = cuts[index(Cut(face: face, italic: italic))]
+        let made = loom_label_mask(Self.plain(text), face.family, Float(face.size), Float(face.weight), Self.flags(cut), scale, x, 0, true)
+        var bytes = [UInt8](repeating: 0, count: Int(made.width) * Int(made.height))
+        guard !bytes.isEmpty, loom_label_mask_copy(&bytes, bytes.count) else { return nil }
+        return LoomTextMask(x: Int(made.x), y: Int(made.y), width: Int(made.width), height: Int(made.height), bytes: bytes)
     }
 
     func width(of text: String, style: LoomClusterStyle) -> Double {
@@ -164,7 +173,7 @@ final class HostTextShaper: LoomTextShaper {
         let count = loom_text_shape(Self.plain(key.text), cut.face.family, Float(cut.face.size), Float(cut.face.weight), Self.flags(cut), Float(key.kern))
         return (0..<count).map { index in
             let cluster = loom_text_cluster(index)
-            return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), rightToLeft: cluster.rtl)
+            return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), rightToLeft: cluster.rtl, hasColor: cluster.color)
         }
     }
 }

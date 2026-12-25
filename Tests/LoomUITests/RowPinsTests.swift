@@ -12,6 +12,34 @@ private final class HostedPicture: LoomNativeControl {
     func update(_: Element, theme _: LoomTheme, animated _: Bool) {}
 }
 
+private final class HostedGlassView: LoomHostedGlass {
+    let view = NSView()
+    init() { view.wantsLayer = true }
+    func update(_: LoomGlassSpec, size _: CGSize, transition _: LoomGlassTransition?) {}
+}
+
+private final class HostedGlassGroupView: LoomHostedGlassGroup {
+    let view = NSView()
+    init() { view.wantsLayer = true }
+    func add(_ glass: LoomHostedGlass) { view.addSubview(glass.view) }
+    func remove(_ glass: LoomHostedGlass) { glass.view.removeFromSuperview() }
+    func setOrder(_: [LoomHostedGlass]) -> Bool { true }
+    func place(_ glass: LoomHostedGlass, frame: CGRect, transition _: LoomGlassTransition?) -> [CALayer] {
+        glass.view.frame = frame
+        return glass.view.layer.map { [$0] } ?? []
+    }
+    func press(_: LoomHostedGlass, transform _: CATransform3D, spring _: LoomSpring?) {}
+    func layout(size: CGSize) { view.frame.size = size }
+}
+
+private final class MovingPlugin: LoomViewPlugin {
+    static var isOn = false
+    static let registered: Void = LoomPlugins.register { _, _ in isOn ? MovingPlugin() : nil }
+    var needs: LoomPluginNeeds { [.transforms] }
+    func didRender(_: LoomView) {}
+    func detach(_: LoomView) {}
+}
+
 final class RowPinsTests: XCTestCase {
     private var windows: [NSWindow] = []
 
@@ -494,5 +522,40 @@ final class RowPinsTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(to: 3)"))
         XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(from: 1, to: 3, until: 4)"))
         XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(from: 3, edge: .leading)"))
+    }
+
+    func testOnlyGlassInsideAPinLeavesItsGroup() throws {
+        let document = try LoomCompiler.compile("""
+        ZStack(alignment: .topLeading) {
+            ZStack {
+                ZStack {}.frame(width: 60, height: 20).glass(radius: 10).id("date")
+            }.rowPin(from: 0, to: 39)
+            ZStack {}.frame(width: 100, height: 40).glass(radius: 20).margin(top: 240).id("field")
+            ZStack {}.frame(width: 40, height: 40).glass(radius: 20).margin(leading: 110, top: 240).id("button")
+        }.fillWidth().fillHeight().glassGroup(spacing: 8)
+        """)
+        func grouped() throws -> [String] {
+            var context = LoomUIContext(theme: .light, localize: { $0 })
+            context.makeGlass = { _ in HostedGlassView() }
+            context.makeGlassGroup = { _ in HostedGlassGroupView() }
+            let frame = NSRect(x: 0, y: 0, width: 200, height: 300)
+            let view = LoomView(document: document, context: context, frame: frame, trust: .app)
+            let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            windows.append(window)
+            view.updateNow()
+            var found: [String] = []
+            for id in ["date", "field", "button"] {
+                let layer = try XCTUnwrap(view.element(withId: id)?.renderObject as? LoomLayer)
+                if try XCTUnwrap(layer.surface?.hostedGlass).group != nil { found.append(id) }
+            }
+            return found
+        }
+        XCTAssertEqual(try grouped(), ["field", "button"])
+        MovingPlugin.registered
+        MovingPlugin.isOn = true
+        defer { MovingPlugin.isOn = false }
+        XCTAssertEqual(try grouped(), [])
     }
 }

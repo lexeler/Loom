@@ -1,6 +1,9 @@
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
+#if os(Linux) || os(Windows)
+import LoomUI
+#endif
 import XCTest
 
 final class SwipeTests: XCTestCase {
@@ -89,6 +92,36 @@ final class SwipeTests: XCTestCase {
         swipe(screen, by: 160)
         XCTAssertTrue(screen.holdsSwipedRow)
         XCTAssertEqual(Set(asked), [-1, 1])
+    }
+
+    func testAHostHearsWhichRowIsOpenAndDrawsItsOwnIcons() throws {
+        let screen = try list()
+        var shown: [String?] = [], playing: [String] = [], sides: [CGFloat] = []
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        screen.onSwipedRowChange = { shown.append($0) }
+        screen.makeSwipeIcon = { action, color, side, _ in
+            guard action == "pin" else { return nil }
+            sides.append(side)
+            XCTAssertEqual(color.components?.count, 4)
+            return LoomRevealIcon(layer: layer, size: CGSize(width: 20, height: 20), verticalOffset: 0) { playing.append("\(action) \($0)") }
+        }
+        swipe(screen, by: -100, lift: false)
+        XCTAssertEqual(screen.swipedRow.map { [$0.isOpen, $0.isTracked] }, [true, true])
+        XCTAssertEqual(screen.swipedRow?.id, "row0")
+        XCTAssertTrue(screen.lift())
+        pass(screen, 1)
+        XCTAssertEqual(screen.swipedRow.map { [$0.isOpen, $0.isTracked] }, [true, false])
+        XCTAssertEqual(shown, ["row0"])
+        XCTAssertEqual(playing, ["pin true"])
+        XCTAssertGreaterThan(try XCTUnwrap(sides.first), 0)
+        let icons = try XCTUnwrap(screen.painter.swipes.open).icons
+        XCTAssertEqual(icons.map { $0 == nil }, [false, true])
+        XCTAssertNotNil(screen.painter.swipes.picture(named: try XCTUnwrap(icons[0]).name))
+        screen.closeSwipedRow()
+        pass(screen, 2)
+        XCTAssertNil(screen.swipedRow)
+        XCTAssertEqual(shown, ["row0", nil])
+        XCTAssertEqual(playing, ["pin true", "pin false"])
     }
     #endif
 
@@ -515,6 +548,24 @@ final class SwipeTests: XCTestCase {
         window.scroll(p, dx: 30, dy: 0, precise: true)
         XCTAssertTrue(window.lift())
         XCTAssertEqual(events, ["drag began 0", "drag changed 60", "drag cancelled 60", "drag began 0", "drag changed 30", "drag ended 30"])
+    }
+
+    func testAnOptionPressedInAScreenThatWentAwayDoesNotRun() throws {
+        for gone in [false, true] {
+            let child = try list()
+            let window = try open("state gone = false\nMedia(\"screen:child\").frame(width: 300, height: 200).hidden(gone)")
+            window.embedded = { $0 == "screen:child" ? child : nil }
+            pass(window, 0)
+            swipe(window, by: -100)
+            pass(window, 3)
+            window.down(CGPoint(x: 270, y: 25), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertNotNil(child.painter.swipes.open?.pressed)
+            window.show(["gone": .bool(gone)])
+            pass(window, 0.1)
+            XCTAssertEqual(child.painter.swipes.open?.pressed == nil, gone)
+            window.up(CGPoint(x: 270, y: 25), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(events, gone ? [] : ["swipe 0 archive"])
+        }
     }
 
     func testOnSwipeDragReportsItsPhases() throws {

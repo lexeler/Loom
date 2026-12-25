@@ -202,6 +202,17 @@ final class LayerHelpersTests: XCTestCase {
         XCTAssertFalse(group === LoomSharedMove.position.animation(from: next, curve: delayed))
     }
 
+    func testANewPictureFadesInForAFifthOfASecond() throws {
+        let layer = CALayer()
+        layer.animateContents()
+        XCTAssertEqual(layer.animationKeys(), ["contents"])
+        let fade = try XCTUnwrap(layer.animation(forKey: "contents") as? CABasicAnimation)
+        XCTAssertEqual(fade.keyPath, "contents")
+        XCTAssertEqual(fade.duration, 0.2)
+        layer.animateContents()
+        XCTAssertEqual(layer.animationKeys(), ["contents"])
+    }
+
     func testPaintedCellRestoresTheSnapshotWithoutImplicitActions() {
         let source = LoomLayer()
         source.position = CGPoint(x: 13, y: -5)

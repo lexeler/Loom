@@ -112,14 +112,19 @@ public enum LoomPortableFind {
         let compact = query.lowercased()
         let words = compact.split(whereSeparator: { $0 == " " || $0 == "." }).map(String.init)
         guard !words.isEmpty, limit > 0 else { return [] }
+        var higherRankedCount = 0
         var hits = table.compactMap { entry -> (rank: Int, length: Int, key: String, value: String)? in
             let key = entry.key.lowercased()
             var value: String?
             for word in words where !key.contains(word) {
-                if value == nil { value = entry.value.lowercased() }
+                if value == nil {
+                    if higherRankedCount >= limit, !key.hasPrefix(compact) { return nil }
+                    value = entry.value.lowercased()
+                }
                 guard value?.contains(word) == true else { return nil }
             }
             let rank = key.hasPrefix(compact) ? 0 : (value == nil ? 1 : 2)
+            if rank < 2 { higherRankedCount += 1 }
             return (rank, entry.key.count, entry.key, entry.value)
         }
         hits.sort { ($0.rank, $0.length, $0.key) < ($1.rank, $1.length, $1.key) }
@@ -127,14 +132,14 @@ public enum LoomPortableFind {
     }
 
     private static func relativePath(_ url: URL, to root: URL) -> String {
-        let standardizedRoot = root.standardizedFileURL.path
-        let resolvedRoot = root.standardizedFileURL.resolvingSymlinksInPath().path
+        let standardizedRoot = root.standardizedFile.path
+        let resolvedRoot = root.resolvedFile.path
         let prefixes = [standardizedRoot, resolvedRoot].map { $0.hasSuffix("/") ? $0 : $0 + "/" }
-        let candidate = url.standardizedFileURL.path
+        let candidate = url.standardizedFile.path
         for prefix in prefixes where candidate.hasPrefix(prefix) {
             return String(candidate.dropFirst(prefix.count))
         }
-        let resolvedCandidate = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let resolvedCandidate = url.resolvedFile.path
         for prefix in prefixes where resolvedCandidate.hasPrefix(prefix) {
             return String(resolvedCandidate.dropFirst(prefix.count))
         }
@@ -278,15 +283,15 @@ public enum LoomPortableAST {
         }
         let diff = shortDiff(from: base, to: source, name: file.deletingPathExtension().lastPathComponent)
         if let output {
-            let target = output.standardizedFileURL
-            let original = file.standardizedFileURL
+            let target = output.standardizedFile
+            let original = file.standardizedFile
             guard target.pathExtension == "loom", !FileManager.default.fileExists(atPath: target.path) || target == original else {
                 throw LoomToolError("Choose a new .loom file or the original screen")
             }
             guard try String(contentsOf: file, encoding: .utf8) == base else {
                 throw LoomToolError("The screen changed")
             }
-            try source.write(to: target, atomically: true, encoding: .utf8)
+            try source.write(to: target, atomically: target.deletingLastPathComponent().allowsAtomicWrites, encoding: .utf8)
         }
         return (diff: diff, source: source)
     }

@@ -119,10 +119,13 @@ final class HostDependentBuiltinTests: XCTestCase {
         var samples = ["EQDx_-9/ab+c=", "a b/c?d#e%20", "Привет мир", "日本語/テスト", "🎁 gift", "مرحبا", "e\u{301}", "", ";:@&=+$,!'()*~"]
         samples += (0x20 ... 0x2FF).compactMap { Unicode.Scalar($0).map { String(Character($0)) } }
         for (name, allowed) in sets {
-            XCTAssertEqual(try run("map(arg, s => percentEncode(s, \(name)))", .list(samples.map { .string($0) })), .list(samples.map { .string($0.addingPercentEncoding(withAllowedCharacters: allowed)!) }), name)
+            XCTAssertEqual(try run("map(arg, s => percentEncode(s, \(name)))", .list(samples.map { .string($0) })), .list(samples.map { .string($0.addingPercentEncoding(withAllowedCharacters: allowed)!.replacingOccurrences(of: "%3B", with: ";")) }), name)
         }
         XCTAssertEqual(try run("percentEncode(arg)", "a b/c"), .string("a%20b/c"))
-        XCTAssertEqual(try run("percentEncode(arg, \"unreserved\")", "a&b=c d~"), .string("a%26b%3Dc%20d~"))
+        XCTAssertEqual(try run("percentEncode(arg)", "a:b;c"), .string("a%3Ab;c"))
+        XCTAssertEqual(try run("percentEncode(arg)", "a/b:c%3B"), .string("a/b:c%253B"))
+        XCTAssertEqual(try run("percentEncode(arg, \"segment\")", "a:b;c/d"), .string("a:b;c%2Fd"))
+        XCTAssertEqual(try run("percentEncode(arg, \"unreserved\")", "a&b=c;d~"), .string("a%26b%3Dc%3Bd~"))
         XCTAssertEqual(try run("percentEncode(arg, \"other\")", "a"), .null)
         XCTAssertThrowsError(try LoomCompiler.compile("Text(percentEncode())"))
     }
@@ -162,6 +165,19 @@ final class HostDependentBuiltinTests: XCTestCase {
         XCTAssertEqual(LoomSymbolAvailability.isAvailable("lock", host: host), LoomSymbolAvailability.isAvailable("lock"))
         XCTAssertTrue(HostEnvironment(inner: host, pure: []).drawsSymbol("star") == true)
         XCTAssertNil(HostEnvironment(inner: nil, pure: []).drawsSymbol("star"))
+    }
+
+    func testAKeyIsNamedAsTheComputerNamesIt() throws {
+        let labels = ["⌘K": "Ctrl+K", "⇧⌘F": "Ctrl+Shift+F", "⌃⌘⌥D": "Ctrl+Alt+D", "⌘ + ?": "Ctrl + ?", "⌘+K or ESC": "Ctrl+K or ESC", "⌘+": "Ctrl++", "⌘↑ / ⌘↓": "Ctrl+↑ / Ctrl+↓", "⌘,": "Ctrl+,", "Stop (⌘.)": "Stop (Ctrl+.)",
+                      "⇧⌘↩": "Ctrl+Shift+Enter", "Add ⌘, ⌃ or ⌥ to the key.": "Add Ctrl, Ctrl or Alt to the key.", "⌘": "Ctrl", "⌘B / **": "Ctrl+B / **", "Привет → é": "Привет → é", "": ""]
+        for (text, label) in labels { XCTAssertEqual(LoomKeyNames.controlLabel(text), label) }
+        #if os(macOS)
+        XCTAssertEqual(try run("keyLabel(arg)", "⇧⌘F"), "⇧⌘F")
+        #else
+        XCTAssertEqual(try run("keyLabel(arg)", "⇧⌘F"), "Ctrl+Shift+F")
+        #endif
+        let doc = try LoomCompiler.compile("Text(keyLabel(\"⌘K\"))")
+        XCTAssertTrue(doc.exprs.contains { $0.code.contains { if case .call(.keyLabel, _) = $0 { return true } else { return false } } })
     }
 
     func testSymbolAvailableFollowsTheSystemAndIsNeverFolded() throws {

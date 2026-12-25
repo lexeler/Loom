@@ -22,7 +22,8 @@ struct RasterSurface3D {
     var flipsBack = false
     var casts = true
     var receives = true
-    var custom = false
+    var shader = -1
+    static let shadedAtVertices = -2
     enum Side { case both, front, back }
     var side = Side.both
     var finish = -1
@@ -83,7 +84,7 @@ struct RasterLight3D {
     }
 
     func isUniform(_ surface: RasterSurface3D) -> Bool {
-        guard surface.texture < 0, surface.finish < 0 else { return false }
+        guard surface.texture < 0, surface.finish < 0, surface.shader < 0 else { return false }
         if surface.kind == RasterSurface3D.unlit { return true }
         return surface.kind == 1 && sunClouds == nil && points.isEmpty && contacts.count == 0 && (shadow == nil || !surface.receives)
     }
@@ -215,6 +216,11 @@ final class RasterTexture3D {
         (isOpaque, hasOpaque) = (least == .max, most == .max)
     }
 
+    init(sharing other: RasterTexture3D) {
+        (width, height, texels) = (other.width, other.height, other.texels)
+        (isOpaque, hasOpaque) = (other.isOpaque, other.hasOpaque)
+    }
+
     static func of(_ texture: ModelTexture3D) -> RasterTexture3D? {
         if let known = texture.gpuStorage as? RasterTexture3D { return known }
         let made = RasterTexture3D(texture)
@@ -255,6 +261,15 @@ final class RasterTexture3D {
         guard mode == .repeat else { return (max(first, 0), min(first + 1, size - 1), at - left) }
         let start = (first + size) % size
         return (start, (start + 1) % size, at - left)
+    }
+
+    func sample(_ u: F4, _ v: F4, _ seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
+        var texels = RasterQuad3D(F4(repeating: 1))
+        for i in 0..<4 where seen[i] {
+            let texel = sample(SIMD2(u[i], v[i]))
+            (texels.x[i], texels.y[i], texels.z[i]) = (texel.x, texel.y, texel.z)
+        }
+        return texels
     }
 
     func sample(_ uv: SIMD2<Float>) -> F4 {

@@ -35,7 +35,7 @@ final class SoundTests: XCTestCase {
 
     func testCommonFormatsNeedNoOtherProgram() throws {
         let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
-        for name in ["tone.mp3", "tone.flac", "tone.m4a", "tone.aac", "tone.caf"] {
+        for name in ["tone.mp3", "tone.flac", "tone.m4a", "tone.aac", "tone.caf", "tone.ogg"] {
             let file = try Data(contentsOf: fixtures.appendingPathComponent(name)), wave = try XCTUnwrap(HostSounds.plainWave(file), name)
             XCTAssertEqual(try LoomAudioPayload.decodeWave(Data(wave), limits: .plugin), try LoomAudioPayload.decodeFile(file, limits: .plugin), name)
         }

@@ -1585,6 +1585,45 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.items, still)
     }
 
+    private func state(_ layer: CALayer = CALayer(), _ change: (CALayer) -> Void = { _ in }) -> GPUILayerState {
+        layer.bounds = CGRect(x: 3, y: -5, width: 100, height: 40)
+        layer.position = CGPoint(x: 70, y: 50)
+        change(layer)
+        let state = GPUILayerState(layer, colors: GPUIColors())
+        state.read(in: mirror)
+        return state
+    }
+
+    func testALayerIsPlacedByAllThatTurnsIt() {
+        let around = CATransform3DMakeRotation(3, 0, 1, 0)
+        let flat = GPUIMirrorSpace(clip: .infinite)
+        let turned = flat.child(state(CATransformLayer()) { $0.transform = around }.geometry, of: GPUILayerGeometry()).space
+        let parents = [state(), state { $0.sublayerTransform = around }]
+        let layers = [state(), state { $0.isGeometryFlipped = true }, state { $0.transform = around }, state(CATransformLayer()), state { $0.zPosition = 30 }]
+        for (outer, parent) in [(flat, parents[0]), (turned, parents[0]), (flat, parents[1])] {
+            for (index, layer) in layers.enumerated() {
+                let placed = layer.space(in: outer, of: parent), full = outer.child(layer.geometry, of: parent.geometry)
+                XCTAssertEqual(placed.space.local, full.space.local, "\(index)")
+                XCTAssertEqual(placed.space.flipped, full.space.flipped, "\(index)")
+                XCTAssertEqual(placed.space.projection?.matrix, full.space.projection?.matrix, "\(index)")
+                XCTAssertEqual(placed.facesAway, full.facesAway, "\(index)")
+            }
+        }
+    }
+
+    func testEachPartOfAStyleIsReadOnItsOwn() {
+        func styled() -> GPUILayerState {
+            state { layer in
+                layer.backgroundColor = color(red)
+                layer.borderWidth = 2
+                layer.cornerRadius = 5
+            }
+        }
+        XCTAssertEqual(styled().background, red)
+        XCTAssertEqual(styled().borderWidth, 2)
+        XCTAssertEqual(styled().cornerRadius, 5)
+    }
+
     func testShapesOfOffscreenGroupsMayReachIntoView() {
         mirror.hook = GPUIMirror().hook
         let row = LoomLayer(), shape = CAShapeLayer()

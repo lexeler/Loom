@@ -38,13 +38,43 @@ struct GLTFETC1S: GLTFBlockRows {
     }
 
     mutating func next(_ pixels: inout [UInt32]) -> Bool {
-        for index in slices.indices {
-            guard slices[index].row(tables, endpoints: palettes.count / 4, selectors: masks.count) else { return false }
+        let stride = columns &* 4
+        guard slices[0].row(tables, endpoints: palettes.count / 4, selectors: masks.count) else { return false }
+        let colorEndpoints = slices[0].endpoints
+        let colorSelectors = slices[0].selectors
+        for column in 0..<columns {
+            let palette = Int(colorEndpoints[column]) &* 4
+            let colors = SIMD4<UInt32>(palettes[palette], palettes[palette &+ 1], palettes[palette &+ 2], palettes[palette &+ 3])
+            var mask = masks[Int(colorSelectors[column])]
+            var place = column &* 4
+            for _ in 0..<4 {
+                pixels[place] = colors[Int(mask & 3)]; mask &>>= 2
+                pixels[place &+ 1] = colors[Int(mask & 3)]; mask &>>= 2
+                pixels[place &+ 2] = colors[Int(mask & 3)]; mask &>>= 2
+                pixels[place &+ 3] = colors[Int(mask & 3)]; mask &>>= 2
+                place &+= stride
+            }
+        }
+        if slices.count > 1 {
+            guard slices[1].row(tables, endpoints: palettes.count / 4, selectors: masks.count) else { return false }
+            let alphaEndpoints = slices[1].endpoints
+            let alphaSelectors = slices[1].selectors
             for column in 0..<columns {
-                let palette = Int(slices[index].endpoints[column]) * 4, mask = masks[Int(slices[index].selectors[column])]
-                for texel in 0..<16 {
-                    let place = ((texel >> 2) * columns + column) * 4 + (texel & 3), color = palettes[palette + Int(mask >> UInt32(texel * 2) & 3)]
-                    pixels[place] = index == 0 ? color : pixels[place] & 0xFF_FFFF | (color & 0xFF00) << 16
+                let palette = Int(alphaEndpoints[column]) &* 4
+                let alphas = SIMD4<UInt32>(
+                    (palettes[palette] & 0xFF00) &<< 16,
+                    (palettes[palette &+ 1] & 0xFF00) &<< 16,
+                    (palettes[palette &+ 2] & 0xFF00) &<< 16,
+                    (palettes[palette &+ 3] & 0xFF00) &<< 16
+                )
+                var mask = masks[Int(alphaSelectors[column])]
+                var place = column &* 4
+                for _ in 0..<4 {
+                    pixels[place] = (pixels[place] & 0xFF_FFFF) | alphas[Int(mask & 3)]; mask &>>= 2
+                    pixels[place &+ 1] = (pixels[place &+ 1] & 0xFF_FFFF) | alphas[Int(mask & 3)]; mask &>>= 2
+                    pixels[place &+ 2] = (pixels[place &+ 2] & 0xFF_FFFF) | alphas[Int(mask & 3)]; mask &>>= 2
+                    pixels[place &+ 3] = (pixels[place &+ 3] & 0xFF_FFFF) | alphas[Int(mask & 3)]; mask &>>= 2
+                    place &+= stride
                 }
             }
         }

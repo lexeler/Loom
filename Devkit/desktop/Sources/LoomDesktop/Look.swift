@@ -104,7 +104,7 @@ final class Look {
         let backdrop = s.backdrop, clipsChildren = s.clip && !GlassLook.isGlass(backdrop) && !GlassLook.isBaked(backdrop)
         clips = (clipsChildren || scrolls) && s.shadow == 0 && s.pathData.isEmpty
         bounded = s.clip || scrolls
-        hasMask = s.mask != .null
+        hasMask = !ElementMask.isAbsent(e)
         bendsBottom = s.bendsBottom
         guarded = s.preventsCapture
         holdsBody = s.body != .null
@@ -121,8 +121,8 @@ final class Look {
         hasStateColor = s.pressColor != nil || s.hoverColor != nil
         isFrameOnly = !surface.isSeen && !hasStateColor && !draws && !groups && !clips && !scrolls
         rounded = s.cornerRadius != 0 || s.corners != .null
-        repeats = path == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && !hasMask && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
-            && s.backdrop == .null && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport")
+        repeats = path == nil && s.gradient.fields?["space"] == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && s.mask.asString != "content" && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
+            && (backdrop == .null || GlassLook.isBaked(backdrop)) && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport")
     }
 
     static func opacity(_ e: Element) -> Double { Double(e.style.opacity) * (e.kind == .segments && e.style.disabled ? 0.45 : 1) }
@@ -139,7 +139,7 @@ final class Look {
     private static func surface(_ e: Element, _ shadow: BoxShadow?, _ palette: Palette) -> Surface {
         let s = e.style, isPlain = shadow == nil && s.gradient == .null && s.borderSides == .null && s.dash == .null
         guard s.ripple == nil, ![.textField, .searchField, .segments].contains(e.kind),
-              s.pathData.isEmpty, s.backdrop == .null, s.mask == .null, s.shader == .null, s.alphaMorphology == .null else { return .custom(nil) }
+              s.pathData.isEmpty, s.backdrop == .null, ElementMask.isAbsent(e), s.shader == .null, s.alphaMorphology == .null else { return .custom(nil) }
         let ink: Ink?
         switch e.kind {
         case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)

@@ -182,6 +182,27 @@ final class PortableDeveloperCommandsTests: XCTestCase {
         XCTAssertTrue(nonTree.stderr.contains("Expected an element tree"), nonTree.stderr)
     }
 
+    func testStringSearchKeepsRankLengthAndKeyOrder() {
+        let table = ["CHAT": "root", "chat.b": "second", "chat.a": "first",
+                     "zchat": "inside", "a": "Chat", "b": "CHAT", "x": "none"]
+        let keys = ["CHAT", "chat.a", "chat.b", "zchat", "a", "b"]
+        let values = ["root", "first", "second", "inside", "Chat", "CHAT"]
+        for limit in [Int.min, -1, 0, 1, 2, 3, 4, 5, 6, 7, Int.max] {
+            let hits = LoomPortableFind.matchingStrings("cHaT", in: table, limit: limit)
+            XCTAssertEqual(hits.map(\.key), Array(keys.prefix(max(0, limit))))
+            XCTAssertEqual(hits.map(\.value), Array(values.prefix(max(0, limit))))
+        }
+        XCTAssertTrue(LoomPortableFind.matchingStrings(" ... ", in: table).isEmpty)
+    }
+
+    func testStringSearchKeepsUnicodeAndSplitWordMatches() {
+        let table = ["É.chat": "first", "x.chat.e\u{301}": "second", "a": "é chat", "é": "Chat", "chat": "missing"]
+        let hits = LoomPortableFind.matchingStrings("e\u{301}.CHAT", in: table, limit: 4)
+        XCTAssertEqual(hits.map(\.key), ["É.chat", "x.chat.e\u{301}", "a", "é"])
+        XCTAssertEqual(hits.map(\.value), ["first", "second", "é chat", "Chat"])
+        XCTAssertEqual(LoomPortableFind.matchingStrings("É.Chat", in: table, limit: 2).map(\.key), ["É.chat", "x.chat.e\u{301}"])
+    }
+
     func testFindLocatesLocalizedScreensHostAndLibraryReferences() throws {
         let repo = try makeDirectory("loomc-find")
         let pkg = "packages/Sample/Sources/Sample"

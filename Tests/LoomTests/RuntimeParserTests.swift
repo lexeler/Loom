@@ -261,6 +261,8 @@ final class RuntimeParserTests: XCTestCase {
             ("slice", 60, "state s = 1\ncomponent C(p) { inline for x in slice(slice(p, 0, 100), 0, 1) { Text(\"a\") } }\nC(p: \(list("s")))"),
             ("slot names", 700, "component C(isOpen) {\nif isOpen { Text(\"a\") }\n\(parameters.map { "slot \($0)()" }.joined(separator: "\n"))\n}\n\(String(repeating: "C(isOpen: false) { \(parameters.map { "slot \($0) { Text(\"a\") }" }.joined(separator: "\n")) }\n", count: 3))"),
             ("slot name", 150, "component C() {\nText(\"b\")\nif false {\n\(lines { _ in "Text(\"a\")" })\n}\n}\nC() { Text(\"a\") }"),
+            ("copied component", 10000, "component C() { VStack {\n\(lines { _ in "Text(\"a\")" })\n} }\nVStack {\n\(lines { _ in "C()" })\n}"),
+            ("argument of a copied component", 10000, "state s = 1\ncomponent C(p) { VStack { Text(\"a\") Text(\"b\") Text(\"c\") } }\nVStack {\n\(lines { _ in "C(p: \(list("s")))" })\n}"),
             ("child that is not shown", 55, "component C() { Text(\"b\") }\nC() {\n\(lines { _ in "Text(\"a\")" })\n}"),
             ("slot parameter", 2500, "component C() { VStack { slot row(\(parameters.map { _ in "1" }.joined(separator: ", "))) } }\nC() { slot row(\(parameters.joined(separator: ", "))) { Text(\"a\") } }"),
             ("slot argument", 8000, "component C() { VStack {\n\(lines { _ in "slot row(\(parameters.map { _ in "1" }.joined(separator: ", ")))" })\n} }\nC() { slot row(\(parameters.joined(separator: ", "))) { Text(\"a\") } }"),

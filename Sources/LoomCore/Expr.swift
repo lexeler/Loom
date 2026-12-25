@@ -29,6 +29,7 @@ public enum Builtin: UInt8, CaseIterable {
     case placeDisc
     case luma
     case entries
+    case keyLabel
 
     public var isInternal: Bool { self == .entries }
 
@@ -247,57 +248,175 @@ public struct Expr: Hashable {
         fieldInfo = whole == depSet && fields.isEmpty ? nil : ExprFieldDeps(whole: whole, fields: fields)
     }
 
-    var selector: (slot: Int, key: Operand)? {
-        guard case let .binary(a, b, op) = fast, op == .eq || op == .ne else { return nil }
-        switch (a, b) {
-        case let (.slot(s), k), let (k, .slot(s)):
-            switch k {
-            case .local, .localField: return (s, k)
-            default: return nil
-            }
-        default: return nil
-        }
+    struct Selector: Hashable {
+        let slot: Int
+        let key: Operand
+        let membership: Bool
     }
 
-    public init(code: [Instr]) {
-        self.code = code
-        var deps = SlotSet()
-        var whole = SlotSet()
-        var fields: [SlotField] = []
-        var usesLocals = false
-        var calls = false
-        var compiles = false
-        var iterates = false
-        var applies = false
-        for (n, i) in code.enumerated() {
-            switch i {
-            case let .slot(s):
-                deps.insert(Int(s))
-                if n + 1 < code.count, case let .field(f) = code[n + 1] {
-                    let field = SlotField(slot: Int(s), name: f.name)
-                    if !fields.contains(field) { fields.append(field) }
-                } else {
-                    whole.insert(Int(s))
+    private static func selectorFromPrefix(_ code: [Instr], end: Int) -> Selector? {
+        guard end >= 3 else { return nil }
+        if case let .slot(s) = code[0], case .call(.contains, 2) = code[end - 1] {
+            if end == 3 {
+                switch code[1] {
+                case let .local(l): return Selector(slot: Int(s), key: .local(Int(l)), membership: true)
+                case let .localField(l, site): return Selector(slot: Int(s), key: .localField(Int(l), site), membership: true)
+                default: return nil
                 }
-            case .local: usesLocals = true
-            case .apply:
-                calls = true
-                applies = true
-            case .each:
-                calls = true
-                iterates = true
-            case .makeRecord, .makeList, .index: compiles = true
+            }
+            if end == 4, case let .local(l) = code[1], case let .field(site) = code[2] {
+                return Selector(slot: Int(s), key: .localField(Int(l), site), membership: true)
+            }
+            return nil
+        }
+        guard case let .binary(op) = code[end - 1], op == .eq || op == .ne else { return nil }
+        if case let .slot(s) = code[0] {
+            if end == 3 {
+                switch code[1] {
+                case let .local(l): return Selector(slot: Int(s), key: .local(Int(l)), membership: false)
+                case let .localField(l, site): return Selector(slot: Int(s), key: .localField(Int(l), site), membership: false)
+                default: return nil
+                }
+            }
+            if end == 4, case let .local(l) = code[1], case let .field(site) = code[2] {
+                return Selector(slot: Int(s), key: .localField(Int(l), site), membership: false)
+            }
+            return nil
+        }
+        guard case let .slot(s) = code[end - 2] else { return nil }
+        if end == 3 {
+            switch code[0] {
+            case let .local(l): return Selector(slot: Int(s), key: .local(Int(l)), membership: false)
+            case let .localField(l, site): return Selector(slot: Int(s), key: .localField(Int(l), site), membership: false)
+            default: return nil
+            }
+        }
+        if end == 4, case let .local(l) = code[0], case let .field(site) = code[1] {
+            return Selector(slot: Int(s), key: .localField(Int(l), site), membership: false)
+        }
+        return nil
+    }
+
+    var selector: Selector? {
+        if case let .binary(a, b, op) = fast, op == .eq || op == .ne {
+            switch (a, b) {
+            case let (.slot(s), k), let (k, .slot(s)):
+                switch k {
+                case .local, .localField: return Selector(slot: s, key: k, membership: false)
+                default: return nil
+                }
+            default: return nil
+            }
+        }
+        let end = code.last == .unary(.not) ? code.count - 1 : code.count
+        if end == 3 || end == 4, let direct = Self.selectorFromPrefix(code, end: end) {
+            return direct
+        }
+        guard !calls, !iterates, code.count >= 6 else { return nil }
+        let condEnd: Int
+        if case .jumpIfFalse = code[3] {
+            condEnd = 3
+        } else if code.count >= 7, case .jumpIfFalse = code[4] {
+            condEnd = 4
+        } else {
+            return nil
+        }
+        guard let sel = Self.selectorFromPrefix(code, end: condEnd), depSet.isOnly(sel.slot) else { return nil }
+        for i in (condEnd + 1)..<code.count {
+            if case let .slot(other) = code[i], Int(other) == sel.slot { return nil }
+        }
+        return sel
+    }
+
+    struct Facts {
+        fileprivate private(set) var usesLocals = false
+        fileprivate private(set) var builds = false
+        fileprivate private(set) var iterates = false
+        fileprivate private(set) var applies = false
+        fileprivate private(set) var deps = SlotSet()
+        fileprivate private(set) var whole = SlotSet()
+        fileprivate private(set) var fields: [SlotField] = []
+        fileprivate private(set) var callers: [(index: Int, end: Int, lowest: Int)] = []
+        fileprivate private(set) var edges: [(index: Int32, base: UInt8?)] = []
+        fileprivate private(set) var callsLater = false
+        private var openSlot: Int?
+        private var lowestLocal = Int.max
+        private var expression = 0
+
+        mutating func add(_ instruction: Instr) {
+            if case let .field(site) = instruction { return add(field: site.name) }
+            finishSlot()
+            switch instruction {
+            case let .slot(slot): add(slot: slot)
+            case let .local(local): add(local: local)
+            case let .apply(f, _): add(apply: f)
+            case let .each(_, f, base): add(each: f, base)
+            case .makeRecord, .makeList, .index: addBuilding()
             default: break
             }
         }
-        self.depSet = deps
-        self.fieldInfo = whole == deps && fields.isEmpty ? nil : ExprFieldDeps(whole: whole, fields: fields)
-        self.usesLocals = usesLocals
-        self.calls = calls
-        self.iterates = iterates
-        self.compiles = calls || (compiles && code.count >= 6)
-        self.refinable = applies && !whole.isEmpty
-        self.fast = Expr.fastPath(code)
+
+        @inline(__always)
+        mutating func finishSlot() {
+            guard let slot = openSlot else { return }
+            whole.insert(slot)
+            openSlot = nil
+        }
+
+        mutating func add(slot: Int32) {
+            deps.insert(Int(slot))
+            openSlot = Int(slot)
+        }
+
+        @inline(__always)
+        mutating func add(field name: String) {
+            if let slot = openSlot { add(slot: slot, field: name) }
+        }
+
+        @inline(never)
+        private mutating func add(slot: Int, field name: String) {
+            let field = SlotField(slot: slot, name: name)
+            if !fields.contains(field) { fields.append(field) }
+            openSlot = nil
+        }
+
+        mutating func add(local: Int32) {
+            usesLocals = true
+            lowestLocal = Swift.min(lowestLocal, Int(local))
+        }
+
+        mutating func add(apply f: Int32) {
+            applies = true
+            add(call: f, nil)
+        }
+
+        mutating func add(each f: Int32, _ base: UInt8) {
+            iterates = true
+            add(call: f, base)
+        }
+
+        private mutating func add(call f: Int32, _ base: UInt8?) {
+            edges.append((f, base))
+            if Int(f) > expression { callsLater = true }
+        }
+
+        mutating func addBuilding() { builds = true }
+
+        fileprivate mutating func finish(calls: Bool) {
+            if calls { callers.append((expression, edges.count, lowestLocal)) }
+            expression += 1
+            if !deps.isEmpty {
+                deps = SlotSet()
+                whole = SlotSet()
+            }
+            if !fields.isEmpty { fields = [] }
+            usesLocals = false
+            builds = false
+            iterates = false
+            applies = false
+            lowestLocal = Int.max
+            openSlot = nil
+        }
     }
 
     func fusing() -> Expr {
@@ -399,10 +518,18 @@ public struct Expr: Hashable {
     public var lowestLocal: Int { Expr.scanCalls(code) { _, _ in } }
 
     public static func link(_ exprs: inout [Expr]) {
-        guard let first = exprs.indices.first(where: { exprs[$0].calls }) else { return }
-        linkCallers(&exprs, from: first)
+        guard exprs.contains(where: \.calls) else { return }
+        var facts = Facts()
+        for expr in exprs {
+            if expr.calls { for instruction in expr.code { facts.add(instruction) } }
+            facts.finish(calls: expr.calls)
+        }
+        link(&exprs, facts)
+    }
+
+    private static func markReduceBodies(_ exprs: inout [Expr]) {
         var bodies = Set<Int32>()
-        for i in first..<exprs.count where exprs[i].iterates {
+        for i in exprs.indices where exprs[i].iterates {
             for case let .each(.reduce, f, _) in exprs[i].code where exprs.indices.contains(Int(f)) && bodies.insert(f).inserted {
                 exprs[Int(f)].extendsLocal = extendsLocal(exprs[Int(f)].code)
             }
@@ -446,56 +573,67 @@ public struct Expr: Hashable {
         return heights[end] == 1
     }
 
-    private static func linkCallers(_ exprs: inout [Expr], from first: Int) {
-        var callers: [(index: Int, end: Int, lowest: Int)] = []
-        var edges: [(index: Int32, base: UInt8?)] = []
-        var readsLaterCaller = false
-        for i in first..<exprs.count where exprs[i].calls {
-            let lowest = scanCalls(exprs[i].code) { index, base in
-                let f = Int(index)
-                guard exprs.indices.contains(f) else { return }
-                if f > i && exprs[f].calls { readsLaterCaller = true }
-                edges.append((index, base))
-            }
-            callers.append((i, edges.count, lowest))
-        }
+    static func link(_ exprs: inout [Expr], _ facts: Facts) {
+        let callers = facts.callers, edges = facts.edges
+        guard !callers.isEmpty else { return }
+        defer { markReduceBodies(&exprs) }
         var captured: [Int: Int] = [:]
-        for _ in 0...VM.callDepthLimit {
+        var visits: [Int] = [], changes: [Int] = []
+        if facts.callsLater {
+            visits = [Int](repeating: 0, count: callers.count)
+            changes = [Int](repeating: 0, count: exprs.count)
+        }
+        var time = 0
+        for pass in 0...VM.callDepthLimit {
             var changed = false
             var start = 0
-            for (i, end, direct) in callers {
-                var deps = exprs[i].deps
+            for caller in callers.indices {
+                let (i, end, direct) = callers[caller]
+                let calls = start..<end
+                start = end
+                if pass > 0, !calls.contains(where: { exprs.indices.contains(Int(edges[$0].index)) && changes[Int(edges[$0].index)] > visits[caller] }) { continue }
+                time += 1
+                if facts.callsLater { visits[caller] = time }
+                var deps = exprs[i].depSet
                 var whole = exprs[i].wholeDeps
                 var fields = exprs[i].fieldDeps
-                let previous = captured[i] ?? direct
+                let previous = pass == 0 ? direct : captured[i] ?? direct
                 var lowest = previous
                 var refinable = exprs[i].refinable
-                for (index, base) in edges[start..<end] {
-                    let f = Int(index)
-                    deps.formUnion(exprs[f].deps)
-                    whole.formUnion(exprs[f].wholeDeps)
-                    for field in exprs[f].fieldDeps where !fields.contains(field) { fields.append(field) }
+                for call in calls {
+                    let (index, base) = edges[call], f = Int(index)
+                    guard exprs.indices.contains(f) else { continue }
+                    deps.formUnion(exprs[f].depSet)
+                    if let info = exprs[f].fieldInfo {
+                        whole.formUnion(info.whole)
+                        for field in info.fields where !fields.contains(field) { fields.append(field) }
+                    } else {
+                        whole.formUnion(exprs[f].depSet)
+                    }
                     if let base {
                         let local = captured[f] ?? exprs[f].lowestLocal
                         if local < Int(base) { lowest = Swift.min(lowest, local) }
                     }
                     if exprs[f].refinable { refinable = true }
                 }
-                start = end
-                if deps != exprs[i].deps || whole != exprs[i].wholeDeps || fields.count != exprs[i].fieldDeps.count || refinable != exprs[i].refinable {
-                    exprs[i].depSet = deps
-                    exprs[i].setFieldInfo(whole: whole, fields: fields)
-                    exprs[i].refinable = refinable
-                    changed = true
-                }
-                if lowest != previous {
-                    captured[i] = lowest
+                let widened = exprs[i].widen(deps, whole, fields, refinable)
+                if lowest != previous { captured[i] = lowest }
+                if widened || lowest != previous {
+                    if facts.callsLater { changes[i] = time }
                     changed = true
                 }
                 if lowest != Int.max && !exprs[i].usesLocals { exprs[i].usesLocals = true }
             }
-            if !changed || !readsLaterCaller { break }
+            if !changed || !facts.callsLater { break }
         }
+    }
+
+    private mutating func widen(_ deps: SlotSet, _ whole: SlotSet, _ fields: [SlotField], _ refinable: Bool) -> Bool {
+        guard deps != depSet || refinable != self.refinable || fields.count != (fieldInfo?.fields.count ?? 0) || whole != wholeDeps else { return false }
+        depSet = deps
+        setFieldInfo(whole: whole, fields: fields)
+        self.refinable = refinable
+        return true
     }
 
     static func operand(_ code: [Instr], _ i: inout Int, _ end: Int) -> Operand? {
@@ -522,6 +660,24 @@ public struct Expr: Hashable {
         i = 0
         guard let a = operand(code, &i, end), let b = operand(code, &i, end), i == end else { return .none }
         return .binary(a, b, op)
+    }
+}
+
+extension Expr {
+    public init(code: [Instr]) {
+        var facts = Facts()
+        for instruction in code { facts.add(instruction) }
+        self = Expr.make(code, &facts)
+    }
+
+    static func make(_ code: [Instr], _ facts: inout Facts) -> Expr {
+        facts.finishSlot()
+        let calls = facts.applies || facts.iterates
+        let fieldInfo = facts.fields.isEmpty && facts.whole == facts.deps ? nil : ExprFieldDeps(whole: facts.whole, fields: facts.fields)
+        let deps = facts.deps, usesLocals = facts.usesLocals, iterates = facts.iterates
+        let compiles = calls || (facts.builds && code.count >= 6), refinable = facts.applies && !facts.whole.isEmpty
+        facts.finish(calls: calls)
+        return Expr(fast: fastPath(code), usesLocals: usesLocals, calls: calls, compiles: compiles, iterates: iterates, refinable: refinable, code: code, depSet: deps, fieldInfo: fieldInfo)
     }
 }
 
@@ -553,7 +709,8 @@ public enum LoomEnvironmentDefaults {
 
     static var overrides = Overrides()
 
-    public static var locale: Locale { overrides.locale ?? .current }
+    public static var locale: Locale { overrides.locale ?? SystemLocale.dates }
+    static var numberLocale: Locale { overrides.locale ?? SystemLocale.numbers }
     public static var timeZone: TimeZone { overrides.timeZone ?? .current }
 }
 
@@ -911,6 +1068,30 @@ public enum VM {
                 }
             case let .call(fn, argc):
                 let n = min(Int(argc), stack.count - bottom)
+                if n == 1, fn == .lower, pc + 2 < end,
+                   case let .string(text) = stack[stack.count - 1], text.utf8.count <= stringLimit,
+                   case let .call(nextFn, 2) = code[pc + 2], nextFn == .contains || nextFn == .indexOf {
+                    let part: Value?
+                    switch code[pc + 1] {
+                    case let .local(l): part = locals.at(Int(l), stack) ?? .null
+                    case let .slot(s): part = s >= 0 && Int(s) < slots.count ? slots[Int(s)] : .null
+                    case let .push(v): part = v
+                    default: part = nil
+                    }
+                    if let part, case let .string(needle) = part {
+                        _ = stack.removeLast()
+                        steps += 2 + (text.utf8.count >> 5) + (text.utf8.count >> 5) + (needle.utf8.count >> 5)
+                        if steps > stepLimit {
+                            stack.append(.null)
+                        } else if nextFn == .contains {
+                            stack.append(.bool(LoomText.containsLower(text, needle)))
+                        } else {
+                            stack.append(needle.utf8.count <= stringLimit ? .int(LoomText.indexOfLower(text, needle)) : .null)
+                        }
+                        pc += 2
+                        break
+                    }
+                }
                 if n == 1, fn == .lower || fn == .upper {
                     let value = stack.removeLast()
                     steps += size(value)
@@ -1538,6 +1719,19 @@ public enum VM {
         return String(decoding: out, as: UTF8.self)
     }
 
+    private static func sortedByCase(_ list: [Value], _ site: LoomFieldSite) -> [Value] {
+        var size = 0
+        for case let .string(text) in list {
+            size += text.utf8.count
+            guard size <= stringLimit else { return list.sorted { sortOrder(field($0, site), field($1, site)) < 0 } }
+        }
+        let keys = list.map { value -> Value in
+            guard case .string = value else { return field(value, site) }
+            return site.name == "upper" ? LoomText.upper(value) : LoomText.lower(value)
+        }
+        return list.indices.sorted { sortOrder(keys[$0], keys[$1]) < 0 }.map { list[$0] }
+    }
+
     private static func precedesASCII(_ lhs: String, _ rhs: String, upper: Bool) -> Bool {
         func converted(_ byte: UInt8) -> UInt8 {
             if upper { return byte >= 97 && byte <= 122 ? byte - 32 : byte }
@@ -1764,7 +1958,7 @@ public enum VM {
                         return precedesASCII(lhs, rhs, upper: upper)
                     })
                 }
-                return .list(l.sorted { sortOrder(field($0, site), field($1, site)) < 0 })
+                return .list(sortedByCase(l, site))
             }
             let keys = l.map { field($0, site) }
             let order = LoomSortKeys.order(of: keys) ?? l.indices.sorted { sortOrder(keys[$0], keys[$1]) < 0 }

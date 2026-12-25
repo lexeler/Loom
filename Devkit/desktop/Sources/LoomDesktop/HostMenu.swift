@@ -393,7 +393,7 @@ final class HostMenu {
                 (title, richTitle) = (block(shown, ink, face: item.hasSubtitle ? mediumFace : face), nil)
             }
             let detail = item.detail.isEmpty ? nil : block(item.detail, palette.ink(.token("secondary"), "secondary"))
-            let key = item.entry.key.isEmpty ? nil : block(Self.shortcut(item.entry.key), palette.ink(.token("secondary"), "secondary"))
+            let key = item.entry.key.isEmpty ? nil : block(LoomKeyNames.label(item.entry.key), palette.ink(.token("secondary"), "secondary"))
             var accessoryText: TextBlock?
             let accessoryW: Double
             if let accessory = item.accessory {
@@ -418,15 +418,6 @@ final class HostMenu {
         let height = y + Self.inset, page = max(Self.row, min(Self.maxHeight, Double(size.height) - Self.margin * 2))
         return Level(rows: rows, entries: items.map(\.entry), height: height, parentRow: parentRow,
                      frame: CGRect(x: 0, y: 0, width: min(width, Double(size.width) - Self.margin * 2), height: min(height, page)))
-    }
-
-    static func shortcut(_ key: String) -> String {
-        #if os(macOS)
-        return key
-        #else
-        let names: [Character: String] = ["⌘": "Ctrl+", "⌃": "Ctrl+", "⇧": "Shift+", "⌥": "Alt+", "↩": "Enter", "⌤": "Enter", "⌫": "Backspace", "⌦": "Delete"]
-        return key.map { names[$0] ?? String($0) }.joined()
-        #endif
     }
 
     private func present(from index: Int, row: Int) {
@@ -755,7 +746,7 @@ final class HostMenu {
             return [node(.text, [title, item.detail].filter { !$0.isEmpty }.joined(separator: ", "))]
         }
         var command = node(.menuItem, entry.title, entry.picksWithSubmenu ? [.press, .menu] : .press)
-        (command.value, command.help, command.enabled) = (item.detail, Self.shortcut(entry.key), entry.enabled)
+        (command.value, command.help, command.enabled) = (item.detail, LoomKeyNames.label(entry.key), entry.enabled)
         command.on = isChecked(item) ? true : nil
         command.focused = index == levels.count - 1 && level.selected == row
         return [command]

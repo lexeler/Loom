@@ -8,6 +8,7 @@ public final class MeshEntry {
     public private(set) var lo: F3 { get { bounds.lo } set { bounds.lo = newValue } }
     public private(set) var hi: F3 { get { bounds.hi } set { bounds.hi = newValue } }
     public private(set) var triangles: Int
+    fileprivate var boundsRevision: UInt64 = 0
     var data: MeshData?
     var upload: ModelUpload3D?
 
@@ -37,6 +38,7 @@ public final class MeshEntry {
         triangles = data.triangles
         self.data = data
         upload = nil
+        boundsRevision &+= 1
     }
 
 }
@@ -126,7 +128,16 @@ public enum MeshLibrary {
     }
 }
 
+fileprivate struct RestNode3D {
+    let structure: UInt64
+    let parent: UInt64
+    let mesh: UInt64
+    let ownBounds: Bool
+}
+
 struct NodeState3D {
+    fileprivate var rest: RestNode3D?
+    fileprivate var restRevision: UInt64 = 0
     var kind = Node3D.Kind.group
     var mesh: MeshEntry?
     var shown = true
@@ -141,11 +152,11 @@ public final class Node3D {
     public weak var element: Element?
     fileprivate weak var owner: Scene3DModel?
     private var state = NodeState3D()
-    public internal(set) var kind: Kind { get { state.kind } set { state.kind = newValue } }
+    public internal(set) var kind: Kind { get { state.kind } set { if state.kind != newValue { state.kind = newValue; clearRest() } } }
     var terrain: TerrainInstance?
-    var parent = -1
+    var parent = -1 { didSet { clearRest() } }
     var spec: Value = .null
-    public internal(set) var mesh: MeshEntry? { get { state.mesh } set { state.mesh = newValue } }
+    public internal(set) var mesh: MeshEntry? { get { state.mesh } set { if state.mesh !== newValue { state.mesh = newValue; clearRest() } } }
     public internal(set) var modelName = ""
     public internal(set) var modelAsset: Model3DAsset?
     public internal(set) var animPlayer: AnimationPlayer3D?
@@ -161,8 +172,8 @@ public final class Node3D {
     var mixSpec: Value = .null
     var hasColorOverride = false
     var hasMaterialOverride = false
-    var attachJoint = ""
-    var attachTargetId = ""
+    var attachJoint = "" { didSet { clearRest() } }
+    var attachTargetId = "" { didSet { clearRest() } }
     var needsJointWorld = false
     var color: UInt32 = 0xFFFF_FFFF
     var material: UInt8 = 1
@@ -171,7 +182,7 @@ public final class Node3D {
     var glyphIndex = -1
     var glyphMaterialSlots: [Int] = []
     var grass: GlyphGrass3D?
-    var swaySpec: SwaySpec3D?
+    var swaySpec: SwaySpec3D? { didSet { clearRest() } }
     var sway = SwayState3D()
     var liveSpeed: Float = 0
     var livePhase: Float = 0
@@ -185,20 +196,22 @@ public final class Node3D {
     var lastLivePosition: F3?
     var roughness: UInt8 = 128
     var metalness: UInt8 = 0
-    var size = F3(1, 1, 1)
+    var size = F3(1, 1, 1) { didSet { clearRest() } }
     var pos = F3(0, 0, 0), rot = F3(0, 0, 0), scl = F3(1, 1, 1)
-    var shownPos = F3(0, 0, 0), shownRot = F3(0, 0, 0), shownScl = F3(1, 1, 1)
+    var shownPos = F3(0, 0, 0) { didSet { clearRest() } }
+    var shownRot = F3(0, 0, 0) { didSet { clearRest() } }
+    var shownScl = F3(1, 1, 1) { didSet { clearRest() } }
     var fromPos = F3(0, 0, 0), fromRot = F3(0, 0, 0), fromScl = F3(1, 1, 1)
-    var tweenStart: Double = -1
+    var tweenStart: Double = -1 { didSet { clearRest() } }
     var tweenDuration: Double = 0
     var tweenCurve: LoomCurve?
     var tweenEnd: Double = -1
     var velocity = F3(0, 0, 0)
     var spin = F3(0, 0, 0)
     var wrapLo: Float = 0, wrapHi: Float = 0
-    var moving = false
+    var moving = false { didSet { clearRest() } }
     var castShadow = true, receiveShadow = true, visible = true
-    public internal(set) var shown: Bool { get { state.shown } set { state.shown = newValue } }
+    public internal(set) var shown: Bool { get { state.shown } set { if state.shown != newValue { state.shown = newValue; clearRest() } } }
     var rig: CharacterRig3D?
     var partName = ""
     var modelPart: Model3DPart?
@@ -258,9 +271,10 @@ public final class Node3D {
     var asciiTint = F4.zero
     var tag: Int32 = -1
     public internal(set) var id = ""
-    public internal(set) var world: M4 { get { state.world } set { state.world = newValue } }
+    public internal(set) var world: M4 { get { state.world } set { state.world = newValue; clearRest() } }
     var instance = M4(diagonal: F4(1, 1, 1, 1))
-    var localMatrix = M4(diagonal: F4(1, 1, 1, 1))
+    private var storedLocalMatrix = M4(diagonal: F4(1, 1, 1, 1))
+    var localMatrix: M4 { get { storedLocalMatrix } set { storedLocalMatrix = newValue; clearRest() } }
     public internal(set) var lo: F3 { get { state.lo } set { state.lo = newValue } }
     public internal(set) var hi: F3 { get { state.hi } set { state.hi = newValue } }
     var hasBounds = false
@@ -285,7 +299,7 @@ public final class Node3D {
     var deformedMesh: MeshEntry?
     var physicsBroken = false
     var bodyType: P3BodyType = .dynamic
-    var driven = false
+    var driven = false { didSet { clearRest() } }
     var follows = false
     var navmesh = false
     var poseDirty = false
@@ -299,6 +313,53 @@ public final class Node3D {
     var jointsDirty = false
     var seen = 0
     var liveIndex = -1
+
+    fileprivate func clearRest() { if state.rest != nil { state.rest = nil } }
+
+    private func parentRest(in nodes: [Node3D]) -> UInt64? {
+        guard parent >= 0 else { return 0 }
+        let other = nodes[parent]
+        return other.state.rest == nil ? nil : other.state.restRevision
+    }
+
+    fileprivate func setUpdatedWorld(_ world: M4) { state.world = world }
+    fileprivate func setUpdatedLocalMatrix(_ matrix: M4) { storedLocalMatrix = matrix }
+
+    fileprivate func reuseRest(in nodes: [Node3D], structure: UInt64) -> Bool {
+        guard let rest = state.rest, rest.structure == structure,
+              let parentRevision = parentRest(in: nodes), rest.mesh == (state.mesh?.boundsRevision ?? 0) else { return false }
+        if rest.parent == parentRevision {
+            hasBounds = rest.ownBounds
+            return true
+        }
+        guard parent >= 0 else { return false }
+        state.world = nodes[parent].world * storedLocalMatrix
+        hasBounds = false
+        if let m = state.mesh, state.shown {
+            let s = size
+            var inst = state.world
+            inst.columns.0 *= s.x
+            inst.columns.1 *= s.y
+            inst.columns.2 *= s.z
+            instance = inst
+            let (lo, hi) = M3D.transformBounds(inst, m.lo, m.hi)
+            state.lo = lo
+            state.hi = hi
+            hasBounds = true
+        }
+        state.restRevision &+= 1
+        state.rest = RestNode3D(structure: structure, parent: parentRevision, mesh: rest.mesh, ownBounds: hasBounds)
+        return true
+    }
+
+    fileprivate func rememberRest(in nodes: [Node3D], structure: UInt64) {
+        guard !moving, tweenStart < 0, !driven, swaySpec == nil,
+              attachJoint.isEmpty, attachTargetId.isEmpty,
+              state.kind == .mesh || state.kind == .voxels || (state.kind == .group && state.mesh == nil),
+              let parent = parentRest(in: nodes) else { return }
+        state.restRevision &+= 1
+        state.rest = RestNode3D(structure: structure, parent: parent, mesh: state.mesh?.boundsRevision ?? 0, ownBounds: hasBounds)
+    }
 
     init(_ element: Element) { self.element = element }
 
@@ -363,9 +424,12 @@ public struct SceneLimits {
 
 public final class Scene3DModel {
     public internal(set) var nodes: [Node3D] = [] {
-        didSet { cachedNavigationNodes = nil }
+        didSet { cachedNavigationNodes = nil; restStructure &+= 1 }
     }
     private var cachedNavigationNodes: [Node3D]?
+    private var restStructure: UInt64 = 0
+    private var restWasAllowed = false
+    private var lastChangingNodes = 0
     var batches: [Batch] = []
     var batchIndex: [BatchKey: Int] = [:]
     var usesMaterialShaders = false
@@ -1253,10 +1317,19 @@ public final class Scene3DModel {
         let dt = dt.isFinite ? max(0, min(dt, 1)) : 0
         var anyMoving = false, anyTween = false, anyModelAnim = false
         let t = Float(time)
+        let ordinaryRest = !hasCrossAttachments && !hasBodies && !hasRigs && terrains.isEmpty
+        let reuseRest = ordinaryRest && (nodes.count < 16 || lastChangingNodes < nodes.count - nodes.count / 4)
+        if restWasAllowed && !reuseRest { restStructure &+= 1 }
+        restWasAllowed = reuseRest
+        var changingNodes = 0
         func updateNodes(_ active: [Node3D], in buf: [Node3D]) {
             let count = active.count
             for i in 0..<count {
                 let n = active[i]
+                if reuseRest, !n.moving {
+                    if n.reuseRest(in: buf, structure: restStructure) { continue }
+                    n.clearRest()
+                }
                 if n.tweenStart >= 0 {
                     let elapsed = time - n.tweenStart
                     let p = n.tweenDuration > 0 ? elapsed / n.tweenDuration : 1
@@ -1270,6 +1343,7 @@ public final class Scene3DModel {
                         n.shownRot = n.fromRot + (n.rot - n.fromRot) * k
                         n.shownScl = n.fromScl + (n.scl - n.fromScl) * k
                         anyTween = true
+                        if ordinaryRest, !n.moving { changingNodes += 1 }
                     }
                 }
                 if n.kind == .model, let player = n.animPlayer {
@@ -1293,12 +1367,12 @@ public final class Scene3DModel {
                         n.hi = mesh.hi
                         n.hasBounds = n.shown && mesh.triangles > 0
                         n.instance = matrix_identity_float4x4
-                        n.world = M3D.trs(n.bodyPos, .zero, F3(repeating: 1))
+                        n.setUpdatedWorld(M3D.trs(n.bodyPos, .zero, F3(repeating: 1)))
                         continue
                     }
                     let local = M3D.tqs(n.bodyPos, n.bodyRot, n.shownScl)
-                    n.localMatrix = local
-                    n.world = local
+                    n.setUpdatedLocalMatrix(local)
+                    n.setUpdatedWorld(local)
                     n.hasBounds = false
                     if let m = n.mesh, n.shown {
                         let s = n.size
@@ -1327,6 +1401,7 @@ public final class Scene3DModel {
                 var r = n.shownRot
                 if n.moving {
                     anyMoving = true
+                    if ordinaryRest { changingNodes += 1 }
                     p += n.velocity * t
                     r += n.spin * t
                     let w = n.wrapHi - n.wrapLo
@@ -1340,18 +1415,19 @@ public final class Scene3DModel {
                 var local = M3D.trs(p, r, n.shownScl)
                 if n.swaySpec != nil, n.sway.active {
                     local = M3D.trs(p, .zero, F3(1, 1, 1)) * n.sway.matrix * M3D.trs(.zero, r, n.shownScl)
+                    if ordinaryRest, !n.moving, n.tweenStart < 0 { changingNodes += 1 }
                 }
-                n.localMatrix = local
+                n.setUpdatedLocalMatrix(local)
                 if n.parent >= 0 {
                     if !n.attachJoint.isEmpty && n.attachTargetId.isEmpty,
                        let modelNode = ancestorModel(n.parent, buf: buf),
                        let jointWorld = modelNode.jointWorldMatrix(named: n.attachJoint) {
-                        n.world = jointWorld * local
+                        n.setUpdatedWorld(jointWorld * local)
                     } else {
-                        n.world = buf[n.parent].world * local
+                        n.setUpdatedWorld(buf[n.parent].world * local)
                     }
                 } else {
-                    n.world = local
+                    n.setUpdatedWorld(local)
                 }
                 n.hasBounds = false
                 if let m = n.mesh, n.shown {
@@ -1381,6 +1457,7 @@ public final class Scene3DModel {
                     (n.lo, n.hi) = M3D.transformBounds(n.world, grass.lo, grass.hi)
                     n.hasBounds = true
                 }
+                if reuseRest, !n.moving { n.rememberRest(in: buf, structure: restStructure) }
             }
             if hasCrossAttachments {
                 var reattached = [Bool](repeating: false, count: count)
@@ -1389,13 +1466,13 @@ public final class Scene3DModel {
                     if !n.attachJoint.isEmpty && !n.attachTargetId.isEmpty,
                        let targetIdx = ids[n.attachTargetId],
                        let jointWorld = buf[targetIdx].jointWorldMatrix(named: n.attachJoint) {
-                        n.world = jointWorld * n.localMatrix
+                        n.setUpdatedWorld(jointWorld * n.localMatrix)
                         reattached[i] = true
                     } else if n.attachJoint.isEmpty && !n.attachTargetId.isEmpty, let targetIdx = ids[n.attachTargetId], targetIdx != i {
-                        n.world = buf[targetIdx].world * n.localMatrix
+                        n.setUpdatedWorld(buf[targetIdx].world * n.localMatrix)
                         reattached[i] = true
                     } else if n.parent >= 0 && reattached[n.parent] {
-                        n.world = buf[n.parent].world * n.localMatrix
+                        n.setUpdatedWorld(buf[n.parent].world * n.localMatrix)
                         reattached[i] = true
                     } else {
                         continue
@@ -1451,6 +1528,7 @@ public final class Scene3DModel {
         }
         stepEmitters(dt)
         for n in spriteNodes where n.sprites?.step(at: time) == true { anyTween = true }
+        lastChangingNodes = changingNodes
         moving = anyMoving
         tweening = anyTween
         animatingModels = anyModelAnim

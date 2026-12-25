@@ -5,7 +5,12 @@ public final class LoomImageLoad {
     private let request = LoomImageRequestSlot<LoomPixelImage?>()
     public let layer = SimpleLayer()
     public var didDisplay: ((LoomPixelImage) -> Void)? { didSet { noteDisplay() } }
-    public var preventsCapture = false { didSet { if preventsCapture != oldValue { clear() } } }
+    public var preventsCapture = false {
+        didSet {
+            layer.isHeldFromCapture = preventsCapture
+            if preventsCapture != oldValue { clear() }
+        }
+    }
     public var image: LoomPixelImage? {
         get { layer.picture }
         set {

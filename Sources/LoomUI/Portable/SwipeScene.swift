@@ -135,15 +135,6 @@ struct LoomSwipeScene {
     let surfaceFollowsRow: Bool
     let rowOrigin: CGPoint
 
-    static func iconShouldPlay(scale: Double, opacity: Double, playing: Bool) -> Bool {
-        min(scale, opacity) >= 0.1 || playing && scale > 0.01
-    }
-
-    static func iconShouldPlay(_ motion: LoomSwipeMotion, index: Int, layout: LoomSwipeLayout, playing: Bool) -> Bool {
-        let order = layout.direction > 0 ? index : layout.buttons.count - 1 - index
-        return iconShouldPlay(scale: motion.scales[order].value, opacity: motion.opacities[order].value, playing: playing)
-    }
-
     func emit(_ motion: LoomSwipeMotion, _ put: (LoomSwipePart, LoomSwipeProperty, LoomSwipeValue) -> Void) {
         let header = layout.header(motion)
         let offset = header.offset, strip = header.strip
@@ -189,7 +180,7 @@ struct LoomSwipeScene {
                 steps += 1
                 didAdvance(motion)
                 for index in animatedIcons {
-                    let next = Self.iconShouldPlay(motion, index: index, layout: layout, playing: playing[index])
+                    let next = motion.playsIcon(index, in: layout, playing: playing[index])
                     if next != playing[index] {
                         playing[index] = next
                         iconChanges.append(IconChange(step: steps, index: index, playing: next))

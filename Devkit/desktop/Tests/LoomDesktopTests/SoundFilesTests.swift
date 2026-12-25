@@ -177,8 +177,11 @@ final class SoundFilesTests: XCTestCase {
     func testAFolderNamesItsFilesWithAndWithoutTheExtension() throws {
         for name in ["jump.wav", "hit.wav", ".hidden.wav", "notes.txt"] { try wave(8192).write(to: folder.appendingPathComponent(name)) }
         try fixture("tone.caf").write(to: folder.appendingPathComponent("hit.caf"))
+        let aiff = try XCTUnwrap(Data(base64Encoded: "Rk9STQAAAGBBSUZDRlZFUgAAAASigFFAQ09NTQAAABgAAgAAAAgAEEANrEQAAAAAAAB0d29zAABTU05EAAAAKAAAAAAAAAAA2PDY8Pff6UEWzvmS550J4waMGjQle9xl9krsthU5/Qc="))
+        for name in ["old.aiff", "older.aif", "small.aifc"] { try aiff.write(to: folder.appendingPathComponent(name)) }
+        for name in ["bell.ogg", "ring.oga"] { try fixture("tone.ogg").write(to: folder.appendingPathComponent(name)) }
         let sounds = try SoundFiles(folder)
-        for name in ["jump", "jump.wav", "hit.wav", "hit.caf"] {
+        for name in ["jump", "jump.wav", "hit.wav", "hit.caf", "old", "older", "small.aifc", "bell", "ring"] {
             XCTAssertNotNil(payload(sounds, name), name)
             XCTAssertNotNil(sounds.audioPayloadData(named: name), name)
         }

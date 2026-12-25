@@ -264,9 +264,8 @@ struct ShaderCode {
             return try join(type, lanes.map { Part(at: from.at + $0, type: from.type.element) })
         case let .index(whole, index): return try element(try self.expression(whole), index)
         case let .sample(image, place, _):
-            guard image == .layer || image == .source else { return try join(.float4, Array(repeating: try value(0), count: 4)) }
             let from = try self.expression(place), made = try part(.float4)
-            write(.sample, 4, made.at, from.at)
+            write(.sample, 4, made.at, from.at, [LoomShaderImage.layer, .source, .input0, .input1].firstIndex(of: image) ?? 0)
             return made
         }
     }

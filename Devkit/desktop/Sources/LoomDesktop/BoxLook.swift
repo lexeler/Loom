@@ -90,7 +90,7 @@ final class BoxLook {
         guard s.gradient == .null else { return nil }
         #else
         let type = s.gradient.fields?["type"]?.text
-        guard type != "wallpaper", type != "shimmer" else { return nil }
+        guard type != "wallpaper", type != "shimmer", s.gradient.fields?["space"] == nil else { return nil }
         #endif
         self.ink = ink
         self.shadow = shadow

@@ -141,4 +141,79 @@ final class SharedTypesetterTests: XCTestCase {
         XCTAssertEqual(text.measureText(runtime.root, maxWidth: 120), size)
         XCTAssertEqual(text.layouts, before)
     }
+
+    private func widths() -> [CGFloat] {
+        var widths: [CGFloat] = []
+        for step in 0..<120 { widths.append((280 + 130 * sin(CGFloat(step) / 9)).rounded()) }
+        for step in 0..<40 { widths.append(CGFloat(step * 97 % 260 + 140)) }
+        for step in 0..<40 { widths.append(CGFloat(330 + step)) }
+        return widths
+    }
+
+    func testATextAtManyWidthsKeepsTheLinesThatBreakAsBefore() throws {
+        let long = String(repeating: sentence, count: 4)
+        var colored = key("", limit: 2)
+        colored.spans = .list([.record(["text": .string("Ines: "), "color": .string("text")]), .record(["text": .string(long), "color": .string("secondary")])])
+        for (key, least) in [(key(long), 60), (key(long, limit: 2), 60), (key("First line\n" + long, limit: 3), 60), (key(sentence, limit: 2), 20), (colored, 60)] {
+            let text = system()
+            var last: TextBox?, kept = 0
+            for width in widths() {
+                let box = try XCTUnwrap(text.box(for: key, width: width)), fresh = try XCTUnwrap(system().layout(key, width: width, generation: nil))
+                assertSame(box, fresh)
+                XCTAssertEqual(box.string, fresh.string)
+                if let last, last !== box { kept += zip(box.lines, last.lines).filter { $0 === $1 }.count }
+                last = box
+            }
+            XCTAssertGreaterThan(kept, least)
+        }
+    }
+
+    func testATextAtAnotherWidthDoesNotContinueItself() throws {
+        let long = String(repeating: sentence, count: 4)
+        var colored = key("")
+        colored.spans = .list([.record(["text": .string("Ines: "), "color": .string("text")]), .record(["text": .string(long), "color": .string("secondary")])])
+        for key in [key(long), colored] {
+            let text = system()
+            var last: TextBox?, shared = 0
+            for width in widths() {
+                let box = try XCTUnwrap(text.box(for: key, width: width))
+                if let last, last !== box, box.lines.count > 2, last.lines.count > 2, box.lines[0] === last.lines[0] {
+                    shared += 1
+                    XCTAssertFalse(box.continues(last))
+                    XCTAssertFalse(last.continues(box))
+                }
+                last = box
+            }
+            XCTAssertGreaterThan(shared, 20)
+        }
+    }
+
+    func testAWiderTextWithTheSameLinesIsTheSameLayout() throws {
+        for key in [key(String(repeating: sentence, count: 4)), key(String(repeating: sentence, count: 4), limit: 2)] {
+            let kept = system()
+            var last = try XCTUnwrap(kept.box(for: key, width: 180)), same = 0
+            for step in 1...240 {
+                let box = try XCTUnwrap(kept.box(for: key, width: 180 + CGFloat(step)))
+                assertSame(box, try XCTUnwrap(system().layout(key, width: 180 + CGFloat(step), generation: nil)))
+                if box === last { same += 1 }
+                last = box
+            }
+            XCTAssertGreaterThan(same, 80)
+        }
+    }
+
+    func testAKeptTextTakesTheColorsOfANewTheme() throws {
+        let kept = system()
+        var colored = key("")
+        colored.spans = .list([.record(["text": .string(String(repeating: sentence, count: 3)), "color": .string("accent")])])
+        let widths: [CGFloat] = [260, 263, 266, 300, 303, 306]
+        for (index, width) in widths.enumerated() {
+            if index == 3 { kept.theme = .dark }
+            let fresh = TextSystem(theme: index < 3 ? .light : .dark)
+            fresh.sharedBoxes = nil
+            let box = try XCTUnwrap(kept.box(for: colored, width: width)), expected = try XCTUnwrap(fresh.layout(colored, width: width, generation: nil))
+            assertSame(box, expected)
+            XCTAssertEqual(box.singleInk, expected.singleInk)
+        }
+    }
 }

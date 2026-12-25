@@ -27,19 +27,46 @@ final class ElementBackingTests: XCTestCase {
             XCTAssertEqual([picture.width, picture.height], [20, 20])
             XCTAssertGreaterThan(try pixel(picture, 10, 4)[0], 200)
             XCTAssertGreaterThan(try pixel(picture, 10, 15)[1], 200)
-            XCTAssertNil(backing.picture(scale: 100_000))
-            func hidden() -> Int {
-                func count(_ layer: CALayer) -> Int { (layer.animationKeys() ?? []).filter { $0.hasPrefix("loom.elementBacking.") }.count + (layer.sublayers ?? []).reduce(0) { $0 + count($1) } }
-                return count(view.contentLayer)
+            for scale: CGFloat in [0, -1, .infinity, .nan, 100_000] { XCTAssertNil(backing.picture(scale: scale)) }
+            func keys(_ layer: CALayer) -> Set<String> {
+                let own = Set((layer.animationKeys() ?? []).filter { $0.hasPrefix("loom.elementBacking.") })
+                return (layer.sublayers ?? []).reduce(own) { $0.union(keys($1)) }
             }
             backing.hide()
             backing.hide()
-            XCTAssertGreaterThan(hidden(), 0)
+            let kept = keys(view.contentLayer)
+            XCTAssertEqual(kept.count, 1)
+            var other: LoomElementBacking? = LoomElementBacking(part, in: view)
+            other?.hide()
+            XCTAssertEqual(keys(view.contentLayer).count, 2)
+            other = nil
+            XCTAssertEqual(keys(view.contentLayer), kept)
             backing.show()
-            XCTAssertEqual(hidden(), 0)
+            backing.show()
+            XCTAssertTrue(keys(view.contentLayer).isEmpty)
             LoomElementBacking(part, in: view).hide()
-            XCTAssertEqual(hidden(), 0)
+            XCTAssertTrue(keys(view.contentLayer).isEmpty)
+            XCTAssertTrue(view.handle("paint", [.string("#0000ff")]))
+            view.updateNow()
+            XCTAssertTrue(backing.isAttached)
+            let updated = try XCTUnwrap(backing.picture(scale: 2))
+            XCTAssertGreaterThan(try pixel(updated, 10, 4)[2], 200)
+            XCTAssertGreaterThan(try pixel(updated, 10, 15)[1], 200)
         }
+    }
+
+    func testDetachedLayerLosesOnlyItsBackingAnimation() throws {
+        let view = try view("Rect().fill(.accent).frame(width: 10, height: 10).id(\"part\")")
+        let part = try XCTUnwrap(view.element(id: "part")), layer = try XCTUnwrap(part.renderObject as? CALayer)
+        let first = LoomElementBacking(part, in: view), second = LoomElementBacking(part, in: view)
+        first.hide()
+        second.hide()
+        layer.removeFromSuperlayer()
+        XCTAssertFalse(first.isAttached)
+        first.show()
+        XCTAssertEqual((layer.animationKeys() ?? []).filter { $0.hasPrefix("loom.elementBacking.") }.count, 1)
+        second.show()
+        XCTAssertFalse((layer.animationKeys() ?? []).contains { $0.hasPrefix("loom.elementBacking.") })
     }
 
     func testAnElementThatLeftIsNotAttached() throws {
@@ -77,6 +104,19 @@ final class ElementBackingTests: XCTestCase {
         XCTAssertGreaterThan(try pixel(shown.image, 10, 10 * scale)[0], 200)
         XCTAssertGreaterThan(try pixel(shown.image, 10, 30 * scale)[1], 200)
         whole.hide(for: 4)
+        XCTAssertTrue(isHidden())
+        whole.show()
+        XCTAssertFalse(isHidden())
+
+        let media = try XCTUnwrap(view.elements(where: { $0.kind == .media }).first)
+        let timed = LoomElementBacking(media, in: view, withHosted: true)
+        whole.hide()
+        timed.hide(for: 4)
+        timed.hide(for: 1)
+        let hides = (layer.animationKeys() ?? []).filter { $0.hasPrefix("loom.elementBacking.") }.compactMap { layer.animation(forKey: $0) }
+        XCTAssertEqual(hides.count, 2)
+        XCTAssertEqual(hides.filter(\.isRemovedOnCompletion).map(\.duration), [4])
+        timed.show()
         XCTAssertTrue(isHidden())
         whole.show()
         XCTAssertFalse(isHidden())

@@ -7,6 +7,7 @@ final class HostWebEngine {
     private var pages: [UInt32: HostWebPage] = [:]
     private var lastPage: UInt32 = 0
     private(set) var isRunning = false
+    var latest: HostWebPage? { pages[lastPage] }
 
     func start(_ helper: String) -> Bool {
         guard !isRunning else { return true }

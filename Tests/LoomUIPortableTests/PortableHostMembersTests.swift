@@ -57,6 +57,12 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertEqual([inside.isPlayable, outside.isPlayable], [true, true])
     }
 
+    func testShownOpacityWithoutADesktopSurfaceUsesTheElementsOwnStyle() throws {
+        let view = try view(#"ZStack { Rect().opacity(0.75).id("item") }.opacity(0.5)"#)
+        let item = try XCTUnwrap(view.element(id: "item"))
+        XCTAssertEqual(view.shownOpacity(of: item), 0.75)
+    }
+
     func testATransformedLayerIsShownMovedAndScaled() {
         let layer = SimpleLayer(frame: CGRect(x: 10, y: 20, width: 40, height: 60))
         layer.setAffineTransform(LoomTransform(a: 0.5, b: 0, c: 0, d: 0.5, tx: 4, ty: 6))
@@ -113,6 +119,15 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertEqual(dust.contentsTint, LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
     }
 
+    func testSpoilerDustOfALowerWordLiesInTheLowerPartOfThePicture() throws {
+        let dust = SpoilerDust.make()
+        SpoilerDust.update(dust, rect: CGRect(x: 0, y: 0, width: 40, height: 40), color: .white, wordRects: [CGRect(x: 4, y: 28, width: 30, height: 10)], birthRate: 100)
+        let picture = try XCTUnwrap(dust.picture.flatMap { LoomPixelGrid($0) }), row = picture.bytesPerRow
+        func ink(_ rows: Range<Int>) -> Bool { picture.pixels[(rows.lowerBound * row) ..< (rows.upperBound * row)].contains { $0 > 0 } }
+        XCTAssertFalse(ink(0 ..< picture.height * 27 / 40))
+        XCTAssertTrue(ink(picture.height * 28 / 40 ..< picture.height * 38 / 40))
+    }
+
     func testAnEventGoesOnToTheResponderTheHostChose() throws {
         let lower = try view("Rect()"), upper = try view("Rect()")
         var heard: [String] = []
@@ -128,6 +143,32 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertNil(upper.chosenResponder)
     }
 
+    func testAPinchGoesOnToTheViewsAroundUntilAHostTakesIt() throws {
+        let outer = try view("Rect()"), beside = try view("Rect()"), between = LoomHostView(frame: outer.bounds), inner = try view("Rect()")
+        outer.addSubview(between)
+        between.addSubview(inner)
+        var heard: [String] = [], takes = false
+        func hear(_ name: String, _ event: LoomInputEvent) { heard.append("\(name) \(event.eventPhase.rawValue) \(event.magnification)") }
+        inner.onHostMagnify = { hear("inner", $0); return takes }
+        outer.onHostMagnify = { hear("outer", $0); return true }
+        beside.onHostMagnify = { hear("beside", $0); return true }
+        func pinch() {
+            for (phase, magnification) in [(.began, 0), (.changed, 0.5), (.ended, 0), (.cancelled, 0)] as [(LoomEventPhase, CGFloat)] {
+                inner.magnify(with: HostEvent(.magnify, in: window, at: CGPoint(x: 5, y: 5), phase: phase, magnification: magnification))
+            }
+        }
+        let phases = ["1 0.0", "4 0.5", "8 0.0", "16 0.0"]
+        pinch()
+        XCTAssertEqual(heard, phases.flatMap { ["inner \($0)", "outer \($0)"] })
+        (heard, takes) = ([], true)
+        pinch()
+        XCTAssertEqual(heard, phases.map { "inner \($0)" })
+        (heard, takes) = ([], false)
+        inner.nextResponder = beside
+        pinch()
+        XCTAssertEqual(heard, phases.flatMap { ["inner \($0)", "beside \($0)"] })
+    }
+
     func testAnAnimatedRemovalFadesFirst() {
         let root = SimpleLayer(), layer = SimpleLayer()
         root.addSublayer(layer)
@@ -138,7 +179,7 @@ final class PortableHostMembersTests: XCTestCase {
     }
 
     func testAPictureMaskColoursTheFillOfItsLayer() throws {
-        let picture = try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 255, count: 16)))
+        let picture = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 10)), mask = SimpleLayer(frame: CGRect(x: 5, y: 1, width: 8, height: 8)), red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
         layer.backgroundColor = red
         layer.mask = mask

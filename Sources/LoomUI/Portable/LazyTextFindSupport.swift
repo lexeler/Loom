@@ -1,7 +1,17 @@
+import Foundation
 import LoomCore
 
 enum LoomLazyTextFindSupport {
     static let maxSupportedNodes = 2048
+    private static let maxRowHeight: CGFloat = 32_768
+
+    static func place(_ root: Element, width: CGFloat, with layout: LayoutEngine) -> CGSize? {
+        let measured = layout.size(root, CGSize(width: width, height: .infinity))
+        guard measured.width.isFinite, measured.height.isFinite, measured.height > 0, measured.height <= maxRowHeight else { return nil }
+        let size = CGSize(width: width, height: measured.height)
+        layout.place(root, CGRect(origin: .zero, size: size))
+        return size
+    }
 
     static func supportsKind(_ kind: NodeKind, isPager: Bool, width: Double?, height: Double?) -> Bool {
         switch kind {
