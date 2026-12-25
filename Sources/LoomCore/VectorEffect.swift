@@ -123,7 +123,6 @@ public struct VectorEffectBudget {
     public static let whole = 1 << 24
     public static let largestGroup = 3_145_728
 
-    /// How much one pixel of a group costs: 1 for the group, 1 more for each shadow and 3 more for a blur, which has four channels and may be in linear light.
     static func work(_ effect: VectorEffect) -> Int { 1 + effect.shadows.count + (effect.blur > 0 ? 3 : 0) }
     public static func largestArea(of effect: VectorEffect) -> Int { min(largestGroup, whole / work(effect)) }
 
