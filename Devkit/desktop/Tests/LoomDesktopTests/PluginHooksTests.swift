@@ -203,6 +203,85 @@ final class PluginHooksTests: XCTestCase {
         XCTAssertEqual(Set(heard).count, heard.count)
     }
 
+    private static let cover = "Rect().fill(\"#ffffff\").fillWidth().fillHeight()"
+
+    private func loom(_ source: String) throws -> LoomView {
+        LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 20, y: 20, width: 200, height: 100), trust: .app)
+    }
+
+    func testAViewThatCoversAPluginKeepsTheWheelAndThePointer() throws {
+        let probe = Probe()
+        probe.eats = ["wheel"]
+        _ = try show(Self.list, probe)
+        window.root.addSubview(try loom(Self.cover))
+        settle()
+        scroll(100, 60, 0, -20, true)
+        scroll(100, 60, 0, -3, false)
+        mouse(0, 100, 60, 0, 1, 0)
+        XCTAssertEqual(probe.log, [])
+        scroll(100, 200, 0, -20, true)
+        mouse(0, 100, 200, 0, 1, 0)
+        XCTAssertEqual(probe.log, ["wheel -20", "moved 80,180"])
+        mouse(0, 100, 60, 0, 1, 0)
+        XCTAssertEqual(probe.log.last, "left")
+    }
+
+    func testAListInsideAViewWithAPluginScrollsBeforeThePlugin() throws {
+        let probe = Probe()
+        probe.eats = ["wheel"]
+        let outer = try show(Self.shapes, probe), inner = try loom(Self.list.replacingOccurrences(of: "desktop-hooks", with: "none"))
+        outer.addSubview(inner)
+        settle()
+        scroll(100, 100, 0, -20, true)
+        XCTAssertEqual(probe.log, [])
+        inner.reload(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile(Self.cover))
+        settle()
+        _ = stage.endScroll(.ended)
+        scroll(100, 100, 0, -20, true)
+        XCTAssertEqual(probe.log, ["wheel -20"])
+    }
+
+    func testAPopoverKeepsTheWheelThePointerAndEscapeFromAPlugin() throws {
+        let probe = Probe()
+        probe.eats = ["wheel", "key"]
+        _ = try show(Self.list, probe)
+        func open(_ presentation: String) throws {
+            try Desktop.show(try Screen(document: LoomCompiler.compile("meta presentation = \"\(presentation)\"\nmeta width = 120\nmeta height = 100\n" + Self.cover), title: "", size: size, state: [:]), from: stage.screen)
+            settle()
+        }
+        try open("popover")
+        let card = try XCTUnwrap(Desktop.card), x = Float(card.frame.midX), y = Float(card.frame.midY)
+        scroll(x, y, 0, -20, true)
+        mouse(0, x, y, 0, 1, 0)
+        XCTAssertEqual(probe.log, [])
+        try press("left")
+        XCTAssertEqual(probe.log, ["down left"])
+        try press("escape")
+        XCTAssertEqual(probe.log, ["down left"])
+        XCTAssertNil(Desktop.card)
+        try press("escape")
+        XCTAssertEqual(probe.log, ["down left", "down escape"])
+        probe.log = []
+        try open("modal")
+        scroll(100, 100, 0, -20, true)
+        mouse(0, 100, 100, 0, 1, 0)
+        try press("left")
+        XCTAssertEqual(probe.log, [])
+    }
+
+    func testAnOpenMenuKeepsTheWheelFromAPlugin() throws {
+        let probe = Probe()
+        probe.eats = ["wheel"]
+        let view = try show(Self.list, probe), rows = [Value.record(["id": .int(0), "title": .string("One")])]
+        XCTAssertTrue(try XCTUnwrap(view.surface as? Screen).showMenu(rows, covering: CGRect(x: 10, y: 10, width: 100, height: 20)) { _ in })
+        scroll(100, 250, 0, -20, true)
+        XCTAssertEqual(probe.log, [])
+        try XCTUnwrap(stage.screen.hostMenu).finish(nil)
+        draw()
+        scroll(100, 250, 0, -20, true)
+        XCTAssertEqual(probe.log, ["wheel -20"])
+    }
+
     func testAPluginWrittenLikeThePointerPluginOfTheAppGetsItsHooks() throws {
         let plugin = PointerShaped()
         PointerShaped.queue = [plugin]

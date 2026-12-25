@@ -122,7 +122,7 @@ final class PluginHooksRuleTests: XCTestCase {
         XCTAssertNil(pose(b)?.transform)
         XCTAssertEqual(pose(b)?.hit, CGAffineTransform(translationX: 0, y: 7))
         XCTAssertEqual(pose(b)?.forHits?.transform, CGAffineTransform(translationX: 0, y: 7))
-        XCTAssertEqual(pose(a)?.forHits?.transform, CGAffineTransform(translationX: 5, y: 0))
+        XCTAssertNil(pose(a)?.forHits)
         XCTAssertNil(pose(tall))
     }
 

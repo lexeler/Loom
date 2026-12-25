@@ -137,8 +137,8 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
     defer { RunLoopAlarm.follow() }
     if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
-    if Desktop.stage?.pluginsTakeWheel(at: p, dx: Double(dx), dy: Double(dy), precise: precise) == true { return }
     Desktop.leavePopovers(at: p)
+    if Desktop.stage?.pluginsTakeWheel(at: p, dx: Double(dx), dy: Double(dy), precise: precise) == true { return }
     if Desktop.stage?.scrollsPane(at: p, dx: Double(dx), dy: Double(dy), modifiers: loom_host_scroll_modifiers()) == true { return }
     if precise, Desktop.stage?.takesScroll(p, dx: Double(dx), dy: Double(dy)) == true { return }
     Desktop.wheel(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())

@@ -42,6 +42,10 @@ enum LoomPointerTracking {
     }
 }
 
+extension LoomView {
+    @_spi(LoomDesktop) public func liesOnTop(at point: CGPoint) -> Bool { isVisible(at: point) && !isCovered(at: point) }
+}
+
 private extension LoomView {
     func tracksPointer(at point: CGPoint) -> Bool {
         guard let window, LoomPortableInput.shared.isActive, tracksPointerInActiveApp || window.isKeyWindow, !isHiddenOrHasHiddenAncestor else { return false }

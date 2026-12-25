@@ -1154,26 +1154,34 @@ final class DesktopStage: LoomWindowSystem {
         return event
     }
 
+    private func cardTakesKey(_ name: String) -> Bool { Desktop.card.map { $0.hasKeys || name == "escape" } ?? false }
+
     func pluginsTakeKey(_ name: String, modifiers: UInt32, down: Bool) -> Bool {
-        guard !(down && isTyping), Desktop.screen?.showsMenu != true, let view = keyView, view.hasPlugins, let event = keyEvent(name, modifiers: modifiers, kind: down ? .keyDown : .keyUp) else { return false }
+        guard !down || !isTyping && !cardTakesKey(name), Desktop.screen?.showsMenu != true, let view = keyView, view.hasPlugins, let event = keyEvent(name, modifiers: modifiers, kind: down ? .keyDown : .keyUp) else { return false }
         return view.pluginTakesKey(event, down: down)
     }
 
     func pluginsTakeWheel(at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
-        for view in order.reversed() where view.hasPlugins {
+        guard Desktop.screen === screen, !screen.showsMenu, let hit = window.root.hitTest(p), !(hit is PaintedPane) else { return false }
+        for case let view as LoomView in sequence(first: hit, next: \.superview) {
             let local = view.convert(p, from: nil)
-            guard view.bounds.contains(local) else { continue }
+            guard view.hasPlugins else {
+                if view.surface.hit(local, { $0.kind.isScroll }) != nil { return false }
+                continue
+            }
             let event = Input(.scroll, in: window, at: p)
             (event.scrollingDeltaX, event.scrollingDeltaY, event.hasPreciseScrollingDeltas) = (CGFloat(dx), CGFloat(dy), precise)
             if view.pluginTakesWheel(event, at: local) { return true }
+            if view.surface.hit(local, { $0.kind.isScroll }) != nil { return false }
         }
         return false
     }
 
     private func pluginsHover(at p: CGPoint?) {
+        let covered = screen.showsMenu || p.flatMap { point in Desktop.card.map { $0.isModal || $0.frame.contains(point) } } ?? false
         var now: [HoveredView] = []
         for view in order where view.hasPlugins {
-            guard let p, view.bounds.contains(view.convert(p, from: nil)) else { continue }
+            guard let p, !covered, view.liesOnTop(at: p) else { continue }
             view.pluginHover(at: view.convert(p, from: nil))
             now.append(HoveredView(view: view))
         }

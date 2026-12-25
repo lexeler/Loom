@@ -62,7 +62,7 @@ final class PluginPoseTests: XCTestCase {
     func testAMoveOnlyForTheEyesLeavesTheClickWhereTheViewWas() throws {
         let screen = try page()
         let t = CGAffineTransform(translationX: 0, y: 60)
-        screen.pluginPoses = { $0.style.id == "b" ? LoomPluginPose(transform: t, hit: CGAffineTransform.identity) : nil }
+        screen.pluginPoses = { $0.style.id == "b" ? LoomPluginPose(transform: t) : nil }
         let picture = try shot(screen, ["--click", "70,20", "--click", "70,80"])
         XCTAssertTrue(isGreen(picture, 70, 80))
         XCTAssertEqual(events, ["b"])

@@ -11,8 +11,7 @@ public struct LoomPluginPose: Equatable {
     }
 
     public var forHits: (transform: CGAffineTransform, owns: Bool)? {
-        if let hit { return (hit, ownsHit) }
-        return transform.map { ($0, ownsTransform) }
+        hit.map { ($0, ownsHit) }
     }
 }
 
