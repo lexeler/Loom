@@ -81,7 +81,7 @@ final class TextEditorTypesetLine {
     private let end: CGFloat
     private let shift: CGFloat
     private let gaps: (starts: [CGFloat], width: CGFloat)
-    private let isRightToLeft: Bool
+    let isRightToLeft: Bool
     private var measured: [Cell]?
 
     init(range: NSRange, visible: NSRange, text: NSString, offset: Int, shaped: LoomShapedLine?, isRightToLeft: Bool, style: TextEditorParagraphStyle, stretches: Bool,

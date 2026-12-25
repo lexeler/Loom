@@ -112,6 +112,17 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     private var characters: NSString { storage.mutableString }
 
+    /// How many characters the searches of this layout for the edges of a paragraph have looked at. Every such search goes through
+    /// `paragraphEdges`: a caret, a hit test and a walk over the lines make none, the tests hold them to it.
+    private(set) var searched = 0
+
+    func paragraphEdges(at location: Int) -> (start: Int, end: Int, contentsEnd: Int) {
+        var start = 0, end = 0, contentsEnd = 0
+        characters.getParagraphStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: location, length: 0))
+        searched += end - start
+        return (start, end, contentsEnd)
+    }
+
     private func paragraphs(from first: Int, through last: Int) -> Range<Int> {
         guard !entries.isEmpty else { return 0..<0 }
         return paragraph(at: first)..<(paragraph(at: last) + 1)
@@ -126,8 +137,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         var fresh: [Entry] = []
         var location = starts[region.lowerBound]
         while location < end {
-            var next = 0
-            characters.getParagraphStart(nil, end: &next, contentsEnd: nil, for: NSRange(location: location, length: 0))
+            let next = paragraphEdges(at: location).end
             fresh.append(Entry(length: next - location))
             location = next
         }
@@ -289,18 +299,21 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         guard range.length > 0, characters.substring(with: range).unicodeScalars.contains(where: LoomBidiLine.isRightToLeft),
               let (typeset, _, start, _) = place(at: range.location) else { return nil }
         let runs = typeset.rightToLeftRuns.map { NSIntersectionRange($0.moved(start), range) }.filter { $0.length > 0 }
-        return LoomBidiLine(range: range, full: line.range, rightToLeftBase: isRightToLeft(at: range.location), rightToLeftRuns: runs) { typeset.caret(at: $0 - start) }
+        return LoomBidiLine(range: range, full: line.range, rightToLeftBase: typeset.isRightToLeft, rightToLeftRuns: runs) { typeset.caret(at: $0 - start) }
     }
 
     func isRightToLeft(at index: Int) -> Bool {
-        guard let contents = LoomWritingDirection.paragraphContents(characters, at: index) else { return false }
+        guard index >= 0, index <= characters.length, characters.length > 0 else { return false }
+        let edges = paragraphEdges(at: index), contents = NSRange(location: edges.start, length: edges.contentsEnd - edges.start)
+        guard edges.end > edges.start else { return false }
         let style = storage.attribute(.paragraphStyle, at: contents.location, effectiveRange: nil)
         return LoomWritingDirection.isRightToLeft(characters.substring(with: contents), style: TextEditorParagraphStyle(style))
     }
 
     func alignParagraphs(around range: NSRange, interfaceRightToLeft: Bool) {
         let first = min(range.location, storage.length)
-        guard characters.paragraphRange(for: NSRange(location: first, length: 0)).length > 0 else { return }
+        let edges = paragraphEdges(at: first)
+        guard edges.end > edges.start else { return }
         for index in paragraphs(from: first, through: max(first, min(NSMaxRange(range), storage.length) - 1)) {
             let paragraph = NSRange(location: starts[index], length: entries[index].length)
             let right = isRightToLeft(at: paragraph.location) || interfaceRightToLeft

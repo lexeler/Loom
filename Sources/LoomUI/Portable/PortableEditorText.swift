@@ -114,7 +114,7 @@ public final class LoomFormattedText {
         public let baseline: CGFloat
     }
 
-    private let layout: TextEditorTypesetterLayout
+    let layout: TextEditorTypesetterLayout
     private var hidden: [NSRange] = []
     public var onEdit: (() -> Void)?
 
