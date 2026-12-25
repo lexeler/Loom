@@ -57,5 +57,18 @@ final class PortableViewScrollTests: XCTestCase {
         view.advanceScrolling()
         XCTAssertEqual(offsets, [1060])
     }
+
+    func testAnUnanimatedScrollDoesNotEndOverscroll() throws {
+        let view = try open(), scroll = try XCTUnwrap(view.firstScroll())
+        view.updateIfPending()
+        let maxOffset = scroll.maxScrollOffset
+        scroll.scrollOffset.y = maxOffset + 5
+        view.needsLayout = false
+        var completions: [Bool] = []
+        view.scroll(scroll, toOffset: maxOffset, animated: false) { completions.append($0) }
+        XCTAssertEqual(scroll.scrollOffset.y, maxOffset + 5)
+        XCTAssertFalse(view.needsLayout)
+        XCTAssertEqual(completions, [true])
+    }
 }
 #endif

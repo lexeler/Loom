@@ -15,11 +15,28 @@ public struct InteractionContentAnchor {
 
     public struct Resolved {
         public let screenFrame: CGRect
+        fileprivate let view: LoomPlatformView
+        fileprivate let region: CGRect?
 
         public func frame(in target: LoomPlatformView) -> CGRect? {
             InteractionContentAnchor.frame(in: target.window) { window in
                 target.convert(CGRect(origin: window.convertPoint(fromScreen: screenFrame.origin), size: screenFrame.size), from: nil)
             }
+        }
+
+        public func snapshotView() -> LoomPlatformView? {
+            let area = region ?? view.bounds, snapshot = LoomHostView(frame: CGRect(origin: .zero, size: area.size))
+            snapshot.layer?.contents = picture(in: area)
+            return snapshot
+        }
+
+        public func transitionImage() -> LoomImage? {
+            let area = region ?? view.bounds
+            return picture(in: area).map { LoomImage($0, size: area.size) }
+        }
+
+        private func picture(in area: CGRect) -> LoomPixelImage? {
+            region == nil && (view as? LoomInteractionView)?.capturesSnapshot == false ? nil : view.picture(in: area)
         }
     }
 
@@ -42,7 +59,7 @@ public struct InteractionContentAnchor {
             let shown = source.view.convert(rect, to: nil)
             return CGRect(origin: window.convertPoint(toScreen: shown.origin), size: shown.size)
         }) else { return nil }
-        return Resolved(screenFrame: screenFrame)
+        return Resolved(screenFrame: screenFrame, view: source.view, region: source.region)
     }
 }
 #endif

@@ -20,6 +20,7 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | `This for loop builds every row at once and its collection has no compile-time bound` | A `for` over a state list, or over a top-level `let` (which is a slot), outside `List` | `slice(items, 0, 50)`, a `List` in a `ScrollView`, or the literal list inline |
 | A loop warning about records without an id | Rows that move or animate need a stable key | `for item in list key item.id` |
 | `… in every row of a List` | Glass, a backdrop, `blur`, `shadow(path: false)` or an animated shader is drawn again for each visible row | The replacement in the message (the `lists` topic, Effects in rows) |
+| `This list row changes height … when its appearance request returns` | The row is shorter or taller while it loads, so the rows around it move | One height for both states ([Rows that wait for a request](#rows-that-wait-for-a-request)) |
 | `Button takes ("title") { actions } or { label views }.onTap { actions }, not two blocks` | The SwiftUI form `Button { action } { label }` | Use one of the two forms |
 | `send(…) is emit(…), which needs an event name …` | A function of your own is named `send` | Rename it (`sendDraft`) |
 | `unknown action modifier .onScrollGeometryChange: …` (also `.task`, `.onSubmit`) | SwiftUI events that do not reach a document | The `start` topic, What a document cannot see or do |
@@ -33,6 +34,53 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | `regexMatches can't read this pattern and always returns nil` | The pattern uses syntax that Loom doesn't have | The message names the reason and the character; the `stdlib` topic lists what a pattern may contain |
 | A warning about `.frame(...)` followed by `.padding(...)` | Padding on a fixed axis is inside the frame | Use `margin` for space outside |
 | `skipped: <screen> does not compile` | The test or mock file's screen has an error | Fix the error reported under the screen |
+
+## Rows that wait for a request
+
+`loomc check` and the editor warn when a row of a vertical `List` starts at one fixed height and gets another one when a request from its `onAppear` returns. The rows around it move at that moment, which is easy to see while scrolling. `.rowHeight(…)` doesn't help: it is only a guess until the row is measured. Give both states the same height and show the loading content inside it.
+
+This row changes from 24 to 64 points:
+
+<!-- fragment -->
+```loom
+import time
+state rows = [1, 2]
+state details = [:]
+ScrollView {
+    List {
+        for row in rows key row {
+            if details[row] == nil {
+                Rect().frame(height: 24).onAppear { details[row] = await time.sleep(250) }
+            } else {
+                Text("Ready").frame(height: 64)
+            }
+        }
+    }
+}.frame(height: 200)
+```
+
+This one keeps its place:
+
+```loom
+import time
+state rows = [1, 2]
+state details = [:]
+ScrollView {
+    List {
+        for row in rows key row {
+            ZStack {
+                if details[row] == nil {
+                    Rect().frame(height: 24).onAppear { details[row] = await time.sleep(250) }
+                } else {
+                    Text("Ready").frame(height: 64)
+                }
+            }.frame(height: 64)
+        }
+    }
+}.frame(height: 200)
+```
+
+The check reports only what it can prove: both heights are fixed numbers, and the request fills the value that was missing. An ordinary compile doesn't run it. A host that checks the text of an editor passes `performanceChecks: true`.
 
 ## Test messages
 

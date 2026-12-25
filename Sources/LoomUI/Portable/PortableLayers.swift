@@ -50,7 +50,9 @@ open class SimpleLayer: LoomHostLayer {
     public private(set) weak var superlayer: SimpleLayer?
     weak var hostedMount: LoomMountedLayer?
     public private(set) var sublayers: [SimpleLayer]?
-    public internal(set) weak var hostView: LoomHostView? { didSet { if (hostView == nil) != (oldValue == nil) { hierarchyChanged() } } }
+    weak var keeper: LoomHostView?
+    weak var shownIn: LoomHostView? { didSet { if (shownIn == nil) != (oldValue == nil) { hierarchyChanged() } } }
+    public var hostView: LoomHostView? { shownIn ?? superlayer?.hostView }
     public var didEnterHierarchy: (() -> Void)?
     public var didExitHierarchy: (() -> Void)?
     public private(set) var isInHierarchy = false
@@ -81,6 +83,7 @@ open class SimpleLayer: LoomHostLayer {
         }
     }
     public var didChangeContents: (() -> Void)?
+    public var contentsFade: LoomContentsFade? { runs?.pose.arrival }
     open var contentsGravity = LoomLayerGravity.resize { didSet { if contentsGravity != oldValue { changed() } } }
     open var contentsScale: CGFloat = SimpleLayer.screenScale { didSet { if contentsScale != oldValue { changed() } } }
     public var contentsTint: LoomColor? { didSet { changed() } }
@@ -119,6 +122,7 @@ open class SimpleLayer: LoomHostLayer {
     var ring: (look: LoomBorderLook, image: LoomPixelImage)?
     private var enlarged: (source: LoomPixelImage, size: CGSize, scale: CGFloat, image: LoomPixelImage)?
     public var isOpaque = false
+    var isHeldFromCapture = false
     public var cornerCurve = CornerCurve.continuous
     public var compositingFilter: String?
     open var zPosition: CGFloat = 0 { didSet { if zPosition != oldValue { changed() } } }
@@ -139,7 +143,7 @@ open class SimpleLayer: LoomHostLayer {
         (cornerRadius, masksToBounds, backgroundColor, contents) = (layer.cornerRadius, layer.masksToBounds, layer.backgroundColor, layer.contents)
         maskedCorners = layer.maskedCorners
         (contentsGravity, contentsScale, contentsTint) = (layer.contentsGravity, layer.contentsScale, layer.contentsTint)
-        (zPosition, affineTransform) = (layer.zPosition, layer.affineTransform)
+        (zPosition, affineTransform, isHeldFromCapture) = (layer.zPosition, layer.affineTransform, layer.isHeldFromCapture)
         (borderWidth, borderColor, magnificationFilter) = (layer.borderWidth, layer.borderColor, layer.magnificationFilter)
         (isGeometryFlipped, autoresizingMask) = (layer.isGeometryFlipped, layer.autoresizingMask)
         minificationFilter = layer.minificationFilter
@@ -234,7 +238,7 @@ open class SimpleLayer: LoomHostLayer {
     var faded: Double? { fades > 0 ? motion.presentation.opacity : nil }
     public var isMoving: Bool { slid != nil || keyframes?.moves == true }
     public var shownOpacity: Double { isConcealed ? 0 : runs?.pose.opacity ?? keyframes?.pose.opacity ?? faded ?? Double(opacity) }
-    public var shownCornerRadius: CGFloat { runs?.pose.cornerRadius ?? cornerRadius }
+    public var shownCornerRadius: CGFloat { runs?.pose.cornerRadius ?? keyframes?.pose.cornerRadius.map { CGFloat($0) } ?? cornerRadius }
     public var shownBackground: LoomColor? { runs?.pose.background ?? backgroundColor }
     public var shownTurn: Double {
         let turned = runs?.pose.transform ?? affineTransform
@@ -312,6 +316,13 @@ open class SimpleLayer: LoomHostLayer {
 
     public func stopLoomMotion() { removeKeyframes() }
 
+    public func animateContents() {
+        guard isInHierarchy, picture != nil else { return }
+        var run = LoomLayerRun(key: "contents", target: .arrival, values: [.number(0), .number(1)], begin: LoomHostMotion.now(), duration: LoomHostedFade.contentsDuration)
+        run.sample = { (0, 1, $0) }
+        LoomLayerRuns.of(self).add(run)
+    }
+
     public func removeAnimation(forKey key: String) {
         runs?.remove(key)
         let still: [(LoomAnimationProperty, Double)] = key == "position" && slides > 0 ? [(.positionX, 0), (.positionY, 0)] : key == "opacity" && fades > 0 ? [(.opacity, Double(opacity))] : []
@@ -375,6 +386,14 @@ open class SimpleLayer: LoomHostLayer {
         return keys.isEmpty ? nil : keys
     }
 
+    public func replaceSublayer(_ old: SimpleLayer, with new: SimpleLayer) {
+        guard old !== new, old.superlayer === self, !sequence(first: self, next: \.superlayer).contains(where: { $0 === new }) else { return }
+        new.removeFromSuperlayer()
+        guard let index = sublayers?.firstIndex(where: { $0 === old }) else { return }
+        insertSublayer(new, at: UInt32(index))
+        old.removeFromSuperlayer()
+    }
+
     public func removeFromSuperlayer() {
         guard let superlayer else { return }
         superlayer.sublayers?.removeAll { $0 === self }
@@ -385,12 +404,12 @@ open class SimpleLayer: LoomHostLayer {
 
     public func convert(_ point: CGPoint, to layer: SimpleLayer?) -> CGPoint {
         let shared = toRoot(point)
-        return layer?.fromRoot(shared) ?? shared
+        return layer.map { $0.fromRoot(shared.moved(by: gap(to: $0))) } ?? shared
     }
 
-    public func convert(_ point: CGPoint, from layer: SimpleLayer?) -> CGPoint { fromRoot(layer?.toRoot(point) ?? point) }
+    public func convert(_ point: CGPoint, from layer: SimpleLayer?) -> CGPoint { layer?.convert(point, to: self) ?? fromRoot(point) }
 
-    private var origin: CGPoint {
+    var origin: CGPoint {
         sequence(first: self, next: \.superlayer).reduce(.zero) { point, layer in
             let placed = layer.mirrored(layer.frame)
             return CGPoint(x: point.x + placed.minX, y: point.y + placed.minY)
@@ -464,7 +483,7 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     private func hierarchyChanged() {
-        let inside = superlayer?.isInHierarchy ?? (hostView != nil)
+        let inside = superlayer?.isInHierarchy ?? (shownIn != nil)
         guard inside != isInHierarchy else { return }
         isInHierarchy = inside
         if inside {
@@ -483,20 +502,21 @@ public final class LoomLayerView: LoomHostView {
     public init(_ layer: SimpleLayer) {
         hosted = layer
         super.init(frame: CGRect(origin: .zero, size: layer.bounds.size))
+        layer.keeper = self
         isEventLess = true
         masksToBounds = false
     }
 
     required public convenience init(frame: CGRect) { self.init(SimpleLayer(frame: CGRect(origin: .zero, size: frame.size))) }
 
-    deinit { hosted.hostView = nil }
+    deinit { hosted.shownIn = nil }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         syncHost()
     }
 
-    func syncHost() { hosted.hostView = window != nil || (superview as? LoomView)?.isShown == true ? self : nil }
+    func syncHost() { hosted.shownIn = window != nil || (superview as? LoomView)?.isShown == true ? self : nil }
 }
 
 public final class LoomLayerHostRootLayer: SimpleLayer {
@@ -534,9 +554,10 @@ public final class LoomLayerHost {
     private var arranging = false
 
     public init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], size: CGSize = .zero, images: LoomImageSource? = nil,
-                layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, scale: CGFloat? = nil, startsSources: Bool = true, rendersInitially: Bool = true) {
+                layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, scale: CGFloat? = nil, startsSources: Bool = true, rendersInitially: Bool = true,
+                hostTextRegistry: LoomHostText? = nil) {
         view = LoomView(document: document, context: context, initialState: initialState, frame: CGRect(origin: .zero, size: size), images: images, trust: trust,
-                        startsSources: false, rendersInitially: false)
+                        startsSources: false, rendersInitially: false, hostTextRegistry: hostTextRegistry)
         view.backgroundToken = "clear"
         view.acceptsFocus = false
         view.passesThroughUnpainted = true
@@ -555,11 +576,11 @@ public final class LoomLayerHost {
 
     public convenience init(document: Document, theme: LoomTheme = .light, initialState: [String: Value] = [:], size: CGSize = .zero, libraries: LoomLibraries = .standard,
                             images: LoomImageSource? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, scale: CGFloat? = nil,
-                            startsSources: Bool = true, rendersInitially: Bool = true) {
+                            startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
         var context = LoomUIContext(theme: theme, localize: { $0 })
         context.libraries = libraries
         self.init(document: document, context: context, initialState: initialState, size: size, images: images, layers: layers, trust: trust, scale: scale,
-                  startsSources: startsSources, rendersInitially: rendersInitially)
+                  startsSources: startsSources, rendersInitially: rendersInitially, hostTextRegistry: hostTextRegistry)
     }
 
     public var runtime: LoomRuntime { view.runtime }

@@ -1,10 +1,10 @@
-use super::dialogs::emit;
+use super::{audio::lock, dialogs::emit};
 use gpui::App;
+use loom_win32_shell::session::{Event, SessionWatch};
 use safer_ffi::prelude::*;
 use std::{
-    cell::Cell,
     collections::HashMap,
-    sync::mpsc::{self, RecvTimeoutError},
+    sync::{Mutex, mpsc::{self, RecvTimeoutError}},
     thread,
     time::Duration,
 };
@@ -12,9 +12,8 @@ use winsafe::{CoInitializeEx, SHELLEXECUTEINFO, ShellExecuteEx, co};
 
 pub(super) const PATIENCE: Duration = Duration::from_secs(1);
 
-thread_local! {
-    static SLEEPING: Cell<Option<extern "C" fn(bool)>> = const { Cell::new(None) };
-}
+static SLEEPING: Mutex<Option<extern "C" fn(bool)>> = Mutex::new(None);
+static SESSION: Mutex<Option<SessionWatch>> = Mutex::new(None);
 
 pub(super) fn lines(paths: &str) -> Vec<String> {
     paths.split('\n').filter(|path| !path.is_empty()).map(str::to_owned).collect()
@@ -47,7 +46,8 @@ fn recycle(paths: &[String]) -> (Vec<String>, bool) {
 
 pub fn watch(cx: &mut App) {
     let report = |sleeping| move |_: &mut App| {
-        if let Some(changed) = SLEEPING.get() {
+        let changed = *lock(&SLEEPING);
+        if let Some(changed) = changed {
             changed(sleeping);
         }
     };
@@ -57,7 +57,28 @@ pub fn watch(cx: &mut App) {
 
 #[ffi_export]
 pub fn loom_workspace_observe(sleeping: extern "C" fn(bool)) {
-    SLEEPING.set(Some(sleeping));
+    *lock(&SLEEPING) = Some(sleeping);
+}
+
+#[ffi_export]
+pub fn loom_session_observe(id: u32, event: extern "C" fn(u32, u32, u32)) {
+    loom_session_stop();
+    let report = move |change| match change {
+        Event::Session(code) => event(id, 0, code),
+        Event::Display(state) => event(id, 1, state),
+        Event::Lost => event(id, 2, 0),
+    };
+    let watch = SessionWatch::start(report);
+    if watch.is_none() {
+        report(Event::Lost);
+    }
+    *lock(&SESSION) = watch;
+}
+
+#[ffi_export]
+pub fn loom_session_stop() {
+    let previous = lock(&SESSION).take();
+    drop(previous);
 }
 
 #[ffi_export]

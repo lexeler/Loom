@@ -44,6 +44,10 @@ pub fn closed(id: u32) {
     HANDLES.with_borrow_mut(|handles| handles.remove(&id));
 }
 
+pub fn is_open(window: u64) -> bool {
+    HANDLES.with_borrow(|handles| handles.values().any(|handle| *handle == window))
+}
+
 #[ffi_export]
 pub fn loom_window_handle(id: u32) -> u64 {
     HANDLES.with_borrow(|handles| handles.get(&id).copied().unwrap_or(0))

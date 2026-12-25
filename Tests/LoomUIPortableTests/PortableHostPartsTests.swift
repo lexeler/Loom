@@ -21,10 +21,23 @@ final class PortableHostPartsTests: XCTestCase {
         func detach(_ view: LoomView) { log.append("detach") }
     }
 
+    private final class SearchTextBackend: LoomTextPictureBackend {
+        func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
+
+        func image(of texts: [LoomPlacedText], width: Int, height: Int, scale: CGFloat) -> LoomPixelImage? {
+            LoomRasterSpace.context(width: width, height: height)?.makeImage()
+        }
+    }
+
     private let window = LoomViewWindow(size: CGSize(width: 300, height: 200))
 
     private func view(_ source: String, size: CGSize = CGSize(width: 100, height: 40)) throws -> LoomView {
         LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+    }
+
+    private func searchChrome(_ view: LoomView) -> LoomRecord? {
+        guard case let .record(facts)? = view.runtime.value(of: "chrome") else { return nil }
+        return facts
     }
 
     func testMarginsShareTheChangeOfTheParent() {
@@ -160,6 +173,83 @@ final class PortableHostPartsTests: XCTestCase {
         XCTAssertEqual(states, [.focus])
         XCTAssertEqual(responders, [true])
         XCTAssertFalse(window.root.hitTest(inside) === presentation)
+    }
+
+    func testTheSearchFieldPublishesThePlaceholderAndOrientationItWasGiven() throws {
+        let before = LoomPictureBackends.current
+        LoomPictureBackends.current = SearchTextBackend()
+        defer { LoomPictureBackends.current = before }
+        let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
+        let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30),
+                                    style: .init(background: .clear, searchImage: image, clearImage: image, placeholder: "Search", textColor: .black, placeholderColor: .black))
+        field.isLeftOriented = false
+        let document = try LoomCompiler.compile("state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")")
+        let presentation = field.makeLoomPresentation(document: document)
+        XCTAssertEqual(presentation.frame, CGRect(x: 0, y: 0, width: 200, height: 30))
+        presentation.frame = CGRect(x: 0, y: 0, width: 200, height: 30)
+        window.root.addSubview(presentation)
+        presentation.updateNow()
+        let initial = try XCTUnwrap(searchChrome(presentation))
+        XCTAssertEqual(initial["leftOriented"], .bool(false))
+        let placeholder = try XCTUnwrap(initial["placeholder"]?.asString)
+        let icon = try XCTUnwrap(initial["icon"]?.asString)
+        let clear = try XCTUnwrap(initial["clear"]?.asString)
+        XCTAssertTrue(placeholder.hasPrefix("loom.search.placeholder."))
+        XCTAssertTrue(icon.hasPrefix("loom.search.icon."))
+        XCTAssertTrue(clear.hasPrefix("loom.search.clear."))
+        XCTAssertEqual(icon.split(separator: ".").last, clear.split(separator: ".").last)
+        XCTAssertEqual(placeholder.split(separator: ".").last, icon.split(separator: ".").last)
+        let font = LoomFont.systemFont(ofSize: 13)
+        let line = LoomCoreTextBackend.line("Search", font: font, ink: LoomColor.black)
+        let lineHeight = LoomTextBaseline.lineHeight(font)
+        let spacing = LoomTextBaseline.spacing(lineHeight: lineHeight)
+        let lift = LoomTextBaseline.lift(font, lineHeight: lineHeight, spacing: spacing)
+        let expected = LoomSearchPlaceholderRasterPlan(lineWidth: LoomTypesetter.lineWidth(line), lineHeight: lineHeight, baselineLift: lift).size
+        XCTAssertGreaterThan(expected.width, 0)
+        XCTAssertGreaterThan(expected.height, 0)
+        XCTAssertEqual(try XCTUnwrap(initial["placeholderW"]?.asDouble), Double(expected.width), accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(initial["placeholderH"]?.asDouble), Double(expected.height), accuracy: 0.001)
+        field.isLeftOriented = true
+        let updated = try XCTUnwrap(searchChrome(presentation))
+        XCTAssertEqual(updated["leftOriented"], .bool(true))
+    }
+
+    func testTheSearchFieldConsumesPrimaryPressesAndDrags() throws {
+        let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
+        let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30),
+                                    style: .init(background: .clear, searchImage: image, clearImage: image, placeholder: "Search", textColor: .clear, placeholderColor: .clear))
+        let document = try LoomCompiler.compile("state chrome = null\nstate events = []\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { events = events + [[\"down\", x, y]] }\non searchPointerUp(x, y) { events = events + [[\"up\", x, y]] }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")")
+        let presentation = field.makeLoomPresentation(document: document)
+        presentation.frame = CGRect(x: 0, y: 0, width: 200, height: 30)
+        window.root.addSubview(presentation)
+        presentation.updateNow()
+        XCTAssertTrue(presentation.takesOffered(HostEvent(.primaryDown, in: window, at: CGPoint(x: 7, y: 9))))
+        XCTAssertTrue(presentation.takesOffered(HostEvent(.primaryDragged, in: window, at: CGPoint(x: 8, y: 10))))
+        XCTAssertTrue(presentation.takesOffered(HostEvent(.primaryUp, in: window, at: CGPoint(x: 9, y: 11))))
+        XCTAssertEqual(try XCTUnwrap(presentation.runtime.value(of: "events")?.asList), [
+            .list([.string("down"), .double(7), .double(9)]),
+            .list([.string("up"), .double(9), .double(11)])
+        ])
+    }
+
+    func testTheSearchFieldReportsLeavingAWindowWhenItMovesToAnotherOne() throws {
+        let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
+        let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30),
+                                    style: .init(background: .clear, searchImage: image, clearImage: image, placeholder: "Search", textColor: .clear, placeholderColor: .clear))
+        let document = try LoomCompiler.compile("state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")")
+        let presentation = field.makeLoomPresentation(document: document)
+        presentation.frame = CGRect(x: 0, y: 0, width: 200, height: 30)
+        window.root.addSubview(presentation)
+        presentation.updateNow()
+        var departures = 0
+        field.onWindowDeparture = { departures += 1 }
+        let other = LoomViewWindow(size: CGSize(width: 300, height: 200))
+        presentation.move(to: other)
+        XCTAssertTrue(field.window === other)
+        XCTAssertEqual(departures, 1)
+        presentation.removeFromSuperview()
+        XCTAssertNil(field.window)
+        XCTAssertEqual(departures, 2)
     }
 
     func testAPluginSeesPressesBeforeTheDocument() throws {

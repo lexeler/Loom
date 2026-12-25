@@ -176,6 +176,37 @@ fn unpack(mut packed: &[Word], mut out: &mut [Word]) {
     }
 }
 
+pub(super) struct Alone {
+    needs_clear: bool,
+    words: Box<[Word]>,
+}
+
+impl Alone {
+    pub(super) fn new(frame: &[u8]) -> Option<Self> {
+        let frame = frame.as_chunks().0;
+        let (mut filled, mut kept) = (Vec::new(), Vec::new());
+        repeats_into(frame, &mut filled);
+        let (words, needs_clear) =
+            pack::<false>(frame, &filled, &mut kept, None, frame.len(), [0; 2])?;
+        Some(Self { needs_clear, words })
+    }
+
+    pub(super) fn most_bytes(frame: usize) -> usize {
+        frame + size_of::<Word>()
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        size_of_val(&*self.words)
+    }
+
+    pub(super) fn render(&self, out: &mut [u8]) {
+        if self.needs_clear {
+            out.fill(0);
+        }
+        unpack(&self.words, out.as_chunks_mut().0);
+    }
+}
+
 struct Packed {
     key: u16,
     needs_clear: bool,
@@ -452,6 +483,24 @@ mod tests {
         let mut out = vec![0xa5; pixels.len() * 4];
         frames.render(1, &mut out);
         assert_eq!(out, pixels.as_flattened());
+    }
+
+    #[test]
+    fn a_frame_on_its_own_covers_what_was_in_the_buffer() {
+        let (a, b, clear) = (noise(1), noise(2), [0; 4]);
+        for (pixels, words) in [
+            ([clear; 12], 1),
+            ([a; 12], 2),
+            ([clear, clear, clear, a, a, a, a, b, a, b, clear, clear], 8),
+            ([a, b, a, b, a, b, a, b, a, b, a, b], 13),
+        ] {
+            let frame = Alone::new(pixels.as_flattened()).unwrap();
+            assert_eq!(frame.bytes(), words * 4);
+            assert!(frame.bytes() <= Alone::most_bytes(48));
+            let mut out = [7; 48];
+            frame.render(&mut out);
+            assert_eq!(out, pixels.as_flattened());
+        }
     }
 
     #[test]

@@ -82,13 +82,15 @@ With a private X server, `GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY cargo test --featu
 
 ## Liquid Glass
 
-`.glass(...)`, `glassGroup`, `Segments` and the lenses of `Toggle` and `StepSlider` are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws a panel. There the panel shows a blurred picture of what is below it, with the tones of the system's glass but without its lens, except for a glass with its own path. The flat panel stays for `--glass flat`, for reduced transparency and inside a fading or turned view. `--verbose` prints the choice. The demo is `demo/glass.loom`.
+`.glass(...)`, `glassGroup`, `Segments` and the lenses of `Toggle`, `StepSlider` and a tab group are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws a panel. There the panel shows a blurred picture of what is below it, with the tones of the system's glass but without its lens, except for a glass with its own path. The flat panel stays for `--glass flat`, for reduced transparency and inside a fading or turned view. `--verbose` prints the choice. The demo is `demo/glass.loom`.
 
 On Linux and Windows, `.glass(contentLensing: true)` on a single view refracts its children at the rim and clips them to the glass. GPUI keeps their picture separate from the backdrop. A group, a flat panel or a view with children that cannot be captured keeps its usual drawing order. This includes child drawings with continuous corners, another glass, a backdrop or a blend.
 
 The same fallback applies above 4096 parts, 4096 pixels on either side of the padded picture, 2,097,152 pixels per picture or 4,194,304 per frame. A separate limit of 4,194,304 pixels per frame covers source images and saved layers together. Each image counts at its original size and each saved layer at the size of the padded picture.
 
 Glass is drawn at the size its view has on the screen. Under `scale`, `keyframes(scale:)`, a transition or `pressScale`, the radius, blur, refraction, border and shadow grow by the same factor, and so does the refraction of its children. A `glassGroup` scales as a whole, and a member with a `scale` of its own is drawn apart from the others. `Segments` and the lenses scale too, but in a view that fades they are drawn without glass. The rounded clips of ancestors cut it, and the `clip()` of a `glassGroup` cuts the glass of the group. Under a rotation, a flip or a scale that differs by axis it is the flat panel.
+
+A `meta tabGroup` puts its selected tab under a lens that lifts on a press, follows the drag, enlarges the icons below it and gives them the colors of `tabGroupInk` and `tabGroupSelectedInk`. Without glass, and in a bar that fades or is turned, the marker is flat. In an app `LoomTabGroup` decides too, as on the Mac: `lensEnabled` is asked at every update of the document and at every press, `reduceMotion` moves the marker at once, `now` and `eventTime` are the time outside an event and the time of the press or drag that is handled.
 
 ## Cursors
 
@@ -260,7 +262,11 @@ exit(try program.run(window, title: "App") ? 0 : 1)
 
 It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that act on a window, and refuses a screen file.
 
+Copy the folder `zoneinfo` next to your program to give it newer time zone data than Foundation has. Create `LoomHostProgram` before you use a time zone: ICU reads the folder only once.
+
 Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. A pinch that no `onMagnify` takes goes to `LoomView.onHostMagnify`, and from there to the views around it. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
+
+A name whose picture arrives later or changes is announced with `LoomImageNames`, as on macOS ([architecture.md](../../docs/architecture.md#images)).
 
 ## Backdrops
 
@@ -501,7 +507,7 @@ LoomDesktop installs the sandboxed process backend of the PlatformIsolation pack
 
 ## Protected content
 
-A view with `.preventsCapture()` keeps the window out of screenshots, recordings and screen sharing on Windows while any part of the view is on screen. Windows can only exclude a whole window. Versions before Windows 10 2004 show it as a black window in captures instead. The window is captured again 250 ms after the last protected view has left the screen, so no capture catches a frame that still shows it. X11 and Wayland have no request for this, and `--shot` draws protected views like any other.
+A view with `.preventsCapture()` keeps the window out of screenshots, recordings and screen sharing on Windows while any part of the view is on screen. Windows can only exclude a whole window, and all windows of the program are left out together, also one that opens in the meantime. Versions before Windows 10 2004 show it as a black window in captures instead. The window is captured again 250 ms after the last protected view has left the screen, so no capture catches a frame that still shows it. X11 and Wayland have no request for this, and `--shot` draws protected views like any other.
 
 `Platform.current.captureProtection` leaves one window of the program out of captures in the same way, given its handle. It stays out when a protected view leaves the screen. Call it on the main thread. A window of another program or thread is refused. Turn the protection off when the window closes, because Windows may give its handle to a new one.
 
@@ -621,9 +627,11 @@ Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` i
 
 Each picture keeps the time that `next` gives it, also when the steps differ, and the last one stays until the time of `finished`. `next` is called on the queue of the caller, one picture ahead of the encoder, and the answer comes on the same queue once the file is closed. A cancelled or failed export ends `ffmpeg` and removes its file. A file that is already at the path stays as it is, and the export fails. The export also fails if `ffmpeg` takes nothing for 15 to 30 seconds or needs more than two minutes after the last picture. `swift test --filter VideoEncoderTests` needs `ffmpeg` with libx264 and libx265.
 
-## Windows links, files and sleep
+## Windows links, files, sleep and screen lock
 
-`Platform.current.workspace` opens links and files with the program Windows has for them, shows files in Explorer and names the default browser. Links open only for `http`, `https`, `mailto` and `tel`. If no app is set for a link, Windows asks for one. A file that Windows can't open or that lies on a network share returns false. After a second without an answer from Windows the call returns true. Showing files in Explorer does not wait for it, and if they are gone their folder opens. `recycle` only moves files to the Recycle Bin. A file that is too big for it or lies on a network drive stays where it is and the call reports an error, while the other files of the same call still move. `willSleep` and `didWake` come from the power events of Windows. `willSleep` may arrive only after the computer is back on, but always before `didWake`. Locking the session and turning the display off are not reported. `WindowsPlatform.install(program:)` with the path of the program lets `becomeDefaultApplication(toOpenURLsWithScheme:)` register it for a link scheme. A packaged program is registered by its manifest instead.
+`Platform.current.workspace` opens links and files with the program Windows has for them, shows files in Explorer and names the default browser. Links open only for `http`, `https`, `mailto` and `tel`. If no app is set for a link, Windows asks for one. A file that Windows can't open or that lies on a network share returns false. After a second without an answer from Windows the call returns true. Showing files in Explorer does not wait for it, and if they are gone their folder opens. `recycle` only moves files to the Recycle Bin. A file that is too big for it or lies on a network drive stays where it is and the call reports an error, while the other files of the same call still move. `willSleep` and `didWake` come from the power events of Windows. `willSleep` may arrive only after the computer is back on, but always before `didWake`. `WindowsPlatform.install(program:)` with the path of the program lets `becomeDefaultApplication(toOpenURLsWithScheme:)` register it for a link scheme. A packaged program is registered by its manifest instead.
+
+`Platform.current.workspace.observe` also reports when the screen is locked or unlocked, when the session is disconnected or connected again, as with Remote Desktop or a switch of users, and when its display turns off or on. An observer hears only what changes after it was added. In an app that starts behind a locked screen it first hears of the unlock. If Windows refuses to report the session, the host tries again after 250 ms and then less often, down to once in 30 seconds. If it refuses only to report the display, the rest still works.
 
 `frontmostApplication` and `runningApplication(processIdentifier:)` find the program in front and a program by its process ID, with the name from its version information. `activate()` restores a minimized window and brings it to the front. Windows allows that only while LoomDesktop is in front itself. A program that has ended stays ended, even if its ID is used again. `bundleIdentifier` is the app user model ID of a packaged program or of the window in front. Other programs have none.
 

@@ -516,6 +516,8 @@ bool loom_taskbar_badge(const char *_Nonnull text, const char *_Nonnull descript
 void loom_taskbar_flash(uint32_t times);
 void loom_window_observe(void (*_Nonnull changed)(uint64_t window), void (*_Nonnull ending)(void));
 void loom_workspace_observe(void (*_Nonnull sleeping)(bool sleeping));
+void loom_session_observe(uint32_t id, void (*_Nonnull event)(uint32_t id, uint32_t kind, uint32_t value));
+void loom_session_stop(void);
 bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
 bool loom_workspace_open(const char *_Nonnull path);
 bool loom_workspace_visit(const char *_Nonnull link, const char *_Nonnull program);

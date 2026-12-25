@@ -32,7 +32,7 @@ public extension LoomHostView {
         guard window != nil, !isHiddenOrHasHiddenAncestor else { return .zero }
         var rect = bounds, view = self
         while let parent = view.superview {
-            rect = rect.offsetBy(dx: view.frame.minX, dy: view.frame.minY)
+            rect = view.placed(rect)
             if let viewport = view.viewport { rect = rect.intersection(viewport) }
             if parent.masksToBounds { rect = rect.intersection(parent.bounds) }
             guard !rect.isNull else { return .zero }
@@ -114,6 +114,7 @@ extension LoomView: LoomControlTimelineHost {
 public enum LoomShaders {
     public static var isAvailable: Bool { LoomView.makeSurface != nil }
     public static func register(bundle: Bundle) {}
+    public static func compileError(_ document: Document) -> (message: String, line: Int, column: Int)? { nil }
 }
 
 private final class LoomViewFrames: LoomHostMotionPlayer {
@@ -150,7 +151,9 @@ public extension LoomView {
 
     func absoluteFrame(_ element: Element) -> CGRect { rect(of: element) }
 
-    func renderedFrame(_ element: Element) -> CGRect { RenderedInspection.frame(element) { _ in nil } }
+    func renderedFrame(_ element: Element) -> CGRect {
+        RenderedInspection.childBounds(element, frame: renderedFrame) ?? rect(of: element)
+    }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
         RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
@@ -163,7 +166,7 @@ public extension LoomView {
     func hasControl(at point: CGPoint) -> Bool {
         guard !isHidden, bounds.contains(point) else { return false }
         if interactiveElement(at: point) != nil { return true }
-        guard let hit = hitTest(CGPoint(x: point.x + frame.minX, y: point.y + frame.minY)) else { return false }
+        guard let hit = hitTest(placed(point)) else { return false }
         return hit !== self
     }
 

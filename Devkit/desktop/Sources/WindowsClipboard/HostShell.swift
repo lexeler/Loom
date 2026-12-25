@@ -3,6 +3,7 @@ import CLoomHost
 import Foundation
 import PlatformServices
 import PlatformWindows
+import WinSDK
 
 final class HostShell: WindowsBrowserShell {
     private struct Recycling {
@@ -52,23 +53,84 @@ final class HostShell: WindowsBrowserShell {
     }
 }
 
-final class HostSessionEvents: WindowsSessionBus {
-    private static let lock = NSLock()
-    private static var lastID = 0
-    private static var handlers: [Int: (WindowsSessionSignal, @escaping () -> Void) -> Void] = [:]
+final class HostSessionObservers {
+    let queue = DispatchQueue(label: "loom-session")
+    private let lock = NSLock()
+    private let start: (UInt32) -> Void
+    private let stop: () -> Void
+    private var lastID: UInt32 = 0
+    private var firstID: UInt32 = 0
+    private var handlers: [UInt32: (WindowsSessionSignal, @escaping () -> Void) -> Void] = [:]
+    private var watch: UInt32 = 0
+    private var neededWatch: UInt32 { lock.withLock { handlers.isEmpty ? 0 : firstID } }
 
-    func observe(_ handler: @escaping (WindowsSessionSignal, @escaping () -> Void) -> Void) -> PlatformObservation {
-        let id = Self.lock.withLock { () -> Int in
-            Self.lastID += 1
-            Self.handlers[Self.lastID] = handler
-            return Self.lastID
-        }
-        loom_workspace_observe { HostSessionEvents.changed(sleeping: $0) }
-        return PlatformBlockObservation { Self.lock.withLock { Self.handlers[id] = nil } }
+    init(start: @escaping (UInt32) -> Void, stop: @escaping () -> Void) {
+        (self.start, self.stop) = (start, stop)
     }
 
-    static func changed(sleeping: Bool) {
-        for handler in lock.withLock({ Array(handlers.values) }) { handler(sleeping ? .suspend : .resume, {}) }
+    func add(_ handler: @escaping (WindowsSessionSignal, @escaping () -> Void) -> Void) -> PlatformObservation {
+        let id = lock.withLock { () -> UInt32 in
+            lastID += 1
+            if handlers.isEmpty { firstID = lastID }
+            handlers[lastID] = handler
+            return lastID
+        }
+        updateWatch()
+        return PlatformBlockObservation { [self] in
+            let removed = lock.withLock { handlers.removeValue(forKey: id) }
+            updateWatch()
+            withExtendedLifetime(removed) {}
+        }
+    }
+
+    func receive(_ signal: WindowsSessionSignal, from watch: UInt32) {
+        queue.async { [self] in
+            if watch == neededWatch { notify(signal) }
+        }
+    }
+
+    func send(_ signal: WindowsSessionSignal) {
+        queue.async { [self] in notify(signal) }
+    }
+
+    private func updateWatch() {
+        queue.async { [self] in
+            let needed = neededWatch
+            guard needed != watch else { return }
+            watch = needed
+            if needed == 0 { stop() } else { start(needed) }
+        }
+    }
+
+    private func notify(_ signal: WindowsSessionSignal) {
+        for id in lock.withLock({ handlers.keys.sorted() }) { lock.withLock { handlers[id] }?(signal, {}) }
+    }
+}
+
+final class HostSessionEvents: WindowsSessionBus {
+    static let observers: HostSessionObservers = HostSessionObservers(
+        start: { watch in
+            loom_session_observe(watch) { watch, kind, value in
+                guard let signal = HostSessionEvents.signal(kind, value) else { return }
+                HostSessionEvents.observers.receive(signal, from: watch)
+            }
+        },
+        stop: { loom_session_stop() }
+    )
+
+    func observe(_ handler: @escaping (WindowsSessionSignal, @escaping () -> Void) -> Void) -> PlatformObservation {
+        loom_workspace_observe { HostSessionEvents.changed(sleeping: $0) }
+        return Self.observers.add(handler)
+    }
+
+    static func changed(sleeping: Bool) { observers.send(sleeping ? .suspend : .resume) }
+
+    static func signal(_ kind: UInt32, _ value: UInt32) -> WindowsSessionSignal? {
+        switch kind {
+        case 0: return WindowsSessionSignal.sessionChange(wParam: value)
+        case 1: return WindowsSessionSignal.powerBroadcast(wParam: UInt32(PBT_POWERSETTINGCHANGE), displayPowerState: value)
+        default: return .notificationLost
+        }
     }
 }
 #endif

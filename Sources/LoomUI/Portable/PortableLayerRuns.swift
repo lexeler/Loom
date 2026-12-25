@@ -36,7 +36,7 @@ enum LoomRunValue {
 }
 
 enum LoomRunTarget {
-    case position, size, width, height, transform, opacity, cornerRadius, background, fill, strokeEnd, endPoint, locations, contents, path, transition, expiry
+    case position, size, width, height, transform, opacity, cornerRadius, background, fill, strokeEnd, endPoint, locations, contents, path, transition, arrival, expiry
 }
 
 struct LoomLayerStill {
@@ -48,6 +48,11 @@ struct LoomLayerFade: Equatable {
     let image: LoomPixelImage?
     let frame: CGRect
     let part: CGFloat
+}
+
+public struct LoomContentsFade: Equatable {
+    public let start: Double
+    public let progress: Double
 }
 
 struct LoomRunPose: Equatable {
@@ -67,6 +72,7 @@ struct LoomRunPose: Equatable {
     var contents: LoomPixelImage?
     var path: LoomShapePath?
     var transition: LoomLayerFade?
+    var arrival: LoomContentsFade?
 
     mutating func apply(_ value: LoomRunValue, to target: LoomRunTarget, additive: Bool) {
         switch (target, value) {
@@ -233,11 +239,18 @@ final class LoomLayerRuns: LoomHostMotionPlayer {
             guard let value = run.value(at: now) else { continue }
             if run.target == .transition, case let .number(part) = value {
                 next.transition = LoomLayerFade(image: run.snapshot?.image, frame: run.snapshot?.frame ?? .null, part: part)
+            } else if run.target == .arrival, case let .number(part) = value {
+                next.arrival = LoomContentsFade(start: run.begin, progress: Double(part))
             } else {
                 next.apply(value, to: run.target, additive: run.additive)
             }
         }
         guard next != pose else { return }
+        pose.arrival = next.arrival
+        guard next != pose else {
+            layer?.redraw()
+            return
+        }
         pose = next
         layer?.changed()
     }

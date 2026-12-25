@@ -92,7 +92,10 @@ pub fn windows() -> Vec<AnyWindowHandle> {
 
 pub fn opened(id: u32, window: &Window) {
     #[cfg(target_os = "windows")]
-    super::window_handle::opened(id, window);
+    {
+        super::window_handle::opened(id, window);
+        super::shield::cover();
+    }
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
     let pane = Pane { id, window: window.window_handle(), active: false, visible: true, shielded: false };
     let first = OPEN.with_borrow_mut(|open| {

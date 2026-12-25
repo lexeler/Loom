@@ -147,16 +147,25 @@ extension LoomLayerScrollMotion {
         glide.noteIssue()
     }
 
-    private func updateLookahead(_ layer: ScrollLayer, _ plan: LoomGlidePlan, at t: TimeInterval, model y: CGFloat) {
-        let interval = LoomLayerScrolling.projectionInterval * glide.reachFraction
-        let travel = abs(plan.offset(at: t + interval) - y)
-        layer.glideReach = LoomScrollGlideTimingPlan.lookaheadReach(
-            travel: travel,
+    var nextGlideStep: (glide: TimeInterval, reached: CGFloat)? {
+        guard let plan = glide.plan else { return nil }
+        let t = glideTime + LoomLayerScrolling.projectionInterval / 2, y = plan.offset(at: t)
+        return (plan.anchorTime, y + lookahead(plan, at: t, model: y, fraction: 1))
+    }
+
+    private func lookahead(_ plan: LoomGlidePlan, at t: TimeInterval, model y: CGFloat, fraction: Double) -> CGFloat {
+        let interval = LoomLayerScrolling.projectionInterval * fraction
+        return LoomScrollGlideTimingPlan.lookaheadReach(
+            travel: abs(plan.offset(at: t + interval) - y),
             speed: plan.speed(at: t),
             interval: interval,
             remainingDistance: abs(plan.rest - y),
             forward: plan.rest >= y
         )
+    }
+
+    private func updateLookahead(_ layer: ScrollLayer, _ plan: LoomGlidePlan, at t: TimeInterval, model y: CGFloat) {
+        layer.glideReach = lookahead(plan, at: t, model: y, fraction: glide.reachFraction)
         let now = min(t, glide.now?() ?? LoomHostClock.now)
         layer.glideBehind = plan.offset(at: now) - y
     }

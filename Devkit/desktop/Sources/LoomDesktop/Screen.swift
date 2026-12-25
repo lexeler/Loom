@@ -159,6 +159,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var hostMeasure: LoomNativeControlMeasure?
     var pinchPath: [PinchedView] = []
     var swipeIcons: LoomRevealIconFactory?
+    var claimedSwipe: ((LoomInputEvent) -> Void)?
     #endif
     private var publishedSize: CGSize?
     var cancelScrollEnd: () -> Void = {}
@@ -166,6 +167,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var liveScrollRests = false
     var glideStarted: (Element) -> Void = { _ in }
     var hostWheel: ((CGPoint, HostWheel) -> Bool)?
+    var claimedWheel: ((CGPoint, HostWheel) -> Void)?
     var userScrolled: () -> Void = {}
     var pageSwipes: [ObjectIdentifier: PageSwipe] = [:]
     var slides: [ObjectIdentifier: Slide] = [:]
@@ -214,6 +216,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private weak var sizedBy: Screen?
     private var isOpen = false
     var raised: [String: Screen] = [:]
+    var lifted: [String: Screen] = [:]
     var embedded: ((String) -> Screen?)? {
         didSet {
             type.measureChild = embedded == nil ? nil : { [weak self] in self?.measureChild($0, offered: $1) }
@@ -593,6 +596,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 child.painter.paintRaised(in: rect, radii, on: canvas)
                 return true
             }
+            if let self, let child = self.lifted[name] {
+                child.painter.paintLifted(in: rect, radii, on: canvas)
+                return true
+            }
             guard let self, let rootScreen, let child = find(name) else { return false }
             self.prepare(child, for: element)
             self.nested[name] = child
@@ -773,6 +780,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #endif
         awaitsFrame = false
         let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
+        lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.painter.finishRaised() }
         drawnPointer = pointerLook
         if parent == nil { closeStaleMenu() }
@@ -1230,15 +1238,20 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func child(_ p: CGPoint, stoppingAt blocks: (Element) -> Bool = { Screen.interactive($0) || Screen.draggable($0) }, under passed: [Screen] = []) -> Screen? {
         guard !nested.isEmpty, !files.isEmpty || painter.bar.target(at: p, in: self) == nil else { return nil }
-        return hit(p) { blocks($0) || self.screen(in: $0, takes: p, under: passed) }.flatMap { nested[Painter.source($0.element)] ?? raised[Painter.source($0.element)] }
+        return hit(p) { blocks($0) || self.screen(in: $0, takes: p, under: passed) }.flatMap { nested[Painter.source($0.element)] ?? raised[Painter.source($0.element)] ?? lifted[Painter.source($0.element)] }
     }
 
     private func takesAboveNatives(_ p: CGPoint) -> Bool {
         hit(p) { e in (Self.interactive(e) || Self.draggable(e)) && sequence(first: e, next: \.parent).contains { $0.style.aboveNatives } } != nil
     }
 
+    private func takesOverSunk(_ p: CGPoint) -> Bool {
+        hit(p) { e in (Self.interactive(e) || Self.draggable(e)) && !sequence(first: e, next: \.parent).contains { $0.style.belowNatives } } != nil
+    }
+
     private func screen(in e: Element, takes p: CGPoint, under passed: [Screen] = []) -> Bool {
         if e.kind == .media, let child = raised[Painter.source(e)] { return !passed.contains { $0 === child } && child.takesAboveNatives(child.local(p)) }
+        if e.kind == .media, let child = lifted[Painter.source(e)] { return !passed.contains { $0 === child } && child.takesOverSunk(child.local(p)) }
         guard e.kind == .media, let child = nested[Painter.source(e)], !passed.contains(where: { $0 === child }) else { return false }
         return !child.passesThroughNonInteractive || child.painter.menu != nil || child.hit(child.local(p), Self.interactive) != nil || child.child(child.local(p)) != nil
     }
@@ -1299,13 +1312,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if precise, swipes.tracks || scrollRouter.isClaimed(at: now) {
             scrollRouter.claim(at: now)
             swipes.move(by: CGFloat(dx))
+            if swipes.tracksReveal { claimedWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) }
             return true
         }
         if dy != 0, abs(dy) >= abs(dx) { swipes.close() }
         guard precise, Self.reportsLift, abs(dx) > abs(dy), painter.reorder?.drag.isActive != true, !scrollRouter.isLocked(at: now) else { return false }
         let held = swipes.open?.element.flatMap { e in swipePoint(e, p).map { CGRect(origin: .zero, size: e.frame.size).contains($0) && RowSwipes.claims(e, at: $0.x) } == true ? e : nil }
         let strip = strip(at: p)
-        let row = held ?? hit(runtime.root, p) { e, local in
+        let row = !swipes.mayBeginRow(dx: dx, dy: dy) ? nil : held ?? hit(runtime.root, p) { e, local in
             RowSwipes.claims(e, at: local.x) && (strip == nil || SwipeOption.fields(e).map(SwipeOption.drags) == false)
         }?.element
         if let row, !isBusy(row), swipes.begin(row, by: CGFloat(dx)) {
@@ -1318,6 +1332,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         cancelGlass()
         scrollRouter.claim(at: now)
+        if swipes.tracksReveal { claimedWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) }
         return true
     }
 
@@ -1328,6 +1343,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func lift() -> Bool {
         endScrollGesture(.ended)
+        painter.swipes.endWheel()
         let edged = releaseEdge()
         guard painter.swipes.tracks else { return liftScroll() || edged }
         titleWheel = TitleWheel()
@@ -2670,6 +2686,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         tooltips.dismiss()
         endGlide()
         scrollModifiers = modifiers
+        if precise { painter.swipes.noteWheel(within: scrollRouter.gestureTimeout) }
         if let menu = painter.hostMenu {
             menu.scroll(p, dy: dy)
             loom_host_redraw()
@@ -2977,7 +2994,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var count: Int
         repeat {
             count = secretInputs.count
-            for input in secretInputs.values { input.refresh(canAttach: !nested) }
+            for (name, input) in secretInputs where secretInputs[name] === input { input.refresh(canAttach: !nested) }
         } while secretInputs.count != count
         #endif
     }
@@ -4367,10 +4384,38 @@ extension Screen: LoomSecretFieldHost {
     func secretField(_ name: String) -> LoomSecretField {
         guard !name.isEmpty else { return LoomSecretField() }
         if let input = secretInputs[name] { return input.field }
-        let input = DesktopSecretInput(screen: self, name: name)
-        secretInputs[name] = input
+        let field = LoomSecretField()
+        bindSecretField(name, field)
+        return field
+    }
+
+    func bindSecretField(_ name: String, _ field: LoomSecretField) {
+        guard !name.isEmpty, secretInputs[name]?.field !== field else { return }
+        if let previous = secretInputs[name] { previous.field.detach(previous) }
+        secretInputs[name] = DesktopSecretInput(screen: self, name: name, field: field)
         if shown && !drawing { syncInputs() }
-        return input.field
+    }
+
+    func search(in e: Element) -> LoomSurfaceSearch? {
+        guard e.kind == .searchField else { return nil }
+        let field = painter.field.flatMap { $0.element === e ? $0 : nil }
+        return LoomSurfaceSearch(field?.edit.text ?? painter.texts.text(e), isOpen: field != nil || painter.texts.search(e) != nil, isResponder: field != nil)
+    }
+
+    func setSearchText(_ text: String, in e: Element) {
+        guard let current = search(in: e), current.text != text else { return }
+        let field = painter.field.flatMap { $0.element === e ? $0 : nil } ?? Field(e, texts: painter.texts, session: 0, since: clock.now)
+        edited(field) { $0.replace(0..<$0.length, with: text) }
+        if painter.texts.search(e) != nil { painter.texts.keepSearch(field, in: runtime) }
+    }
+
+    func closeSearch(in e: Element) {
+        guard let current = search(in: e) else { return }
+        setSearchText("", in: e)
+        if current.isResponder { return focus(nil) }
+        guard current.isOpen else { return }
+        painter.texts.forgetSearch(e)
+        reportFocus(e, focused: false, responder: false)
     }
 }
 #endif

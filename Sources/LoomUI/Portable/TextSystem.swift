@@ -848,7 +848,7 @@ public final class TextSystem: TextMeasurer {
         return b
     }
 
-    private func cached(_ k: TextKey, width: CGFloat, generation g: Int? = nil) -> TextBox? {
+    func cached(_ k: TextKey, width: CGFloat, generation g: Int? = nil) -> TextBox? {
         let (k, hosted) = resolveHost(k, generation: g)
         if let hosted { return hosted.serves(width) ? hosted : nil }
         lock.lock()
@@ -889,6 +889,10 @@ public final class TextSystem: TextMeasurer {
               !b.inkRanges.contains(where: { current.color(b.inks[$0.ink].ref, default: "text").alpha == 0 }) else { return false }
         b.recolor(current)
         return true
+    }
+
+    func standsInForRegisteredText(_ b: TextBox, _ e: Element) -> Bool {
+        b.key.hostFallback && hostStatus(LoomHostText.id(e.style.spans), existing: nil, for: e).resolves
     }
 
     func adopt(_ b: TextBox) -> Bool {

@@ -3387,9 +3387,10 @@ final class Renderer {
 
     var grid: LoomInterfaceScale { LoomInterfaceScale(factor: interfaceScale, density: scale) }
 
-    func snap(_ r: CGRect) -> CGRect {
+    func snap(_ r: CGRect) -> CGRect { Renderer.snap(r, scale: scale) }
+
+    static func snap(_ r: CGRect, scale s: CGFloat) -> CGRect {
         guard LoomRuntimeLimits.isSane(r) else { return .zero }
-        let s = scale
         let x0 = (r.minX * s).rounded() / s, y0 = (r.minY * s).rounded() / s
         let x1 = (r.maxX * s).rounded() / s, y1 = (r.maxY * s).rounded() / s
         return CGRect(x: x0, y: y0, width: max(0, x1 - x0), height: max(0, y1 - y0))

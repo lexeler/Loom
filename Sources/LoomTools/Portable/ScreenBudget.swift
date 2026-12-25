@@ -1,27 +1,68 @@
 import Foundation
 import LoomCore
 
+private struct LoomBudgetKey: CodingKey {
+    let stringValue: String
+    let intValue: Int?
+    init?(stringValue: String) { self.stringValue = stringValue; intValue = nil }
+    init?(intValue: Int) { stringValue = String(intValue); self.intValue = intValue }
+}
+
+private enum LoomBudgetValue: Decodable {
+    case number(Double)
+    case cost([String: Double])
+
+    init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(), let number = try? single.decode(Double.self) {
+            self = .number(number)
+            return
+        }
+        let object = try decoder.container(keyedBy: LoomBudgetKey.self)
+        var values: [String: Double] = [:]
+        for key in object.allKeys { values[key.stringValue] = try object.decode(Double.self, forKey: key) }
+        self = .cost(values)
+    }
+}
+
 public struct LoomScreenBudget {
     public let kind: String
     public var limits: [String: Double]
+    public var costLimits: [String: Double]
+    public let costSource: String?
 
     public init(_ document: Document, file: URL?) throws {
         kind = document.meta["presentation"]?.asString ?? "screen"
         let compact = ["modal", "popover", "sheet"].contains(kind)
         limits = ["memoryMB": compact ? 12 : 32, "cpuMs": compact ? 80 : 200,
                   "firstFrameMs": compact ? 50 : 100, "prepareMs": compact ? 25 : 50, "frameMs": 33.34, "hitches": 1]
+        costLimits = [:]
+        var source: String?
         if let url = file?.deletingPathExtension().appendingPathExtension("budget.json"), FileManager.default.fileExists(atPath: url.path) {
             let bytes = try Data(contentsOf: url)
-            guard bytes.count <= 4096, let overrides = try? JSONDecoder().decode([String: Double].self, from: bytes) else {
+            guard bytes.count <= 4096 else { throw LoomToolError("Expected a numeric budget object in " + url.lastPathComponent) }
+            guard let object = try? JSONDecoder().decode([String: LoomBudgetValue].self, from: bytes) else {
                 throw LoomToolError("Expected a numeric budget object in " + url.lastPathComponent)
             }
-            for (name, value) in overrides {
-                guard limits[name] != nil, value.isFinite, value >= 0, name != "hitches" || value.rounded() == value else {
+            for (name, raw) in object {
+                if name == "cost" {
+                    guard case let .cost(values) = raw else { throw LoomToolError("Unknown or invalid screen budget: cost") }
+                    for (costName, value) in values {
+                        guard ["views", "layers", "blurs", "workPerRow", "workPerFrame"].contains(costName), value.isFinite, value >= 0 else {
+                            throw LoomToolError("Unknown or invalid screen cost budget: " + costName)
+                        }
+                        costLimits[costName] = value
+                    }
+                    source = url.lastPathComponent
+                    continue
+                }
+                guard case let .number(value) = raw, limits[name] != nil, value.isFinite, value >= 0,
+                      name != "hitches" || value.rounded() == value else {
                     throw LoomToolError("Unknown or invalid screen budget: " + name)
                 }
                 limits[name] = value
             }
         }
+        costSource = source
     }
 
     public func report(_ samples: [[String: Double]]) -> [String: Any] {

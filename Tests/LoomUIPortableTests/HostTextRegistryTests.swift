@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE && !canImport(CoreText)
 import Foundation
+import LoomCompiler
 import LoomCore
 @testable import LoomUI
 import XCTest
@@ -56,6 +57,15 @@ final class HostTextRegistryTests: XCTestCase {
         XCTAssertNotNil(registry.layout("rows/1"))
     }
 
+    func testALayerHostKeepsItsOwnRegistry() throws {
+        let registry = LoomHostText(limit: 1, keepsTextForRegistration: false), document = try LoomCompiler.compile("Rect()")
+        for host in [LoomLayerHost(document: document, trust: .app, hostTextRegistry: registry),
+                     LoomLayerHost(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app, hostTextRegistry: registry)] {
+            XCTAssertTrue(host.view.hostTextRegistry === registry)
+        }
+        XCTAssertNil(LoomLayerHost(document: document, trust: .app).view.hostTextRegistry)
+    }
+
     func testPiecesFollowStylesLinesAndCuts() throws {
         let label = LoomCoreTextBackend.Label(spans: [LoomCoreTextBackend.Label.Span("one ", font: font), LoomCoreTextBackend.Label.Span("two three", font: bold)])
         let text = try XCTUnwrap(label.layout(width: 80)), pieces = text.pieces
@@ -80,6 +90,12 @@ final class HostTextRegistryTests: XCTestCase {
         XCTAssertEqual(FontSpec(bold), FontSpec(size: 10, weight: "bold"))
         XCTAssertEqual(FontSpec(.systemFont(ofSize: 9, weight: .ultraLight)).weight, "ultraLight")
         XCTAssertEqual(FontSpec(.monospacedDigitSystemFont(ofSize: 9, weight: .regular)).digits, true)
+    }
+
+    func testAFontKeepsItsDesignAsADescription() {
+        XCTAssertNil(FontSpec(.systemFont(ofSize: 9)).designName)
+        for design in ["rounded", "serif", "monospaced", "app"] { XCTAssertEqual(FontSpec(LoomFont.systemFont(ofSize: 9).designed(design, size: 9)).designName, design) }
+        XCTAssertEqual(FontSpec(.monospacedSystemFont(ofSize: 9, weight: .regular)).designName, "monospaced")
     }
 }
 #endif

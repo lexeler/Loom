@@ -75,6 +75,62 @@ final class SwipeTests: XCTestCase {
 
     private func scrolled(_ screen: Screen) -> CGFloat { screen.hit(CGPoint(x: 150, y: 150)) { $0.kind == .scroll }?.element.scrollOffset.y ?? -1 }
 
+    func testARowOpensOnlyWithAGestureThatStartsStraight() throws {
+        let screen = try list(), point = CGPoint(x: 150, y: 25)
+        screen.painter.swipes.needsHorizontalStart = true
+        func wheel(_ dx: Double, _ dy: Double) {
+            now += 0.02
+            screen.scroll(point, dx: dx, dy: dy, precise: true)
+        }
+        wheel(-12, 1)
+        for _ in 0..<8 { wheel(-20, 0) }
+        pass(screen, 0)
+        XCTAssertEqual(edge(screen), 299)
+        XCTAssertFalse(screen.lift())
+        for _ in 0..<8 { wheel(-20, 0) }
+        pass(screen, 0)
+        XCTAssertLessThan(edge(screen), 299)
+        wheel(-10, 30)
+        XCTAssertTrue(screen.painter.swipes.tracksReveal)
+        XCTAssertTrue(screen.lift())
+        pass(screen, 2)
+        screen.painter.swipes.close()
+        pass(screen, 2)
+        wheel(0, 0)
+        now += 1
+        swipe(screen, by: -160)
+        XCTAssertLessThan(edge(screen), 299)
+    }
+
+    func testAHostTurnsTheDirectionOfSwipes() throws {
+        let screen = try list()
+        screen.painter.swipes.isInverted = { false }
+        swipe(screen, by: 160, lift: false)
+        XCTAssertLessThan(edge(screen), 299)
+        XCTAssertEqual(left(screen), 0)
+        XCTAssertEqual(screen.painter.swipes.open?.direction, -1)
+        let samples = try open("""
+        Rect().frame(width: 300, height: 50).id("row0").onSwipeDrag(leading: true, trailing: true) { emit("drag", phase, translation) }
+        """)
+        samples.painter.swipes.isInverted = { false }
+        swipe(samples, by: 100)
+        XCTAssertEqual(events.last, "drag ended -100")
+    }
+
+    func testTheHostHearsTheWheelOfASwipedRowOnly() throws {
+        let screen = try list()
+        var heard: [Double] = []
+        screen.claimedWheel = { point, wheel in
+            XCTAssertEqual(point, CGPoint(x: 150, y: 25))
+            heard.append(wheel.dx)
+        }
+        screen.scroll(CGPoint(x: 150, y: 25), dx: 0, dy: -10, precise: true)
+        now += 1
+        XCTAssertEqual(heard, [])
+        swipe(screen, by: -160)
+        XCTAssertEqual(heard, Array(repeating: -16, count: 10))
+    }
+
     #if os(Linux) || os(Windows)
     func testAHostSeesClosesAndForbidsAnOpenRow() throws {
         let screen = try list()
