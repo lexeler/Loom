@@ -657,21 +657,6 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertTrue(view.isRendered(inner))
     }
 
-    func testARowOfALongListIsRenderedUntilItLeaves() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
-        ScrollView { List(spacing: 0) { for row in range(0, 1000) key row { Rect().frame(width: 50, height: 20).id("row" + str(row)) } } }.frame(height: 100)
-        """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
-        view.renderMargins = (0, 0)
-        view.updateNow()
-        let scroll = try XCTUnwrap(view.firstScroll()), first = try XCTUnwrap(view.element(id: "row0"))
-        XCTAssertTrue(view.isRendered(first))
-        view.scroll(scroll, toOffset: 10000, animated: false)
-        view.updateNow()
-        XCTAssertNil(view.element(id: "row0"))
-        XCTAssertFalse(first.style.id == "row0" && view.isRendered(first))
-        XCTAssertTrue(view.isRendered(try XCTUnwrap(view.element(id: "row500"))))
-    }
-
     func testLanguageRefreshKeepsTheLiveDocument() throws {
         let document = try LoomCompiler.compile("""
         state draft = ""

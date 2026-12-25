@@ -52,6 +52,16 @@ final class PortableScrollMembersTests: XCTestCase {
         XCTAssertLessThan(try built(nil), try built(2))
     }
 
+    func testARowOfALongListIsRenderedUntilItLeaves() throws {
+        let view = try list(0..<1000), scroll = try XCTUnwrap(view.firstScroll()), first = try XCTUnwrap(view.element(id: "row.0"))
+        XCTAssertTrue(view.isRendered(first))
+        view.scroll(scroll, toOffset: 10000, animated: false)
+        view.updateNow()
+        XCTAssertNil(view.element(id: "row.0"))
+        XCTAssertFalse(first.style.id == "row.0" && view.isRendered(first))
+        XCTAssertTrue(view.isRendered(try XCTUnwrap(view.element(id: "row.500"))))
+    }
+
     private func wheel(_ dx: CGFloat, _ phase: LoomEventPhase, at time: Double) -> InputEventStub {
         let event = InputEventStub(dx: dx, phase: phase, at: time)
         (event.eventWindow, event.locationInWindow) = (window, CGPoint(x: 50, y: 50))
