@@ -494,6 +494,7 @@ public protocol LoomWindowSystem: AnyObject {
     func setCaptureExclusion(_ rect: CGRect?, of window: LoomViewWindow) -> Bool
     func isFullScreen(_ window: LoomViewWindow) -> Bool?
     func titleChanged(of window: LoomViewWindow)
+    func hasSheetOrMenu(_ window: LoomViewWindow) -> Bool
 }
 
 open class LoomViewWindow: NSObject, LoomHostWindow {

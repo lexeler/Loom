@@ -4184,7 +4184,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         longPress = nil
         guard let e = pressed else { return }
         pressed = nil
-        let releasesAfterActivation = Self.allowsPressScaling && scalesHostLayerOnPress && e.style.pressScale != 1
+        let releasesAfterActivation = LoomPressFeedback.releasesAfterActivation(e, allowed: Self.allowsPressScaling, scalesHost: scalesHostLayerOnPress)
         if !releasesAfterActivation { setPressed(e, false) }
         defer { if releasesAfterActivation { setPressed(e, false) } }
         if dragged {

@@ -52,7 +52,7 @@ public extension LoomScreenReport {
 }
 
 extension LoomViewWindow {
-    var isCoveredBySheetOrMenu: Bool { false }
+    var hasOwnSheetOrMenu: Bool { system?.hasSheetOrMenu(self) == true }
 }
 
 public enum LoomSwipeInput {

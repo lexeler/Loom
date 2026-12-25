@@ -12,12 +12,31 @@ public final class LoomViewLayer: SimpleLayer {
         super.init()
         keeper = view
         view.pose = { [weak self] in
-            guard let self, self.keyframes != nil || self.isConcealed || !self.placedTransform.isIdentity else { return nil }
-            let own = self.frame, moved = self.transformedFrame(around: .zero), played = self.keyframes?.pose
-            return (self.isConcealed ? 0 : played?.opacity, CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0), y: moved.midY - own.midY + (played?.offset.y ?? 0)), played?.scale ?? CGSize(width: 1, height: 1))
+            guard let self, self.keyframes != nil || self.press != nil || self.isConcealed || !self.placedTransform.isIdentity else { return nil }
+            let own = self.frame, moved = self.transformedFrame(around: .zero), played = self.keyframes?.pose, pressed = self.press?.pose ?? LoomLayerKeyframes.Pose()
+            let scale = played?.scale ?? CGSize(width: 1, height: 1)
+            return (self.isConcealed ? 0 : played?.opacity, CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0) + pressed.offset.x, y: moved.midY - own.midY + (played?.offset.y ?? 0) + pressed.offset.y),
+                    CGSize(width: scale.width * pressed.scale.width, height: scale.height * pressed.scale.height))
         }
         view.windowChanged = { [weak self] in self?.syncHost() }
         syncHost()
+    }
+
+    fileprivate private(set) var press: LoomLayerKeyframes?
+
+    fileprivate func play(_ change: LoomPressScale, backingScale: CGFloat) {
+        press?.cut()
+        let ends = change.transforms(size: bounds.size, anchor: CGPoint(x: 0.5, y: 0.5), backingScale: backingScale), duration = LoomPressFeedback.springDuration
+        let player = LoomLayerKeyframes(for: duration, holds: change.to != 1, { elapsed in
+            let rest = elapsed < duration ? CGFloat(LoomPressFeedback.springCurve.remaining(at: elapsed)) : 0
+            func shown(_ part: (LoomTransform3D) -> CGFloat) -> CGFloat { part(ends.to) + (part(ends.from) - part(ends.to)) * rest }
+            return LoomLayerKeyframes.Pose(offset: CGPoint(x: shown(\.m41), y: shown(\.m42)), scale: CGSize(width: shown(\.m11), height: shown(\.m22)))
+        }, completion: nil, changed: { [weak self] in self?.redraw() }, ended: { [weak self] in
+            self?.press = nil
+            self?.redraw()
+        })
+        press = player
+        LoomHostMotion.play(player)
     }
 
     private func syncHost() { shownIn = view.window == nil ? nil : view }
@@ -54,6 +73,20 @@ public final class LoomViewLayer: SimpleLayer {
     }
 
     override func redraw() { if view.window != nil { LoomHostMotion.requestFrame() } }
+}
+
+@_spi(LoomDesktop) public extension LoomView {
+    private var pressPose: LoomLayerKeyframes.Pose? { (backing as? LoomViewLayer)?.press?.pose }
+
+    var pressScale: CGFloat { pressPose?.scale.width ?? 1 }
+
+    func press(_ change: LoomPressScale) { (layer as? LoomViewLayer)?.play(change, backingScale: window?.backingScaleFactor ?? 1) }
+
+    func placeBeforePress(_ point: CGPoint) -> CGPoint {
+        guard let press = pressPose else { return point }
+        let middle = CGPoint(x: bounds.midX, y: bounds.midY)
+        return CGPoint(x: middle.x + (point.x - middle.x) * press.scale.width + press.offset.x, y: middle.y + (point.y - middle.y) * press.scale.height + press.offset.y)
+    }
 }
 
 public extension LoomHostView {

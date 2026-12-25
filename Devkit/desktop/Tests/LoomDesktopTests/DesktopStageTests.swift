@@ -910,6 +910,87 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(navigation.controller === root)
     }
 
+    func testAPressScalesTheWholeHostUntilItsActionRan() throws {
+        _ = try startList()
+        let source = "ZStack { Rect().fill(.accent).fillWidth().fillHeight() Media(\"slot\").frame(width: 20, height: 10) }.fillWidth().fillHeight().pressScale(0.5).onTap { emit(\"open\") }.id(\"avatar\")"
+        let rest = CGRect(x: 100, y: 200, width: 40, height: 40), slot = Slot()
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: rest, media: { _, _ in slot }, trust: .app)
+        slot.view.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+        window.root.addSubview(view)
+        settle()
+        var scales: [CGFloat] = []
+        view.onEmit = { [unowned view] _, _ in scales.append(view.pressScale) }
+        let screen = try XCTUnwrap(view.surface as? Screen), corner = CGPoint(x: 102, y: 202)
+        func press(_ kind: UInt32) { mouse(kind, Float(corner.x), Float(corner.y), 0, 1, 0) }
+        func slotWidth() -> Value? { shown("fill").last { $0["fill"] == .string("#ff0000ff") }?["width"] }
+
+        press(0)
+        press(1)
+        draw(after: 0.4)
+        XCTAssertEqual(view.pressScale, 1, "a view scales its own element unless it is told otherwise")
+        XCTAssertFalse(screen.painter.presses.isEmpty)
+        press(2)
+        settle()
+        XCTAssertTrue(screen.painter.presses.isEmpty)
+
+        view.scalesHostLayerOnPress = true
+        press(1)
+        draw(after: 0.05)
+        XCTAssertGreaterThan(view.pressScale, 0.5)
+        XCTAssertLessThan(view.pressScale, 1)
+        draw(after: 0.4)
+        XCTAssertEqual(view.shownFrame, CGRect(x: 110, y: 210, width: 20, height: 20))
+        XCTAssertEqual(slotWidth(), .double(10), "what the view hosts shrinks with it")
+        XCTAssertTrue(screen.painter.presses.isEmpty)
+        press(2)
+        settle()
+        XCTAssertEqual(scales, [1, 0.5], "a click at the edge counts, and the view is still small when its action runs")
+        XCTAssertEqual(view.shownFrame, rest)
+        XCTAssertEqual(slotWidth(), .double(20))
+
+        press(1)
+        draw(after: 0.4)
+        mouse(0, 10, 10, 1, 1, 0)
+        draw(after: 0.4)
+        XCTAssertEqual(view.shownFrame, rest, "the pointer left")
+        mouse(2, 10, 10, 0, 1, 0)
+
+        let allowed = LoomView.allowsPressScaling
+        defer { LoomView.allowsPressScaling = allowed }
+        LoomView.allowsPressScaling = false
+        for host in [true, false] {
+            view.scalesHostLayerOnPress = host
+            press(1)
+            draw(after: 0.4)
+            XCTAssertEqual(view.pressScale, 1)
+            XCTAssertTrue(screen.painter.presses.isEmpty)
+            press(2)
+        }
+        XCTAssertEqual(scales, [1, 0.5, 1, 1])
+    }
+
+    func testASwipeLeavesThePageUnderAMenuOrAQuestionAlone() throws {
+        let root = try startList()
+        try click("first", in: root.document)
+        settle()
+        let page = try XCTUnwrap(navigation.controller as? Page), screen = try XCTUnwrap(page.document.surface as? Screen)
+        func swipe() {
+            for dx in [5, 120, 120] as [Float] { scroll(200, 300, dx, 0, true); draw(after: 0.05) }
+            _ = stage.endScroll(.ended)
+            settle()
+        }
+        XCTAssertTrue(screen.showMenu([.record(["title": .string("Copy")])]) { _ in })
+        swipe()
+        XCTAssertTrue(navigation.controller === page, "a menu of the document")
+        stage.screen.hostMenu?.finish(nil)
+        XCTAssertTrue(screen.confirm([.string("Delete?"), .string("It can't be undone.")]) { _ in })
+        swipe()
+        XCTAssertTrue(navigation.controller === page, "a question")
+        stage.screen.confirmation?.finish(nil)
+        swipe()
+        XCTAssertTrue(navigation.controller === root)
+    }
+
     private func shown(_ key: String) -> [LoomRecord] {
         guard case let .list(items)? = stage.screen.runtime.value(of: "views") else { return [] }
         return items.compactMap { item in

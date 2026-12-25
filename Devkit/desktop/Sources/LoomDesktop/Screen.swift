@@ -978,6 +978,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     #if LOOM_PORTABLE
+    private var allowsPressScaling: Bool { LoomView.allowsPressScaling }
+    private func beforePress(_ p: CGPoint) -> CGPoint { hostingView?.placeBeforePress(p) ?? p }
     private var hostRow: Element? { hostingView?.accessibilityRow }
     private var hostLeavesOut: (Element) -> Bool { hostingView?.leavesOutAccessibilityRow() ?? { _ in false } }
     private func hostShows(_ e: Element) -> Bool { hostingView?.prepareAccessibilityRowAction(e) != false }
@@ -990,6 +992,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         hostingView.flatMap { $0.windowPointerHit(e, in: $0.window, at: $0.convert(p, to: nil))?.local }
     }
     #else
+    private var allowsPressScaling: Bool { true }
+    private var pressedHost: PressedHost? { nil }
+    private func beforePress(_ p: CGPoint) -> CGPoint { p }
     private var hostRow: Element? { nil }
     private var hostLeavesOut: (Element) -> Bool { { _ in false } }
     private func hostShows(_ e: Element) -> Bool { true }
@@ -1291,7 +1296,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             point.x += layoutOriginAtPaint.x - origin.x
             point.y += layoutOriginAtPaint.y - origin.y
         }
-        return placement.inverse?.apply(parent?.placement.apply(point) ?? point) ?? p
+        return beforePress(placement.inverse?.apply(parent?.placement.apply(point) ?? point) ?? p)
     }
 
     private func preparePress(at p: CGPoint, button: UInt32) -> Bool {
@@ -2029,7 +2034,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if e.kind == .segments, !e.style.disabled, let at = self.local(p, in: e) { painter.holdTitles(e, at: at) }
         if !selectingText, pressedLink == nil {
-            painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion)
+            painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion, allowed: allowsPressScaling, on: pressedHost)
             painter.ripples.begin(e, at: self.local(p, in: e) ?? local, time: clock.now)
             if painter.pressed === e { pressGlass(e, p) }
         }
@@ -2058,8 +2063,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return hover(p)
         }
         painter.bar.isFrozen = false
+        let releasesAfterActivation = button == 0 && painter.presses.target.map { LoomPressFeedback.releasesAfterActivation($0, allowed: allowsPressScaling, scalesHost: pressedHost != nil) } == true
+        defer { if releasesAfterActivation { endPress() } }
         if button == 0, painter.presses.target != nil || painter.ripples.target != nil {
-            endPress()
+            if !releasesAfterActivation { endPress() }
             loom_host_redraw()
         }
         if let menu = painter.hostMenu {
