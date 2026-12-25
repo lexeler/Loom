@@ -29,6 +29,7 @@ final class PageSections {
 
     var selected: Int { min(spec?.selected ?? 0, screens.count - 1) }
     var screen: Screen? { screens[selected] }
+    private var shownCount: Int { min(screens.count, spec?.titles.count ?? 0) }
 
     private func slot(_ key: String) -> Value? { content.meta(key)?.asString.flatMap { content.runtime.value(of: $0) } }
 
@@ -42,7 +43,7 @@ final class PageSections {
     func update() { spec = LoomSectionsSpec.parse(slot("sections")) ?? spec }
 
     func select(_ index: Int) {
-        guard let name = content.meta("sections")?.asString, spec != nil, screens.indices.contains(index), index != selected else { return }
+        guard let name = content.meta("sections")?.asString, (0..<shownCount).contains(index), index != selected else { return }
         content.runtime.set(name, LoomSectionsSpec.selecting(index, in: content.runtime.value(of: name)))
         update()
         content.send("section", [.int(index)])
@@ -51,7 +52,7 @@ final class PageSections {
 
     func selectNext() -> Bool {
         guard spec != nil else { return false }
-        select((selected + 1) % screens.count)
+        select((selected + 1) % shownCount)
         return true
     }
 
@@ -90,7 +91,7 @@ final class PageSections {
         guard let spec else { return nil }
         let height = max(0, size.height - bottom)
         var scrolled = false
-        let pages: [Value] = screens.indices.map { index in
+        let pages: [Value] = (0..<shownCount).map { index in
             if isLaidOut(index, drawn: drawn) {
                 let list = screens[index]?.fitList(in: CGSize(width: size.width, height: height), inset: PageBar.inset, scale: scale, time: time).list
                 tops[index] = list == nil ? PageBar.height : 0

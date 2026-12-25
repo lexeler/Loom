@@ -273,6 +273,20 @@ final class PageSectionsTests: XCTestCase {
         XCTAssertEqual(calls(try sections(late).screens[0]), [.string("appear")])
     }
 
+    func testADocumentWithoutATitleIsNotReached() throws {
+        let page = try open(titles: #"["One", "Two"]"#)
+        try press("tab")
+        try press("tab")
+        XCTAssertEqual(slot(page), 0)
+        XCTAssertEqual(calls(page.content), [.int(1), .int(0)])
+        try press("tab")
+        for _ in 0..<6 { pan(-50) }
+        lift()
+        XCTAssertEqual(slot(page), 1)
+        XCTAssertEqual(calls(page.content), [.int(1), .int(0), .int(1)])
+        XCTAssertEqual(calls(try sections(page).screens[2]), [])
+    }
+
     func testManyTitlesScrollBetweenTheButtons() throws {
         let names = (0..<30).map { "\"Section \($0)\"" }.joined(separator: ", "), screens = (0..<30).map { "[\"screen\": \"list\", \"name\": \"\($0)\"]" }.joined(separator: ", ")
         let page = try open(titles: "[\(names)]", screens: "[\(screens)]", more: "meta done = \"Done\"\non done() { calls = calls + [\"done\"] }\non go(index) { tabs.selected = index }")
