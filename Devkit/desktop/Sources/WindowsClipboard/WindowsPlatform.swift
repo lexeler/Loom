@@ -4,6 +4,7 @@ import Foundation
 import HostInput
 #if os(Windows)
 import IsolatedProcess
+import WinSDK
 #endif
 import PlatformServices
 import PlatformWindows
@@ -177,7 +178,12 @@ public final class WindowsPlatform: PlatformServicing {
     public static func drain() {
         drained = false
         DispatchQueue.main.async { drained = true }
-        for _ in 0..<16 where !drained { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+        var message = MSG(), quit: WPARAM?
+        for _ in 0..<16 where !drained {
+            if PeekMessageW(&message, nil, UINT(WM_QUIT), UINT(WM_QUIT), UINT(PM_REMOVE)) { quit = message.wParam }
+            _ = RunLoop.main.run(mode: .default, before: .distantPast)
+        }
+        if let quit { PostQuitMessage(Int32(truncatingIfNeeded: quit)) }
         if !drained { loom_host_signal() }
     }
 

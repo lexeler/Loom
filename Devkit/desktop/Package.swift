@@ -51,7 +51,7 @@ let package = Package(
         .target(name: "WindowsClipboard", dependencies: ["CLoomHost"]),
         .testTarget(name: "WindowsClipboardTests", dependencies: ["WindowsClipboard"], linkerSettings: secondTestLink),
         .testTarget(name: "SurfaceLifecycleTests", dependencies: ["CLoomHost"], linkerSettings: secondTestLink),
-        .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop", documentHost, .product(name: "LoomWireBytes", package: "Loom"), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows]))], exclude: ["CheckScreens"], swiftSettings: capture, linkerSettings: hostLink),
+        .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop", documentHost, .product(name: "LoomTools", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomWireBytes", package: "Loom"), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows]))], exclude: ["CheckScreens"], swiftSettings: capture, linkerSettings: hostLink),
         .executableTarget(name: "LoomDesktopMain", dependencies: ["LoomDesktop"], linkerSettings: rpaths),
         .target(
             name: "LoomDesktop",

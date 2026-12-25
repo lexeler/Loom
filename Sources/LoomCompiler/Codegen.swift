@@ -9,6 +9,11 @@ public enum LoomCompiler {
                             resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings, includesSourceMap: false).document
     }
 
+    public static func compile(_ source: String, prelude: String? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
+        try compileDocument(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
+                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, performanceChecks: performanceChecks, warnings: warnings, includesSourceMap: false).document
+    }
+
     public struct PreparedPrelude {
         fileprivate var core: PreludeParts
         fileprivate let families: PreludeFamilyIndex?
@@ -124,9 +129,9 @@ public enum LoomCompiler {
         try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: .app, resources: resources, modules: modules, sourceID: sourceID, warnings: nil, includesSourceMap: false, moduleParseCache: moduleParseCache).document
     }
 
-    package static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver?, sourceID: String? = nil, theme: LoomThemeVocabulary?, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)?) throws -> Document {
+    package static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver?, sourceID: String? = nil, theme: LoomThemeVocabulary?, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)?) throws -> Document {
         try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust,
-                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings,
+                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, performanceChecks: performanceChecks, warnings: warnings,
                             includesSourceMap: false, localizationReferences: localizationReferences).document
     }
 
@@ -140,13 +145,13 @@ public enum LoomCompiler {
                                  resources: resources, modules: modules, sourceID: sourceID, moduleParseCache: nil, warnings: warnings)
     }
 
-    package static func compileWithSourceMap(_ source: String, prelude: String?, preludeCache: PreludeCache, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver?, sourceID: String?, moduleParseCache: ModuleParseCache?, warnings: ((CompileError) -> Void)?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+    package static func compileWithSourceMap(_ source: String, prelude: String?, preludeCache: PreludeCache, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver?, sourceID: String?, moduleParseCache: ModuleParseCache?, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         try compileDocument(source, preparePrelude: { try prelude.map(preludeCache.prepare) }, libraries: libraries, trust: trust,
-                            resources: resources, modules: modules, sourceID: sourceID, warnings: warnings, includesSourceMap: true,
+                            resources: resources, modules: modules, sourceID: sourceID, performanceChecks: performanceChecks, warnings: warnings, includesSourceMap: true,
                             moduleParseCache: moduleParseCache)
     }
 
-    private static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+    private static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         guard trust == .app || source.utf8.count <= LoomRuntimeLimits.sourceBytes else {
             throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1)
         }
@@ -238,7 +243,7 @@ public enum LoomCompiler {
         if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var document: Document
         do {
-            document = try gen.run(sourceIsModule: sourceIsModule)
+            document = try gen.run(sourceIsModule: sourceIsModule, performanceChecks: performanceChecks && warnings != nil)
             try gen.work.spend(0)
         } catch where gen.work.isSpent {
             try gen.work.spend(0)
@@ -665,7 +670,7 @@ struct Codegen {
         recorder.symbols.exprs.removeAll(keepingCapacity: true)
     }
 
-    mutating func run(sourceIsModule: Bool) throws -> Document {
+    mutating func run(sourceIsModule: Bool, performanceChecks: Bool = false) throws -> Document {
         var state: [StateSlot] = []
         let global = Scope(parent: nil)
         for (i, s) in file.state.enumerated() {
@@ -733,7 +738,9 @@ struct Codegen {
             scope.localCount = Int32(h.params.count)
             handlers.append(Handler(name: h.name, parameters: h.params.count, action: try action(h.body, scope, exclusive: h.exclusive)))
         }
-        if !dynamicRepeatWarnings.isEmpty { warnAboutEagerRepeats(root, written: Codegen.writtenSlots(actions)) }
+        if performanceChecks {
+            warnAboutCheckedRows(root, written: dynamicRepeatWarnings.isEmpty ? [] : Codegen.writtenSlots(actions), state: state, sources: sources)
+        } else if !dynamicRepeatWarnings.isEmpty { warnAboutEagerRepeats(root, written: Codegen.writtenSlots(actions)) }
         if !unscrolledLists.isEmpty { warnAboutUnscrolledLists(root) }
         let snapsPixels = nodes.contains { $0.props.contains { $0.key == .pixelSnap } }
         let reachable = removeUnreachableNodes(from: root)
@@ -1137,24 +1144,6 @@ struct Codegen {
             let inside = scrolled || node.kind == .scroll
             pending.append(contentsOf: node.children.map { ($0, inside) })
         }
-    }
-
-    mutating func warnAboutEagerRepeats(_ root: Int32, written: Set<Int32>) {
-        var pending: [(Int32, NodeKind?)] = [(root, nil)]
-        var warned: Set<String> = [], effects: [(node: Int32, message: String)] = []
-        while let (index, parent) = pending.popLast() {
-            let node = nodes[Int(index)]
-            if let warning = dynamicRepeatWarnings[index], constantRepeatSlots[index].map(written.contains) ?? true {
-                if parent == .list || parent == .hlist {
-                    effects += rowEffects(in: node.children.array)
-                } else if warned.insert("\(warning.file ?? ""):\(warning.line):\(warning.column)").inserted {
-                    warnings.append(warning)
-                }
-            }
-            let container = node.kind.isTransparent ? parent : node.kind
-            pending.append(contentsOf: node.children.reversed().map { ($0, container) })
-        }
-        warnAboutRowEffects(effects)
     }
 
     func hasStaticRepeatBound(_ items: ExprAST) -> Bool {

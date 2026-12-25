@@ -3,6 +3,37 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
+public extension LoomHostView {
+    var enclosingScrollView: ScrollView? {
+        var parent = superview
+        while let view = parent {
+            if let scroll = view as? ScrollView { return scroll }
+            parent = view.superview
+        }
+        return nil
+    }
+
+    @discardableResult
+    func scrollToVisible(_ rect: CGRect) -> Bool {
+        guard let scroll = enclosingScrollView, let document = scroll.documentView, isDescendant(of: document),
+              !rect.isNull, !rect.isInfinite else { return false }
+        let clip = scroll.contentView
+        let target = convert(rect, to: clip)
+        guard target.minX.isFinite, target.maxX.isFinite, target.minY.isFinite, target.maxY.isFinite else { return false }
+        func shift(_ leading: CGFloat, _ trailing: CGFloat) -> CGFloat {
+            if leading > 0 && trailing > 0 { return min(leading, trailing) }
+            if leading < 0 && trailing < 0 { return max(leading, trailing) }
+            return 0
+        }
+        let before = scroll.offset
+        let dx = shift(target.minX, target.maxX - clip.bounds.width)
+        let dy = shift(target.minY, target.maxY - clip.bounds.height)
+        guard dx != 0 || dy != 0 else { return false }
+        scroll.offset = CGPoint(x: before.x + dx, y: before.y + dy)
+        return scroll.offset != before
+    }
+}
+
 open class ScrollView: LoomHostView {
     public enum Elasticity { case automatic, none, allowed }
 

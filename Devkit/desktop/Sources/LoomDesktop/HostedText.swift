@@ -104,18 +104,31 @@ extension Painter {
 import LoomUI
 
 final class LabelShaper: LoomTextShaper {
+    private static let pictureKey = "LoomDesktop.LabelShaper.picture"
     private let shaper = HostTextShaper()
     private let estimate = LoomEstimatedTextShaper()
     private let palette: Palette
 
     init(_ palette: Palette) { self.palette = palette }
 
+    static func pictureLayout(_ label: LoomCoreTextBackend.Label, using shaper: HostTextShaper) -> LoomHostTextLayout? {
+        let dictionary = Thread.isMainThread ? nil : Thread.current.threadDictionary
+        let previous = dictionary?[pictureKey]
+        dictionary?[pictureKey] = shaper
+        defer { dictionary?[pictureKey] = previous }
+        return label.layout(width: .greatestFiniteMagnitude)
+    }
+
+    private var current: HostTextShaper? {
+        Thread.isMainThread ? shaper : Thread.current.threadDictionary[Self.pictureKey] as? HostTextShaper
+    }
+
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        guard Thread.isMainThread else { return estimate.clusters(of: text, style: style) }
+        guard let shaper = current else { return estimate.clusters(of: text, style: style) }
         return shaper.clusters(of: text, style: shaper.style(palette.face(FontSpec(style.font)), italic: style.font.face.isItalic, kern: Double(style.kern)))
     }
 
-    func lineBreaks(in text: String) -> [Int]? { Thread.isMainThread ? shaper.lineBreaks(in: text) : nil }
+    func lineBreaks(in text: String) -> [Int]? { current?.lineBreaks(in: text) }
 
     func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? {
         let face = palette.face(FontSpec(font))

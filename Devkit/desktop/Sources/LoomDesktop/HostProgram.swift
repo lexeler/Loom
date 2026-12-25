@@ -32,6 +32,7 @@ public final class LoomHostProgram {
     public init(_ arguments: [String], size: CGSize) throws {
         if let unknown = arguments.first(where: { $0.hasPrefix("--") && !Self.arguments.contains($0) }) { throw Failure("unknown option \(unknown)") }
         options = try Options(arguments, opensScreen: false)
+        ZoneData.install()
         self.size = options.size ?? size
         #if os(Windows)
         SystemTimeZone.use()

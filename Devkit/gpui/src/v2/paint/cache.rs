@@ -48,6 +48,9 @@ pub(in crate::v2) type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fast>>;
 #[cfg(has_paths)]
 type Stroke = (Rc<[u8]>, crate::paths::Outline, bool);
 
+#[cfg(has_paths)]
+type Shape = ([f32; 6], Vec<u8>, Rc<[u8]>, Option<gpui::Path>);
+
 struct FrameUse {
     used: bool,
     has_gradient: bool,
@@ -189,6 +192,8 @@ pub(in crate::v2) struct Cache {
     // and style without color. Entries own their commands as well.
     #[cfg(has_paths)]
     strokes: Map<Vec<u8>, Stroke>,
+    #[cfg(has_paths)]
+    last_shape: Option<Shape>,
     #[cfg(has_paths)]
     trimmed: crate::paths::Trimmed,
     outlines: Map<Vec<u8>, (Rc<slice::Outline>, bool)>,
@@ -455,6 +460,7 @@ impl Cache {
         #[cfg(has_paths)]
         {
             self.strokes.retain(|_, (_, _, used)| std::mem::take(used));
+            self.last_shape = None;
             self.trimmed = None;
             self.paths.retain(|_, (_, _, used)| std::mem::take(used));
             if self.paths.len() > PATH_LIMIT {
@@ -963,6 +969,31 @@ impl Cache {
         }
         let key = key.clone();
         let style = &item.p[16..];
+        let path = self
+            .shape(commands, style, affine)?
+            .map(|shape| crate::paths::paint(shape, word(style, 4), mask));
+        self.paths
+            .insert(key, (commands.clone(), path.clone(), true));
+        Ok(path)
+    }
+
+    #[cfg(has_paths)]
+    fn shape(
+        &mut self,
+        commands: &Rc<[u8]>,
+        style: &[u8],
+        affine: [f32; 6],
+    ) -> Result<Option<gpui::Path>> {
+        if let Some((last_affine, last_style, last_commands, shape)) = &self.last_shape
+            && last_affine.map(f32::to_bits) == affine.map(f32::to_bits)
+            && (&last_style[..4], &last_style[8..]) == (&style[..4], &style[8..])
+            && **last_commands == **commands
+        {
+            return Ok(shape.clone());
+        }
+        let (_, mut last_style, _, _) = self.last_shape.take().unwrap_or_default();
+        last_style.clear();
+        last_style.extend_from_slice(style);
         // The cut of a trimmed stroke usually changes in every frame.
         let whole = (word(style, 28), word(style, 32)) == (0, 1f32.to_bits());
         let outline = if word(style, 0) == 1 && whole {
@@ -970,17 +1001,14 @@ impl Cache {
         } else {
             crate::paths::outline(commands, style, affine, &mut self.trimmed)
         };
-        let path = outline
+        let shape = outline
             .and_then(|outline| match outline {
-                Some(outline) => {
-                    crate::paths::build(outline, word(style, 4), affine, mask).map(Some)
-                }
+                Some(outline) => crate::paths::shape(outline, affine).map(Some),
                 None => Some(None),
             })
             .context("path paint failed")?;
-        self.paths
-            .insert(key, (commands.clone(), path.clone(), true));
-        Ok(path)
+        self.last_shape = Some((affine, last_style, commands.clone(), shape.clone()));
+        Ok(shape)
     }
 
     /// Returns the outline of a stroke, made again only when its commands,
@@ -1368,6 +1396,93 @@ mod tests {
         cache.finish();
         cache.finish();
         assert!(cache.strokes.is_empty() && cache.paths.is_empty());
+    }
+
+    #[test]
+    #[cfg(has_paths)]
+    fn a_copy_of_a_path_in_another_color_or_clip_shares_its_shape() {
+        let bars = |count: u32| -> Rc<[u8]> {
+            let bar = |i: u32| {
+                let (x, half) = (2. + i as f32 * 3.4, 1. + (i * 7 % 11) as f32);
+                [
+                    (0u32, x, 12. - half),
+                    (1, x + 1.5, 12. - half),
+                    (1, x + 1.5, 12. + half),
+                    (1, x, 12. + half),
+                    (4, 0., 0.),
+                ]
+                .map(|(verb, x, y)| [verb, x.to_bits(), y.to_bits(), 0, 0, 0, 0])
+            };
+            (0..count)
+                .flat_map(bar)
+                .flatten()
+                .flat_map(u32::to_le_bytes)
+                .collect()
+        };
+        let draw = |cache: &mut Cache,
+                    commands: &Rc<[u8]>,
+                    [x, y, right]: [f32; 3],
+                    [paint, color]: [u32; 2],
+                    width: f32| {
+            let mut style = [0; 60];
+            for (at, value) in [
+                (16, paint),
+                (20, color),
+                (24, width.to_bits()),
+                (28, 1),
+                (40, 10f32.to_bits()),
+                (48, 1f32.to_bits()),
+            ] {
+                style[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            let item = Record {
+                path: Some(commands),
+                ..Record::leaf(6, &style)
+            };
+            let state = State {
+                matrix: Transform::from_row(2., 0., 0., 2., x, y),
+                clip: rect(0., 0., right, 300.),
+                alpha: 1.,
+                rounded: None,
+            };
+            cache.path(&item, state).unwrap().unwrap()
+        };
+        let fresh = |commands: &Rc<[u8]>, place, paint, width| {
+            draw(&mut Cache::default(), commands, place, paint, width)
+        };
+        let mut cache = Cache::default();
+        let wave = bars(60);
+        let copy: Rc<[u8]> = wave.to_vec().into();
+        let (unplayed, played) = ([1, 0xff0000ff], [1, 0x00ff0080]);
+        for step in 0..12 {
+            let place = [10.3 + step as f32 * 0.37, 90.1 - step as f32 * 7.25, 500.];
+            let cut = [place[0], place[1], 40.5 + step as f32 * 9.];
+            let whole = draw(&mut cache, &wave, place, unplayed, 2.);
+            let colored = draw(&mut cache, &copy, place, played, 2.);
+            let clipped = draw(&mut cache, &copy, cut, played, 2.);
+            assert_eq!(whole.tiles().as_ptr(), colored.tiles().as_ptr());
+            assert_eq!(whole, fresh(&wave, place, unplayed, 2.));
+            assert_eq!(colored, fresh(&copy, place, played, 2.));
+            assert_eq!(clipped, fresh(&copy, cut, played, 2.));
+            cache.finish();
+            assert!(cache.last_shape.is_none());
+        }
+
+        let base = [33.3, 44.4, 500.];
+        let other = bars(59);
+        for (commands, place, paint, width) in [
+            (&copy, [33.3, 44.9, 500.], unplayed, 2.),
+            (&copy, base, unplayed, 3.),
+            (&copy, base, [0, 0xff0000ff], 2.),
+            (&other, base, unplayed, 2.),
+        ] {
+            let mut cache = Cache::default();
+            draw(&mut cache, &wave, base, unplayed, 2.);
+            assert_eq!(
+                draw(&mut cache, commands, place, paint, width),
+                fresh(commands, place, paint, width)
+            );
+        }
     }
 
     #[test]

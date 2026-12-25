@@ -35,6 +35,9 @@ extension Desktop {
 
 public enum LoomDesktopProgram {
     public static func run() -> Never {
+        #if os(Linux) || os(Windows)
+        ZoneData.install()
+        #endif
         #if os(Windows)
         SystemTimeZone.use()
         #endif

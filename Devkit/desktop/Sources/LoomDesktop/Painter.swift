@@ -2,6 +2,9 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomGeometry
+#if os(Linux) || os(Windows)
+import struct LoomUI.LoomInkScene
+#endif
 
 struct ShownChildren: Sequence, IteratorProtocol {
     private let painter: Painter
@@ -167,6 +170,7 @@ final class Painter {
     }
     var closingMenu: EditMenu?
     #if os(Linux) || os(Windows)
+    var inkScene: LoomInkScene?
     var leftFields: [Field] = []
     #endif
     weak var leftPress: Element?
@@ -1732,6 +1736,14 @@ final class Painter {
     }
 
     private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
+        #if os(Linux) || os(Windows)
+        if let scene = inkScene, !e.style.id.isEmpty, let label = scene.labels[e.style.id] {
+            let color = scene.theme.color(e.effectiveForeground, default: "text")
+            guard let layout = LabelShaper.pictureLayout(label.replacingForeground(color), using: type.shaper) else { return }
+            let text = HostedText(layout, generation: 0, palette: palette)
+            return draw(text, at: .zero, ink: palette.ink(e.effectiveForeground, "text"), c)
+        }
+        #endif
         if let hosted = type.hosted(e) {
             drawSelection(e, c)
             return draw(hosted, e, c, inner)

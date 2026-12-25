@@ -73,6 +73,62 @@ final class PortableScrollViewTests: XCTestCase {
         XCTAssertTrue(scroll.hitTest(CGPoint(x: 40, y: 70)) === other)
     }
 
+    func testEditorRevealsTheCaretInDocumentCoordinates() {
+        document.setFrameSize(CGSize(width: 200, height: 150))
+        let wrapper = LoomHostView(frame: CGRect(x: 8, y: 17, width: 180, height: 130))
+        let editor = LoomHostView(frame: CGRect(x: 12, y: 13, width: 160, height: 115))
+        document.addSubview(wrapper)
+        wrapper.addSubview(editor)
+        XCTAssertTrue(editor.enclosingScrollView === scroll)
+        var changes = 0
+        scroll.onScroll = { changes += 1 }
+        let atEdge = CGRect(x: 8, y: 10, width: 1, height: 10)
+        XCTAssertFalse(editor.scrollToVisible(atEdge))
+        XCTAssertTrue(editor.scrollToVisible(atEdge.offsetBy(dx: 0, dy: 1)))
+        XCTAssertEqual(scroll.offset, CGPoint(x: 0, y: 1))
+        let last = CGRect(x: 100, y: 95, width: 2, height: 18)
+        XCTAssertTrue(editor.scrollToVisible(last))
+        XCTAssertEqual(scroll.offset, CGPoint(x: 22, y: 93))
+        XCTAssertFalse(editor.scrollToVisible(last))
+        XCTAssertTrue(editor.scrollToVisible(CGRect(x: 0, y: 0, width: 0, height: 12)))
+        XCTAssertEqual(scroll.offset, CGPoint(x: 20, y: 30))
+        XCTAssertEqual(changes, 3)
+    }
+
+    func testASelectionLargerThanTheClipDoesNotJumpBetweenItsEdges() {
+        scroll.offset.y = 30
+        XCTAssertFalse(document.scrollToVisible(CGRect(x: 0, y: 15, width: 90, height: 90)))
+        XCTAssertTrue(document.scrollToVisible(CGRect(x: 0, y: 45, width: 90, height: 65)))
+        XCTAssertEqual(scroll.offset.y, 45)
+        XCTAssertTrue(document.scrollToVisible(CGRect(x: 0, y: 0, width: 90, height: 70)))
+        XCTAssertEqual(scroll.offset.y, 20)
+    }
+
+    func testOnlyTheNearestDocumentScrollsAndOnlyWhileAttached() {
+        let inner = ScrollView(frame: CGRect(x: 10, y: 20, width: 80, height: 30))
+        let editor = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 90))
+        document.addSubview(inner)
+        inner.documentView = editor
+        XCTAssertTrue(inner.enclosingScrollView === scroll)
+        XCTAssertTrue(editor.enclosingScrollView === inner)
+        let tail = CGRect(x: 0, y: 87, width: 1, height: 12)
+        XCTAssertTrue(editor.scrollToVisible(tail))
+        XCTAssertEqual(inner.offset.y, 60)
+        XCTAssertFalse(editor.scrollToVisible(tail))
+        XCTAssertEqual(scroll.offset, .zero)
+        editor.removeFromSuperview()
+        XCTAssertNil(editor.enclosingScrollView)
+        XCTAssertFalse(editor.scrollToVisible(tail))
+    }
+
+    func testInvalidGeometryLeavesTheScrollPositionAlone() {
+        scroll.offset.y = 40
+        for rect in [CGRect.null, .infinite, CGRect(x: CGFloat.nan, y: 96, width: 1, height: 8)] {
+            XCTAssertFalse(document.scrollToVisible(rect))
+            XCTAssertEqual(scroll.offset.y, 40)
+        }
+    }
+
     func testDustCoversOnlyTheWords() throws {
         let layer = SpoilerDust.make(), size = CGRect(x: 0, y: 0, width: 60, height: 20)
         SpoilerDust.update(layer, rect: size, color: .black, wordRects: [CGRect(x: 40, y: 0, width: 20, height: 20)], birthRate: 10)
