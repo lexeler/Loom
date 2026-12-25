@@ -1,11 +1,26 @@
 import LoomCore
 
+/// A repair that a check is certain about: the text `old` at UTF-16 `offset` of the document (or of the file named by
+/// `CompileError.file`) becomes `new`. `loomc check --fix` writes it only when `old` is still there.
+public struct CompileFix: Equatable {
+    public let offset: Int
+    public let old: String
+    public let new: String
+
+    public init(offset: Int, old: String, new: String) {
+        self.offset = offset
+        self.old = old
+        self.new = new
+    }
+}
+
 public struct CompileError: Error, CustomStringConvertible {
     public let message: String
     public let line: Int
     public let column: Int
     public var file: String? = nil
     public var strict = false
+    public var fix: CompileFix? = nil
     var isLocated = false
     package internal(set) var isViewlessModule = false
     public var description: String { "\(line):\(column): \(message)" }

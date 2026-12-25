@@ -42,7 +42,7 @@ public struct LoomPortableCommandLine {
         return """
         usage:
           \(command) input.loom [-o output.loomb] \(flags) [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--dump] [--skip-modules]
-          \(command) check [screen|file|dir] [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--trust untrusted|user|app] [--json]
+          \(command) check [screen|file|dir] [--fix] [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--trust untrusted|user|app] [--json]
           \(command) contract-test [component] [--profile <dir>] [--contracts <file.json>] [--prelude <file.loom>] [--reference <file.loom>] [--json]
           \(command) graph <screen|component|lib.fn> [--offset n] [--limit n] [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--trust untrusted|user|app] [--json]
           \(command) diff <before.json> <after.json> [--points n] [--color n] [--json]
@@ -419,7 +419,9 @@ public struct LoomPortableCommandLine {
         }
     }
 
-    private static func runCheck(_ arguments: [String], host: LoomHostProfile, command: String, currentDirectory: URL) -> Result {
+    private static func runCheck(_ allArguments: [String], host: LoomHostProfile, command: String, currentDirectory: URL) -> Result {
+        let fix = allArguments.contains("--fix")
+        let arguments = allArguments.filter { $0 != "--fix" }
         let wantsJSON = arguments.contains("--json")
         do {
             let parsed = try parseSubcommand(
@@ -441,7 +443,8 @@ public struct LoomPortableCommandLine {
                 currentDirectory: currentDirectory,
                 profile: env.profile,
                 libraries: env.libraries,
-                trust: env.trust
+                trust: env.trust,
+                fix: fix
             )
             if wantsJSON {
                 return Result(exitCode: report.ok ? 0 : 1, stdout: String(decoding: report.json, as: UTF8.self) + "\n")

@@ -9,13 +9,16 @@ public struct LoomCheckIssue: Equatable {
     public let column: Int?
     public let severity: String
     public let message: String
+    /// The repair that `check --fix` writes, when the check is certain about one.
+    public let fix: CompileFix?
 
-    public init(file: String, line: Int? = nil, column: Int? = nil, severity: String, message: String) {
+    public init(file: String, line: Int? = nil, column: Int? = nil, severity: String, message: String, fix: CompileFix? = nil) {
         self.file = file
         self.line = line
         self.column = column
         self.severity = severity
         self.message = message
+        self.fix = fix
     }
 
     public var formattedLine: String {
@@ -27,6 +30,7 @@ public struct LoomCheckIssue: Equatable {
         var dict: [String: Any] = ["file": file, "severity": severity, "message": message]
         if let line { dict["line"] = line }
         if let column { dict["column"] = column }
+        if let fix { dict["fix"] = ["offset": fix.offset, "old": fix.old, "new": fix.new] as [String: Any] }
         return dict
     }
 }
@@ -44,11 +48,14 @@ public struct LoomCheckReport {
     public let costLimits: [String: [String: Double]]
     public let costLimitSources: [String: String]
     public let costRegressions: [String: [String]]
+    /// `file:line:column` of every place that `--fix` has repaired.
+    public internal(set) var fixed: [String] = []
 
     public var ok: Bool { errors == 0 }
 
     public var payload: [String: Any] {
         var result: [String: Any] = ["files": files, "checked": checked, "nodes": nodes, "issues": issues.map(\.dictionary)]
+        if !fixed.isEmpty { result["fixed"] = fixed }
         if costs.count == 1, let file = costs.keys.first {
             result["cost"] = costs[file]?.dictionary(withTop: true)
             result["costLimit"] = costLimits[file]
@@ -293,6 +300,7 @@ public enum LoomPortableCheck {
         return document
     }
 
+    /// `fix: true` writes every repair that a check is certain about, then checks again and reports what is left.
     public static func check(
         path: URL?,
         root: URL?,
@@ -302,7 +310,27 @@ public enum LoomPortableCheck {
         registry providedRegistry: LoomLibraries? = nil,
         trust: LoomTrust = .app,
         strings providedStrings: [String: String]? = nil,
-        theme: LoomThemeVocabulary? = nil
+        theme: LoomThemeVocabulary? = nil,
+        fix: Bool = false
+    ) throws -> LoomCheckReport {
+        func once() throws -> LoomCheckReport {
+            try checkOnce(path: path, root: root, currentDirectory: currentDirectory, profile: profile, libraries: libraries,
+                          registry: providedRegistry, trust: trust, strings: providedStrings, theme: theme)
+        }
+        let report = try once()
+        return fix ? try LoomCheckFix.apply(to: report, checkAgain: once) : report
+    }
+
+    private static func checkOnce(
+        path: URL?,
+        root: URL?,
+        currentDirectory: URL,
+        profile: LoomHostProfile,
+        libraries: [LoomLibrary],
+        registry providedRegistry: LoomLibraries?,
+        trust: LoomTrust,
+        strings providedStrings: [String: String]?,
+        theme: LoomThemeVocabulary?
     ) throws -> LoomCheckReport {
         let files = try checkFiles(path, root: root, currentDirectory: currentDirectory)
         let baseRegistry = providedRegistry ?? buildRegistry(profile: profile, libraries: libraries)
@@ -391,7 +419,7 @@ public enum LoomPortableCheck {
                     do {
                         let registry = try fixtureRegistry(for: file, base: baseRegistry)
                         let doc = try compileScreen(file, registry: registry, localizationReferences: strings.isEmpty ? nil : checkLocalization) { warning in
-                            issues.append(LoomCheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message))
+                            issues.append(LoomCheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message, fix: warning.fix))
                         }
                         previousScreen = (file.standardizedFile, doc)
                         nodes += doc.nodes.count

@@ -163,7 +163,7 @@ extension Codegen {
         }
         for index in built.timelines {
             let timeline = timelines[index], node = places[Int(timeline.node - start)]
-            if node != unused { timelines.append(TimelinePlace(node: node, source: timeline.source)) }
+            if node != unused { timelines.append(TimelinePlace(node: node, source: timeline.source, isRepairable: timeline.isRepairable)) }
         }
         expansions += built.expansions
         return built.roots.map { places[Int($0 - start)] }

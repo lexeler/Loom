@@ -158,4 +158,33 @@ final class TimelineEndLintTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(timelines, 6)
     }
+
+    func testTheWarningCarriesTheRepairOnlyWhereItIsCertain() throws {
+        func fix(_ modifiers: String) throws -> CompileFix? {
+            let source = view(modifiers)
+            let found = try XCTUnwrap(try warnings(source).first)
+            if let fix = found.fix {
+                let units = Array(source.utf16)
+                XCTAssertEqual(String(decoding: units[fix.offset..<fix.offset + fix.old.utf16.count], as: UTF16.self), fix.old, "the place is the one of the old text")
+            }
+            return found.fix
+        }
+        XCTAssertEqual(try fix(".keyframes(opacity: [1, 0], duration: 0.2)")?.new, "opacity(0).keyframes")
+        XCTAssertEqual(try fix(".keyframes(opacity: [1, 0], scale: [1, 0.5], duration: 0.2)")?.new, "opacity(0).scale(0.5).keyframes")
+        XCTAssertEqual(try fix(".keyframes(x: [0, 24], duration: 0.2)")?.new, "offset(x: 24).keyframes")
+        XCTAssertEqual(try fix(".keyframes(opacity: [1, -0.4], duration: 0.2)")?.new, "opacity(0).keyframes")
+        XCTAssertNil(try fix(".opacity(0.5).keyframes(opacity: [1, 0], duration: 0.2)"), "the view has an opacity already")
+        XCTAssertNil(try fix(".offset(y: 3).keyframes(x: [0, 24], duration: 0.2)"), "the view has an offset already")
+        XCTAssertNil(try fix(".keyframes(opacity: on ? [1, 0] : [], duration: 0.2)"), "the end depends on a condition")
+        XCTAssertNil(try fix(".keyframes(opacity: [1, 0], x: on ? [0, 24] : [], duration: 0.2)"), "one of two tracks is not certain")
+    }
+
+    func testTheRepairOfAComponentOrALoopIsLeftToThePerson() throws {
+        let component = try warnings("component Ghost(t) { Text(t).keyframes(opacity: [1, 0], duration: 0.2) }\nVStack { Ghost(t: \"a\"); Ghost(t: \"b\") }")
+        XCTAssertEqual(component.map(\.line), [1])
+        XCTAssertNil(component.first?.fix)
+        let loop = try warnings("state rows = [1, 2]\nVStack { for r in rows { Text(\"a\").keyframes(opacity: [1, 0], duration: 0.2) } }")
+        XCTAssertEqual(loop.count, 1)
+        XCTAssertEqual(loop.first?.fix?.new, "opacity(0).keyframes")
+    }
 }

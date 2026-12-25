@@ -18,7 +18,7 @@ public struct LoomDeveloperCommand {
     public static func usage(_ program: String = "loomc") -> String {
         """
     \(program) new <screen|component|plugin> [name]
-    \(program) check [screen|file|dir]
+    \(program) check [screen|file|dir] [--fix]   --fix writes the repairs that a check is certain about
     \(program) test <file|dir|screen> [--filter text] [--scenario name]
     \(program) shot <screen> [--scenario name] [--dark] [--rtl] <out.png>
     \(program) shot <screen> --all <dir> [--rtl]  every scenario of the mock file, light and dark, into <dir>
@@ -78,10 +78,12 @@ public struct LoomDeveloperCommand {
         var libraryPaths: [String] = []
         var dark = false
         var rightToLeft = false
+        var fixes = false
         var args = input.dropFirst()
         while let arg = args.popFirst() {
             if arg == "--dark", command == "shot" { dark = true; continue }
             if arg == "--rtl", command == "shot" { rightToLeft = true; continue }
+            if arg == "--fix", command == "check" { fixes = true; continue }
             if arg == "--repo" || allowed.contains(arg) {
                 guard values[arg] == nil, let value = args.popFirst(), !value.hasPrefix("--") else {
                     throw LoomToolError("\(arg) requires one value")
@@ -140,7 +142,7 @@ public struct LoomDeveloperCommand {
         case "check":
             try require(0...1)
             let path = try positionals.first.map(screen)
-            return try runCheck(path, root: root, tools: tools)
+            return try runCheck(path, root: root, tools: tools, fix: fixes)
         case "test":
             try require(1...1)
             let report = try tools.test(screen(positionals[0]), filter: values["--filter"], scenario: scenario)
@@ -314,7 +316,7 @@ public struct LoomDeveloperCommand {
         LoomHostProfile.current.tooling.repositoryRoot(from: currentDirectory)
     }
 
-    private func runCheck(_ path: URL?, root: URL?, tools: LoomDeveloperTools) throws -> Result {
+    private func runCheck(_ path: URL?, root: URL?, tools: LoomDeveloperTools, fix: Bool) throws -> Result {
         let report = try LoomPortableCheck.check(
             path: path,
             root: root,
@@ -323,7 +325,8 @@ public struct LoomDeveloperCommand {
             registry: tools.registry,
             trust: tools.trust,
             strings: tools.strings,
-            theme: tools.themeVocabulary
+            theme: tools.themeVocabulary,
+            fix: fix
         )
         return Result(ok: report.ok, message: report.message, payload: report.payload)
     }

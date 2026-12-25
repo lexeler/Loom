@@ -284,6 +284,8 @@ If the keyframes run only at times, use their condition: `.opacity(leaving ? 0 :
 
 `loomc check` warns about `opacity`, `scale`, `x`, `y`, `rotation` and `blur` tracks that end more than a little away from the view's own value (a rotation by full turns ends where it began). It reports only what it can prove. There is no warning for a last frame or an own value that is computed, for `repeat: true`, `scrub`, `offset` or `settle`, for a view that is or may be hidden, for one inside a view that fades, and for one that shows nothing, such as an empty view whose keyframes a host plays on its own layer.
 
+`loomc check --fix` adds the modifier when it is certain: the keyframes stand in the document itself (not in a component), the view has no value of its own for the track yet, and the end is a number. `Text("Saved").keyframes(opacity: [1, 0], duration: 0.2)` becomes `Text("Saved").opacity(0).keyframes(opacity: [1, 0], duration: 0.2)`. Keyframes in a component, with a condition or on a view that already has the modifier are only reported.
+
 ### speed, timeOffset, beginTime
 
 `speed(s)`, `timeOffset(t)` and `beginTime(t)` set the view's animation clock: `speed(0)` freezes it, `timeOffset` moves it, `beginTime` holds its animations for `t` seconds.
