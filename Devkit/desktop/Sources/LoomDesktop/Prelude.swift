@@ -14,6 +14,7 @@ struct Prelude {
     let source: Source
     var text: String { source.text }
     let libraries: LoomLibraries
+    let withoutDialogs: LoomLibraries
     let nativeControls: Set<NodeKind>
 
     private var inputs: [String] = []
@@ -46,6 +47,7 @@ struct Prelude {
         guard let file else {
             source = .none
             libraries = .standard
+            withoutDialogs = .standard
             nativeControls = []
             return
         }
@@ -72,7 +74,8 @@ struct Prelude {
         let whole = families.isEmpty || LoomPreludeBundle(core) != nil ? core
             : LoomPreludeBundle(core: core + "\n" + (try Self.forwarding(contracts)), families: families).text
         source = Source(Self.expand(whole))
-        libraries = try Self.registry(declarations)
+        withoutDialogs = try Self.registry(declarations)
+        libraries = declarations == nil ? withoutDialogs : Self.withDialogs(withoutDialogs)
         nativeControls = declarations != nil ? [.textField] : []
     }
 
@@ -201,6 +204,11 @@ struct Prelude {
         if registry.function("ui.pass", kind: .action) != nil {
             registry.implementAction("ui.pass") { _, call in (call.renderer as? Screen)?.passEvent() }
         }
+        return registry
+    }
+
+    private static func withDialogs(_ libraries: LoomLibraries) -> LoomLibraries {
+        let registry = LoomLibraries().merged(with: libraries)
         Screen.implementMenu(in: registry)
         Screen.implementConfirm(in: registry)
         if registry.function("ui.focus", kind: .action) != nil {
