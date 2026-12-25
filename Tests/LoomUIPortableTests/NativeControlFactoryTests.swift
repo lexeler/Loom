@@ -81,6 +81,28 @@ final class NativeControlFactoryTests: XCTestCase {
         XCTAssertEqual(made.count, 1)
     }
 
+    func testAHostedViewStandsInsideThePaddingWhereTheMacTakesItOff() throws {
+        let slot = LoomHostView(frame: .zero)
+        let view = try show("""
+        state name = ""
+        state tab = 0
+        state on = false
+        VStack(spacing: 0) {
+            Media("video").padding(h: 20).frame(width: 200, height: 40).id("video")
+            Segments(titles: ["A", "B"], binding: $tab).padding(h: 20).frame(width: 200, height: 40).id("tabs")
+            Toggle(value: on).padding(h: 20).frame(width: 200, height: 40).id("toggle")
+            TextField("Name", text: $name).padding(h: 20).frame(width: 200, height: 40).id("name")
+        }
+        """, context(.light, [.segments, .toggle, .textField]), media: { _, _ in LoomViewSlot(slot) })
+        let controls = Dictionary(uniqueKeysWithValues: made.map { ($0.element, $0.field) }).merging(["video": slot]) { $1 }
+        for (id, inset) in [("video", 20.0), ("tabs", 20), ("toggle", 20), ("name", 0)] {
+            let element = try XCTUnwrap(view.element(id: id)), field = try XCTUnwrap(controls[id]), whole = view.absoluteFrame(element)
+            XCTAssertEqual(whole.width, 200, id)
+            XCTAssertEqual(field.frame, whole.insetBy(dx: inset, dy: 0), id)
+            XCTAssertEqual(view.rect(of: element), field.frame, id)
+        }
+    }
+
     func testTypingWritesTheBindingAndSubmittingRunsTheAction() throws {
         let view = try show(form, context())
         let input = try XCTUnwrap(made.first)

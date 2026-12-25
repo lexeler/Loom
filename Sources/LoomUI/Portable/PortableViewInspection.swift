@@ -150,7 +150,7 @@ public extension LoomView {
 
     func startSources() { runtime.activateSources() }
 
-    func absoluteFrame(_ element: Element) -> CGRect { rect(of: element) }
+    func absoluteFrame(_ element: Element) -> CGRect { hosted.posedFrame(of: element) }
 
     func renderedFrame(_ element: Element) -> CGRect { RenderedInspection.frame(element) { _ in nil } }
 

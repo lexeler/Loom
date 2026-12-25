@@ -958,7 +958,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public func element(withId id: String) -> Element? { element(id: id) }
 
-    public func rect(of element: Element) -> CGRect { hosted.posedFrame(of: element) }
+    public func rect(of element: Element) -> CGRect { hosted.posedLayerFrame(of: element) }
 
     public func takesClick(at point: CGPoint) -> Bool { hosted.takesClick(at: point) }
 
