@@ -38,12 +38,19 @@ extension Ink {
 extension Images {
     func wear(_ theme: LoomTheme) {
         isWatched = LoomImageNames.isWatched
+        func scale() -> CGFloat { max(1, theme.imageScale ?? System.backingScale) }
         wear(icons: theme.icons, pictures: theme.images.map { images in
-            { name in
-                guard let image = images(name), let pixels = LoomBitmap.packedRows(image) else { return nil }
-                return (pixels, image.width, Double(max(1, theme.imageScale ?? System.backingScale)))
+            { name in images(name).flatMap { Self.picture($0, scale()) } }
+        }, named: { name in
+            guard let image = LoomImageNames.named(name) else { return nil }
+            return image.vector.map(NamedPicture.vector) ?? image.cgImage(scale: scale()).flatMap { bitmap in
+                Self.picture(bitmap, CGFloat(bitmap.width) / max(1, image.size.width)).map { .bitmap($0) }
             }
         })
+    }
+
+    private static func picture(_ image: LoomPixelImage, _ scale: CGFloat) -> ThemePicture? {
+        LoomBitmap.packedRows(image).map { ($0, image.width, Double(scale)) }
     }
 }
 
