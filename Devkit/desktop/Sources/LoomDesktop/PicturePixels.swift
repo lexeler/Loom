@@ -8,17 +8,7 @@ final class PicturePixels: LoomPictureBackend {
     private lazy var palette = try? Palette(file: nil, name: "Day")
 
     static func show(_ image: LoomPixelImage, as id: UInt32) -> Bool {
-        var pixels: [UInt8] = []
-        pixels.reserveCapacity(image.width * image.height * 4)
-        for row in 0..<image.height {
-            for at in stride(from: row * image.bytesPerRow, to: row * image.bytesPerRow + image.width * 4, by: 4) {
-                pixels.append(image.pixels[at + 2])
-                pixels.append(image.pixels[at + 1])
-                pixels.append(image.pixels[at])
-                pixels.append(image.pixels[at + 3])
-            }
-        }
-        return loom_image_show(id, UInt32(image.width), UInt32(image.height), pixels, pixels.count)
+        loom_image_show_rows(id, UInt32(image.width), UInt32(image.height), UInt32(image.bytesPerRow), image.pixels, image.pixels.count)
     }
 
     func image(of picture: LoomVectorPicture) -> LoomPixelImage? {

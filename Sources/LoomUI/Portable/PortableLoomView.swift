@@ -56,6 +56,7 @@ public protocol LoomViewSurface: AnyObject {
     var makeSwipeIcon: LoomRevealIconFactory? { get set }
     func finishMotion(of element: Element)
     func isGliding(_ element: Element) -> Bool
+    func isScrollTouched(_ element: Element) -> Bool
     func stopGlide(of element: Element)
     func skipNextAppearances()
     func shownOpacity(of element: Element) -> Double
@@ -215,6 +216,7 @@ public extension LoomViewSurface {
     }
     func finishMotion(of element: Element) {}
     func isGliding(_ element: Element) -> Bool { false }
+    func isScrollTouched(_ element: Element) -> Bool { false }
     func stopGlide(of element: Element) {}
     func skipNextAppearances() {}
     func shownOpacity(of element: Element) -> Double { element.style.opacity }
@@ -443,6 +445,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onHostPrimaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostSecondaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostScrollWheel: ((LoomInputEvent) -> Bool)?
+    @_spi(LoomDesktop) public var onHostFieldCommand: ((LoomFieldCommand) -> Bool)?
     public var onHostAppearanceChange: (() -> Void)?
     private(set) var contextPaint: LoomContextPaintTiles?
     public var onHostMagnify: ((LoomInputEvent) -> Bool)?

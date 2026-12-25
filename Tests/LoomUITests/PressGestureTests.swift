@@ -66,6 +66,68 @@ final class PressGestureTests: XCTestCase {
         XCTAssertEqual(value(view, "drags"), 0)
     }
 
+    private func press(_ control: String, under cover: String, x: CGFloat, inScroll: Bool = false) throws -> (view: LoomView, isFocused: Bool) {
+        let stack = """
+        ZStack {
+            \(control).frame(width: 200, height: 100)
+            Rect().fill("#336699").frame(width: 200, height: 100).onTap { taps += 1 }\(cover)
+        }
+        """
+        let view = LoomView(document: try LoomCompiler.compile("""
+        state text = ""
+        state taps = 0
+        state changes = 0
+        \(inScroll ? "ScrollView { \(stack) }" : stack)
+        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let content = NSView(frame: view.frame)
+        window.contentView = content
+        content.addSubview(view)
+        windows.append(window)
+        view.updateNow()
+        let p = CGPoint(x: x, y: 50)
+        XCTAssertTrue(content.hitTest(view.convert(p, to: content)) === view, control)
+        view.mouseDown(with: event(view, .leftMouseDown, p))
+        view.mouseUp(with: event(view, .leftMouseUp, p))
+        return (view, window.firstResponder !== view && window.firstResponder !== window)
+    }
+
+    func testAViewAboveNativesTakesThePressFromTheControlUnderIt() throws {
+        let controls: [(source: String, x: CGFloat)] = [
+            ("SearchField(\"Find\", text: $text)", 60), ("TokenField(\"To\", text: $text, tokens: [])", 60), ("ColorPicker(color: \"#ff0000\").onChange { changes += 1 }", 60),
+            ("TimePicker(time: [\"hours\": 9, \"minutes\": 5])", 160), ("CodeField(count: 2)", 60), ("KeyEntry(text: \"12\", selection: [0, 0]).onChange { changes += 1 }", 60), ("TextField(\"Name\", text: $text)", 60),
+        ]
+        for (control, x) in controls {
+            let (view, isFocused) = try press(control, under: ".aboveNatives()", x: x)
+            XCTAssertEqual(value(view, "taps"), 1, control)
+            XCTAssertEqual(value(view, "changes"), 0, control)
+            XCTAssertFalse(isFocused, control)
+        }
+    }
+
+    func testAViewThatIsNotRaisedLeavesThePressToTheControlUnderIt() throws {
+        let controls: [(source: String, x: CGFloat)] = [("ColorPicker(color: \"#ff0000\").onChange { changes += 1 }", 60), ("TimePicker(time: [\"hours\": 9, \"minutes\": 5])", 160)]
+        for (cover, inScroll) in [("", false), (".aboveNatives().hitThrough()", false), (".aboveNatives()", true)] {
+            for (control, x) in controls {
+                let (view, isFocused) = try press(control, under: cover, x: x, inScroll: inScroll)
+                XCTAssertEqual(value(view, "taps"), 0, control + cover)
+                XCTAssertTrue(isFocused || value(view, "changes") > 0, control + cover)
+            }
+            let (view, _) = try press("TokenField(\"To\", text: $text, tokens: [])", under: cover, x: 60, inScroll: inScroll)
+            XCTAssertEqual(value(view, "taps"), 0, cover)
+        }
+    }
+
+    func testALabelInAViewAboveNativesLeavesThePressToItsOwnControl() throws {
+        for (control, x) in [("ColorPicker(color: \"#ff0000\").onChange { changes += 1 }", 60), ("TimePicker(time: [\"hours\": 9, \"minutes\": 5])", 160)] as [(String, CGFloat)] {
+            let panel = "ZStack { \(control).frame(width: 200, height: 100); Text(\"Label\").frame(width: 200, height: 100) }.background(\"#336699\").aboveNatives()"
+            let (view, isFocused) = try press(panel, under: ".hitThrough()", x: x)
+            XCTAssertEqual(value(view, "taps"), 0, control)
+            XCTAssertTrue(isFocused || value(view, "changes") > 0, control)
+        }
+    }
+
     func testTheReleaseStillArrivesAfterADragAndOutsideTheView() throws {
         let view = try makeView()
         view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 130, y: 70)))

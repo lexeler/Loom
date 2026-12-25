@@ -1,6 +1,6 @@
 use super::{
     MAX_INFO, MAX_INPUT, Media, Size,
-    large::{MAX_FILE_EDGE, MAX_FILE_PIXELS, PIXELS_PER_BYTE},
+    jpeg::{MAX_FILE_EDGE, MAX_FILE_PIXELS, PIXELS_PER_BYTE},
     process, read_bounded,
     video::boxes,
 };

@@ -87,7 +87,7 @@ class LoomGameRules2D {
 
     private static func animates(_ sprite: Sprite) -> Bool {
         guard sprite.playing, sprite.animator.speed > 0, !sprite.animator.finished, sprite.sheet.clips.indices.contains(sprite.animator.clip) else { return false }
-        return sprite.sheet.clips[sprite.animator.clip].fps > 0
+        return sprite.sheet.clips[sprite.animator.clip].isAnimated
     }
 
     var atlasArea: Int { arts.values.reduce(0) { $0 + $1.width * $1.height } }

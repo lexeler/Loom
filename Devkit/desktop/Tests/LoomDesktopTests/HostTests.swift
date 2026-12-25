@@ -1040,7 +1040,7 @@ final class HostTests: XCTestCase {
         window.up(field, button: 1, clicks: 1, modifiers: 0)
         let menu = try XCTUnwrap(child.openMenu), row = try XCTUnwrap(menu.rows.first { $0.command == .selectAll }).frame
         XCTAssertNil(window.openMenu)
-        let all = CGPoint(x: row.midX, y: row.midY + 20)
+        let all = CGPoint(x: row.midX, y: row.midY)
         window.down(all, button: 0, clicks: 1, modifiers: 0)
         window.up(all, button: 0, clicks: 1, modifiers: 0)
         XCTAssertNil(child.openMenu)
@@ -1049,7 +1049,7 @@ final class HostTests: XCTestCase {
         window.down(field, button: 1, clicks: 1, modifiers: 0)
         window.up(field, button: 1, clicks: 1, modifiers: 0)
         XCTAssertNotNil(child.openMenu)
-        window.down(CGPoint(x: 100, y: 5), button: 0, clicks: 1, modifiers: 0)
+        window.down(CGPoint(x: 5, y: 5), button: 0, clicks: 1, modifiers: 0)
         XCTAssertNil(child.openMenu)
     }
 
