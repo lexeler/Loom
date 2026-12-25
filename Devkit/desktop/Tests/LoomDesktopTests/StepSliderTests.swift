@@ -298,6 +298,33 @@ final class StepSliderTests: XCTestCase {
         XCTAssertEqual([20, 259, 261, 340, 101, 99].map { press(screen, $0) }, ["2", "1", "0", nil, "1", "2"])
     }
 
+    private func letters(_ screen: Screen) throws -> [[UInt8]] {
+        let picture = try XCTUnwrap(TestPNG.decode(shot(screen))), scale = picture.width / Int(size.width), band = 0..<30 * scale
+        func pixel(_ x: Int, _ y: Int) -> [UInt8] { Array(picture.rgba[(y * picture.width + x) * 4..<(y * picture.width + x) * 4 + 4]) }
+        let page = pixel(0, 0), columns = (0..<picture.width).filter { x in band.contains { pixel(x, $0) != page } }
+        return try (XCTUnwrap(columns.first)...XCTUnwrap(columns.last)).map { x in band.flatMap { pixel(x, $0) } }
+    }
+
+    func testRightToLeftStepsKeepTheirTitlesAndPicturesReadable() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let flag = try LoomCompiler.compile(##"HStack(spacing: 0) { Rect().fill("#ff0000").frame(width: 6, height: 16); Rect().fill("#0000ff").frame(width: 10, height: 16) }"##)
+        XCTAssertTrue(try Desktop.run(Screen(document: flag, title: "", size: CGSize(width: 16, height: 16), state: [:]),
+                                      Options(["flag.loom", "--scale", "1", "--shot", folder.appendingPathComponent("flag.png").path])))
+        let media = folder.appendingPathComponent("media.json")
+        try JSONEncoder().encode(["flag": "flag.png"]).write(to: media)
+        for steps in [#"["", "Rag", ""]"#, #"["Rag"]"#, #"["", ["title": "", "image": "flag"], ""]"#] {
+            let document = try LoomCompiler.compile("StepSlider(value: 0, steps: \(steps)).padding(h: 14, v: 12).fillWidth()")
+            func open(_ rightToLeft: Bool) throws -> [[UInt8]] {
+                try letters(Screen(document: document, title: "", size: size, state: [:], rightToLeft: rightToLeft, images: Images(icons: nil, media: media)))
+            }
+            let (left, right) = try (open(false), open(true))
+            XCTAssertNotEqual(left, left.reversed(), steps)
+            XCTAssertTrue(left == right, steps)
+        }
+    }
+
     func testScreenReadersHearTheStep() throws {
         let screen = try open(#"[["title": "1h", "label": "1 hour"], ["title": "1d"], ["label": "1 week"]]"#)
         func node() throws -> Access.Node { try XCTUnwrap(screen.accessNodes().first) }
