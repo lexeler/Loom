@@ -60,7 +60,7 @@ public extension LoomHostView {
 
 public extension LoomView {
     internal var focusedOwnInput: Element? { (window?.focusTarget as? LoomViewInput).flatMap { $0.view === self ? $0.element : nil } }
-    private var focusedInput: Element? { focusedOwnInput ?? focusedControl }
+    internal var focusedInput: Element? { focusedOwnInput ?? focusedControl }
     private var inputs: [Element] { elements(where: LoomInputLookup.isInput, limit: .max) }
 
     var focusedFieldId: String? { focusedInput.flatMap(LoomFocusTraversal.fieldId) }

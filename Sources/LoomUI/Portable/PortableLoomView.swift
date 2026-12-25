@@ -464,7 +464,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var overlayEffects: LoomOverlayEffectFactory?
     public internal(set) var windowOverlays: [LoomWindowOverlay] = []
     private var documentSearches: [DocumentSearchField] = []
-    private var secretFields: [String: LoomSecretField] = [:]
+    private(set) var secretFields: [String: LoomSecretField] = [:]
     var overlayState: LoomOverlayEffects?
     var plugins: [LoomViewPlugin] = []
     var pointerObservers: [Int: () -> Void] = [:]
@@ -752,7 +752,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     var controlFocus: NSObjectProtocol?
-    var publishedControl = ""
+    var publishedFocusedField = ""
     private var laysOutHost = false
 
     private func layOutHost() {
@@ -1010,7 +1010,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func adoptControls() {
         surface.nativeControls = context.nativeControls
         let measure = context.makeNativeControl == nil ? nil : context.measureNativeControl
-        surface.measuresControls = measure.map { measure in { LoomNativeControlChange.isMeasuredByHost($0) ? measure($0, $1) : nil } }
+        surface.measuresControls = measure.map { measure in
+            { [weak self] element, maxWidth in self.map { LoomNativeControlChange.isMeasuredByHost(element, theme: $0.theme) } == true ? measure(element, maxWidth) : nil }
+        }
         observeControlFocus()
     }
 

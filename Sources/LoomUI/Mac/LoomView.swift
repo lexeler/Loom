@@ -2735,13 +2735,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             (n as? LoomSearchFieldControl)?.onCommand = takesCommand
             input.onSubmit = { [weak self, weak e] text in
                 guard let self = self, let e = e else { return }
-                if !e.style.secretField.isEmpty {
-                    self.performSecretSubmit(e, text)
-                    return
-                }
-                guard let a = e.style.onTap else { return }
-                self.onFieldSubmit?(e)
-                self.runtime.perform(action: a, on: e, arguments: [.string(text)])
+                LoomNativeControlChange.submit(text, of: e, in: self.runtime, field: self.secretFields[e.style.secretField]) { self.onFieldSubmit?(e) }
             }
             attachSecretField(e, n)
         }

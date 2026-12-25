@@ -3,10 +3,7 @@ import LoomCore
 
 enum LoomNativeControlChange {
     static func apply(_ value: Value, to e: Element, in runtime: LoomRuntime, tapPoint: (Element) -> [Value]) {
-        if !e.style.secretField.isEmpty {
-            if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [LoomSecretEdit.report(value)]) }
-            return
-        }
+        guard e.style.secretField.isEmpty else { return editSecret(value, of: e, in: runtime) }
         if e.kind == .tokenField, case let .record(fields) = value, let removed = fields["removed"] {
             if let action = e.style.onRemove { runtime.perform(action: action, on: e, arguments: [removed]) }
             return
@@ -30,12 +27,29 @@ enum LoomNativeControlChange {
         }
     }
 
+    static func editSecret(_ value: Value, of e: Element, in runtime: LoomRuntime) {
+        if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [LoomSecretEdit.report(value)]) }
+    }
+
+    static func submit(_ text: String, of e: Element, in runtime: @autoclosure () -> LoomRuntime, field: LoomSecretField?, willPerform: () -> Void = {}) {
+        guard e.style.secretField.isEmpty else { return submitSecret(text, of: e, in: runtime(), field: field) }
+        guard let action = e.style.onTap else { return }
+        willPerform()
+        runtime().perform(action: action, on: e, arguments: [.string(text)])
+    }
+
+    static func submitSecret(_ text: String, of e: Element, in runtime: @autoclosure () -> LoomRuntime, field: LoomSecretField?) {
+        field?.onSubmit?(text)
+        if let action = e.style.onTap { runtime().perform(action: action, on: e) }
+    }
+
     static func flushes(_ e: Element) -> Bool { e.kind == .searchField || e.kind == .keyEntry }
 
-    static func isMeasuredByHost(_ e: Element) -> Bool {
+    static func isMeasuredByHost(_ e: Element, theme: LoomTheme) -> Bool {
         switch e.kind {
         case .media, .tokenField, .chart, .chartLegend: return false
-        case .segments: return e.style.glassSize.isEmpty && !e.style.overlapping
+        case .segments: return MetalGlassSegmentSize(name: e.style.glassSize) == nil && !e.style.overlapping
+            && LoomSegmentsLabels(e, themed: theme.compactSegmentStyle).compactStyle == nil
         default: return true
         }
     }

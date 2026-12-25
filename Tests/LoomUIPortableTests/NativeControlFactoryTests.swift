@@ -114,6 +114,50 @@ final class NativeControlFactoryTests: XCTestCase {
         XCTAssertEqual(value(view, "sent"), .string("sent Kim"))
     }
 
+    func testACodeWritesItsDigitsAndARemovedTokenRunsItsAction() throws {
+        let view = try show("""
+        state code = ""
+        state query = "Al"
+        state gone = 0
+        VStack {
+            CodeField(count: 4, code: $code).id("code")
+            TokenField("Find", text: $query, tokens: [["id": 7, "title": "Ann"]]).onRemove { gone = id }.id("tokens")
+        }
+        """, context(.light, [.codeField]))
+        let controls = Dictionary(uniqueKeysWithValues: made.map { ($0.element, $0) })
+        try XCTUnwrap(controls["code"]).changed(.record(["code": .string("12"), "kind": .string("type")]))
+        XCTAssertEqual(value(view, "code"), .string("12"))
+        let tokens = try XCTUnwrap(controls["tokens"])
+        tokens.changed(.record(["removed": .int(7)]))
+        XCTAssertEqual(value(view, "gone"), .int(7))
+        XCTAssertEqual(value(view, "query"), .string("Al"))
+        tokens.changed(.string("Bo"))
+        XCTAssertEqual(value(view, "query"), .string("Bo"))
+    }
+
+    func testAPressOfAControlRunsItsOwnTapOrTheOneOfItsParent() throws {
+        let view = try show("""
+        state log = []
+        VStack {
+            Toggle(value: false).onTap { log = log + ["toggle"] }.id("own")
+            HStack { Toggle(value: false).id("inner") }.onTap { log = log + ["row"] }
+        }
+        """, context(.light, [.toggle]))
+        let controls = Dictionary(uniqueKeysWithValues: made.map { ($0.element, $0) })
+        try XCTUnwrap(controls["own"]).changed(.bool(true))
+        try XCTUnwrap(controls["inner"]).changed(.bool(true))
+        XCTAssertEqual(value(view, "log"), .list([.string("toggle"), .string("row")]))
+    }
+
+    func testCompactSegmentsOfTheThemeAreNotMeasuredByTheHost() throws {
+        var theme = LoomTheme.light
+        let source = "Segments(titles: [\"A\", \"B\"], selected: 0, compact: true)", view = try show(source, context()), segments = try XCTUnwrap(view.elements(where: { $0.kind == .segments }, limit: 1).first)
+        XCTAssertTrue(LoomNativeControlChange.isMeasuredByHost(segments, theme: theme))
+        theme.compactSegmentStyle = LoomCompactSegmentStyle(height: 28, fontSize: 12, minimumSlotWidth: 50, titleInset: 5, selectionInset: 2, springDuration: 0.2,
+                                                            track: .token("card"), selection: .token("accent"), inactiveText: .token("text"))
+        XCTAssertFalse(LoomNativeControlChange.isMeasuredByHost(segments, theme: theme))
+    }
+
     func testMediaIsNeverAskedOfTheControlFactory() throws {
         let slot = LoomHostView(frame: .zero)
         let view = try show("""

@@ -21,10 +21,7 @@ extension LoomView {
     private func attach(_ input: LoomNativeTextInput, to element: Element) {
         input.onSubmit = { [weak self, weak element] text in
             guard let self, let element else { return }
-            let secret = element.style.secretField
-            if !secret.isEmpty { self.secretField(secret).onSubmit?(text) }
-            guard let action = element.style.onTap else { return }
-            self.runtime.perform(action: action, on: element, arguments: secret.isEmpty ? [.string(text)] : [])
+            LoomNativeControlChange.submit(text, of: element, in: self.runtime, field: self.secretFields[element.style.secretField])
         }
         guard !element.style.secretField.isEmpty, let secret = input as? LoomSecretInput else { return }
         secretField(element.style.secretField).attach(secret) { [weak self, weak input] in
@@ -44,17 +41,13 @@ extension LoomView {
     func observeControlFocus() {
         controlFocus.map(NotificationCenter.default.removeObserver)
         controlFocus = nil
-        guard let window, !nativeKinds.isEmpty, runtime.document.slot(named: Self.focusedFieldSlot) != nil else { return }
-        controlFocus = NotificationCenter.default.addObserver(forName: LoomViewWindow.didChangeFocusNotification, object: window, queue: nil) { [weak self] _ in self?.publishFocusedControl() }
-        publishFocusedControl()
+        guard let window, !nativeKinds.isEmpty, runtime.document.slot(named: FocusPlan.focusedFieldSlot) != nil else { return }
+        controlFocus = NotificationCenter.default.addObserver(forName: LoomViewWindow.didChangeFocusNotification, object: window, queue: nil) { [weak self] _ in self?.publishFocusedField() }
+        publishFocusedField()
     }
 
-    private static let focusedFieldSlot = "$focusedField"
-
-    private func publishFocusedControl() {
-        guard let id = FocusPlan.published(focusedControl, after: publishedControl) else { return }
-        publishedControl = id
-        if focusedOwnInput == nil { runtime.set(Self.focusedFieldSlot, .string(id)) }
+    private func publishFocusedField() {
+        FocusPlan.publish(focusedInput, after: publishedFocusedField, in: runtime) { publishedFocusedField = $0 }
     }
 
     func inputTarget(of element: Element) -> LoomFocusTarget { slots?.focusTarget(of: element) ?? focusTarget(of: element) }
