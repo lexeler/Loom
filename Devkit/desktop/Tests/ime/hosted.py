@@ -526,9 +526,11 @@ def selection(desktop, host, engine):
     state = host.state()
     check(state["text"] == "a" + spec["chosen"] and not state["marked"], f"text {state['text']!r}")
     desktop.key("undo")
+    host.settle(1.5)
     for _ in range(2 if engine == "hangul" else 0):
         if host.state()["text"] != "abc":
             desktop.key("undo")
+            host.settle(1.5)
     state = host.state()
     check((state["text"], state["selection"]) == ("abc", [1, 2]), f"after undo: text {state['text']!r}, selection {state['selection']}")
 
