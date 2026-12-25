@@ -267,7 +267,7 @@ mod tests {
             assert!(pattern(Pattern { blend: Blend::new(8, false).unwrap(), bounds: area, radii: Corners::default(), tile: area, columns: 1, opacity: 1., id: 1, picture }));
             let pixel = at(&last(), 199., 199.);
             let kept = STAGE.with_borrow_mut(|s| {
-                s.layers.sweep(drop);
+                s.layers.sweep(|_| {});
                 s.layers.stencils.len()
             });
             frame();
