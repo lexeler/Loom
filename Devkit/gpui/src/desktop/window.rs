@@ -1,4 +1,4 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, stages, surface, text};
+use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, stages, stay, surface, text};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
@@ -831,8 +831,9 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
             window.refresh();
         }
     });
-    let activation = cx.observe_window_activation(window, |_, window, cx| {
+    let activation = cx.observe_window_activation(window, move |_, window, cx| {
         panes::enter(window);
+        stay::seen(pane, window);
         if !window.is_window_active() {
             super::pointer_lock::loom_pointer_unlock();
         }
@@ -847,6 +848,7 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         }
         window.refresh();
     });
+    window.on_window_should_close(cx, move |window, _| !stay::takes_close(pane, window));
     let bounds = cx.observe_window_bounds(window, |_, window, _| {
         panes::enter(window);
         place::report(window);
@@ -1024,6 +1026,7 @@ pub fn loom_host_run(
                                 }
                             });
                         }
+                        stay::settle(cx);
                     });
                 }
                 gpui::Result::<()>::Ok(())
@@ -1312,13 +1315,14 @@ pub fn loom_host_presence(changed: extern "C" fn(bool, bool)) {
 
 #[ffi_export]
 pub fn loom_host_activate() {
-    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (true, false));
+    let comes_back = stay::comes_back();
+    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (!comes_back, false));
     loom_host_signal();
 }
 
 #[ffi_export]
 pub fn loom_host_hide() {
-    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (false, true));
+    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (false, !stay::hides_current()));
     loom_host_signal();
 }
 
@@ -1413,6 +1417,7 @@ pub fn loom_host_shield(wanted: bool) {
 
 #[ffi_export]
 pub fn loom_host_quit() {
+    stay::quits();
     PENDING.with_borrow_mut(|p| p.quit = true);
 }
 

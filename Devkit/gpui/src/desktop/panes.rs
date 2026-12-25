@@ -86,6 +86,10 @@ pub fn free() -> u32 {
     OPEN.with_borrow(|open| open.iter().map(|pane| pane.id + 1).max().unwrap_or(0))
 }
 
+pub fn handle(id: u32) -> Option<AnyWindowHandle> {
+    OPEN.with_borrow(|open| open.iter().find(|pane| pane.id == id).map(|pane| pane.window))
+}
+
 pub fn windows() -> Vec<AnyWindowHandle> {
     OPEN.with_borrow(|open| open.iter().map(|pane| pane.window).collect())
 }
@@ -113,6 +117,7 @@ pub fn opened(id: u32, window: &Window) {
 }
 
 pub fn closed(id: u32) {
+    super::stay::closed(id);
     #[cfg(target_os = "windows")]
     super::window_handle::closed(id);
     let (shielded, next) = OPEN.with_borrow_mut(|open| {

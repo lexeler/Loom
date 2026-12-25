@@ -1,4 +1,4 @@
-use super::activation;
+use super::{activation, stay};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -26,6 +26,7 @@ const ACTIVATED: u32 = 2;
 const SECONDARY: u32 = 3;
 const PICKED: u32 = 4;
 const CLOSED: u32 = 5;
+const LEFT: u32 = 6;
 
 type Event = extern "C" fn(u32, i32);
 type Pixmap = (i32, i32, Vec<u8>);
@@ -63,6 +64,7 @@ struct Tray {
     connection: Connection,
     event: Event,
     name: Option<String>,
+    registered: bool,
     names: u32,
     revision: u32,
     staged: Vec<Row>,
@@ -304,6 +306,7 @@ fn changes(message: &Message) -> &'static [u32] {
     }
     match (header.interface().map(|name| name.as_str()), header.member().map(|name| name.as_str())) {
         (Some(WATCHER), Some("StatusNotifierHostRegistered")) => &[APPEARED],
+        (Some(WATCHER), Some("StatusNotifierHostUnregistered")) => &[LEFT],
         (Some("org.freedesktop.DBus"), Some("NameOwnerChanged")) if header.sender().is_some_and(|name| name.as_str() == "org.freedesktop.DBus") => {
             match message.body().deserialize::<(String, String, String)>() {
                 Ok((name, _, new)) if name == WATCHER && new.is_empty() => &[LOST],
@@ -315,27 +318,40 @@ fn changes(message: &Message) -> &'static [u32] {
     }
 }
 
+fn heard(change: u32, has_tray: bool, registered: &mut bool) -> (bool, bool) {
+    *registered &= change != LOST;
+    (*registered && has_tray, change == LOST || change == APPEARED && has_tray)
+}
+
+fn follow(change: u32, has_tray: bool) -> bool {
+    let (shown, tells) = tray(|t| heard(change, has_tray, &mut t.registered)).unwrap_or_default();
+    stay::icon_shown(shown);
+    tells
+}
+
 fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
     let messages = MessageIterator::from(&connection);
     let bus = DBusProxy::new(&connection)?;
     let rules = [
         format!("type='signal',sender='{WATCHER}',path='{WATCHER_PATH}',interface='{WATCHER}',member='StatusNotifierHostRegistered'"),
+        format!("type='signal',sender='{WATCHER}',path='{WATCHER_PATH}',interface='{WATCHER}',member='StatusNotifierHostUnregistered'"),
         format!("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{WATCHER}'"),
     ];
     for rule in &rules {
         bus.add_match_rule(rule.as_str().try_into()?)?;
     }
-    *lock() = Some(Tray { connection: connection.clone(), event, name: None, names: 0, revision: 0, staged: Vec::new(), shown: Content::default() });
+    *lock() = Some(Tray { connection: connection.clone(), event, name: None, registered: false, names: 0, revision: 0, staged: Vec::new(), shown: Content::default() });
     thread::Builder::new().name("loom-tray".into()).spawn(move || {
         for message in messages {
             let Ok(message) = message else { break };
             for change in changes(&message) {
-                if *change == LOST || has_tray(&connection) {
+                if follow(*change, *change != LOST && has_tray(&connection)) {
                     event(*change, 0);
                 }
             }
         }
         lock().take();
+        stay::icon_shown(false);
         event(CLOSED, 0);
     })?;
     Ok(())
@@ -407,6 +423,11 @@ fn register() -> zbus::Result<bool> {
         return Ok(false);
     }
     Proxy::new(&connection, WATCHER, WATCHER_PATH, WATCHER)?.call_method("RegisterStatusNotifierItem", &(name,))?;
+    let registered = tray(|t| {
+        t.registered = t.name.is_some();
+        t.registered
+    });
+    stay::icon_shown(registered == Some(true));
     Ok(true)
 }
 
@@ -422,11 +443,13 @@ pub fn loom_tray_register() -> bool {
 pub fn loom_tray_withdraw() {
     let Some((connection, name)) = tray(|t| {
         t.shown = Content::default();
+        t.registered = false;
         t.name.take().map(|name| (t.connection.clone(), name))
     })
     .flatten() else {
         return;
     };
+    stay::icon_shown(false);
     let server = connection.object_server();
     let removed = connection.release_name(name).and(server.remove::<Menu, _>(MENU_PATH)).and(server.remove::<Item, _>(ITEM_PATH));
     if let Err(e) = removed {
@@ -491,6 +514,21 @@ mod tests {
         assert!(nested(0, 0).unwrap().is_empty());
         assert_eq!(nested(18, -1).unwrap(), [0]);
         assert_eq!(nested(1, -1), None);
+    }
+
+    #[test]
+    fn an_icon_counts_while_it_is_registered_and_a_panel_shows_it() {
+        let mut registered = true;
+        for (change, has_tray, shown, tells) in [
+            (LEFT, true, true, false),
+            (LEFT, false, false, false),
+            (APPEARED, true, true, true),
+            (APPEARED, false, false, false),
+            (LOST, false, false, true),
+            (APPEARED, true, false, true),
+        ] {
+            assert_eq!(heard(change, has_tray, &mut registered), (shown, tells), "{change} {has_tray}");
+        }
     }
 
     #[test]

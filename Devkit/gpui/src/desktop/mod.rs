@@ -130,6 +130,7 @@ mod speech;
 mod spelling;
 mod stage;
 mod stages;
+mod stay;
 mod surface;
 #[cfg(target_os = "windows")]
 mod taskbar;

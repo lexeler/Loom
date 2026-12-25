@@ -1,3 +1,4 @@
+use super::stay;
 use gpui::App;
 use image::{RgbaImage, imageops};
 use safer_ffi::prelude::*;
@@ -384,6 +385,10 @@ fn put(id: u32, registered: Registered) {
     TRAY.with_borrow_mut(|tray| tray.items.insert(id, registered));
 }
 
+fn report() {
+    stay::icon_shown(TRAY.with_borrow(|tray| !tray.items.is_empty()));
+}
+
 fn add(owner: &HWND, id: u32, staged: Staged) -> bool {
     if id > 0xFFFF {
         return false;
@@ -393,15 +398,20 @@ fn add(owner: &HWND, id: u32, staged: Staged) -> bool {
         notify(co::NIM::DELETE, owner, id, None, None);
     }
     let dpi = dpi_of(owner);
-    let Some(mut icon) = icon(staged.icon.as_deref(), dpi) else { return false };
+    let Some(mut icon) = icon(staged.icon.as_deref(), dpi) else {
+        report();
+        return false;
+    };
     let tip = tooltip(&staged.tooltip);
     let added = notify(co::NIM::ADD, owner, id, Some(&tip), Some(&mut icon)) && notify(co::NIM::SETVERSION, owner, id, None, None);
     if !added {
         notify(co::NIM::DELETE, owner, id, None, None);
+        report();
         return false;
     }
     TRAY.with_borrow_mut(|tray| tray.dpi = dpi);
     put(id, Registered { name: staged.icon, tip, layout: Layout::new(&staged.entries), icon });
+    report();
     true
 }
 
@@ -424,6 +434,7 @@ fn modify(owner: &HWND, id: u32, staged: Staged) -> bool {
 fn remove(owner: &HWND, id: u32) {
     if taken(id).is_some() {
         notify(co::NIM::DELETE, owner, id, None, None);
+        report();
     }
 }
 
@@ -494,6 +505,7 @@ fn poll(owner: &HWND) {
         _ => true,
     };
     if changed {
+        stay::icon_shown(false);
         if before.is_some() {
             emit(LOST, 0, 0);
         }

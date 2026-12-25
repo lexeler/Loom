@@ -121,11 +121,17 @@ pub fn report(window: &Window) {
     if TURNING.get().is_some_and(|(wanted, _)| wanted == window.is_fullscreen()) {
         TURNING.set(None);
     }
-    let Some(changed) = CHANGED.get() else { return };
+    let Some(changed) = CHANGED.get().filter(|_| !super::stay::hides_current()) else { return };
     let place = LoomWindowPlace::of(window.window_bounds());
     if LAST.replace(Some(place)) != Some(place) {
         changed(place);
     }
+}
+
+#[cfg(all(test, feature = "capture"))]
+pub fn forget() {
+    CHANGED.set(None);
+    LAST.set(None);
 }
 
 pub fn turn(window: &Window, asked: Option<bool>) {
