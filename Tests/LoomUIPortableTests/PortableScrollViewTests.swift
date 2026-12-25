@@ -121,6 +121,29 @@ final class PortableScrollViewTests: XCTestCase {
         XCTAssertFalse(editor.scrollToVisible(tail))
     }
 
+    func testRevealKeepsTheTargetInsideTheInsets() {
+        document.setFrameSize(CGSize(width: 200, height: 150))
+        scroll.contentInsets = NSEdgeInsets(top: 10, left: 8, bottom: 6, right: 12)
+        scroll.offset = CGPoint(x: 20, y: 30)
+        let leading = CGRect(x: 24, y: 35, width: 4, height: 4)
+        XCTAssertTrue(document.scrollToVisible(leading))
+        XCTAssertEqual(scroll.offset, CGPoint(x: 16, y: 25))
+        XCTAssertFalse(document.scrollToVisible(leading))
+
+        let trailing = CGRect(x: 106, y: 72, width: 4, height: 4)
+        XCTAssertTrue(document.scrollToVisible(trailing))
+        XCTAssertEqual(scroll.offset, CGPoint(x: 22, y: 32))
+        XCTAssertFalse(document.scrollToVisible(trailing))
+    }
+
+    func testReplacingTheDocumentKeepsTheLeadingInsetsVisible() {
+        scroll.contentInsets = NSEdgeInsets(top: 10, left: 8, bottom: 0, right: 0)
+        XCTAssertEqual(scroll.offset, CGPoint(x: -8, y: -10))
+        scroll.offset.y = 25
+        scroll.documentView = LoomHostView(frame: document.frame)
+        XCTAssertEqual(scroll.offset, CGPoint(x: -8, y: -10))
+    }
+
     func testInvalidGeometryLeavesTheScrollPositionAlone() {
         scroll.offset.y = 40
         for rect in [CGRect.null, .infinite, CGRect(x: CGFloat.nan, y: 96, width: 1, height: 8)] {

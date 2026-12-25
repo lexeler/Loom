@@ -3,24 +3,15 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
-extension LoomModalMorphContext {
-    static func picture(of host: LoomHost, _ rect: CGRect) -> LoomPixelImage? { LoomModalMorph.controlImage(host, rect: rect) }
-    public static var current: (() -> LoomHostView?)? { sources.current.map { source in { source() as? LoomHostView } } }
-    public static func consumeOwner() -> LoomHostView? { takeOwner() as? LoomHostView }
-}
-
 public extension LoomModalMorph {
+    static func displayedBounds(_ host: LoomHost) -> CGRect { host.bounds }
+
     static func controlImage(_ host: LoomHost, rect: CGRect? = nil) -> LoomPixelImage? {
         guard let view = host.hostView, view.window != nil, case let shown = rect ?? view.bounds, ModalMorphCapture.hasArea(shown.size) else { return nil }
         return view.picture(in: shown)
     }
 
     static func controlShape(_ host: LoomHost, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: LoomPlatformCorners) { (host.hostView?.cornerRadius ?? 0, host.hostView?.maskedCorners ?? .all) }
-}
-
-public extension LoomModalView {
-    static var windowRedirect: ((LoomViewWindow) -> LoomViewWindow)?
-    static var parentViewRedirect: ((LoomViewWindow) -> LoomHostView?)?
 }
 
 extension LoomSpinnerBinding {
@@ -45,7 +36,6 @@ public extension LoomView {
         if let field, focusField(id: field) { surface.fieldSelection = selection }
     }
 
-    static let keyFieldKeyCodes: [UInt16] = [48, 123, 124]
     static func keyModifiers(_ flags: LoomModifierFlags) -> Value { flags.names }
 
     @discardableResult
@@ -62,12 +52,12 @@ public extension LoomView {
 
     func mouseMoved(with event: LoomInputEvent) {
         _ = surfaceTakes(event)
-        onHostPointerMove?(convert(event.locationInWindow, from: nil))
+        pointerMoved(to: convert(event.locationInWindow, from: nil))
     }
 
     func mouseExited(with event: LoomInputEvent) {
         _ = surfaceTakes(event)
-        onHostPointerMove?(nil)
+        pointerMoved(to: nil)
     }
 
     func preferLayerBackedListRendering() {}

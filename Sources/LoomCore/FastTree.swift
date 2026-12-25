@@ -25,7 +25,7 @@ final class FastTree {
         case host(Int32, Int32, Int32)
     }
 
-    enum Scalar {
+    enum Scalar: IntegerResult {
         case null
         case bool(Bool)
         case int(Int)
@@ -479,7 +479,7 @@ final class FastTree {
                     s += 1
                     let a = r[Int(o.a)], b = r[Int(o.b)]
                     let v: Scalar
-                    if case let .int(x) = a, case let .int(y) = b, let q = integers(o.binary, x, y) { v = q } else { v = Scalar(VM.mixed(o.binary, a.value, b.value)) }
+                    if case let .int(x) = a, case let .int(y) = b, let q: Scalar = VM.integers(o.binary, x, y) { v = q } else { v = Scalar(VM.mixed(o.binary, a.value, b.value)) }
                     if case .other = v { return .other }
                     r[Int(o.dst)] = v
                 case .call:
@@ -635,33 +635,6 @@ final class FastTree {
         guard let base = locals.at(l) else { return .null }
         guard let v = site.read(value: base) else { return .other }
         return Scalar(v)
-    }
-
-    @inline(__always)
-    private static func integers(_ op: BinaryOp, _ x: Int, _ y: Int) -> Scalar? {
-        switch op {
-        case .add:
-            let (r, o) = x.addingReportingOverflow(y)
-            return o ? nil : .int(r)
-        case .sub:
-            let (r, o) = x.subtractingReportingOverflow(y)
-            return o ? nil : .int(r)
-        case .mul:
-            let (r, o) = x.multipliedReportingOverflow(by: y)
-            return o ? nil : .int(r)
-        case .mod:
-            return y == 0 || (x == .min && y == -1) ? .null : .int(x % y)
-        case .eq: return .bool(x == y)
-        case .ne: return .bool(x != y)
-        case .lt: return .bool(x < y)
-        case .le: return .bool(x <= y)
-        case .gt: return .bool(x > y)
-        case .ge: return .bool(x >= y)
-        case .and: return .int(x != 0 ? y : x)
-        case .or: return .int(x != 0 ? x : y)
-        case .coalesce: return .int(x)
-        case .div: return nil
-        }
     }
 
     @inline(never)

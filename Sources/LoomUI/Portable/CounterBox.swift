@@ -36,7 +36,7 @@ final class CounterBox {
     static func segments(_ text: String, count: String) -> [Segment] { LoomCounterText.segments(text, count: count) }
 
     static func digitSwap(_ previous: CounterBox, key: Key, segments: [Segment], box: (String) -> TextBox) -> CounterBox? {
-        guard LoomCounterRuntimePlan.canReuseDigitSwap(previousBoxCount: previous.boxes.count, previousOffsetCount: previous.offsets.count, nextSegmentCount: segments.count), let changed = CounterRollPlan.swappedDigits(from: previous.segments, to: segments) else { return nil }
+        guard LoomCounterRuntimePlan.canReuseDigitSwap(previousBoxCount: previous.boxes.count, previousOffsetCount: previous.offsets.count, nextSegmentCount: segments.count), let changed = LoomCounterRuntimePlan.swappedDigits(from: previous.segments, to: segments) else { return nil }
         var boxes = previous.boxes
         for i in changed { boxes[i] = box(segments[i].text) }
         return CounterBox(key: key, segments: segments, boxes: boxes, offsets: previous.offsets, advances: previous.advances, size: previous.size, baseline: previous.baseline, mid: previous.mid, morphHeight: previous.morphHeight)

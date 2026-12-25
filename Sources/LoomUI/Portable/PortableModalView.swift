@@ -45,11 +45,7 @@ public final class LoomModalView: LoomHostView, ModalHost {
         }
     }
 
-    static var stack = ModalStack<LoomModalView>()
     public static var reduceMotion: () -> Bool = { LoomModalMorph.reduceMotion() }
-    public static var installWindowEscapeHandler: ((LoomViewWindow, @escaping () -> Void) -> (() -> Void)?)?
-    public static var isExternalOverlayRoot: ((LoomHostView) -> Bool)?
-    public static var floatsAboveModals: (LoomHostView) -> Bool = { $0 is LoomFloatingAboveModals }
 
     public let content: LoomHostView
     public let style: Style
@@ -67,19 +63,17 @@ public final class LoomModalView: LoomHostView, ModalHost {
 
     public var view: LoomHostView { self }
     public var containerView: LoomHostView { container }
-    public var containerFrame: CGRect { surfaces.container.frame }
+
+    convenience init(content: LoomHostView, size: CGSize, parent: LoomHostView, style: Style, traits: ModalTraits) {
+        self.init(content: content, size: size, bounds: parent.bounds.insetBy(dx: style.inset, dy: style.inset), scale: parent.window?.backingScaleFactor ?? 1, style: style, traits: traits)
+    }
 
     private init(content: LoomHostView, size: CGSize, bounds: CGRect, scale: CGFloat, style: Style, traits: ModalTraits) {
         (self.content, self.style) = (content, style)
         state = ModalState(traits: traits, size: size)
         container = Container(size: traits.containerSize(for: state.contentSize, in: bounds.size), style: style, bordered: traits.bordered, scale: scale)
         super.init(frame: bounds)
-        (masksToBounds, cornerRadius, autoresizingMask) = (false, style.inset, [.width, .height])
-        backgroundColor = (style.fullScreen ? style.background : style.dim) ?? .clear
-        content.frame = CGRect(origin: .zero, size: style.fullScreen ? container.clip.bounds.size : state.contentSize)
-        if !traits.contentBelow { container.clip.addSubview(content) }
-        addSubview(container)
-        center()
+        finishModalInit(style: style, traits: traits, clip: container.clip)
     }
 
     required convenience init(frame: CGRect) {
@@ -91,28 +85,14 @@ public final class LoomModalView: LoomHostView, ModalHost {
         state.hold.release()
     }
 
-    @discardableResult
-    public static func present(_ content: LoomHostView, size: CGSize, in parent: LoomHostView, style: Style = Style(), appear: Appear = .bottomToCenter, animated: Bool = true, key: String? = nil,
-                               options: Options = []) -> LoomModalView {
-        let presentation = ModalPresentation<ModalViewSurface>(traits: style.traits(options), appear: appear, animated: animated, key: key)
-        return present(presentation, in: .of(parent), overlay: nil) { traits in
-            LoomModalView(content: content, size: size, bounds: parent.bounds.insetBy(dx: style.inset, dy: style.inset), scale: parent.window?.backingScaleFactor ?? 1, style: style, traits: traits)
-        }
+    func configurePlatformModal(style: Style, traits: ModalTraits) {
+        cornerRadius = style.inset
+        backgroundColor = (style.fullScreen ? style.background : style.dim) ?? .clear
     }
 
-    @discardableResult
-    public static func present(_ content: LoomHostView, size: CGSize, for window: LoomViewWindow, style: Style = Style(), appear: Appear = .bottomToCenter, animated: Bool = true, key: String? = nil,
-                               options: Options = []) -> LoomModalView? {
-        guard let target = ModalWindowRoute<LoomViewWindow, LoomHostView, LoomViewWindow>(window, preserveFocus: options.contains(.preserveFocus), inset: style.inset,
-            custom: { _ in nil }, redirect: { windowRedirect?($0) }, resolveOverlay: { _ in nil }, overlayWindow: { $0 },
-            redirectParent: { parentViewRedirect?($0) }, content: \.contentView) else { return nil }
-        if target.activate { target.window.makeKeyAndOrderFront(nil) }
-        return present(content, size: size, in: target.parent, style: style, appear: appear, animated: animated, key: key, options: options)
-    }
-
-    public func isPresented(in window: LoomViewWindow) -> Bool { self.window === window }
-
-    public func setFooter(_ view: LoomView?, height: CGFloat = 0) { replaceFooter(with: view.map { .of($0, settlesAtOnce: true) }, height: height) }
+    static func customWindowTarget(_ window: LoomViewWindow) -> (LoomViewWindow, LoomHostView?, CGFloat, LoomViewWindow?)? { nil }
+    static func resolveOverlay(for window: LoomViewWindow) -> LoomViewWindow? { nil }
+    static func overlayWindow(_ overlay: LoomViewWindow) -> LoomViewWindow { overlay }
 
     public override func frameSizeDidChange(from previous: CGSize) {
         super.frameSizeDidChange(from: previous)
@@ -141,13 +121,10 @@ public final class LoomModalView: LoomHostView, ModalHost {
 
 extension LoomModalView {
     static var reduceMorph: () -> Bool { { true } }
-    static var allCorners: LoomPlatformCorners { LoomModalMorph.allCorners }
     static var currentSource: (() -> ModalViewSurface?)? { nil }
     static func takeOwner() -> ModalViewSurface? { nil }
     static func takeSnapshot() -> (image: LoomPixelImage, screenRect: CGRect)? { nil }
     static func commit() {}
-
-    var isComposingText: Bool { window?.isComposing == true }
 
     func anchorFrame(for size: CGSize) -> CGRect? { nil }
     func detachAnchor() {}
@@ -182,20 +159,6 @@ extension LoomModalView {
             return (index, min(last, index + 1), along - Double(index))
         }
         LoomLayerRuns.of(layer).add(run, forKey: "modal.dim")
-    }
-
-    func observeClosing(of window: LoomViewWindow, _ action: @escaping () -> Void) -> () -> Void {
-        let observer = NotificationCenter.default.observe(LoomPresentedWindow.willCloseNotification, of: window, action)
-        return { NotificationCenter.default.removeObserver(observer) }
-    }
-
-    func bindEscape(in window: LoomViewWindow, _ action: @escaping () -> Void) -> (() -> Void)? { Self.installWindowEscapeHandler?(window, action) }
-
-    func monitorInput(presses: Bool, _ consumes: @escaping (UInt16?) -> Bool) -> () -> Void {
-        LoomView.input.monitor(presses ? [.keyDown, .primaryDown] : [.keyDown]) { [weak self] event in
-            guard let window = self?.window, event.eventWindow === window else { return false }
-            return consumes(event.eventKind == .primaryDown ? nil : event.keyCode)
-        }.cancel
     }
 }
 
@@ -245,14 +208,10 @@ final class ModalViewSurface: ModalSurface {
         return surface
     }
 
-    var window: LoomViewWindow? { view?.window }
-    var parent: ModalViewSurface? { view?.superview.map { .of($0) } }
-    var children: [ModalViewSurface] { view?.subviews.map { .of($0) } ?? [] }
+    static func footer(_ view: LoomHostView) -> ModalViewSurface { of(view, settlesAtOnce: true) }
+
     var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
     var displayedBounds: CGRect { bounds }
-    var floatsAboveModals: Bool { view.map(LoomModalView.floatsAboveModals) == true }
-    var landsLive: Bool { false }
-    var liveLanding: ModalLiveControl? { nil }
     var picture: LoomPixelImage? { nil }
     var outline: (radius: CGFloat, corners: LoomPlatformCorners) { view.map { LoomModalMorph.controlShape($0) } ?? (0, .all) }
     var hostsVisualEffect: Bool { false }
@@ -280,16 +239,6 @@ final class ModalViewSurface: ModalSurface {
         view?.alphaValue = restingAlpha
         self.restingAlpha = nil
     }
-
-    func insert(_ child: ModalViewSurface, below sibling: ModalViewSurface?) { insert(child, .below, sibling) }
-    func insert(_ child: ModalViewSurface, above sibling: ModalViewSurface) { insert(child, .above, sibling) }
-
-    private func insert(_ child: ModalViewSurface, _ order: LoomHostView.Order, _ sibling: ModalViewSurface?) {
-        guard let child = child.view else { return }
-        view?.addSubview(child, positioned: sibling == nil ? .above : order, relativeTo: sibling?.view)
-    }
-
-    func convert(screen rect: CGRect, in window: LoomViewWindow) -> CGRect { view?.convert(CGRect(origin: window.convertPoint(fromScreen: rect.origin), size: rect.size), from: nil) ?? rect }
 
     func play(_ animation: ModalLayerAnimation, holds: Bool, completion: (() -> Void)?) {
         guard let view else {

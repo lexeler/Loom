@@ -16,7 +16,6 @@ public struct LoomServedSource: Equatable {
 public final class LoomSourceCatalog {
     public typealias Validate = (URL, Data) throws -> Void
 
-    public static let maxImporters = 64
     static let maxDepth = 32
 
     private let lock = NSLock()
@@ -82,12 +81,6 @@ public final class LoomSourceCatalog {
         }
         check = validate
         lock.unlock()
-    }
-
-    public var screenIDs: [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return screens.keys.sorted()
     }
 
     public var moduleIDs: [String] {

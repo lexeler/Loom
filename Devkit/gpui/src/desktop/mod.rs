@@ -131,6 +131,8 @@ mod speech;
 mod spelling;
 mod stage;
 mod stages;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod still;
 mod stay;
 mod surface;
 #[cfg(target_os = "windows")]

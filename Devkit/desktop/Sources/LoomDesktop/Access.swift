@@ -326,6 +326,7 @@ extension Access: LoomAccessibilityReader {
     func fieldValue(_ e: Element) -> String? { Field.secret(e) ? nil : field?.element === e ? field?.edit.text ?? "" : texts.text(e) }
 
     func styledText(_ e: Element) -> LoomAccessibilityText? {
+        if let hosted = type.hosted(e) { return (hosted.text as NSString, hosted.links.map { (hosted.text.units($0.range), $0.target) }) }
         guard e.kind == .text, !e.style.markdown.isEmpty || !e.style.spans.isNull else { return nil }
         if parsed.element !== e {
             let rich = e.textRuns

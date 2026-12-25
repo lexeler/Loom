@@ -815,5 +815,16 @@ final class PortableViewPictureTests: XCTestCase {
         XCTAssertNil(layer.contentsFade)
         XCTAssertNil(layer.animationKeys())
     }
+
+    func testInteractionProxyHoldsAndReleasesWhenHiddenOrTransparent() throws {
+        let view = try document("Rect().frame(width: 20, height: 20).id(\"photo\")", CGRect(x: 0, y: 0, width: 40, height: 40))
+        let proxy = try XCTUnwrap(view.interactionView(id: "photo") as? LoomInteractionView)
+        proxy.isHidden = true
+        XCTAssertTrue(proxy.isHeld && view.interactionHidden.contains("photo"))
+        proxy.isHidden = false
+        XCTAssertFalse(proxy.isHeld || view.interactionHidden.contains("photo"))
+        proxy.alphaValue = 0
+        XCTAssertTrue(proxy.isHeld && view.interactionHidden.contains("photo"))
+    }
 }
 #endif

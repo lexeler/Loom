@@ -11,7 +11,7 @@ struct LoomLimits: Equatable {
     static func of(_ trust: LoomTrust) -> LoomLimits {
         let motion = LoomMotionLimits.of(trust)
         return trust == .untrusted
-            ? LoomLimits(particles: 300, replicas: LoomReplicas.limit(trust), blur: 30, duration: motion.duration, repeats: motion.repeats)
-            : LoomLimits(particles: 5000, replicas: LoomReplicas.limit(trust), blur: 200, duration: motion.duration, repeats: motion.repeats)
+            ? LoomLimits(particles: 300, replicas: LoomReplicas.limit(trust), blur: trust.blurLimit, duration: motion.duration, repeats: motion.repeats)
+            : LoomLimits(particles: 5000, replicas: LoomReplicas.limit(trust), blur: trust.blurLimit, duration: motion.duration, repeats: motion.repeats)
     }
 }

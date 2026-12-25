@@ -26,8 +26,11 @@ public extension LoomHostView {
             return 0
         }
         let before = scroll.offset
-        let dx = shift(target.minX, target.maxX - clip.bounds.width)
-        let dy = shift(target.minY, target.maxY - clip.bounds.height)
+        let insets = scroll.contentInsets
+        let minX = insets.left, maxX = clip.bounds.width - insets.right
+        let minY = insets.top, maxY = clip.bounds.height - insets.bottom
+        let dx = minX < maxX ? shift(target.minX - minX, target.maxX - maxX) : 0
+        let dy = minY < maxY ? shift(target.minY - minY, target.maxY - maxY) : 0
         guard dx != 0 || dy != 0 else { return false }
         scroll.offset = CGPoint(x: before.x + dx, y: before.y + dy)
         return scroll.offset != before
@@ -84,9 +87,11 @@ open class ScrollView: LoomHostView {
     public var contentInsets: NSEdgeInsets {
         get { contentView.insets }
         set {
-            let isAtTop = offset.y <= -contentInsets.top
+            let previous = offset
+            let isAtLeading = previous.x <= -contentInsets.left
+            let isAtTop = previous.y <= -contentInsets.top
             contentView.insets = newValue
-            offset = CGPoint(x: offset.x, y: isAtTop ? -newValue.top : offset.y)
+            offset = CGPoint(x: isAtLeading ? -newValue.left : previous.x, y: isAtTop ? -newValue.top : previous.y)
         }
     }
 
@@ -115,7 +120,7 @@ open class ScrollView: LoomHostView {
             resizing = newValue.map { view in
                 NotificationCenter.default.observe(Self.frameDidChangeNotification, of: view) { [weak self] in self.map { $0.offset = $0.offset } }
             }
-            offset = .zero
+            offset = CGPoint(x: -contentInsets.left, y: -contentInsets.top)
         }
     }
 

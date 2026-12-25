@@ -55,7 +55,7 @@ final class HostMainQueueTests: XCTestCase {
     }
 }
 
-private final class ClosedPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus, PortalNetworkBus {
+private final class ClosedPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus, PortalNetworkBus, PortalProxyBus, @unchecked Sendable {
     let uniqueName = ":1.1"
     private var isDark = false
     private var changed: ((PortalAppearanceSignal) -> Void)?
@@ -85,6 +85,7 @@ private final class ClosedPortal: PortalBus, PortalWorkspaceBus, PortalLocationB
     func onLowMemoryWarning(_ handler: @escaping (UInt8) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
     func readNetworkStatus(_ reply: @escaping (PortalNetworkStatus?) -> Void) { reply(nil) }
     func onNetworkChange(_ handler: @escaping () -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+    func lookUpProxies(for uri: String, _ reply: @escaping @Sendable (PortalProxyReply) -> Void) { reply(.failed) }
     func openURI(_ uri: String) -> Bool { false }
     func openFile(_ path: String) -> Bool { false }
     func openDirectory(containing path: String) {}

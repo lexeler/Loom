@@ -24,7 +24,7 @@ final class PortableDustTests: XCTestCase {
 
     private func cover(_ words: [CGRect], _ color: LoomColor = .white, rate: Float? = nil) {
         let area = words.reduce(Float(0)) { $0 + Float($1.width * $1.height) }
-        SpoilerDust.update(dust, rect: CGRect(x: 1, y: 2, width: 120, height: 20), color: color, wordRects: words, birthRate: rate ?? area * SpoilerDustPlan.wordDensity)
+        SpoilerDust.update(dust, rect: CGRect(x: 1, y: 2, width: 120, height: 20), color: color, wordRects: words, birthRate: rate ?? area * Float(SpoilerDustPlan.wordDensity))
     }
 
     private var living: [LoomDustLayer.Word] { dust.words.filter { $0.until == .infinity } }
@@ -124,7 +124,7 @@ final class PortableDustTests: XCTestCase {
     }
 
     func testAMillionBirthsStayWithinTheLimit() {
-        cover([CGRect(x: 0, y: 0, width: 120, height: 9000)], rate: SpoilerDustPlan.maxBirthRate)
+        cover([CGRect(x: 0, y: 0, width: 120, height: 9000)], rate: Float(SpoilerDustPlan.maxBirthRate))
         XCTAssertEqual(dust.words.reduce(0) { $0 + $1.births }, 6000, accuracy: 0.01)
     }
 }

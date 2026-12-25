@@ -17,6 +17,7 @@ use zbus::{
 
 mod location;
 mod network;
+mod proxy;
 mod settings;
 mod shortcuts;
 
@@ -385,6 +386,33 @@ pub fn loom_portal_network_observe(changed: extern "C" fn()) -> bool {
 }
 
 #[ffi_export]
+pub fn loom_portal_proxies(id: u32, uri: char_p::Ref<'_>) {
+    let Some((connection, generation, event)) = portal(|p| (p.connection.inner().clone(), p.owner_generation, p.event)) else {
+        return;
+    };
+    let uri = uri.to_str().to_owned();
+    let executor = connection.executor().clone();
+    executor.spawn(async move {
+        let reply = connection.call_method(Some(SERVICE), PATH, Some(proxy::INTERFACE), "Lookup", &(uri,)).await;
+        let message = match reply {
+            Ok(message) | Err(zbus::Error::MethodError(_, _, message)) => Some(message),
+            Err(_) => None,
+        };
+        proxy::finish(event, id, message.as_ref().filter(|m| current(&connection, generation, m)));
+    }, "loom proxy lookup").detach();
+}
+
+fn current(connection: &zbus::Connection, generation: u64, message: &Message) -> bool {
+    let header = message.header();
+    let sender = header.sender().map(|name| name.as_str()).unwrap_or_default();
+    portal(|p| {
+        p.owner_generation == generation
+            && is_genuine(message.message_type(), sender, &p.owner)
+            && p.connection.unique_name() == connection.unique_name()
+    }) == Some(true)
+}
+
+#[ffi_export]
 pub fn loom_portal_appearance(id: u32, appeared: extern "C" fn(u32, bool, LoomPortalAppearance)) {
     request(Reply::Appearance(id, appeared), settings::INTERFACE, "ReadAll", &([settings::NAMESPACE].as_slice(),));
 }
@@ -521,6 +549,27 @@ mod tests {
             assert!(!is_genuine(kind, "", ""));
             assert_eq!(is_genuine(kind, BUS, ":1.7"), kind == Type::Error);
         }
+    }
+
+    static EVENTS: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
+
+    extern "C" fn event(kind: u32, id: u32, code: u32, _: char_p::Raw) {
+        EVENTS.lock().unwrap().push((kind, id, code));
+    }
+
+    #[test]
+    fn proxy_events_end_once_even_for_an_error_with_a_list() {
+        let call = Message::method_call(PATH, "Lookup").unwrap().build(&()).unwrap();
+        let answer = || Message::method_return(&call.header()).unwrap();
+        let error = || Message::error(&call.header(), "org.freedesktop.DBus.Error.UnknownMethod").unwrap();
+        let proxies = (["socks5://10.0.0.1:1080", "direct://"].as_slice(),);
+        let events = |message: Option<&Message>| {
+            proxy::finish(event, 8, message);
+            std::mem::take(&mut *EVENTS.lock().unwrap())
+        };
+        assert_eq!(events(Some(&answer().build(&proxies).unwrap())), [(14, 8, 0), (14, 8, 0), (15, 8, 0)]);
+        assert_eq!(events(Some(&error().build(&proxies).unwrap())), [(15, 8, 1)]);
+        assert_eq!(events(None), [(15, 8, u32::MAX)]);
     }
 
     #[test]

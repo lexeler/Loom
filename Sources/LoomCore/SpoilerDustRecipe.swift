@@ -1,6 +1,6 @@
 import Foundation
 
-package struct SpoilerDustRecipe: Equatable {
+public struct SpoilerDustRecipe: Equatable {
     package enum Behavior: Equatable {
         case finger
         case wanderer(index: Int)
@@ -8,42 +8,44 @@ package struct SpoilerDustRecipe: Equatable {
     }
 
     package static let wandererFalloff = 20
-    package static let wandererRadius = 35
+    public static let wandererRadius = 35
     package static let wandererStiffness = 5
     package static let fingerStiffness = 4.0
+    private static let growth = 0.05
 
-    package let lifetime: Float
-    package let velocityRange: CGFloat
+    public let lifetime: Float
+    public let velocityRange: CGFloat
     package let mass: Double
     package let massRange: Double
     package let behaviors: [Behavior]
 
+    public var growthDuration: Double { Double(lifetime) * Self.growth }
     package var hasFinger: Bool { behaviors.contains(.finger) }
 
-    package static let text = SpoilerDustRecipe(lifetime: 1, velocityRange: 20, mass: 3, massRange: 2, behaviors: [.finger, twinkle(times: 1)])
-    package static let movingMedia = media([.wanderer(index: 0), .wanderer(index: 1), .finger])
-    package static let stationaryMedia = media([])
+    public static let text = SpoilerDustRecipe(lifetime: 1, velocityRange: 20, mass: 3, massRange: 2, behaviors: [.finger, twinkle(times: 1)])
+    public static let movingMedia = media([.wanderer(index: 0), .wanderer(index: 1), .finger])
+    public static let stationaryMedia = media([])
 
     private static func media(_ attractors: [Behavior]) -> SpoilerDustRecipe {
         SpoilerDustRecipe(lifetime: 8, velocityRange: 0, mass: 1, massRange: 0.01, behaviors: attractors + [
             twinkle(times: 8),
-            .life(keyPath: "scale", values: [0, 0.5], locations: [0, 0.05], additive: false),
+            .life(keyPath: "scale", values: [0, 0.5], locations: [0, growth], additive: false),
         ])
     }
 
     private static func twinkle(times: Int) -> Behavior {
-        .life(keyPath: "color.alpha", values: Array(repeating: [0, 0, 1, 0, -1] as [Double], count: times).flatMap { $0 }, locations: nil, additive: true)
+        .life(keyPath: "color.alpha", values: Array(repeating: [0, 0.25, 0.5, 0.75, 1].map(SpoilerDustPlan.twinkle), count: times).flatMap { $0 }, locations: nil, additive: true)
     }
 }
 
-package struct MediaDustLayout: Equatable {
+public struct MediaDustLayout: Equatable {
     package static let outset: CGFloat = 20
 
-    package let frame: CGRect
-    package let density: Float
+    public let frame: CGRect
+    public let density: Double
     package var center: CGPoint { CGPoint(x: frame.width / 2, y: frame.height / 2) }
 
-    package init(_ bounds: CGRect, moving: Bool) {
+    public init(_ bounds: CGRect, moving: Bool) {
         let outset = moving ? Self.outset : 0
         frame = bounds.insetBy(dx: -outset, dy: -outset)
         density = moving ? 0.02 : 0.016

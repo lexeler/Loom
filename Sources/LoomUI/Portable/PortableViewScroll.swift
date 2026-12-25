@@ -280,7 +280,7 @@ public extension LoomView {
         for (move, finished) in ended { move.finish(finished) }
     }
 
-    private func watchScrolls() {
+    internal func watchScrolls() {
         guard scrolling.generation != runtime.scrollTargetGeneration else { return }
         scrolling.generation = runtime.scrollTargetGeneration
         var next: [LoomViewScrolling.Watched] = []

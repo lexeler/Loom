@@ -25,7 +25,7 @@ final class MediaDust {
     func update(revealed: Bool, at time: Double) -> Double {
         let next = revealed ? 0.0 : 1.0
         guard let target else { self.target = next; return next }
-        let t = min(1, max(0, (time - start) / (target == 0 ? 0.3 : 0.4)))
+        let t = min(1, max(0, (time - start) / (target == 0 ? MediaDustPlayback.revealDuration : MediaDustPlayback.hideDuration)))
         let opacity = fading && t < 1 ? from + (target - from) * t : target
         if next != target {
             start = time
@@ -36,37 +36,36 @@ final class MediaDust {
         return opacity
     }
 
-    static func area(_ bounds: CGRect, stationary: Bool) -> CGRect { stationary ? bounds : bounds.insetBy(dx: -20, dy: -20) }
-
     func draw(_ bounds: CGRect, stationary: Bool, time: Double, limit: Int?, holes: [Hole], paint: (_ x: Double, _ y: Double, _ side: Double, _ alpha: Double) -> Void) {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let area = Self.area(bounds, stationary: stationary)
-        let width = Double(area.width), height = Double(area.height)
-        let births = min(100000, width * height * (stationary ? 0.016 : 0.02), Double(limit ?? 800000) / 8)
+        let layout = MediaDustLayout(bounds, moving: !stationary), recipe = stationary ? SpoilerDustRecipe.stationaryMedia : .movingMedia
+        let area = layout.frame, width = Double(area.width), height = Double(area.height)
+        let births = SpoilerDustPlan.mediaBirthRate(size: area.size, density: layout.density, cap: limit.map(Float.init), lifetime: recipe.lifetime)
         guard births > 0, time.isFinite else { return }
+        let growth = recipe.growthDuration, radius = Double(SpoilerDustRecipe.wandererRadius)
         let clock = time.truncatingRemainder(dividingBy: 86400)
-        let last = Int(floor(clock * births)), first = Int(floor((clock - 8) * births)) + 1
+        let last = Int(floor(clock * births)), first = Int(floor((clock - Double(recipe.lifetime)) * births)) + 1
         guard first <= last else { return }
         let attractors = stationary ? [] : [0.0, 2.4].map { phase in
             CGPoint(x: Double(area.midX) + width * 0.4 * cos(clock * 0.73 + phase),
                     y: Double(area.midY) + height * 0.4 * sin(clock * 0.51 + phase))
         }
         for number in first...last {
-            var random = Dust.Random(3, number)
+            var random = LoomParticleRandom(stream: 3, number: number)
             let age = clock - Double(number) / births
-            let alpha = min(1, random.next() * 2 - 1 + Dust.glow(age.truncatingRemainder(dividingBy: 1)))
+            let alpha = min(1, random.spread() + SpoilerDustPlan.twinkle(at: age.truncatingRemainder(dividingBy: 1)))
             guard alpha > 0 else { continue }
-            var x = Double(area.minX) + random.next() * width
-            var y = Double(area.minY) + random.next() * height
+            var x = Double(area.minX) + random.unit() * width
+            var y = Double(area.minY) + random.unit() * height
             for point in attractors {
                 let dx = Double(point.x) - x, dy = Double(point.y) - y
-                let pull = max(0, 1 - (dx * dx + dy * dy) / (35 * 35)) * 0.5
+                let pull = max(0, 1 - (dx * dx + dy * dy) / (radius * radius)) * 0.5
                 x += dx * pull
                 y += dy * pull
             }
             let center = CGPoint(x: x, y: y)
             guard !holes.contains(where: { $0.contains(center) }) else { continue }
-            let side = min(1, age / 0.4) * 10 / 9
+            let side = min(1, age / growth) * 10 / 9
             paint(x - side / 2, y - side / 2, side, alpha)
         }
     }

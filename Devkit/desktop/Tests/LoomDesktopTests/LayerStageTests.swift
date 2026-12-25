@@ -464,6 +464,34 @@ final class LayerStageTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(ended).after, 0.099)
     }
 
+    func testAWindowPopsFromItsFirstFrameInItsStage() throws {
+        let clock = LoomHostMotion.now, call = LoomPresentedWindow(size: size), content = LoomHostView(frame: .zero)
+        var now = max(clock(), LoomHostMotion.latest)
+        LoomHostMotion.now = { now }
+        defer { LoomHostMotion.now = clock }
+        content.backgroundColor = red
+        call.fill(with: content)
+        (window, stage) = (call, try DesktopStage(call, title: "Call"))
+        stage.show()
+        func drawn(after seconds: Double) -> [Double]? {
+            now += seconds
+            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
+            return shown("fill").first.map { view in ["opacity", "width", "height", "left", "top"].compactMap { view[$0]?.asDouble } }
+        }
+        func assertDrawn(after seconds: Double, opacity: Double, scale: Double, line: UInt = #line) {
+            let view = drawn(after: seconds) ?? []
+            XCTAssertEqual(view.count, 5, line: line)
+            for (value, expected) in zip(view, [opacity, 400 * scale, 300 * scale, 200 - 200 * scale, 150 - 150 * scale]) { XCTAssertEqual(value, expected, accuracy: 0.01, line: line) }
+        }
+        LoomWindowPop.show(call, content: content)
+        XCTAssertNil(drawn(after: 5), "the first frame shows the start of the motion, however long the window took to open")
+        assertDrawn(after: 0.1, opacity: 0.8024, scale: 1 + 0.04 * 0.76823)
+        assertDrawn(after: 0.201, opacity: 1, scale: 1)
+        LoomWindowPop.hide(call, content: content)
+        assertDrawn(after: 0.15, opacity: 1 - 0.8024, scale: 1.02)
+        XCTAssertNil(drawn(after: 0.151))
+    }
+
     func testAHostedLayerLiesAtThePlaceOfItsElement() throws {
         let source = """
         state shift = 0

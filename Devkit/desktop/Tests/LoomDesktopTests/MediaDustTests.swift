@@ -91,7 +91,7 @@ final class MediaDustTests: XCTestCase {
             var result: [CGRect] = []
             MediaDust().draw(bounds, stationary: stationary, time: time, limit: limit, holes: holes) { x, y, side, _ in
                 let rect = CGRect(x: x, y: y, width: side, height: side)
-                if MediaDust.area(bounds, stationary: stationary).contains(rect) { result.append(rect) }
+                if MediaDustLayout(bounds, moving: !stationary).frame.contains(rect) { result.append(rect) }
             }
             return result
         }

@@ -1,6 +1,6 @@
 import Foundation
 
-package struct MediaDustPlayback {
+public struct MediaDustPlayback {
     package enum Change: Equatable {
         case none
         case cut(opacity: Float)
@@ -8,8 +8,8 @@ package struct MediaDustPlayback {
         case fadeIn(duration: Double)
     }
 
-    package static let revealDuration: Double = 0.3
-    package static let hideDuration: Double = 0.4
+    public static let revealDuration: Double = 0.3
+    public static let hideDuration: Double = 0.4
 
     package private(set) var revealed = false
     package private(set) var windowFrozen = false

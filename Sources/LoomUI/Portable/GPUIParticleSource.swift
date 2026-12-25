@@ -10,23 +10,6 @@ struct GPUIParticle: Equatable {
     var cell: Int
 }
 
-struct GPUIParticleRandom {
-    private var state: UInt64
-
-    init(_ seed: UInt64) { state = seed }
-
-    mutating func unit() -> CGFloat {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        z ^= z >> 31
-        return CGFloat(z >> 11) / CGFloat(1 << 53)
-    }
-
-    mutating func spread() -> CGFloat { unit() * 2 - 1 }
-}
-
 struct GPUIParticleCurve {
     enum Channel: Int { case red, green, blue, alpha }
 
@@ -126,7 +109,7 @@ struct GPUIParticleSource {
     }
 
     private func particle(_ cell: GPUIParticleCell, index: Int, number: Int, born: CGFloat, now: CGFloat) -> GPUIParticle? {
-        var random = GPUIParticleRandom(seed &* 0x1000_0000_01B3 ^ UInt64(index) << 48 ^ UInt64(bitPattern: Int64(number)))
+        var random = LoomParticleRandom(seed &* 0x1000_0000_01B3 ^ UInt64(index) << 48 ^ UInt64(bitPattern: Int64(number)))
         let life = cell.lifetime + cell.lifetimeRange * random.spread()
         let age = now - born
         guard life > 0, age >= 0, age < life else { return nil }
@@ -137,7 +120,7 @@ struct GPUIParticleSource {
                              y: origin.y + sin(angle) * speed * age + cell.acceleration.y * age * age / 2)
         let scale = cell.scale + cell.scaleRange * random.spread() + cell.scaleSpeed * age
         guard scale > 0 else { return nil }
-        let spread = SIMD4(Double(random.spread()), Double(random.spread()), Double(random.spread()), Double(random.spread()))
+        let spread = SIMD4(random.spread(), random.spread(), random.spread(), random.spread())
         var color = cell.color + cell.colorRange * spread + cell.colorSpeed * Double(age)
         let progress = age / life
         for index in cell.curves.indices {
@@ -156,7 +139,7 @@ struct GPUIParticleSource {
         channel > 0 ? UInt32((min(channel, 1) * 255).rounded()) : 0
     }
 
-    private func place(_ random: inout GPUIParticleRandom) -> CGPoint {
+    private func place(_ random: inout LoomParticleRandom) -> CGPoint {
         switch shape {
         case .point:
             return position
@@ -181,7 +164,7 @@ struct GPUIParticleSource {
         }
     }
 
-    private static func edge(of rect: CGRect, _ random: inout GPUIParticleRandom) -> CGPoint {
+    private static func edge(of rect: CGRect, _ random: inout LoomParticleRandom) -> CGPoint {
         let perimeter = 2 * (rect.width + rect.height)
         var along = random.unit() * perimeter
         if along < rect.width { return CGPoint(x: rect.minX + along, y: rect.minY) }

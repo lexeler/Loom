@@ -754,7 +754,9 @@ final class DesktopStageTests: XCTestCase {
         var view: LoomPlatformView { document }
         var modalFrame = CGRect(x: 0, y: 0, width: 200, height: 120)
         var modalSize = CGSize(width: 200, height: 120)
-        let modalTraits = LoomDocumentModal.Traits(), modalCornerRadius: CGFloat = 10, modalBackgroundColor: LoomColor? = nil
+        let modalCornerRadius: CGFloat = 10, modalBackgroundColor: LoomColor? = nil
+        var modalTraits = LoomDocumentModal.Traits()
+        weak var filling: LoomDocumentModal?
 
         init(_ document: LoomView, _ chrome: Document) {
             (self.document, self.chrome) = (document, chrome)
@@ -770,7 +772,7 @@ final class DesktopStageTests: XCTestCase {
         func modalDidAppear(_ animated: Bool) {}
         func modalWillDisappear() {}
         func modalDidDisappear() {}
-        func modalMeasure(_ size: CGSize) {}
+        func modalMeasure(_ size: CGSize) { filling?.resize(to: size, animated: false) }
         func modalLayout(_ frame: CGRect, duration: Double?, curve: String) { document.frame = frame }
         func modalDidResize(_ size: CGSize, animated: Bool) {}
         func modalPerform(_ action: String, _ arguments: [Value], in modal: LoomDocumentModal) -> LoomDocumentModal.KeyResult? {
@@ -815,6 +817,25 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertFalse(stage.screen.nestedScreens.contains { $0 === button.surface })
         XCTAssertTrue(modal.isClosing)
         XCTAssertNil(button.window)
+    }
+
+    func testAModalShownBeforeTheFirstFrameFillsTheWindowWithItsContent() throws {
+        _ = try startList()
+        let content = LoomView(document: try LoomCompiler.compile("Text(\"Scan\").id(\"scan\")"), context: context(.standard), trust: .app, rendersInitially: false)
+        let card = Card(content, try LoomCompiler.compile(Self.chrome))
+        card.modalTraits.dynamicSize = true
+        Desktop.drawsFrames = false
+        let modal = LoomDocumentModal(content: card, window: window, animated: false)
+        card.filling = modal
+        content.frame = window.root.bounds
+        modal.show()
+        XCTAssertEqual(content.frame, window.root.bounds)
+        Desktop.drawsFrames = true
+        settle()
+        XCTAssertEqual(content.frame, window.root.bounds)
+        XCTAssertGreaterThan(content.rect(of: try XCTUnwrap(content.element(id: "scan"))).height, 0)
+        XCTAssertEqual(modal.size, window.root.bounds.size)
+        modal.dismiss(.noneDelayed(duration: 0))
     }
 
     private static let growing = """
@@ -4020,6 +4041,55 @@ final class DesktopStageTests: XCTestCase {
         view.permitsTextSelection = { false }
         view.permitsTextSelection = nil
         XCTAssertNil(view.selectedText)
+    }
+
+    func testAHostReadsItsTextLinksAndOpensThem() throws {
+        prepareDesktopText()
+        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true), font = LoomFont.systemFont(ofSize: 20)
+        let label = LoomCoreTextBackend.Label("read one and two now", font: font, color: .black)
+        let layout = try XCTUnwrap(label.layout(width: 1000))
+            .withLinks([(NSRange(location: 5, length: 3), "loom:one"), (NSRange(location: 13, length: 3), "loom:two")], paletteIdentity: 0).withFixedColors()
+        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
+        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"hosted\") }.onLink { emit(\"open\", url) }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans],
+                            frame: CGRect(x: 0, y: 0, width: 240, height: 100), trust: .app, hostTextRegistry: registry)
+        try show(view)
+        var opened: [String] = []
+        view.onEmit = { name, arguments in if name == "open", let url = arguments.first?.text { opened.append(url) } }
+        let hosted = try XCTUnwrap(view.element(id: "hosted")), screen = try XCTUnwrap(view.surface as? Screen)
+        let nodes = screen.accessNodes(), place = view.rect(of: hosted)
+        XCTAssertEqual(nodes.map(\.role), [.text, .link, .link])
+        XCTAssertEqual(nodes.map(\.label), ["read one and two now", "one", "two"])
+        XCTAssertEqual(nodes.map(\.link), [nil, "loom:one", "loom:two"])
+        XCTAssertEqual(nodes[0].frame, place)
+        for (node, link) in zip(nodes.dropFirst(), screen.type.links(hosted)) {
+            XCTAssertEqual(node.frame.midX, place.minX + link.frame.midX, accuracy: 0.01)
+            XCTAssertEqual(node.frame.width, link.frame.width, accuracy: 0.01)
+            XCTAssertTrue(place.insetBy(dx: -1, dy: -1).contains(node.frame))
+        }
+        XCTAssertLessThan(nodes[1].frame.maxX, nodes[2].frame.minX)
+        screen.perform(nodes[1], .press, value: .nan, text: "")
+        screen.perform(nodes[2], .press, value: .nan, text: "")
+        XCTAssertEqual(opened, ["loom:one", "loom:two"])
+    }
+
+    func testAHostedTextThatIsOneLinkIsReadAsALink() throws {
+        prepareDesktopText()
+        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true)
+        let label = LoomCoreTextBackend.Label("open it", font: .systemFont(ofSize: 20), color: .black)
+        let layout = try XCTUnwrap(label.layout(width: 1000)).withLinks([(NSRange(location: 0, length: 7), "loom:one")], paletteIdentity: 0).withFixedColors()
+        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
+        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"hosted\") }.onLink { emit(\"open\", url) }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans],
+                            frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, hostTextRegistry: registry)
+        try show(view)
+        var opened: [String] = []
+        view.onEmit = { name, arguments in if name == "open", let url = arguments.first?.text { opened.append(url) } }
+        let screen = try XCTUnwrap(view.surface as? Screen), nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.role), [.link])
+        XCTAssertEqual(nodes.map(\.label), ["open it"])
+        screen.perform(try XCTUnwrap(nodes.first), .press, value: .nan, text: "")
+        XCTAssertEqual(opened, ["loom:one"])
     }
 
     private func withNewDocument(_ set: (LoomView) -> Void) throws -> (view: LoomView, label: Element) {

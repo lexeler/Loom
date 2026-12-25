@@ -42,31 +42,27 @@ public final class WindowsPlatform: HostServices {
     public let capturePermissions: PlatformCapturePermissions
     #if os(Windows)
     private let devices: WindowsCaptureDevices
-    public static var makeCameraLayer: () -> PlatformVideoSurface = { HiddenPreview() }
     public var captureDevices: PlatformCaptureDevices { devices }
 
     public func makeCameraSession(uniqueID: String) -> PlatformCameraSession? {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: HostCapture())
     }
 
-    public func makeStoryCamera() -> PlatformStoryCamera? {
-        let layer = Self.makeCameraLayer()
-        return PortableStoryCamera(previewLayer: layer, surface: layer, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession,
-                                   makePhoto: { [base] in CameraStill($0)?.jpeg(base) })
+    private var recording: CameraRecording {
+        CameraRecording(base: base, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession)
     }
+
+    public func makeStoryCamera() -> PlatformStoryCamera? { recording.storyCamera() }
 
     public func cameraVideoRecorder(queue: DispatchQueue) -> PlatformCameraVideoRecorder? {
         PortableCameraRecorder(queue: queue, makeWriter: HostMovieWriter.init)
     }
 
-    public var videoMessageMovies: PlatformVideoMessageMovies? {
-        PortableVideoMessageMovies(makeLayer: Self.makeCameraLayer, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession,
-                                   makeWriter: HostMovieWriter.init, join: HostMovieJoin.start)
-    }
+    public var videoMessageMovies: PlatformVideoMessageMovies? { recording.roundMessages(makeWriter: HostMovieWriter.init, join: HostMovieJoin.start) }
 
-    public func makeMediaPlayer() -> PlatformMediaPlayer? { PortableMediaPlayer(surface: Self.makeCameraLayer()) { HostFilm($0, $1, $2, $3) } }
+    public func makeMediaPlayer() -> PlatformMediaPlayer? { PortableMediaPlayer(surface: CameraRecording.makeLayer()) { HostFilm($0, $1, $2, $3) } }
     public func makeLoopingVideoPlayer(url: URL, range: PlatformMediaRange?) -> PlatformLoopingVideoPlayer? {
-        PortableLoopingVideoPlayer(url: url, range: range, surface: Self.makeCameraLayer()) { HostFilm($0, $1, $2, $3) }
+        PortableLoopingVideoPlayer(url: url, range: range, surface: CameraRecording.makeLayer()) { HostFilm($0, $1, $2, $3) }
     }
 
     public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }

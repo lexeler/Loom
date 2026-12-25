@@ -6,10 +6,6 @@ public enum LoomNativeContainerPlan {
         CGPoint(x: scaleX < 0 ? -1 : 1, y: scaleY < 0 ? -1 : 1)
     }
 
-    public static func resolvedCornerRadius(maxCornerRadius: CGFloat?, fallback: CGFloat) -> CGFloat {
-        maxCornerRadius ?? fallback
-    }
-
     public static func shouldAnimateCornerRadius(current: CGFloat, next: CGFloat, animated: Bool, animationDuration: Double) -> Bool {
         current != next && animated && animationDuration > 0
     }

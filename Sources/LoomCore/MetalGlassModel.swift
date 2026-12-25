@@ -177,12 +177,8 @@ public struct MetalGlassForeground: Hashable {
 }
 
 public struct MetalGlassOptions: Hashable {
-    public var captureFormat: String = "rgba16f"
     public var pyramid: String = "diamond13"
-    public var captureKernel: String = "bilinear"
     public var captureSnap: String = "down"
-    public var pyramidTexelScale: Double = 1
-    public var pyramidImpl: String = "apple"
     public var pyramidApronK: Double = 3.0.squareRoot()
     public var pyramidEdgeMode: Int = 2
     public var pyramidReach: Double = 2
@@ -197,7 +193,6 @@ public struct MetalGlassOptions: Hashable {
     public var drawRim: Bool = true
     public var drawGlass: Bool = true
     public var headroom: Double = 1
-    public var caYUp: Bool = true
     public var targetGamma: Double = 2.2
 
     public init() {}
@@ -545,10 +540,6 @@ public enum MetalGlassUniforms {
             ("smoothness", smoothness), ("canvas_size", canvas_size), ("origin_px", origin_px), ("elements", elements),
             ("element_stride", elementStride), ("shape_xform", shape_xform),
         ]
-
-    public static var metalDefines: String {
-        fields.map { "#define U_\($0.0) \($0.1)" }.joined(separator: "\n")
-    }
 }
 
 public struct MetalGlassCapture: Hashable {
@@ -657,8 +648,6 @@ public struct MetalGlassColorMatrix: Equatable {
         let t = composite(white: white, black: black, saturation: saturation, fill: fill)
         return MetalGlassColorMatrix(rows: [t.first, t.second, t.third].map { row in (0..<5).map { row[$0] } })
     }
-
-    public var shaderRows: [[Double]] { rows.map { [$0[0], $0[1], $0[2], $0[4]] } }
 }
 
 public enum MetalGlassPacker {
@@ -955,7 +944,6 @@ public struct MetalGlassPyramidPlan: Equatable {
     public var texCoordBase: [Int] { [l0Origin[0] - capOrigin[0], l0Origin[1] - capOrigin[1]] }
     public var capOriginCanvas: [Int] { yUp ? [capOrigin[0], windowTexels[1] - capOrigin[1] - capSize[1]] : capOrigin }
     public var l0OriginCanvas: [Int] { yUp ? [l0Origin[0], windowTexels[1] - l0Origin[1] - dst0[1]] : l0Origin }
-    public var texCoordBaseCanvas: [Int] { [l0OriginCanvas[0] - capOriginCanvas[0], l0OriginCanvas[1] - capOriginCanvas[1]] }
 
     public var storedSize: [Int] { noBaseMip ? [dst0[0] / 2, dst0[1] / 2] : dst0 }
 

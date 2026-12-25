@@ -88,11 +88,110 @@ extension LoomModalView {
     public var key: String? { state.key }
     public var isClosing: Bool { state.isClosing }
     public var isPresented: Bool { isShown }
+    public var containerFrame: CGRect { surfaces.container.frame }
+
+    static var stack: ModalStack<LoomModalView> {
+        get { LoomModalHostDefaults.stack }
+        set { LoomModalHostDefaults.stack = newValue }
+    }
+
+    public static var windowRedirect: ((LoomPlatformWindow) -> LoomPlatformWindow)? {
+        get { LoomModalHostDefaults.windowRedirect }
+        set { LoomModalHostDefaults.windowRedirect = newValue }
+    }
+
+    public static var parentViewRedirect: ((LoomPlatformWindow) -> LoomPlatformView?)? {
+        get { LoomModalHostDefaults.parentViewRedirect }
+        set { LoomModalHostDefaults.parentViewRedirect = newValue }
+    }
+
+    public static var installWindowEscapeHandler: ((LoomPlatformWindow, @escaping () -> Void) -> (() -> Void)?)? {
+        get { LoomModalHostDefaults.installWindowEscapeHandler }
+        set { LoomModalHostDefaults.installWindowEscapeHandler = newValue }
+    }
+
+    public static var isExternalOverlayRoot: ((LoomPlatformView) -> Bool)? {
+        get { LoomModalHostDefaults.isExternalOverlayRoot }
+        set { LoomModalHostDefaults.isExternalOverlayRoot = newValue }
+    }
+
+    public static var floatsAboveModals: (LoomPlatformView) -> Bool {
+        get { LoomModalHostDefaults.floatsAboveModals }
+        set { LoomModalHostDefaults.floatsAboveModals = newValue }
+    }
+
+    static var allCorners: LoomPlatformCorners { LoomModalMorph.allCorners }
+    var isComposingText: Bool { window?.isComposing == true }
 
     public static func hasModals(in window: LoomPlatformWindow) -> Bool { stack.blocksInput(in: window) }
     public static func closeAll(in window: LoomPlatformWindow? = nil) { for modal in stack.closable(in: window) { modal.dismiss() } }
     public static func isOverlayRoot(_ view: LoomPlatformView) -> Bool { isRootOfOverlay(.of(view)) }
     static func releasePointerLock() { LoomView.releaseActivePointerLock() }
+
+    @discardableResult
+    public static func present(_ content: LoomPlatformView, size: CGSize, in parent: LoomPlatformView, style: Style = Style(), appear: Appear = .bottomToCenter, animated: Bool = true, key: String? = nil, morphFrom source: (() -> LoomPlatformView?)? = nil, morphSnapshot: (image: LoomPixelImage, screenRect: CGRect)? = nil, options: Options = []) -> LoomModalView {
+        present(content, size: size, in: parent, style: style, overlay: nil,
+                ModalPresentation(traits: style.traits(options), appear: appear, animated: animated, key: key, source: source.map(ModalViewSurface.source), snapshot: morphSnapshot))
+    }
+
+    @discardableResult
+    public static func present(_ content: LoomPlatformView, size: CGSize, for window: LoomPlatformWindow, style: Style = Style(), appear: Appear = .bottomToCenter, animated: Bool = true, key: String? = nil, morphFrom source: (() -> LoomPlatformView?)? = nil, morphSnapshot: (image: LoomPixelImage, screenRect: CGRect)? = nil, options: Options = []) -> LoomModalView? {
+        guard let target = ModalWindowRoute(window, preserveFocus: options.contains(.preserveFocus), inset: style.inset,
+            custom: customWindowTarget, redirect: { windowRedirect?($0) }, resolveOverlay: resolveOverlay,
+            overlayWindow: overlayWindow, redirectParent: { parentViewRedirect?($0) }, content: \.contentView) else { return nil }
+        var style = style
+        style.inset = target.inset
+        if target.activate { target.window.makeKeyAndOrderFront(nil) }
+        return present(content, size: size, in: target.parent, style: style, overlay: target.overlay,
+                       ModalPresentation(traits: style.traits(options), appear: appear, animated: animated, key: key, source: source.map(ModalViewSurface.source), snapshot: morphSnapshot))
+    }
+
+    private static func present(_ content: LoomPlatformView, size: CGSize, in parent: LoomPlatformView, style: Style, overlay: Overlay?, _ presentation: ModalPresentation<ModalViewSurface>) -> LoomModalView {
+        present(presentation, in: .of(parent), overlay: overlay) { traits in
+            var style = style
+            style.visualEffect = traits.visualEffect
+            return LoomModalView(content: content, size: size, parent: parent, style: style, traits: traits)
+        }
+    }
+
+    func finishModalInit(style: Style, traits: ModalTraits, clip: LoomPlatformView) {
+        view.showOverflow()
+        view.autoresizesSubviews = false
+        view.autoresizingMask = [.width, .height]
+        configurePlatformModal(style: style, traits: traits)
+        content.frame = CGRect(origin: .zero, size: traits.contentBelow || !style.fullScreen ? state.contentSize : clip.bounds.size)
+        if traits.contentBelow {
+            content.adoptLayer(true)
+        } else {
+            clip.addSubview(content)
+        }
+        view.addSubview(containerView)
+        center()
+    }
+
+    public func isPresented(in window: LoomPlatformWindow) -> Bool {
+        self.window === window || overlayPresentation?.contains(window) == true
+    }
+
+    public func setFooter(_ view: LoomView?, height: CGFloat = 0) {
+        replaceFooter(with: view.map(ModalViewSurface.footer), height: height)
+    }
+
+    func observeClosing(of window: LoomPlatformWindow, _ action: @escaping () -> Void) -> () -> Void {
+        let observer = NotificationCenter.default.observe(LoomPlatformWindow.closeNotification, of: window, action)
+        return { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    func bindEscape(in window: LoomPlatformWindow, _ action: @escaping () -> Void) -> (() -> Void)? {
+        Self.installWindowEscapeHandler?(window, action)
+    }
+
+    func monitorInput(presses: Bool, _ consumes: @escaping (UInt16?) -> Bool) -> () -> Void {
+        LoomView.input.monitor(presses ? [.keyDown, .primaryDown] : [.keyDown]) { [weak self] event in
+            guard let window = self?.window, event.eventWindow === window else { return false }
+            return consumes(event.eventKind == .primaryDown ? nil : event.keyCode)
+        }.cancel
+    }
 
     public func resize(_ size: CGSize, animated: Bool = true) { resizeContent(to: size, animated: animated) }
 
@@ -103,9 +202,32 @@ extension LoomModalView {
     func insetContent(by footerHeight: CGFloat) { (content as? LoomView)?.footerInset = footerHeight }
 }
 
+private enum LoomModalHostDefaults {
+    static var stack = ModalStack<LoomModalView>()
+    static var windowRedirect: ((LoomPlatformWindow) -> LoomPlatformWindow)?
+    static var parentViewRedirect: ((LoomPlatformWindow) -> LoomPlatformView?)?
+    static var installWindowEscapeHandler: ((LoomPlatformWindow, @escaping () -> Void) -> (() -> Void)?)?
+    static var isExternalOverlayRoot: ((LoomPlatformView) -> Bool)?
+    static var floatsAboveModals: (LoomPlatformView) -> Bool = { $0 is LoomFloatingAboveModals }
+}
+
 extension ModalViewSurface {
+    static func source(_ source: @escaping () -> LoomPlatformView?) -> () -> ModalViewSurface? {
+        { source().map { of($0) } }
+    }
+
+    var window: LoomPlatformWindow? { view?.window }
+    var parent: ModalViewSurface? { view?.superview.map { .of($0) } }
+    var children: [ModalViewSurface] { view?.subviews.map { .of($0) } ?? [] }
+    var floatsAboveModals: Bool { view.map { LoomModalView.floatsAboveModals($0) } == true }
+    var landsLive: Bool { view is LoomMorphLiveLandingSource }
     var isHiddenOrHasHiddenAncestor: Bool { view?.isHiddenOrHasHiddenAncestor != false }
     var isExternalOverlayRoot: Bool { view.map { LoomModalView.isExternalOverlayRoot?($0) == true } == true }
+
+    var liveLanding: ModalLiveControl? {
+        guard let layer = (view as? LoomMorphLiveLandingSource)?.morphLandingLayer, let host = view?.superview else { return nil }
+        return ModalLiveControl(layer: layer, host: host)
+    }
 
     var isHidden: Bool {
         get { view?.isHidden == true }
@@ -114,6 +236,20 @@ extension ModalViewSurface {
 
     func holdDidChange(_ isHeld: Bool) { (view as? LoomMorphHoldObserving)?.morphHoldDidChange(isHeld) }
     func convert(_ rect: CGRect, from source: ModalViewSurface) -> CGRect { view?.convert(rect, from: source.view) ?? rect }
+
+    func convert(screen rect: CGRect, in window: LoomPlatformWindow) -> CGRect {
+        view?.convert(window.rect(fromScreen: rect), from: nil) ?? rect
+    }
+
+    func insert(_ child: ModalViewSurface, below sibling: ModalViewSurface?) {
+        guard let child = child.view else { return }
+        if let sibling = sibling?.view { view?.addSubview(child, positioned: .below, relativeTo: sibling) } else { view?.addSubview(child) }
+    }
+
+    func insert(_ child: ModalViewSurface, above sibling: ModalViewSurface) {
+        guard let child = child.view else { return }
+        if let sibling = sibling.view { view?.addSubview(child, positioned: .above, relativeTo: sibling) } else { view?.addSubview(child) }
+    }
 }
 
 struct ModalTraits: Equatable {

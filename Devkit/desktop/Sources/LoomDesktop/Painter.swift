@@ -218,7 +218,7 @@ final class Painter {
     let tabs: TabGroup?
     private var raisedTabs: TabGroup?
     let rowPins: RowPins?
-    var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
+    var embed: ((String, Element, Canvas, CGRect, Radii, Area) -> Bool)?
     var scene: ((Element, Canvas, CGRect, Radii, Area) -> Void)?
     var game: ((Element, Canvas, CGRect, Area) -> Bool)?
     var confetti: ((Element, Canvas) -> Void)?
@@ -310,7 +310,7 @@ final class Painter {
         if seconds > 0.05 { wake = min(wake ?? seconds, seconds) } else { paced = min(paced ?? seconds, seconds) }
     }
 
-    func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
+    func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas(), visible: Area = .everywhere) -> Double? {
         images.beginFrame()
         defer { images.endFrame() }
         (wake, paced) = (nil, nil)
@@ -339,7 +339,7 @@ final class Painter {
         defer { watch?.end() }
         raisedTabs = tabs?.hasLens == true ? tabs : nil
         isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && tabs?.isEmpty != false && rowPins?.isFollowing != true && poses.isEmpty && rowMoves.isEmpty && pulses.isEmpty
-        transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, order: { self.ordered($0) })
+        transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, blurLimit: (followed?.runtime.trust ?? .app).blurLimit, order: { self.ordered($0) })
         prepareExternalGlassPresses(in: root)
         replays = reusesRows && isCalm && swells.isEmpty && externalGlassPresses.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil
         if !transitions.isEmpty {
@@ -358,7 +358,7 @@ final class Painter {
         let look = look(root)
         liftedCanvas = nil
         (held, lifted, heldClips, front) = ([], [], [], holdsContent ? (root, canvas) : nil)
-        if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds)) }
+        if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds).shared(visible)) }
         if let reorder, let liftedCanvas { lift(reorder, liftedCanvas) }
         if !effectClocks.isEmpty { effectClocks = effectClocks.filter { $0.value.isNeeded } }
         let oldest = oldestTurn
@@ -528,7 +528,7 @@ final class Painter {
         draw(e, look(e), canvas, visible, raised: true)
     }
 
-    func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, embed inner: ((String, Element, Canvas, CGRect, Radii) -> Bool)?, _ draw: () -> Void) {
+    func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, embed inner: ((String, Element, Canvas, CGRect, Radii, Area) -> Bool)?, _ draw: () -> Void) {
         let kept = (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent)
         (flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent) = (nil, inner, false, false, true, holdingRaised, holdingContent)
         draw()
@@ -909,7 +909,7 @@ final class Painter {
         guard !elements.isEmpty else { return }
         let outer = (goneForeground, drawsGone, isListing), scrolled = strips.count
         (goneForeground, drawsGone, isListing) = (host().flatMap(foreground), true, false)
-        for e in elements { draw(e, look(e), canvas, visible) }
+        for e in elements { draw(e, look(e), canvas, visible, isLeaving: true) }
         (goneForeground, drawsGone, isListing) = outer
         strips.removeSubrange(scrolled...)
     }
@@ -933,7 +933,7 @@ final class Painter {
 
     private var bendCapture = BendCapture.idle
     var needsWindow = false
-    private var blurDepth = 0
+    private(set) var blurDepth = 0
     private var restless: [ObjectIdentifier: Int] = [:]
     private var refused: [ObjectIdentifier: (turn: Int, blends: Int)] = [:]
     private var blends = 0
@@ -942,9 +942,9 @@ final class Painter {
 
     private var takesRows: Bool { replays && recording == nil && !isCopying && bendCapture == .idle && blurDepth == 0 && maskOwner == nil && shaded == nil && !isGuarded && !hidesDividers }
 
-    func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
+    func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false, isLeaving: Bool = false) {
         if hidesDividers, e.kind == .divider { return }
-        if drawsGone, swapSide?.old == nil, animations.isTaken(e) { return }
+        if drawsGone, swapSide?.old == nil && animations.isTaken(e) || !isLeaving && transitions.lifts(e) { return }
         if let raisedTabs, raisedTabs.holdsBack(e) { return }
         var canvas = canvas
         if canvas.isExact || !exactFrames.isEmpty { canvas.isExact = exactFrames.contains(e.style.id) }
@@ -1099,7 +1099,7 @@ final class Painter {
             spoil()
             animations.note(e, c.place.bounds(bounds), e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size))
         }
-        let blur = shown?.blur ?? look.blur
+        let blur = blur(of: e, look, shown)
         if (look.clips || leaf) && look.path == nil && !area.touches(visible, within: 60 + 3 * blur * c.t.magnitude) && (bend == nil || !c.reaches(visible.wider(60 + 3 * blur * c.t.magnitude), bounds, bend)) {
             culled = true
             return cull()
@@ -1451,7 +1451,7 @@ final class Painter {
         let stationary = fields["stationary"]?.isTruthy == true
         let holes = stationary ? [] : dustHoles(e)
         let ink = Ink(1, 1, 1).faded(opacity)
-        var specks = Specks(c, ink, within: Area(MediaDust.area(bounds, stationary: stationary)))
+        var specks = Specks(c, ink, within: Area(MediaDustLayout(bounds, moving: !stationary).frame))
         dust.draw(bounds, stationary: stationary, time: dustClock.now, limit: dustLimit, holes: holes) { specks.add(x: $0, y: $1, side: $2, $3) }
         specks.paint()
         if active { again(Dust.frame) }
@@ -1904,7 +1904,7 @@ final class Painter {
             draw(letters, e, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, c, inner)
         case .image:
             let imageRadii = s.clip || (LoomImagePlacement(s.contentMode) ?? .fit).clips ? radii : Radii()
-            asking(e, look, shown: bounds.size) { picture(e, look, c, inner, imageRadii, blur: shown?.blur ?? look.blur) }
+            asking(e, look, shown: bounds.size) { picture(e, look, c, inner, imageRadii, blur: blur(of: e, look, shown)) }
             flights?.cover(e, c, inner, imageRadii, in: self)
             if !s.checkmark.isEmpty { checkmark(e, look, c, inner, turn: turn) }
         case .svg:
@@ -1917,7 +1917,7 @@ final class Painter {
                 func draw(_ c: Canvas) { self.draw(parts, c, at: bounds.origin) }
                 return e.style.clip ? c.clipping(bounds, radii, draw) : draw(c)
             }
-            asking(e, look, shown: bounds.size) { media(e, c, inner, radii) }
+            asking(e, look, shown: bounds.size) { media(e, c, inner, radii, visible) }
         case .divider: divider(e, c, inner, shown?.dividerInk)
         case .toggle: toggle(e, look, c, inner)
         case .segments: if !drawGlassSegments(e, c) { segments(e, c, blurred: blurred) }
@@ -2180,6 +2180,11 @@ final class Painter {
         if active { again(Dust.frame) }
     }
 
+    private func blur(of e: Element, _ look: Look, _ shown: Moving?) -> Double {
+        let own = shown?.blur ?? look.blur
+        return transitions.pose(e)?.blur.over(own) ?? own
+    }
+
     private func blursItself(_ e: Element) -> Bool {
         guard e.kind == .image, case .bitmap = images.art(e.style.image) else { return false }
         return LoomImagePlacement(e.style.contentMode)?.insets == nil
@@ -2428,7 +2433,7 @@ final class Painter {
             if let id = images.picture(name) { return (name, id, nil) }
             if let identity = source?.identity, let id = images.picture(identity) { return (identity, id, nil) }
         }
-        if name.hasPrefix("chat-reaction-emoji:") {
+        if name.hasPrefix("chat-reaction-emoji:"), name.dropFirst(20).count == 1 {
             let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))
             c.text(block, x: Double(rect.midX) - Double(block.size.width) / 2, y: Double(rect.midY) - Double(block.size.height) / 2, width: Double(block.size.width), align: .start)
             return nil
@@ -2442,11 +2447,11 @@ final class Painter {
         return nil
     }
 
-    private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
+    private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii, _ visible: Area) {
         let name = Self.source(e)
         let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode
         if embed != nil { spoil() }
-        if embed?(name, e, c, rect, radii) == true { return }
+        if embed?(name, e, c, rect, radii, visible) == true { return }
         let tint = palette.ink(e.style.tint) ?? (mediaPlayers.source(name)?.flags.contains("tint") == true ? palette.ink(e.style.foreground) : nil)
         guard let resolved = mediaPicture(name, c, rect, radii, mode: mode, tint: tint, useRegistry: true, isFilled: hostsContent?(e) == true) else {
             return

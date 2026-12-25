@@ -316,7 +316,7 @@ public final class P3World {
     deinit {
         states.free(); sims.free(); freeBodies.free(); shapes.free(); freeShapes.free()
         polys.free(); polyLocalBox.free()
-        contacts.free(); contactEnds.free(); staticTree.free(); dynamicTree.free(); moveBuffer.free(); awake.free(); fast.free()
+        contacts.free(); contactEnds.free(); moveBuffer.free(); awake.free(); fast.free()
         collideResults.free(); finalizeResults.free(); sweepResults.free()
         bundles.free(); bundlePoints.free(); bundleMeta.free(); colorCounts.free(); colorStart.free(); slots.free()
         joints.free(); freeJoints.free(); activeJoints.free(); islandParent.free(); islandMin.free(); solvedContacts.free()
@@ -1165,7 +1165,7 @@ public final class P3World {
         let sh = shapes
         let sm = sims
         let blockSize = (n + blocks - 1) / blocks
-        let existing = pairs
+        let existing = pairs, staticTree = self.staticTree, dynamicTree = self.dynamicTree
         @inline(__always) func collect(_ lo: Int, _ hi: Int, _ output: inout [SIMD2<Int32>]) {
             output.removeAll(keepingCapacity: true)
             for m in lo..<hi {
@@ -1526,7 +1526,7 @@ public final class P3World {
         }
     }
 
-    func sweep(_ body: Int32) -> Float {
+    func sweep(_ body: Int32, _ staticTree: P3Tree, _ dynamicTree: P3Tree) -> Float {
         let isBullet = states[body].flags & P3BodyFlags.bullet != 0
         let s0 = sims[body]
         let xf1 = P3Transform(p: s0.c0 - rotate(s0.q0, s0.localCenter), q: s0.q0)
@@ -1569,15 +1569,18 @@ public final class P3World {
         let results = sweepResults
         let list = fast
         let workers = count >= 32 ? max(1, min(def.workers, p3Workers.maxWorkers)) : 1
-        if workers > 1 {
-            p3Workers.run(workers: workers) { worker, sync in
-                let r = StageRunner(sync: sync, worker: worker, workers: workers)
-                r.distribute(count, block: 8) { lo, hi in
-                    for k in lo..<hi { results[k] = self.sweep(list[k]) }
+        do {
+            let staticTree = self.staticTree, dynamicTree = self.dynamicTree
+            if workers > 1 {
+                p3Workers.run(workers: workers) { worker, sync in
+                    let r = StageRunner(sync: sync, worker: worker, workers: workers)
+                    r.distribute(count, block: 8) { lo, hi in
+                        for k in lo..<hi { results[k] = self.sweep(list[k], staticTree, dynamicTree) }
+                    }
                 }
+            } else {
+                for k in 0..<count { results[k] = sweep(list[k], staticTree, dynamicTree) }
             }
-        } else {
-            for k in 0..<count { results[k] = sweep(list[k]) }
         }
         for k in 0..<count {
             let body = list[k]

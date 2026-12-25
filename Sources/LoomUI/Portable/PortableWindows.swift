@@ -21,6 +21,11 @@ open class LoomPresentedWindow: LoomViewWindow {
     public static let willCloseNotification = Notification.Name("LoomPresentedWindowWillClose")
     public static weak var presenter: LoomWindowPresenter?
 
+    private weak var popStart: WindowPopStart?
+    private weak var popContent: LoomHostView? {
+        willSet { if popContent !== newValue { popContent?.layer?.removeAnimation(forKey: LoomWindowPop.key) } }
+    }
+
     public var name = "Window"
     open override var title: String { didSet { Self.presenter?.setTitle(self, title) } }
     public var minSize = CGSize.zero
@@ -36,6 +41,7 @@ open class LoomPresentedWindow: LoomViewWindow {
     open func willClose() {}
 
     private func show(_ shown: Bool) {
+        if !shown { cancelPop() }
         isVisible = shown
         shownChanged(shown)
         shown ? Self.presenter?.present(self) : Self.presenter?.withdraw(self)
@@ -232,6 +238,91 @@ public extension LoomHostView {
             }
             return false
         }
+    }
+}
+public enum LoomWindowPop {
+    public static let scale = WindowPopScale.away
+    package static let key = "loom.windowPop"
+    package static let fadeKey = "loom.windowPop.fade"
+    package static let waitKey = "loom.windowPop.wait"
+    package static var reducesMotion: () -> Bool = { LoomView.input.reducesMotion }
+    fileprivate static let motion = WindowPopMotion<LoomPresentedWindow>()
+
+    public static func show(_ window: LoomPresentedWindow, content: LoomHostView?, fade: Double = LoomWindowPopTiming.fade, scaleDuration: Double = LoomWindowPopTiming.scale) {
+        motion.show(window, content: content, fade: fade, scale: scaleDuration)
+    }
+
+    public static func hide(_ window: LoomPresentedWindow, content: LoomHostView?, duration: Double = LoomWindowPopTiming.hide, completion: (() -> Void)? = nil) {
+        motion.hide(window, content: content, duration: duration, completion: completion)
+    }
+}
+
+private extension SimpleLayer {
+    func isPlaying(_ key: String) -> Bool { animationKeys()?.contains(key) == true }
+}
+
+private final class WindowPopStart: LoomHostMotionPlayer {
+    private(set) weak var movesIn: LoomHostWindow?
+    let isWaiting = true
+    private let play: () -> Void
+
+    init(in window: LoomPresentedWindow, _ play: @escaping () -> Void) { (movesIn, self.play) = (window, play) }
+
+    func advance(to _: TimeInterval) -> Bool {
+        guard let window = movesIn as? LoomPresentedWindow, window.root.layer?.isPlaying(LoomWindowPop.waitKey) == true else { return false }
+        guard window.isVisible else { window.cancelPop(); return false }
+        guard window.system?.isOpen(window) != false else { return true }
+        play()
+        return false
+    }
+}
+
+extension LoomPresentedWindow: WindowPopHost {
+    fileprivate func cancelPop() {
+        LoomWindowPop.motion.cancel(self)
+        stopWaiting()
+        endPop(popContent)
+    }
+
+    private func stopWaiting() {
+        if let popStart { LoomHostMotion.stop(popStart) }
+        popStart = nil
+        root.layer?.removeAnimation(forKey: LoomWindowPop.waitKey)
+    }
+
+    package func startPop(_ content: LoomHostView?) {
+        stopWaiting()
+        if system?.isOpen(self) == false { endPop(popContent) }
+        popContent = content
+        guard let layer = root.layer, !layer.isPlaying(LoomWindowPop.fadeKey), content?.layer?.isPlaying(LoomWindowPop.key) != true else { return }
+        layer.apply(.timed(.named("linear"), duration: 0, delay: 0), keyPath: "opacity", from: 0, to: 0, key: LoomWindowPop.waitKey, removeOnCompletion: false)
+    }
+
+    package func whenOpen(_ play: @escaping () -> Void) {
+        guard system?.isOpen(self) == false else { return play() }
+        let start = WindowPopStart(in: self, play)
+        popStart = start
+        LoomHostMotion.play(start)
+    }
+
+    package func scalePop(_ content: LoomHostView, hiding: Bool, _ curve: LoomCurve) {
+        popContent = content
+        guard let layer = content.layer else { return }
+        guard let pop = WindowPopScale(hiding: hiding, reducesMotion: LoomWindowPop.reducesMotion(), size: content.frame.size, anchor: layer.anchorPoint, scale: backingScaleFactor) else {
+            layer.removeAnimation(forKey: LoomWindowPop.key)
+            return
+        }
+        layer.apply(curve, keyPath: "transform", from: layer.isPlaying(LoomWindowPop.key) ? nil : pop.from, to: pop.to, key: LoomWindowPop.key, removeOnCompletion: !pop.holds)
+    }
+
+    package func fadePop(to opacity: CGFloat, _ timing: LoomTiming, duration: Double, completion: @escaping () -> Void) {
+        root.layer?.apply(.timed(timing, duration: duration, delay: 0), keyPath: "opacity", to: opacity, key: LoomWindowPop.fadeKey, removeOnCompletion: opacity == 1) { _ in LoomHostMotion.later(0, completion) }
+        stopWaiting()
+    }
+
+    package func endPop(_: LoomHostView?) {
+        root.layer?.removeAnimation(forKey: LoomWindowPop.fadeKey)
+        popContent = nil
     }
 }
 #endif

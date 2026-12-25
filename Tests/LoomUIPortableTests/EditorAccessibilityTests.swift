@@ -9,6 +9,17 @@ final class EditorAccessibilityTests: XCTestCase {
         LoomEditorAccessibility(label: nil, placeholder: nil, value: value, selection: NSRange(location: 0, length: 0), selectedText: "", lines: lines)
     }
 
+    func testTheCaretIsAnEndOfTheSelectionAndHasItsLine() {
+        let lines = [NSRange(location: 0, length: 4), NSRange(location: 4, length: 3)]
+        func snapshot(_ selection: NSRange, _ caret: Int? = nil, upstream: Bool = false) -> LoomEditorAccessibility {
+            LoomEditorAccessibility(label: nil, placeholder: nil, value: "one two", selection: selection, selectedText: "", lines: lines, caret: caret, caretIsUpstream: upstream)
+        }
+        let forward = snapshot(NSRange(location: 1, length: 4)), back = snapshot(NSRange(location: 1, length: 4), 1)
+        XCTAssertEqual([forward.anchor, forward.caret, forward.caretLine], [1, 5, 1])
+        XCTAssertEqual([back.anchor, back.caret, back.caretLine], [5, 1, 0])
+        XCTAssertEqual([false, true].map { snapshot(NSRange(location: 4, length: 0), 4, upstream: $0).caretLine }, [1, 0])
+    }
+
     func testVisibleRangeCountsUTF16CodeUnits() {
         let empty = snapshot("")
         XCTAssertEqual(empty.characterCount, 0)

@@ -281,4 +281,13 @@ final class ScreenTimersTests: XCTestCase {
         draw(after: 0.2)
         XCTAssertTrue(fired(page))
     }
+
+    func testAnEarlyKeptTimerDoesNotUnderflowAndKeepsItsBeat() {
+        let due = DispatchTime(uptimeNanoseconds: 5_000_000_000)
+        let early = DispatchTime(uptimeNanoseconds: 4_999_000_000)
+        let late = DispatchTime(uptimeNanoseconds: 5_900_000_000)
+        XCTAssertEqual(Double(KeptTimer.nextDue(after: due, interval: 0.4, now: early).uptimeNanoseconds), 5_400_000_000, accuracy: 1)
+        XCTAssertEqual(Double(KeptTimer.nextDue(after: due, interval: 0.4, now: due).uptimeNanoseconds), 5_400_000_000, accuracy: 1)
+        XCTAssertEqual(Double(KeptTimer.nextDue(after: due, interval: 0.4, now: late).uptimeNanoseconds), 6_200_000_000, accuracy: 1)
+    }
 }

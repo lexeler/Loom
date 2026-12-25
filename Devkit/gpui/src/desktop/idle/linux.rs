@@ -9,7 +9,7 @@ use zbus::blocking::{Connection, connection::Builder};
 
 const MONITOR: &str = "org.gnome.Mutter.IdleMonitor";
 const CORE: &str = "/org/gnome/Mutter/IdleMonitor/Core";
-const PATIENCE: Duration = Duration::from_millis(250);
+pub(super) const PATIENCE: Duration = Duration::from_millis(250);
 
 static BUS: LazyLock<Option<Connection>> = LazyLock::new(|| Builder::session().ok()?.method_timeout(PATIENCE).build().ok());
 static DISPLAY: LazyLock<Option<(RustConnection, Window)>> = LazyLock::new(|| {
@@ -31,7 +31,7 @@ fn screen_saver() -> Option<i64> {
 
 #[ffi_export]
 pub fn loom_idle_mutter() -> i64 {
-    mutter().unwrap_or(-1)
+    mutter().or_else(super::wayland::idle).unwrap_or(-1)
 }
 
 #[ffi_export]

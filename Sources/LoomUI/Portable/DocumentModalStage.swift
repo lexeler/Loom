@@ -48,6 +48,23 @@ final class LoomModalStage {
             floatsAbove: LoomDocumentModal.host.floatsAbove
         )
     }
+
+    func focus(_ target: LoomFocusTarget?) { window.makeFirstResponder(target as? LoomPlatformResponder) }
+
+    func rect(fromScreen rect: CGRect, in view: LoomPlatformView) -> CGRect {
+        view.convert(window.rect(fromScreen: rect), from: nil)
+    }
+}
+
+extension LoomHost {
+    func addHost(_ child: LoomHost, below sibling: LoomHost? = nil) {
+        guard let parent = appKitView, let child = child.appKitView else { return }
+        if let sibling = sibling?.appKitView {
+            parent.addSubview(child, positioned: .below, relativeTo: sibling)
+        } else {
+            parent.addSubview(child)
+        }
+    }
 }
 
 extension LoomDocumentModal {

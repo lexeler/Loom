@@ -121,6 +121,129 @@ final class HostImageTests: XCTestCase {
         XCTAssertTrue(restored.rgb(24, 30) == (220, 30, 20))
     }
 
+    private final class Distant: LoomImageSource {
+        private let picture: LoomPixelImage?
+        private let trips: Int?
+        private let arrived: () -> Void
+        private(set) var looks = 0
+        var changes = 0
+
+        init(_ picture: LoomPixelImage?, trips: Int?, arrived: @escaping () -> Void = {}) { (self.picture, self.trips, self.arrived) = (picture, trips, arrived) }
+
+        func handles(_ name: String) -> Bool {
+            looks += 1
+            return name.hasPrefix("portrait")
+        }
+
+        func imageSize(_ name: String, scale: CGFloat) -> CGSize? { nil }
+        func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
+            guard let trips else { return nil }
+            travel(trips) { self.answer(update) }
+            return LoomImageRequest {}
+        }
+
+        private func answer(_ update: @escaping (LoomPixelImage?, Bool) -> Void) {
+            update(picture, false)
+            arrived()
+            guard changes > 0 else { return }
+            changes -= 1
+            travel(0) { self.answer(update) }
+        }
+
+        private func travel(_ trips: Int, _ arrive: @escaping () -> Void) {
+            guard trips >= 0 else { return arrive() }
+            DispatchQueue.main.async { trips > 0 ? DispatchQueue.global().async { self.travel(trips - 1, arrive) } : arrive() }
+        }
+    }
+
+    private func shot(_ window: LoomViewWindow, _ steps: [String] = [], patience: Double = 60, during pause: @escaping () -> Void = {}) throws -> (picture: TestPNG.Picture, seconds: Double) {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        let saved = (Desktop.ahead, GlassHost.capturing, Desktop.pause, Desktop.picturePatience, LoomHostMotion.now)
+        defer {
+            (Desktop.ahead, GlassHost.capturing, Desktop.pause, Desktop.picturePatience, LoomHostMotion.now) = saved
+            try? FileManager.default.removeItem(at: file)
+        }
+        let stage = try DesktopStage(window, title: "Shot"), start = Date()
+        stage.show()
+        (Desktop.pause, Desktop.picturePatience) = ({ _ in pause() }, patience)
+        XCTAssertTrue(try Desktop.run(stage.screen, Options(["shot.loom", "--scale", "2"] + steps + ["--shot", file.path])))
+        return (try XCTUnwrap(TestPNG.decode(Data(contentsOf: file))), Date().timeIntervalSince(start))
+    }
+
+    private let portraits = """
+    state shown = 1
+    HStack(spacing: 0) {
+        Image("portrait.1").contentMode("stretch").frame(width: 28, height: 40)
+        if shown > 1 { Image("portrait.2").contentMode("stretch").frame(width: 28, height: 40) }
+        if shown > 2 { Image("portrait.3").contentMode("stretch").frame(width: 28, height: 40) }
+        Spacer()
+    }.fillWidth().fillHeight()
+    """
+
+    func testAShotHasThePicturesThatItsHostStillMakes() throws {
+        for steps in [[], ["--wait", "100"], ["--wait", "0.1", "--wait", "0.1"]] {
+            for trips in [0, 64] {
+                let window = LoomViewWindow(size: size), place = "\(steps) \(trips)"
+                _ = try show(.light, Distant(try pictures().red, trips: trips), in: window, source: portraits)
+                let (picture, seconds) = try shot(window, steps)
+                XCTAssertEqual(seen(picture, 0, 1), ["red", "empty"], place)
+                XCTAssertLessThan(seconds, 30, place)
+            }
+        }
+    }
+
+    func testAShotHasThePicturesThatAnotherPictureBringsIn() throws {
+        for steps in [[], ["--wait", "0.1"]] {
+            for trips in [0, 64] {
+                let window = LoomViewWindow(size: size)
+                weak var shown: LoomView?
+                var arrived = 1
+                let view = try show(.light, Distant(try pictures().green, trips: trips) {
+                    arrived += 1
+                    shown?.runtime.set("shown", .int(arrived))
+                }, in: window, source: portraits)
+                shown = view
+                XCTAssertEqual(seen(try shot(window, steps).picture, 0, 1, 2), ["green", "green", "green"], "\(steps) \(trips)")
+            }
+        }
+    }
+
+    func testAShotDoesNotWaitForWhatNeverComes() throws {
+        let window = LoomViewWindow(size: size)
+        let view = try show(.light, Pending(), in: window, source: shelf("portrait"))
+        XCTAssertEqual(seen(try shot(window, patience: 0.05).picture, 0), ["empty"])
+        XCTAssertLessThan(try shot(window, ["--wait", "0.1"], during: { LoomHostMotion.now = { LoomHostClock.now + Desktop.ahead + 100 } }).seconds, 30)
+        XCTAssertLessThan(try shot(window, ["--wait", "0.1"], during: { view.isHidden = true }).seconds, 30)
+        for trips in [64, nil] {
+            let window = LoomViewWindow(size: size)
+            _ = try show(.light, Distant(nil, trips: trips), in: window, source: portraits)
+            let (picture, seconds) = try shot(window)
+            XCTAssertEqual(seen(picture, 0), ["empty"])
+            XCTAssertLessThan(seconds, 30)
+        }
+    }
+
+    func testAShotDrawsNoMoreFramesWhenItsPicturesAreThere() throws {
+        let looks = try [-1, nil].map { (trips: Int?) -> Int in
+            let window = LoomViewWindow(size: size), source = Distant(nil, trips: trips)
+            _ = try show(.light, source, in: window, source: portraits)
+            let before = source.looks
+            _ = try shot(window)
+            return source.looks - before
+        }
+        XCTAssertGreaterThan(looks[0], 0)
+        XCTAssertEqual(looks[0], looks[1])
+    }
+
+    func testAShotEndsWhileAPictureKeepsChanging() throws {
+        let window = LoomViewWindow(size: size), source = Distant(try pictures().red, trips: 0)
+        source.changes = 1000
+        defer { source.changes = 0 }
+        _ = try show(.light, source, in: window, source: portraits)
+        XCTAssertEqual(seen(try shot(window).picture, 0), ["red"])
+        XCTAssertGreaterThan(source.changes, 0)
+    }
+
     func testAViewWithoutAnImageScaleFollowsTheWindow() throws {
         let window = LoomViewWindow(size: size)
         try DesktopStage(window, title: "Scale").show()

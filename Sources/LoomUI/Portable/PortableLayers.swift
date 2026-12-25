@@ -125,9 +125,14 @@ open class SimpleLayer: LoomHostLayer {
     public var isOpaque = false
     var isHeldFromCapture = false
     public var cornerCurve = CornerCurve.continuous
+    public var loomContinuousCorners: Bool {
+        get { cornerCurve == .continuous }
+        set { cornerCurve = newValue ? .continuous : .circular }
+    }
     public var compositingFilter: String?
     open var zPosition: CGFloat = 0 { didSet { if zPosition != oldValue { changed() } } }
     public private(set) var affineTransform = LoomTransform.identity
+    var cullsBackface = false { didSet { if cullsBackface != oldValue { changed() } } }
     public var edgeAntialiasingMask: EdgeMask = []
 
     public init() {}
@@ -246,8 +251,9 @@ open class SimpleLayer: LoomHostLayer {
         return runs?.pose.number(property, over: keyframed, in: range, uncovered: true) ?? keyframed
     }
 
+    var isBackfaceHidden: Bool { cullsBackface && !LoomCubeGeometry.isFrontFacing(placedTransform) }
     public var isMoving: Bool { slid != nil || runs?.moves == true || keyframes?.moves == true }
-    public var shownOpacity: Double { isConcealed ? 0 : playedOpacity ?? faded ?? Double(opacity) }
+    public var shownOpacity: Double { isConcealed || isBackfaceHidden ? 0 : playedOpacity ?? faded ?? Double(opacity) }
     public var shownCornerRadius: CGFloat { played("cornerRadius", over: cornerRadius, keyframed: keyframes?.pose.cornerRadius, in: 0 ... .greatestFiniteMagnitude) ?? cornerRadius }
     var shownBorderWidth: CGFloat { runs?.pose.number("borderWidth", over: borderWidth) ?? borderWidth }
     var shownBorderColor: LoomColor? { runs?.pose.color("borderColor", over: borderColor) ?? borderColor }

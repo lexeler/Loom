@@ -12,8 +12,8 @@ final class Cubes {
         var fade: Double
 
         init?(_ e: Element) {
-            guard let parent = e.layoutParent, let cube = LoomCubeState(parent.style.cube), let index = Self.faces(of: parent).firstIndex(where: { $0 === e }) else { return nil }
-            (self.cube, self.index, container) = (cube, index, parent.frame.size)
+            guard let face = LoomCubeGeometry.faceState(of: e) else { return nil }
+            (cube, index, container) = (face.state, face.index, face.container.frame.size)
             offset = CGPoint(x: e.style.offsetX, y: e.style.offsetY)
             (turn, fade) = (Double(cube.progress), Double(cube.progress))
         }
@@ -36,17 +36,6 @@ final class Cubes {
         }
 
         func shows(_ pose: Affine) -> Bool { opacity > 0 && !pose.isMirrored && pose.inverse != nil }
-
-        private static func faces(of container: Element) -> [Element] {
-            var faces: [Element] = []
-            func collect(_ e: Element) {
-                for child in e.children where faces.count < 2 {
-                    if child.kind.isTransparent { collect(child) } else { faces.append(child) }
-                }
-            }
-            collect(container)
-            return faces
-        }
     }
 
     private final class Motion {

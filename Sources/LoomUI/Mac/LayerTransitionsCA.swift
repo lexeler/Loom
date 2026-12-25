@@ -513,21 +513,15 @@ extension LoomBlur {
 
 extension Renderer {
     func appearBlur(_ l: LoomLayer, side: LoomTransition.Side, duration: Double, timing: CAMediaTimingFunction) {
-        guard let radius = side.blurRadius, radius > 0 else { return }
-        let model = l.hasFilters ? LoomBlur.radius(l) : 0
+        guard let track = LoomEntranceTrack.enteringBlur(side, duration: duration, limit: limits.blur, own: l.hasFilters ? LoomBlur.radius(l) : 0) else { return }
         if !l.hasFilters { LoomBlur.install(l, radius: 0) }
-        let a = side.blurDuration != nil ? LoomBlur.basic(from: min(limits.blur, radius), to: model, duration: side.blurDuration!, timing: CAMediaTimingFunction(name: .easeOut)) : LoomBlur.basic(from: min(limits.blur, radius), to: model, duration: duration, timing: timing)
-        LoomBlur.animate(l, a, key: LoomBlur.animationKey)
+        LoomBlur.animate(l, Renderer.entrance(track, timing: timing), key: LoomBlur.animationKey)
     }
 
     func exitBlur(_ l: LoomLayer, side: LoomTransition.Side, duration: Double, timing: CAMediaTimingFunction) {
-        guard let radius = side.blurRadius, radius > 0 else { return }
-        let from = l.hasFilters ? LoomBlur.shownRadius(l) : 0
+        guard let track = LoomEntranceTrack.leavingBlur(side, duration: duration, limit: limits.blur, shown: l.hasFilters ? LoomBlur.shownRadius(l) : 0) else { return }
         if !l.hasFilters { LoomBlur.install(l, radius: 0) }
-        let a = side.blurDuration != nil ? LoomBlur.basic(from: from, to: min(limits.blur, radius), duration: side.blurDuration!, timing: CAMediaTimingFunction(name: .easeOut)) : LoomBlur.basic(from: from, to: min(limits.blur, radius), duration: duration, timing: timing)
-        a.fillMode = .forwards
-        a.isRemovedOnCompletion = false
-        l.add(a, forKey: LoomBlur.animationKey)
+        l.add(Renderer.entrance(track, timing: timing), forKey: LoomBlur.animationKey)
     }
 }
 

@@ -6,6 +6,7 @@ public struct LoomEntranceTrack: Equatable {
         case scale = "transform.scale"
         case x = "transform.translation.x"
         case y = "transform.translation.y"
+        case blur = "filters.gaussianBlur.inputRadius"
     }
 
     public enum Easing {
@@ -109,6 +110,20 @@ public struct LoomEntranceTrack: Equatable {
         default:
             return [fade(.side(side, seconds: duration))]
         }
+    }
+
+    public static func enteringBlur(_ side: LoomTransition.Side, duration: Double, limit: CGFloat, own: @autoclosure () -> CGFloat = 0) -> LoomEntranceTrack? {
+        blur(side, duration: duration, limit: limit).map { LoomEntranceTrack(property: .blur, from: $0.radius, to: own(), motion: $0.motion) }
+    }
+
+    public static func leavingBlur(_ side: LoomTransition.Side, duration: Double, limit: CGFloat, shown: @autoclosure () -> CGFloat = 0) -> LoomEntranceTrack? {
+        guard LoomSlide(side.name) == nil else { return nil }
+        return blur(side, duration: duration, limit: limit).map { LoomEntranceTrack(property: .blur, from: shown(), to: $0.radius, motion: $0.motion, holds: true) }
+    }
+
+    private static func blur(_ side: LoomTransition.Side, duration: Double, limit: CGFloat) -> (radius: CGFloat, motion: Motion)? {
+        guard let radius = side.blurRadius, radius > 0 else { return nil }
+        return (min(limit, radius), side.blurDuration.map { .timed($0, .out) } ?? .timed(duration, .side))
     }
 
     public static func outside(_ frame: CGRect, containerWidth: CGFloat?, mirrored: Bool) -> CGFloat {

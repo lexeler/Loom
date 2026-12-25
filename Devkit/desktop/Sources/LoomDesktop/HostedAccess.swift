@@ -57,29 +57,30 @@ struct HostedOwners {
 extension Screen {
     private static let deepestHost = 64
 
-    var hidesHostedViews: Bool { isAccessibilityHidden && !accessHost().isOutside && (hostingView?.hostAccessibilityChildren != nil || hostingView?.hostAccessibilityIsElement != nil) }
+    var hidesHostedViews: Bool { isAccessibilityHidden && !accessHost().isOutside && (hostingView?.hostAccessibilityChildren != nil || hostingView?.hostAccessibilityIsElement != nil || spokenEditor != nil) }
 
     var isReadSecretly: Bool { sequence(first: self, next: \.parent).contains(where: \.isSecret) }
 
-    func performHosted(_ node: Access.Node, _ action: Access.Action, value: Double) {
+    func performHosted(_ node: Access.Node, _ action: Access.Action, value: Double, text: String) {
         guard let root = sequence(first: self, next: \.parent).reversed().first,
               let now = root.accessNodes().first(where: { $0.owner === node.owner && $0.id == node.id && $0.screen === self }), now.enabled || action == .reveal, action != .named || now.names == node.names else { return }
-        now.act?(action, value)
+        if !performEditor(node, now, action, text: text) { now.act?(action, value) }
         loom_host_redraw()
     }
 
     func hostNode(in area: CGRect) -> Access.Node? {
         guard parent?.isReadSecretly != true, hostingView?.superview?.isInSecureTextField != true else { return nil }
-        guard let view = hostingView, view.hostAccessibilityIsElement?() ?? (viewSpeech?().role != nil && !isAccessibilityHidden) else { return nil }
+        let editor = spokenEditor
+        guard let view = hostingView, editor != nil || view.hostAccessibilityIsElement?() ?? (viewSpeech?().role != nil && !isAccessibilityHidden) else { return nil }
         var read = view.accessibility
         read.label = view.accessibilityLabel()
         var node = node(read, owner: self, frame: area)
         node.hostedID = hostedOwners.viewID
-        return node
+        return editor.map { editorNode(node, of: view, $0) } ?? node
     }
 
     func hostMark(in area: CGRect) -> Access.Node? {
-        guard let view = hostingView, view.hostAccessibilityIsElement != nil || view.hostAccessibilityChildren != nil || view.hostedAccessibilityList != nil || view.accessibility.isSecure else { return nil }
+        guard let view = hostingView, view.hostAccessibilityIsElement != nil || view.hostAccessibilityChildren != nil || view.hostedAccessibilityList != nil || view.accessibility.isSecure || view.documentTextInput != nil else { return nil }
         return Access.Node(element: runtime.root, screen: self, role: .group, frame: area, marksHost: true)
     }
 
@@ -103,7 +104,7 @@ extension Screen {
 
     private func hostedNodes(of view: LoomView, _ inside: [Access.Node], in area: CGRect, readsSensitive: Bool) -> [Access.Node] {
         let own = hostNode(in: area).map { [$0] } ?? []
-        guard !view.accessibility.isSecure else { return own }
+        guard !view.accessibility.isSecure, view.documentTextInput == nil else { return own }
         let parts = DocumentPart.parts(of: inside)
         guard let children = view.hostedAccessibilityChildren(of: parts) else { return own + inside }
         lazy var held: [ObjectIdentifier: [DocumentPart]] = parts.reduce(into: [:]) { held, part in
@@ -183,7 +184,7 @@ private extension Access.Node {
 struct HostedOwners {}
 
 extension Screen {
-    func performHosted(_ node: Access.Node, _ action: Access.Action, value: Double) {}
+    func performHosted(_ node: Access.Node, _ action: Access.Action, value: Double, text: String) {}
     var hidesHostedViews: Bool { false }
     func hostNode(in area: CGRect) -> Access.Node? {
         guard let speech = viewSpeech?(), let role = speech.role else { return nil }

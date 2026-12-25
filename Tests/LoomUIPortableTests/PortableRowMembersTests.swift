@@ -405,24 +405,6 @@ final class PortableRowMembersTests: XCTestCase {
         XCTAssertFalse(LoomElementPicturePlan.fits(CGSize(width: 1, height: 1), scale: 0))
     }
 
-    func testATextGhostKeepsItsPictureAndPlace() throws {
-        let host = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
-        let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 10 * 6 * 4), width: 10, height: 6, bytesPerRow: 40, space: LoomRasterSpace.sRGB))
-        let front = LoomTextGhost(image, frame: CGRect(x: 5, y: 5, width: 10, height: 6), scale: 1, tint: LoomColor(red: 1, green: 0, blue: 0, alpha: 1), blurs: true)
-        let back = LoomTextGhost(image, frame: CGRect(x: 5, y: 5, width: 10, height: 6), scale: 1)
-        front.attach(to: host)
-        back.attach(to: host, below: front)
-        XCTAssertEqual(host.layer?.sublayers?.map { $0 === front.layer }, [false, true])
-        front.tintOpacity = 0.5
-        XCTAssertEqual(front.tintOpacity, 0.5)
-        front.blurRadius = 3
-        XCTAssertFalse(front.layer.picture === image)
-        front.blurRadius = 0
-        XCTAssertTrue(front.layer.picture === image)
-        front.center(in: CGRect(x: 20, y: 20, width: 40, height: 40), atLeast: CGSize(width: 50, height: 10))
-        XCTAssertEqual(front.frame, CGRect(x: 15, y: 20, width: 50, height: 40))
-    }
-
     func testAPictureFliesOverTheWindowAndLeavesIt() throws {
         let window = LoomViewWindow(size: CGSize(width: 200, height: 200)), layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
         let now = LoomHostMotion.now

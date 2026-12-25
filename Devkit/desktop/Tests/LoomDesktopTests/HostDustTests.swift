@@ -36,7 +36,7 @@ final class HostDustTests: XCTestCase {
 
     private func cover(_ words: [CGRect]) {
         let area = words.reduce(Float(0)) { $0 + Float($1.width * $1.height) }
-        SpoilerDust.update(dust, rect: CGRect(origin: .zero, size: size), color: .loomSRGB(red: 1, green: 0, blue: 0, alpha: 1), wordRects: words, birthRate: area * SpoilerDustPlan.wordDensity)
+        SpoilerDust.update(dust, rect: CGRect(origin: .zero, size: size), color: .loomSRGB(red: 1, green: 0, blue: 0, alpha: 1), wordRects: words, birthRate: area * Float(SpoilerDustPlan.wordDensity))
     }
 
     private func show() throws {

@@ -7,7 +7,7 @@ public enum LoomSlotSurface {
     public static func apply(_ element: Element, to view: LoomHost) {
         guard let layer = view.hostLayer else { return }
         let plan = LoomSlotSurfacePlan(element.style)
-        let selected = maskedCorners(for: plan.corners)
+        let selected = plan.corners.map { CACornerMask(rawValue: $0.mask) } ?? LoomCornerRadii.all
         if layer.maskedCorners != selected { layer.maskedCorners = selected }
         if layer.cornerRadius != plan.cornerRadius { layer.cornerRadius = plan.cornerRadius }
         if layer.masksToBounds != plan.masksToBounds { layer.masksToBounds = plan.masksToBounds }
@@ -18,16 +18,6 @@ public enum LoomSlotSurface {
             return
         }
         LoomLayerTransaction.still { apply(fade, to: content) }
-    }
-
-    private static func maskedCorners(for corners: LoomCornerGeometry?) -> CACornerMask {
-        guard let corners else { return LoomCornerRadii.all }
-        var mask: CACornerMask = []
-        if corners.topLeading > 0 { mask.insert(.layerMinXMinYCorner) }
-        if corners.topTrailing > 0 { mask.insert(.layerMaxXMinYCorner) }
-        if corners.bottomLeading > 0 { mask.insert(.layerMinXMaxYCorner) }
-        if corners.bottomTrailing > 0 { mask.insert(.layerMaxXMaxYCorner) }
-        return mask
     }
 
     private static func apply(_ fade: LoomSlotFade, to content: CALayer) {

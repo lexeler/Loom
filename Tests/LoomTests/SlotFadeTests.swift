@@ -27,6 +27,14 @@ final class SlotFadeTests: XCTestCase {
         XCTAssertEqual(fade([0, 1], ["duration": .double(0.2), "curve": .string("easeOut")])?.curve, LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0))
     }
 
+    func testAMaskNamesTheCornersWithARadius() {
+        XCTAssertEqual(LoomCornerGeometry.wholeMask, 15)
+        for mask in UInt(0)...15 {
+            func radius(_ corner: UInt) -> CGFloat { mask & corner == 0 ? 0 : 3 }
+            XCTAssertEqual(LoomCornerGeometry(topLeading: radius(1), topTrailing: radius(2), bottomLeading: radius(4), bottomTrailing: radius(8)).mask, mask)
+        }
+    }
+
     func testOnlyStopsInsideTheSlotHideSomething() {
         for (stops, hides) in [([0, 1], false), ([0.1, 1], true), ([0, 0.9], true), ([0.1, 0.9], true), ([1, 1], true), ([-1, 2], false)] as [([Double], Bool)] {
             XCTAssertEqual(LoomSlotFade.hides(fade(stops)?.locations ?? []), hides, "\(stops)")

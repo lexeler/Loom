@@ -135,7 +135,9 @@ final class Look {
 
     static func opacity(_ e: Element) -> Double { Double(e.style.opacity) * (e.kind == .segments && e.style.disabled ? 0.45 : 1) }
 
-    static func blur(_ e: Element) -> Double { min(200, max(0, Double(e.style.blur))) }
+    static func blur(_ e: Element) -> Double { blur(Double(e.style.blur)) }
+
+    static func blur(_ radius: Double) -> Double { min(200, max(0, radius)) }
 
     private static func draws(_ kind: NodeKind) -> Bool {
         switch kind {

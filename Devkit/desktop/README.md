@@ -223,9 +223,9 @@ Not kept: old children with glass, media, a 3D scene, particles or a text field.
 
 ## Transitions
 
-`.transition(...)` plays every kind, curve and offset with the timing of LoomUI, also with Reduce Motion. A removed view is drawn in its old place, or on its way out, until its exit ends, without taking input or space in the layout.
+`.transition(...)` plays every kind, curve, offset and blur with the timing of LoomUI, also with Reduce Motion, and `below` and `lift` give the order that LoomUI gives. A removed view is drawn in its old place, or on its way out, until its exit ends, without taking input or space in the layout.
 
-Not played: sides with `blur` or `below`, and views in lazy lists. They appear and go at once. An animated update fades views without a transition, as on the Mac.
+Not played: views in lazy lists. They appear and go at once. An animated update fades views without a transition, as on the Mac.
 
 ## Telegram screens
 
@@ -382,6 +382,8 @@ Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.librarie
 ```sh
 ./LoomDesktop demo/welcome.loom --click 60,220 --click 200,220 --type Loom --scroll 200,500,0,-200 --shot out.png
 ```
+
+In a window of `LoomHostProgram`, `--shot` also waits for pictures that the program still makes for its views, up to five seconds after a view asked for them.
 
 `--tap id` clicks the middle of the visible part of the element with this id. If the element is hidden, clipped, outside the window or doesn't respond to taps, LoomDesktop says why and exits with an error, like `tap("id")` in a document test.
 
@@ -596,7 +598,7 @@ LoomDesktop installs the system media transport controls as `Platform.current.me
 
 ## Idle time
 
-LoomDesktop answers `Platform.current.input.idleTime` on Linux and Windows. The Rust host asks Mutter's `IdleMonitor` or the X11 screen saver extension on Linux and `GetLastInputInfo` on Windows, and `LinuxIdleTime` and `WindowsIdleTime` turn the readings into seconds. A Wayland session never uses the X11 reading. Without an answer from the system, the time since the last key, click, scroll or pointer move in the window is used.
+LoomDesktop answers `Platform.current.input.idleTime` on Linux and Windows. On Linux the Rust host reads idle time from Mutter's `IdleMonitor`, then from the Wayland `ext-idle-notify-v1` protocol on KDE, Sway, Hyprland and other compositors, and finally from the X11 screen saver extension. On Windows it reads `GetLastInputInfo`. `LinuxIdleTime` and `WindowsIdleTime` turn the readings into seconds. A Wayland session never uses the X11 reading. Without an answer from the system, the time since the last key, click, scroll or pointer move in the window is used.
 
 `LOOM_IDLE_SMOKE` turns on the native test on Windows. It moves the pointer.
 
@@ -815,7 +817,7 @@ GPUI_TEST_ISOLATED_DISPLAY=$WAYLAND_DISPLAY dbus-run-session -- cargo test --fea
 
 ## GNOME Shell search
 
-Ordinary LoomDesktop windows leave search off. An application that wants to share results with GNOME Shell can opt in at startup with a dedicated D-Bus name and object path.
+Ordinary LoomDesktop windows leave search off. An application that wants to share results with GNOME Shell can opt in at startup with a dedicated D-Bus name and object path. A program that is not LoomDesktop itself, such as one that links the `LoomDesktopHost` library, imports `LinuxPortal`, which is a library product of this package on Linux, and calls it after it has made its `LoomHostProgram`.
 
 ```swift
 LinuxPlatform.install(searchProvider: (busName: "org.example.Contacts.Search", objectPath: "/org/example/Contacts/Search"))
@@ -853,11 +855,17 @@ LoomDesktop also shows the current track to the desktop and receives media keys 
 
 `Platform.current.location` uses the Location portal over the connection of the file panels. A request opens a session, waits for permission, takes the first place and closes the session. The host drops a place whose latitude, longitude or accuracy is missing, not finite or out of range. An altitude, speed, heading or time that is unknown or broken is left out.
 
+## Linux proxy
+
+`Platform.current.systemProxy` asks the ProxyResolver portal over the connection of the file panels. The desktop reads its own proxy settings, and a configuration script (PAC) runs outside the app. For an address the answer is a direct connection, a SOCKS5 proxy, or that the proxy can't be used, for example because it is an HTTP proxy. A refused, broken or missing answer also means that the proxy can't be used, never that there is none. Without a portal, or with one that doesn't know the lookup, the proxy variables of the environment count, such as `https_proxy` and `no_proxy`. A script can take seconds, so ask with a completion handler. LoomDesktop only hands the answer to the app and doesn't change its own connections.
+
 ## Linux camera
 
 `Platform.current.capturePermissions` asks for the camera through the Camera portal over the file panel connection. A session from `Platform.current.makeCameraSession(uniqueID:)` waits for permission before resolving the selected camera. A denial or a failed portal request stops the session. Desktop apps on Linux need no permission for the microphone.
 
 `package.sh` enables the PipeWire reader when pkg-config finds PipeWire 1.0 or later. On Ubuntu 24.04 install `libpipewire-0.3-dev` and `libclang-dev`. For a manual Cargo build add `pipewire-camera` to the host features. The host opens the portal's remote on the connection that requested access and selects the video source whose V4L2 path matches the device. It accepts mapped I420, NV12 and YUY2 buffers. A build without PipeWire or a host without a portal can read V4L2 directly only after the installed permission service grants access.
+
+`Platform.current.makeStoryCamera` shows the live picture in a `CameraLayer` and takes upright photos. Films need encoders, and LoomDesktop has none of its own on Linux. The program sets `LoomHostProgram.filmEncoders`, and `cameraVideoRecorder` is nil without them. `videoMessageMovies` also needs the `mediaEditing` of the platform that was installed before the window. `PortableMovieWriter` writes the MP4, and `HostFilmJoin` joins the parts of a round video message and trims them to 1/600 of a second. It encodes them again; one whole part is copied as it is. A cancelled or failed join leaves no file. The camera and the microphone open when the app starts them and close when it stops them.
 
 ## Linux microphone
 

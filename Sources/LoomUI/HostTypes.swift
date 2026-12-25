@@ -58,12 +58,6 @@ public extension LoomView {
     }
 }
 
-public extension LoomDocumentModal.Region {
-    init(host: LoomHost, rect: CGRect, cornerRadius: CGFloat = 0, onHold: ((Bool) -> Void)? = nil, landing: (() -> LoomHostLayer?)? = nil) {
-        self.init(view: host.appKitView!, rect: rect, cornerRadius: cornerRadius, onHold: onHold, landingLayer: landing.map { layer in { layer()?.appKitLayer } })
-    }
-}
-
 public protocol LoomFocusProvider: LoomNativeTextInput, LoomFocusTargetProvider {}
 
 extension LoomSpinnerBinding {

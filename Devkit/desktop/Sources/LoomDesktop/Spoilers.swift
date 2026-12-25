@@ -23,7 +23,7 @@ final class Spoilers {
         }
     }
 
-    static let duration = 0.2
+    static let duration = SpoilerDustPlan.fadeDuration
     private var reveals: [ObjectIdentifier: Reveal] = [:]
     var time = 0.0
 
@@ -73,27 +73,10 @@ final class Spoilers {
 }
 
 struct Dust {
-    struct Random {
-        private var state: UInt64
-
-        init(_ seed: Int, _ number: Int) {
-            state = UInt64(bitPattern: Int64(seed)) &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(bitPattern: Int64(number)) &* 0xD1B5_4A32_D192_ED03
-        }
-
-        mutating func next() -> Double {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return Double((z ^ (z >> 31)) >> 11) / Double(1 << 53)
-        }
-    }
-
     static let frame = 1.0 / 30
-    private static let density = 0.35
     private static let most = 6000.0
     private static let speck = 10.0 / 9
-    private static let reach = 10.0
+    private static let reach = Double(SpoilerDustRecipe.text.velocityRange) / 2
 
     struct Patch {
         let rect: CGRect
@@ -108,11 +91,11 @@ struct Dust {
             guard first <= last else { return }
             let place = Area(rect)
             for number in first...last {
-                var random = Random(seed, number)
+                var random = LoomParticleRandom(stream: seed, number: number)
                 let age = time - Double(number) / births
-                let x = place.left + random.next() * place.width, y = place.top + random.next() * place.height
-                let angle = random.next() * 2 * .pi, travel = (random.next() * 2 - 1) * Dust.reach * age
-                let alpha = min(1, random.next() + 0.5 + Dust.glow(age))
+                let x = place.left + random.unit() * place.width, y = place.top + random.unit() * place.height
+                let angle = random.unit() * 2 * .pi, travel = random.spread() * Dust.reach * age
+                let alpha = min(1, random.unit() + 0.5 + SpoilerDustPlan.twinkle(at: age))
                 guard alpha > 0 else { continue }
                 draw(x + cos(angle) * travel - Dust.speck / 2, y + sin(angle) * travel - Dust.speck / 2, Dust.speck, alpha)
             }
@@ -122,9 +105,10 @@ struct Dust {
     let patches: [Patch]
 
     init(_ rects: [CGRect], on canvas: Canvas, in window: CGRect) {
-        let rects = rects.filter { canvas.place.bounds($0).intersects(window) }.map { $0.insetBy(dx: 2, dy: 2) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
-        let rate = min(Self.density, Self.most / max(1, rects.reduce(0) { $0 + Double($1.width * $1.height) }))
-        patches = rects.enumerated().map { Patch(rect: $1, bounds: $1.insetBy(dx: -2, dy: -2), births: Double($1.width * $1.height) * rate, seed: $0 + 1) }
+        let inset = SpoilerDustPlan.wordInset
+        let rects = rects.filter { canvas.place.bounds($0).intersects(window) }.map { $0.insetBy(dx: inset, dy: inset) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
+        let rate = min(SpoilerDustPlan.wordDensity, Self.most / max(1, rects.reduce(0) { $0 + Double($1.width * $1.height) }))
+        patches = rects.enumerated().map { Patch(rect: $1, bounds: $1.insetBy(dx: -inset, dy: -inset), births: Double($1.width * $1.height) * rate, seed: $0 + 1) }
     }
 
     init(_ patches: [Patch], at time: Double, on canvas: Canvas, in window: CGRect) {
@@ -137,9 +121,5 @@ struct Dust {
             patch.specks(at: time) { specks.add(x: $0, y: $1, side: $2, $3) }
             specks.paint()
         }
-    }
-
-    static func glow(_ age: Double) -> Double {
-        age < 0.25 ? 0 : age < 0.5 ? (age - 0.25) * 4 : 1 - (age - 0.5) * 4
     }
 }

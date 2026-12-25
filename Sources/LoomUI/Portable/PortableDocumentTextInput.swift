@@ -9,6 +9,8 @@ public protocol LoomDocumentTextInput: AnyObject {
     var markedRange: NSRange { get }
     var accessibility: LoomEditorAccessibility { get }
     func setAccessibilityLabel(_ label: String?)
+    func accessibilitySelect(_ range: NSRange)
+    func accessibilityRect(for range: NSRange) -> CGRect
     func insert(_ text: String, replacing range: NSRange)
     func mark(_ text: String, selecting selection: NSRange, replacing range: NSRange)
     func unmark()
@@ -23,6 +25,12 @@ public protocol LoomDocumentTextInput: AnyObject {
 public extension LoomDocumentTextInput {
     func setAccessibilityLabel(_ label: String?) {}
     func handleKey(_ event: LoomInputEvent) -> Bool { false }
+
+    var selectedText: String {
+        if let editor = self as? LoomTextEditor { return editor.exportedText(in: editor.selection).string }
+        let text = accessibility
+        return text.string(for: text.selection) ?? ""
+    }
 }
 
 extension LoomView {
@@ -59,7 +67,11 @@ public extension LoomHostWindow {
 extension LoomViewWindow {
     public var focusedTextInput: LoomView? { (focusTarget as? LoomView).flatMap { $0.documentTextInput == nil ? nil : $0 } }
 
-    public var isPressingText: Bool { LoomPortableInput.shared.pressedText?.window === self }
+    public var pressedTextInput: LoomView? { LoomPortableInput.shared.pressedText.flatMap { $0.window === self ? $0 : nil } }
+
+    public var isPressingText: Bool { pressedTextInput != nil }
+
+    public func textInput(at point: CGPoint) -> LoomView? { chain(from: root.hitTest(point)).lazy.compactMap { $0 as? LoomView }.first { $0.documentTextInput != nil } }
 
     func takesTextPress(_ event: LoomInputEvent) -> Bool? {
         guard event.eventKind == .primaryDragged || event.eventKind == .primaryUp, isPressingText else { return nil }

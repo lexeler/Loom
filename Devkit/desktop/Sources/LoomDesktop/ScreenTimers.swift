@@ -33,12 +33,17 @@ final class KeptTimer {
         self.source = source
     }
 
+    static func nextDue(after due: DispatchTime, interval: Double, now: DispatchTime) -> DispatchTime {
+        let elapsed = now.uptimeNanoseconds, target = due.uptimeNanoseconds
+        let late = elapsed > target ? Double(elapsed - target) / 1e9 : 0
+        return due + interval * ((late / interval).rounded(.down) + 1)
+    }
+
     private func ring() {
         guard source != nil else { return }
         cancel()
         if let interval {
-            let late = Double(DispatchTime.now().uptimeNanoseconds - due.uptimeNanoseconds) / 1e9
-            due = due + interval * ((max(0, late) / interval).rounded(.down) + 1)
+            due = Self.nextDue(after: due, interval: interval, now: .now())
             arm()
         }
         fire()

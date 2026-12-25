@@ -60,10 +60,6 @@ import Foundation
     v.max()
 }
 
-@inlinable public func simd_reduce_min<V: SIMD>(_ v: V) -> V.Scalar where V.Scalar: Comparable {
-    v.min()
-}
-
 @inlinable public func simd_equal<V: SIMD>(_ a: V, _ b: V) -> Bool {
     a == b
 }
@@ -75,7 +71,6 @@ import Foundation
 @inlinable public func simd_mix<Scalar: FloatingPoint>(_ x: Scalar, _ y: Scalar, _ t: Scalar) -> Scalar { x + t * (y - x) }
 @inlinable public func simd_sign<Scalar: FloatingPoint>(_ x: Scalar) -> Scalar { x > 0 ? 1 : (x < 0 ? -1 : 0) }
 @inlinable public func simd_step<Scalar: FloatingPoint>(_ edge: Scalar, _ x: Scalar) -> Scalar { x < edge ? 0 : 1 }
-
 
 public struct simd_quatf: Equatable, Sendable {
     public var vector: SIMD4<Float>

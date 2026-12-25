@@ -168,7 +168,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
 
     public var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
 
-    public var isHidden = false {
+    open var isHidden = false {
         didSet {
             guard isHidden != oldValue else { return }
             LoomHostMotion.requestFrame(in: window)
@@ -184,7 +184,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     open func viewDidHide() {}
     open func viewDidUnhide() {}
 
-    public var alphaValue: CGFloat = 1 {
+    open var alphaValue: CGFloat = 1 {
         didSet {
             stopFading()
             LoomHostMotion.requestFrame(in: window)
@@ -638,10 +638,12 @@ public protocol LoomWindowSystem: AnyObject {
     func titleChanged(of window: LoomViewWindow)
     func hasSheetOrMenu(_ window: LoomViewWindow) -> Bool
     func perform(in window: LoomViewWindow, _ work: () -> Void)
+    func isOpen(_ window: LoomViewWindow) -> Bool
 }
 
 public extension LoomWindowSystem {
     func perform(in window: LoomViewWindow, _ work: () -> Void) { work() }
+    func isOpen(_ window: LoomViewWindow) -> Bool { true }
 }
 
 open class LoomViewWindow: NSObject, LoomHostWindow {

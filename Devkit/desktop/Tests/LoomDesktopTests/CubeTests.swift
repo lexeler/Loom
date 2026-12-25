@@ -1,6 +1,10 @@
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
+#if LOOM_PORTABLE
+import LoomNavigation
+import LoomUI
+#endif
 import XCTest
 
 final class CubeTests: XCTestCase {
@@ -140,4 +144,95 @@ final class CubeTests: XCTestCase {
         XCTAssertEqual(Set(sides.keys), ["one", "two"])
         for name in ["one", "two"] { try assertFlat(sides[name]) }
     }
+
+    func testFacesInsideTransparentWrappersShareOneLookup() throws {
+        let screen = try open("Group { Media(\"one\").frame(width: 100, height: 40) }\nif on { Media(\"two\").frame(width: 100, height: 40) }")
+        XCTAssertEqual(Array(drawn(screen).keys), ["one"])
+        screen.show(["p": .double(0.5)])
+        let middle = drawn(screen, at: 1)
+        XCTAssertEqual(Set(middle.keys), ["one", "two"])
+        XCTAssertEqual(try XCTUnwrap(middle["one"]).alpha, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(middle["two"]).alpha, 0.5, accuracy: 1e-6)
+    }
+
+    #if LOOM_PORTABLE
+    private final class HostedPage: LoomHostFramedControl {
+        let view = LoomHostView(frame: .zero)
+        var mountHost: LoomHost { view }
+        init(_ color: LoomColor) { view.backgroundColor = color }
+        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func slotChanged(_ frame: CGRect) { view.frame = frame }
+    }
+
+    func testDesktopStageCollectsHostedStoryPagesFollowingCube() throws {
+        let drew = Desktop.drawsFrames
+        DesktopStage.install()
+        prepareDesktopText()
+        Desktop.drawsFrames = true
+        let savedNow = LoomHostMotion.now
+        var clock = savedNow()
+        LoomHostMotion.now = { clock }
+        defer {
+            (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+            LoomView.makeSurface = nil
+            LoomHostMotion.now = savedNow
+            LoomHostMotion.onNeedsFrame = nil
+            Desktop.drawsFrames = drew
+        }
+        let stageSize = CGSize(width: 900, height: 700)
+        let window = LoomViewWindow(size: stageSize)
+        let doc = try LoomCompiler.compile("""
+        state progress = 0.0
+        state settle = true
+        ZStack(alignment: .topLeading) {
+            for page in ["a", "b"] key page {
+                Media("page:" + page).frame(width: 900, height: 700).backface(false)
+            }
+        }.frame(width: 900, height: 700).cube(["progress": progress, "direction": "left", "settle": settle, "box": [270, 20, 360, 640]])
+        """)
+        let view = LoomView(document: doc, frame: window.root.bounds, media: { element, _ in
+            HostedPage(element.style.image == "page:a" ? .loomSRGB(red: 1, green: 0, blue: 0, alpha: 1) : .loomSRGB(red: 0, green: 0, blue: 1, alpha: 1))
+        }, trust: .app)
+        window.root.addSubview(view)
+        let stage = try DesktopStage(window, title: "Stories")
+        stage.show()
+        stage.arrange(in: stageSize, scale: 1, time: clock)
+        view.updateNow()
+        func placedPages() -> [[String: Value]] {
+            stage.arrange(in: stageSize, scale: 1, time: clock)
+            stage.screen.frame(stageSize, scale: 1, time: clock)
+            return (stage.screen.runtime.value(of: "views")?.asList ?? []).compactMap(\.fields).filter { !($0["fill"]?.asString ?? "").isEmpty && $0["hosts"] == .bool(false) }
+        }
+        let start = placedPages()
+        XCTAssertEqual(start.count, 1)
+        let startFirst = try XCTUnwrap(start.first)
+        XCTAssertEqual(startFirst["scaleX"]?.asDouble ?? 0, 1, accuracy: 1e-4)
+        XCTAssertEqual(startFirst["opacity"]?.asDouble ?? 0, 1, accuracy: 1e-4)
+
+        view.runtime.set("settle", .bool(false))
+        view.runtime.set("progress", .double(0.5))
+        view.updateNow()
+        let mid = placedPages()
+        XCTAssertEqual(mid.count, 2)
+        for item in mid {
+            XCTAssertLessThan(item["scaleX"]?.asDouble ?? 1, 0.85)
+            XCTAssertEqual(item["opacity"]?.asDouble ?? 0, 0.5, accuracy: 1e-4)
+        }
+
+        view.runtime.set("settle", .bool(true))
+        view.runtime.set("progress", .double(1.0))
+        view.updateNow()
+        XCTAssertTrue(LoomHostMotion.isRunning(in: window))
+        clock += 0.1
+        XCTAssertEqual(placedPages().count, 2)
+        clock += 0.2
+        let end = placedPages()
+        XCTAssertEqual(end.count, 1)
+        let endFirst = try XCTUnwrap(end.first)
+        XCTAssertNotEqual(startFirst["fill"], endFirst["fill"])
+        XCTAssertEqual(endFirst["scaleX"]?.asDouble ?? 0, 1, accuracy: 1e-4)
+        XCTAssertEqual(endFirst["opacity"]?.asDouble ?? 0, 1, accuracy: 1e-4)
+        XCTAssertFalse(LoomHostMotion.isRunning(in: window))
+    }
+    #endif
 }

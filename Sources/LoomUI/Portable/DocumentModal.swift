@@ -82,6 +82,10 @@ extension LoomDocumentModal {
             self.onHold = onHold
             self.landingLayer = landingLayer
         }
+
+        public init(host: LoomHost, rect: CGRect, cornerRadius: CGFloat = 0, onHold: ((Bool) -> Void)? = nil, landing: (() -> LoomHostLayer?)? = nil) {
+            self.init(view: host.appKitView ?? LoomPlatformView(), rect: rect, cornerRadius: cornerRadius, onHold: onHold, landingLayer: landing.map { layer in { layer()?.appKitLayer } })
+        }
     }
 
     public enum Dismissal: Equatable {
@@ -113,16 +117,11 @@ extension LoomDocumentModal {
     }
 
     struct PlatformHost {
-        let reduceMotion: () -> Bool
         let morph: (MorphRequest) -> LoomDocumentModalMorphing?
         let hold: (LoomPlatformView) -> () -> Void
         let arrowCursor: () -> Void
         let prepare: ([LoomPlatformView], () -> Void) -> () -> Void
-        let controlImage: (LoomPlatformView, CGRect?) -> LoomPixelImage?
-        let displayedBounds: (LoomPlatformView) -> CGRect
         let controlShape: (LoomPlatformView) -> (radius: CGFloat, corners: LoomPlatformCorners)
-        let overlayRoot: (LoomPlatformView) -> Bool
-        let floatsAbove: (LoomPlatformView) -> Bool
     }
 
     public struct Host {
@@ -146,9 +145,12 @@ extension LoomDocumentModal {
             unbind = LoomDocumentModal.removeMonitor
             inset = { _ in 0 }
             let platform = LoomDocumentModal.platform
-            (reduceMotion, morph, hold, arrowCursor, prepare) = (platform.reduceMotion, platform.morph, platform.hold, platform.arrowCursor, platform.prepare)
-            (controlImage, displayedBounds, controlShape) = (platform.controlImage, platform.displayedBounds, platform.controlShape)
-            (overlayRoot, floatsAbove) = (platform.overlayRoot, platform.floatsAbove)
+            reduceMotion = { LoomModalMorph.reduceMotion() }
+            (morph, hold, arrowCursor, prepare, controlShape) = (platform.morph, platform.hold, platform.arrowCursor, platform.prepare, platform.controlShape)
+            controlImage = { view, rect in rect.map { LoomModalMorph.controlImage(view, rect: $0) } ?? LoomModalMorph.controlImage(view) }
+            displayedBounds = { LoomModalMorph.displayedBounds($0) }
+            overlayRoot = LoomModalView.isOverlayRoot
+            floatsAbove = { LoomModalView.floatsAboveModals($0) }
             snapshot = { LoomModalMorphContext.consumeSnapshot().map { ($0.image, $0.screenRect) } }
         }
     }

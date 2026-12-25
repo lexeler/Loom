@@ -222,6 +222,24 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertIdentical(hit(5, 15), child)
     }
 
+    func testAFieldCanPassOneKeyAndTakeTheNext() throws {
+        let view = try shown("""
+        state text = ""
+        on fieldKey(name, id, send) { emit("key", name, id, send) }
+        TextField(text: $text).id("message")
+        """)
+        XCTAssertFalse(view.fieldKey("up", send: false))
+        XCTAssertTrue(view.focusField(id: "message"))
+        var keys: [[Value]] = []
+        view.onEmit = { [weak view] _, args in
+            keys.append(args)
+            if args.first == .string("up") { view?.passEvent() }
+        }
+        XCTAssertFalse(view.fieldKey("up", send: false))
+        XCTAssertTrue(view.fieldKey("return", send: true))
+        XCTAssertEqual(keys, [[.string("up"), .string("message"), .bool(false)], [.string("return"), .string("message"), .bool(true)]])
+    }
+
     func testAPassedKeyIsNotTaken() {
         XCTAssertTrue(view.handleTaking("key", [.string("a")]))
         XCTAssertFalse(view.handleTaking("missing"))

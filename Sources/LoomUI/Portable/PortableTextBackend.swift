@@ -22,159 +22,12 @@ public enum LoomLabelLineBreak: Int {
 
 public final class LoomCoreTextBackend {
     static let alignmentKey = NSAttributedString.Key("LoomAlignment")
-    static let inkKey = NSAttributedString.Key("LoomInk")
-    static let underlineKey = NSAttributedString.Key("LoomUnderline")
-    static let legacyStrikeKey = NSAttributedString.Key("LoomLegacyStrike")
-    static let truncationTokenKey = NSAttributedString.Key("LoomTruncationToken")
+    static let hostLayoutVouchedKeys: Set<String> = []
     #if canImport(CoreText)
     static let colorKey = NSAttributedString.Key("CTForegroundColor")
     #else
     static let colorKey = NSAttributedString.Key.foregroundColor
     #endif
-
-    struct Shaped {
-        let lines: [LoomShapedLine]
-        let origins: [CGPoint]
-        let size: CGSize
-        let lineHeight: CGFloat
-        let truncated: Bool
-    }
-
-    public struct Label: Hashable {
-        let storage: NSAttributedString
-
-        public static func == (a: Self, b: Self) -> Bool { a.storage == b.storage }
-        public func hash(into hasher: inout Hasher) { hasher.combine(storage.string) }
-
-        public static let empty = Label(input: NSAttributedString(string: ""))
-
-        public init(_ text: String, font: LoomFont, color: LoomColor? = nil, alignment: LoomLabelAlignment? = nil, lineBreak: LoomLabelLineBreak? = nil, kern: CGFloat? = nil) {
-            var span = Span(text, font: font, color: color)
-            span.alignment = alignment
-            span.kern = kern
-            self.init(spans: [span], color: nil)
-        }
-
-        init(storage: NSAttributedString) { self.storage = storage }
-
-        public init(input: NSAttributedString) { storage = LoomCoreTextBackend.shaped(input) }
-
-        public init(spans: [Span]) { self.init(spans: spans, color: .black) }
-
-        public init(spans: [Span], color: LoomColor?) {
-            let result = NSMutableAttributedString(string: "")
-            for span in spans where !span.text.isEmpty { result.append(NSAttributedString(string: span.text, attributes: span.fields(fallback: color))) }
-            storage = result
-        }
-
-        public static func spans(_ spans: Value, font: FontSpec, color: ColorRef? = nil, theme: LoomTheme) -> Self? {
-            let rich = LoomSpans.parse(spans)
-            guard !rich.string.isEmpty, let shaped = LoomSpanShaper.attributed(rich, font: font, color: color, theme: theme, resolvesInk: true) else { return nil }
-            return Self(input: shaped.text)
-        }
-
-        public static func markdown(_ text: String, font: LoomFont, boldFont: LoomFont, color: LoomColor, linkColor: LoomColor) -> Self {
-            let parsed = LoomMarkdown.parse(text)
-            let result = NSMutableAttributedString(string: parsed.string, attributes: [.font: font, LoomCoreTextBackend.colorKey: color])
-            for range in parsed.bold where NSMaxRange(range) <= result.length { result.addAttribute(.font, value: boldFont, range: range) }
-            for link in parsed.links where NSMaxRange(link.range) <= result.length {
-                result.addAttribute(.link, value: link.target, range: link.range)
-                result.addAttribute(LoomCoreTextBackend.colorKey, value: linkColor, range: link.range)
-            }
-            return Self(input: result)
-        }
-
-        public var string: String { storage.string }
-        public var length: Int { storage.length }
-        public var bridged: NSAttributedString { storage }
-        public var firstFont: LoomFont? { length == 0 ? nil : LoomFont.attribute(storage.attribute(.font, at: 0, effectiveRange: nil)) }
-        public var firstColor: LoomColor? { foreground(at: 0) }
-        public var size: CGSize { stacked(width: .greatestFiniteMagnitude)?.size ?? .zero }
-        public var typesetter: LoomTypesetter.Breaker { LoomTypesetter.breaker(storage) }
-        public var line: LoomShapedLine { LoomTypesetter.line(storage) }
-
-        public func foreground(at index: Int) -> LoomColor? {
-            index >= 0 && index < length ? LoomColor.attribute(storage.attribute(LoomCoreTextBackend.colorKey, at: index, effectiveRange: nil)) : nil
-        }
-
-        public func replacingForeground(_ color: LoomColor) -> Self {
-            let result = NSMutableAttributedString(attributedString: storage)
-            result.addAttribute(LoomCoreTextBackend.colorKey, value: color, range: NSRange(location: 0, length: result.length))
-            return Self(input: result)
-        }
-
-        public func layout(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: LoomLineTruncation = .end) -> LoomHostTextLayout? {
-            host(stacked(width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation))
-        }
-
-        public func singleLine(maxWidth: CGFloat) -> LoomHostTextLayout? {
-            host(stacked(width: maxWidth, alignment: .center, mode: .singleLine))
-        }
-
-        public func hostLayout(
-            lines: [LoomShapedLine], origins: [CGPoint], size: CGSize, lineHeight: CGFloat, paletteIdentity: Int,
-            fills: [(rect: CGRect, color: LoomColor)] = [], spoilers: [(range: NSRange, rect: CGRect)] = [],
-            spoilerColor: LoomColor? = nil, emojis: [(range: NSRange, id: String, rect: CGRect)] = [],
-            lineFills: [[(rect: CGRect, color: LoomColor)]] = [], onSpoilerReveal: (() -> Void)? = nil
-        ) -> LoomHostTextLayout? {
-            LoomHostTextLayout(lines: lines, origins: origins, size: size, lineHeight: lineHeight, string: string,
-                               paletteIdentity: paletteIdentity, supported: lines.count == origins.count, fills: fills, spoilers: spoilers,
-                               spoilerColor: spoilerColor, emojis: emojis, lineFills: lineFills, onSpoilerReveal: onSpoilerReveal)
-        }
-
-        func stacked(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: LoomLineTruncation = .end, mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false) -> Shaped? {
-            LoomCoreTextBackend.stacked(storage, width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating)
-        }
-
-        private func host(_ stacked: Shaped?) -> LoomHostTextLayout? {
-            stacked.flatMap {
-                LoomHostTextLayout(lines: $0.lines, origins: $0.origins, size: $0.size, lineHeight: $0.lineHeight, string: string, paletteIdentity: 0, supported: true)
-            }
-        }
-    }
-
-    public final class LabelLayout {
-        public let label: Label
-        public let lineLimit: Int
-        public let truncation: LoomLineTruncation
-        public let width: CGFloat
-        public let alignment: LoomTextAlignment
-        public let lines: [LoomShapedLine]
-        public let origins: [CGPoint]
-        public let size: CGSize
-        public let lineHeight: CGFloat
-
-        public init(_ label: Label, lineLimit: Int = 1, truncation: LoomLineTruncation = .end, width: CGFloat = .greatestFiniteMagnitude, alignment: LoomTextAlignment = .leading) {
-            self.label = label
-            self.lineLimit = lineLimit
-            self.truncation = truncation
-            self.width = width
-            self.alignment = alignment
-            let shaped = label.stacked(width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation)
-            lines = shaped?.lines ?? []
-            origins = shaped?.origins ?? []
-            size = shaped?.size ?? .zero
-            lineHeight = shaped?.lineHeight ?? 0
-        }
-
-        public static func reusing(_ previous: LabelLayout?, _ label: Label, lineLimit: Int = 1, truncation: LoomLineTruncation = .end, width: CGFloat = .greatestFiniteMagnitude, alignment: LoomTextAlignment = .leading) -> LabelLayout {
-            if let previous, previous.lineLimit == lineLimit, previous.truncation == truncation, previous.width == width, previous.alignment == alignment, previous.label == label {
-                return previous
-            }
-            return LabelLayout(label, lineLimit: lineLimit, truncation: truncation, width: width, alignment: alignment)
-        }
-
-        public var numberOfLines: Int { lines.count }
-
-        public var firstLine: (line: LoomShapedLine, frame: CGRect)? {
-            guard let line = lines.first, let origin = origins.first else { return nil }
-            return (line, CGRect(x: 0, y: origin.y, width: ceil(line.metrics.inkWidth), height: lineHeight))
-        }
-
-        public var firstLineWidth: CGFloat { firstLine?.frame.width ?? 0 }
-
-        public func penOffset(_ line: LoomShapedLine, width: CGFloat) -> CGFloat { line.pen(flush: alignment == .center ? 0.5 : 0, width: width) }
-    }
 
     public static func line(_ text: String, font: LoomFont? = nil, ink: LoomColor? = nil, kern: CGFloat? = nil, fromContext: Bool = false) -> LoomShapedLine {
         Label(text, font: font ?? .systemFont(ofSize: 12), color: fromContext ? nil : ink, kern: kern).line
@@ -187,7 +40,60 @@ public final class LoomCoreTextBackend {
 }
 
 extension LoomCoreTextBackend.Label {
-    public typealias Spacer = LoomTextSpacer
+    public init(_ text: String, font: LoomFont, color: LoomColor? = nil, alignment: LoomLabelAlignment? = nil, lineBreak: LoomLabelLineBreak? = nil, kern: CGFloat? = nil) {
+        var span = Span(text, font: font, color: color)
+        span.alignment = alignment
+        span.kern = kern
+        self.init(spans: [span], color: nil)
+    }
+
+    public init(input: NSAttributedString) {
+        self.init(storage: LoomCoreTextBackend.shaped(input))
+    }
+
+    public init(spans: [Span]) { self.init(spans: spans, color: .black) }
+
+    public init(spans: [Span], color: LoomColor?) {
+        let result = NSMutableAttributedString(string: "")
+        for span in spans where !span.text.isEmpty { result.append(NSAttributedString(string: span.text, attributes: span.fields(fallback: color))) }
+        self.init(storage: result)
+    }
+
+    public var size: CGSize { stacked(width: .greatestFiniteMagnitude)?.size ?? .zero }
+    public var typesetter: LoomTypesetter.Breaker { LoomTypesetter.breaker(storage) }
+    public var line: LoomShapedLine { LoomTypesetter.line(storage) }
+
+    public func foreground(at index: Int) -> LoomColor? {
+        index >= 0 && index < length ? LoomColor.attribute(storage.attribute(LoomCoreTextBackend.colorKey, at: index, effectiveRange: nil)) : nil
+    }
+
+    public func replacingForeground(_ color: LoomColor) -> Self {
+        let result = NSMutableAttributedString(attributedString: storage)
+        result.addAttribute(LoomCoreTextBackend.colorKey, value: color, range: NSRange(location: 0, length: result.length))
+        return Self(input: result)
+    }
+
+    public func layout(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: LoomLineTruncation = LoomCoreTextBackend.truncation(.end)) -> LoomHostTextLayout? {
+        host(stacked(width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation))
+    }
+
+    public func singleLine(maxWidth: CGFloat) -> LoomHostTextLayout? {
+        host(stacked(width: maxWidth, alignment: .center, mode: .singleLine))
+    }
+
+    func shapeLayout(lineLimit: Int, truncation: LoomLineTruncation, width: CGFloat, alignment: LoomTextAlignment) -> LoomCoreTextBackend.Shaped? {
+        stacked(width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation)
+    }
+
+    func stacked(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: LoomLineTruncation = .end, mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false) -> LoomCoreTextBackend.Shaped? {
+        LoomCoreTextBackend.stacked(storage, width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating)
+    }
+
+    private func host(_ stacked: LoomCoreTextBackend.Shaped?) -> LoomHostTextLayout? {
+        stacked.flatMap {
+            LoomHostTextLayout(lines: $0.lines, origins: $0.origins, size: $0.size, lineHeight: $0.lineHeight, string: string, paletteIdentity: 0, supported: true)
+        }
+    }
 
     public struct Span {
         public var text: String
@@ -214,13 +120,6 @@ extension LoomCoreTextBackend.Label {
             self.font = font
         }
 
-        public func replacingText(_ text: String, font: LoomFont? = nil) -> Self {
-            var result = self
-            result.text = text
-            if let font { result.font = font }
-            return result
-        }
-
         fileprivate func fields(fallback: LoomColor?) -> [NSAttributedString.Key: Any] {
             var fields: [NSAttributedString.Key: Any] = [:]
             fields[.font] = font
@@ -236,12 +135,6 @@ extension LoomCoreTextBackend.Label {
             fields[.kern] = kern.map(Double.init)
             return fields
         }
-    }
-}
-
-extension LoomCoreTextBackend.Label {
-    public func paragraph(width: CGFloat, lineLimit: Int? = nil, truncationReserve: CGFloat = 0, topLeadingCutout: CGSize? = nil) -> TextSystem.AttributedParagraphShape {
-        TextSystem.shapeAttributedParagraph(self, width: width, lineLimit: lineLimit, truncationReserve: truncationReserve, topLeadingCutout: topLeadingCutout)
     }
 }
 #endif

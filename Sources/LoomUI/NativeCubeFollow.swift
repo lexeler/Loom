@@ -3,8 +3,7 @@ import LoomCore
 
 extension LoomView {
     static func cubeFace(of e: Element) -> (container: Element, index: Int, state: LoomCubeState)? {
-        guard let (parent, index) = Renderer.cubeFace(of: e), let state = LoomCubeState(parent.style.cube) else { return nil }
-        return (parent, index, state)
+        LoomCubeGeometry.faceState(of: e)
     }
 
     func followCube(_ control: LoomNativeControl, _ e: Element, id: ObjectIdentifier) {

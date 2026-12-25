@@ -67,9 +67,12 @@ final class SharedTransitionRuleTests: XCTestCase {
     private func cells(_ transition: String) throws -> LoomView {
         let view = try view("""
         state cells = [0]
+        state filled = true
         ScrollView {
             LazyGrid(columns: 4, spacing: 0, cellHeight: 40) {
-                for it in cells key it { ZStack { Text("a").font(size: 20) }.fillWidth().fillHeight().transition("\(transition)").id("c\\(it)") }
+                for it in cells key it {
+                    if filled { ZStack { Text("a").font(size: 20) }.fillWidth().fillHeight().transition("\(transition)").id("c\\(it)") }
+                }
             }
         }
         """)
@@ -81,13 +84,16 @@ final class SharedTransitionRuleTests: XCTestCase {
     }
 
     func testACellOfTextThatLeavesWhileItFadesInFadesOnFromWhatIsShown() throws {
-        let view = try cells("pop"), cells = try [layer(view, "c0"), layer(view, "c1")]
-        XCTAssertTrue(cells.allSatisfy { ($0 as? FlatLayer)?.bareTextCell == true })
-        XCTAssertLessThan(try XCTUnwrap(cells[1].presentation()).opacity, 0.5)
-        view.runtime.set("cells", .list([]))
-        view.updateNow()
-        XCTAssertEqual(try start(cells[0]), 1)
-        XCTAssertLessThan(try start(cells[1]), 0.5)
+        for (state, value) in [("cells", .list([])), ("filled", .bool(false))] as [(String, Value)] {
+            let view = try cells("pop"), cells = try [layer(view, "c0"), layer(view, "c1")]
+            XCTAssertTrue(cells.allSatisfy { ($0 as? FlatLayer)?.bareTextCell == true }, state)
+            XCTAssertLessThan(try XCTUnwrap(cells[1].presentation()).opacity, 0.5, state)
+            view.runtime.set(state, value)
+            view.updateNow()
+            XCTAssertEqual(try start(cells[0]), 1, state)
+            XCTAssertLessThan(try start(cells[1]), 0.5, state)
+            XCTAssertEqual(cells.map { $0.animation(forKey: "retire")?.duration }, [8, 8], state)
+        }
     }
 
     func testACellOfTextPlaysItsOwnExit() throws {

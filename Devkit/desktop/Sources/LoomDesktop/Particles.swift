@@ -44,24 +44,6 @@ struct PausableTime {
 }
 
 final class Particles {
-    private struct Random {
-        private var state: UInt64
-
-        init(_ seed: UInt64, _ cell: Int, _ number: Int) {
-            state = seed ^ UInt64(cell) &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(bitPattern: Int64(number)) &* 0xD1B5_4A32_D192_ED03
-        }
-
-        mutating func next() -> Double {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return Double((z ^ (z >> 31)) >> 11) / Double(1 << 53)
-        }
-
-        mutating func signed() -> Double { next() * 2 - 1 }
-    }
-
     private struct Run {
         let from: Double
         let base: Double
@@ -177,41 +159,41 @@ final class Particles {
         seed = Self.seed(e)
     }
 
-    private func place(_ r: inout Random) -> (x: Double, y: Double, reach: Double) {
+    private func place(_ r: inout LoomParticleRandom) -> (x: Double, y: Double, reach: Double) {
         switch form {
         case .point: return (0, 0, 0)
-        case .line: return (mode == "points" ? (r.next() < 0.5 ? -0.5 : 0.5) : r.next() - 0.5, 0, 0)
+        case .line: return (mode == "points" ? (r.unit() < 0.5 ? -0.5 : 0.5) : r.unit() - 0.5, 0, 0)
         case .box:
             switch mode {
-            case "points": return (r.next() < 0.5 ? -0.5 : 0.5, r.next() < 0.5 ? -0.5 : 0.5, 0)
+            case "points": return (r.unit() < 0.5 ? -0.5 : 0.5, r.unit() < 0.5 ? -0.5 : 0.5, 0)
             case "outline":
-                let t = r.next() * 4, u = t - t.rounded(.down) - 0.5
+                let t = r.unit() * 4, u = t - t.rounded(.down) - 0.5
                 switch Int(t) {
                 case 0: return (u, -0.5, 0)
                 case 1: return (0.5, u, 0)
                 case 2: return (-u, 0.5, 0)
                 default: return (-0.5, -u, 0)
                 }
-            default: return (r.next() - 0.5, r.next() - 0.5, 0)
+            default: return (r.unit() - 0.5, r.unit() - 0.5, 0)
             }
         case .circle:
-            let angle = mode == "points" ? (r.next() * 4).rounded(.down) * .pi / 2 : r.next() * 2 * .pi
-            return (cos(angle), sin(angle), mode == "points" || mode == "outline" ? 1 : r.next().squareRoot())
+            let angle = mode == "points" ? (r.unit() * 4).rounded(.down) * .pi / 2 : r.unit() * 2 * .pi
+            return (cos(angle), sin(angle), mode == "points" || mode == "outline" ? 1 : r.unit().squareRoot())
         }
     }
 
     private func birth(_ number: Int, of index: Int, _ spec: LoomParticleCell, _ base: Ink) -> Birth {
-        var r = Random(seed, index, number), birth = Birth(number: number)
-        birth.life = max(0.01, spec.lifetime + spec.lifetimeRange * r.signed())
-        let speed = spec.velocity + spec.velocityRange * r.signed(), angle = spec.direction + spec.emissionRange * r.signed()
+        var r = LoomParticleRandom(seed, stream: index, number: number), birth = Birth(number: number)
+        birth.life = max(0.01, spec.lifetime + spec.lifetimeRange * r.spread())
+        let speed = spec.velocity + spec.velocityRange * r.spread(), angle = spec.direction + spec.emissionRange * r.spread()
         (birth.xSpeed, birth.ySpeed) = (cos(angle) * speed, sin(angle) * speed)
         (birth.x, birth.y, birth.reach) = place(&r)
-        birth.spin = spec.spin + spec.spinRange * r.signed()
-        birth.scale = spec.scale + spec.scaleRange * r.signed()
+        birth.spin = spec.spin + spec.spinRange * r.spread()
+        birth.scale = spec.scale + spec.scaleRange * r.spread()
         guard keys.isEmpty else { return birth }
         func unit(_ d: Double) -> Double { min(max(d, 0), 1) }
         let spread = spec.colorRange
-        birth.ink = Ink(unit(base.r + spread * r.signed()), unit(base.g + spread * r.signed()), unit(base.b + spread * r.signed()), base.a + spec.alphaRange * r.signed())
+        birth.ink = Ink(unit(base.r + spread * r.spread()), unit(base.g + spread * r.spread()), unit(base.b + spread * r.spread()), base.a + spec.alphaRange * r.spread())
         return birth
     }
 

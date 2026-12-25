@@ -1188,13 +1188,14 @@ final class Renderer {
             l.add(exit, forKey: track.property == .scale ? "retireScale" : "retire")
             if track.property == .opacity { (last, l.opacity) = (exit, 0) }
         }
-        if LoomSlide(side.name) == nil { exitBlur(l, side: side, duration: duration, timing: timing) }
+        exitBlur(l, side: side, duration: duration, timing: timing)
         l.animating = false
         finishRetirement(l, masks: masks, after: last)
     }
 
     private func leave(_ l: LoomLayer, _ exit: LoomExit?, masks: RetiringMasks) {
-        let shown = l.animationKeys() == nil ? l.modelOpacity : l.displayed.opacity, fade: CAAnimation
+        var shown: Float { l.animationKeys() == nil ? l.modelOpacity : l.displayed.opacity }
+        let fade: CAAnimation
         switch exit {
         case let .transition(side, owner)?:
             return self.exit(l, side: side, owner: owner, masks: masks)
@@ -1245,25 +1246,17 @@ final class Renderer {
         return curve.animation(keyPath: "opacity", from: opacity, to: 0)
     }
 
-    private static func blurredExits(under root: Element, tops: [LoomLayer], exits: [LoomExit?]) -> [(layer: LoomLayer, top: LoomLayer, side: LoomTransition.Side, owner: Element)] {
-        var found: [(layer: LoomLayer, top: LoomLayer, side: LoomTransition.Side, owner: Element)] = []
-        func visit(_ x: Element) {
-            for child in x.children {
-                guard let layer = child.renderObject as? LoomLayer, layer.superlayer != nil else {
-                    visit(child)
-                    continue
-                }
-                if !tops.contains(where: { $0 === layer }), let side = LoomTransition(child.style.transition).exit, side.lifts, side.blurRadius != nil,
-                   let index = tops.firstIndex(where: { top in var up: CALayer? = layer.superlayer; while let l = up { if l === top { return true }; up = l.superlayer }; return false }),
-                   case let .transition(exit, _)? = exits[index], !exit.isImmediate {
-                    found.append((layer, tops[index], side, child))
-                    continue
-                }
-                visit(child)
+    private static func blurredExits(tops: [LoomLayer], exits: [LoomExit?]) -> [(layer: LoomLayer, top: LoomLayer, side: LoomTransition.Side, owner: Element)] {
+        zip(tops, exits).flatMap { top, exit -> [(layer: LoomLayer, top: LoomLayer, side: LoomTransition.Side, owner: Element)] in
+            guard let block = top.owner, case let .transition(side, _)? = exit else { return [] }
+            func layer(_ e: Element) -> LoomLayer? {
+                guard let layer = e.renderObject as? LoomLayer else { return nil }
+                var up: CALayer? = layer.superlayer
+                while let l = up, l !== top { up = l.superlayer }
+                return up == nil ? nil : layer
             }
+            return LoomExitLifting.views(in: block, leavingBy: side, isShown: { layer($0) != nil }).compactMap { view, own in layer(view).map { ($0, top, own, view) } }
         }
-        visit(root)
-        return found
     }
 
     private var pendingGhosts: [Value: CALayer] = [:]
@@ -1418,7 +1411,7 @@ final class Renderer {
             collect(e)
         }
         let exits = tops.map { LoomExit($0.owner ?? e, root: e, ownFade: own, animation: animation) }
-        let blurredExits = crossfade == nil && !ghost && LoomExitLifting.used ? Renderer.blurredExits(under: e, tops: tops, exits: exits) : []
+        let blurredExits = crossfade == nil && !ghost && LoomExitLifting.used ? Renderer.blurredExits(tops: tops, exits: exits) : []
         let liftedLayers = blurredExits.isEmpty ? Set<ObjectIdentifier>() : Set(blurredExits.map { ObjectIdentifier($0.layer) })
         var retiringMasks: [ObjectIdentifier: RetiringMasks] = [:]
         func unbind(_ x: Element, under parent: ObjectIdentifier? = nil) {
@@ -3388,7 +3381,7 @@ final class Renderer {
         appearBlur(l, side: side, duration: duration, timing: timing)
     }
 
-    private static func entrance(_ track: LoomEntranceTrack, timing: CAMediaTimingFunction) -> CAAnimation {
+    static func entrance(_ track: LoomEntranceTrack, timing: CAMediaTimingFunction) -> CAAnimation {
         play(track.motion, track.property.rawValue, from: track.from, to: track.to, holds: track.holds, timing: timing)
     }
 

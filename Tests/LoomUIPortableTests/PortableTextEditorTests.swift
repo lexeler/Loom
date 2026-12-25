@@ -216,17 +216,29 @@ final class PortableTextEditorTests: XCTestCase {
         window.root.addSubview(outer)
         outer.updateNow()
         editor.setAttributedText(NSAttributedString(string: "one two", attributes: editor.typingAttributes))
+        let place = view.convert(CGPoint(x: editor.caretRect(at: 4).minX, y: editor.caretRect(at: 4).midY), to: nil)
         for policy in [LoomNativeHitPolicy.view, .subviews] {
             slot.hitPolicy = policy
             window.makeFirstResponder(nil)
+            XCTAssertIdentical(window.textInput(at: place), view)
+            XCTAssertNil(window.focusedTextInput)
             XCTAssertTrue(pointer(.primaryDown, at: 4))
             XCTAssertIdentical(window.focusTarget, view)
+            XCTAssertIdentical(window.pressedTextInput, view)
             XCTAssertTrue(pointer(.primaryDragged, at: 7))
             XCTAssertTrue(pointer(.primaryUp, at: 7))
+            XCTAssertNil(window.pressedTextInput)
             XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
             editor.select(NSRange(location: 0, length: 0))
         }
+        XCTAssertNil(window.textInput(at: CGPoint(x: 10, y: 5)))
+        let cover = LoomHostView()
+        cover.frame = outer.frame
+        window.root.addSubview(cover)
+        XCTAssertNil(window.textInput(at: place))
+        cover.removeFromSuperview()
         slot.hitPolicy = .none
+        XCTAssertNil(window.textInput(at: place))
         XCTAssertFalse(pointer(.primaryDown, at: 4))
         XCTAssertEqual(editor.selection, NSRange(location: 0, length: 0))
     }

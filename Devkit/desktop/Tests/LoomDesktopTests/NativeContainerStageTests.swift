@@ -103,6 +103,11 @@ final class NativeContainerStageTests: XCTestCase {
         XCTAssertEqual(root.cornerRadius, 0)
     }
 
+    func testAContainerRoundsOnlyTheCornersThatItsStyleNames() throws {
+        _ = try show(pictured(.zero), ".frame(width: 200, height: 100).cornerRadius(topLeading: 6, topTrailing: 9)")
+        XCTAssertEqual(numbers(pictures().first, "radiusTL", "radiusTR", "radiusBL", "radiusBR"), [9, 9, 0, 0])
+    }
+
     func testAMirroredContainerTurnsTheRoundedCornersOfItsPartsOver() throws {
         let root = SimpleLayer(), card = SimpleLayer(frame: CGRect(x: 10, y: 5, width: 60, height: 60)), mark = pictured(CGRect(x: 2, y: 0, width: 58, height: 20))
         (card.cornerRadius, card.masksToBounds, card.maskedCorners) = (12, true, .layerMinXMinYCorner)

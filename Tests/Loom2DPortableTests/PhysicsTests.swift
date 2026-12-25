@@ -548,7 +548,6 @@ final class PhysicsTests: XCTestCase {
 
     func testEnlargedTreeRebuildFindsEveryOverlap() {
         var tree = P2Tree()
-        defer { tree.free() }
         var boxes: [P2AABB] = []
         var proxies: [Int32] = []
         var seed: UInt32 = 7
@@ -580,7 +579,7 @@ final class PhysicsTests: XCTestCase {
         }
         tree.rebuild()
         XCTAssertEqual(tree.leafCount, 400)
-        XCTAssertFalse(tree.nodes[tree.root].enlarged)
+        XCTAssertFalse(tree.nodes[Int(tree.root)].enlarged)
     }
 
     #if canImport(Darwin)

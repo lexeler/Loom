@@ -26,6 +26,53 @@ public struct LoomCounterRoll {
         public let pose: LoomContentPose
     }
 
+    package struct Plan {
+        package struct Glyph: Equatable {
+            package let segment: LoomCounterText.Segment
+            package var position: CGPoint
+            package var animates: Bool
+
+            package init(segment: LoomCounterText.Segment, position: CGPoint, animates: Bool = false) {
+                self.segment = segment
+                self.position = position
+                self.animates = animates
+            }
+
+            fileprivate func stands(at other: CGPoint) -> Bool { abs(position.x - other.x) < 0.01 && abs(position.y - other.y) < 0.01 }
+        }
+
+        package enum Step: Equatable {
+            case keep(Int)
+            case revive(Int, replacing: Int?)
+            case enter(replacing: Int?)
+        }
+
+        package let direction: Double
+        package let removed: [Int]
+        package let steps: [Step]
+
+        package init(from old: [Glyph], leaving: [Glyph], to next: [Glyph], animated: Bool, reversed: Bool) {
+            let match = LoomCounterText.Match(old.map(\.segment.text), next.map(\.segment.text))
+            direction = LoomCounterText.isNondecreasing(from: old.map(\.segment), to: next.map(\.segment)) != reversed ? 1 : -1
+            removed = match.removed
+            func left(_ i: Int, at position: CGPoint) -> Glyph { Glyph(segment: old[i].segment, position: position, animates: true) }
+            var leaving = animated ? leaving + match.removed.map { left($0, at: old[$0].position) } : []
+            steps = next.enumerated().map { j, glyph in
+                if let i = match.kept(j) { return .keep(i) }
+                let replaced = match.replaced(j)
+                guard animated else { return .enter(replacing: replaced) }
+                let revived = leaving.firstIndex { $0.animates && $0.segment == glyph.segment && $0.stands(at: glyph.position) }
+                if let i = replaced {
+                    if revived == nil, old[i].animates { return .keep(i) }
+                    leaving.append(left(i, at: glyph.position))
+                }
+                guard let revived else { return .enter(replacing: replaced) }
+                leaving.remove(at: revived)
+                return .revive(revived, replacing: replaced)
+            }
+        }
+    }
+
     private struct Slide {
         let distance: Double
         let start: Double
@@ -42,8 +89,6 @@ public struct LoomCounterRoll {
     }
 
     public static let timing = LoomAnimationTiming(kind: .bezier(0.3, 0, 0.2, 1), duration: 0.42, delay: 0)
-    public static let travel = 0.6
-    public static let minScale = 0.3
 
     private var line: Line
     private var current: [Piece]
@@ -54,6 +99,11 @@ public struct LoomCounterRoll {
     public init(_ line: Line) {
         self.line = line
         current = line.segments.indices.map { Self.piece(line, $0) }
+    }
+
+    package static func slide(from old: Double, to new: Double, widest: Double) -> Double? {
+        let distance = old - new
+        return distance != 0 && abs(distance) <= widest ? distance : nil
     }
 
     public func isRunning(at time: Double) -> Bool { time < end }
@@ -74,26 +124,32 @@ public struct LoomCounterRoll {
         }
         outgoing.removeAll { !Self.moves($0, time) }
         slides.removeAll { !Self.runs($0.start, time) }
-        let dx = line.origin - next.origin
-        if dx != 0, abs(dx) <= max(line.width, next.width) { slides.append(Slide(distance: dx, start: time)) }
-        let match = LoomCounterText.Match(current.map(\.segment.text), next.segments.map(\.text))
-        let grows = LoomCounterText.isNondecreasing(from: line.segments, to: next.segments)
-        let direction = grows != reversed ? 1.0 : -1.0
-        let old = current
-        for i in match.removed { leave(old[i], direction, at: time) }
-        current = next.segments.indices.map { j in
-            let fresh = Self.piece(next, j)
-            if let i = match.kept(j) { return Self.moved(old[i], to: fresh, at: time) }
-            let returning = outgoing.firstIndex { $0.segment == fresh.segment && abs($0.x - fresh.x) < 0.01 && Self.moves($0, time) }
-            if let i = match.replaced(j) {
-                if returning == nil, Self.moves(old[i], time) { return Self.moved(old[i], to: fresh, at: time) }
-                leave(Self.moved(old[i], to: fresh, at: time, keepsText: true), direction, at: time)
+        if let distance = Self.slide(from: line.origin, to: next.origin, widest: max(line.width, next.width)) {
+            slides.append(Slide(distance: distance, start: time))
+        }
+        let old = current, pieces = next.segments.indices.map { Self.piece(next, $0) }
+        func planned(_ pieces: [Piece]) -> [Plan.Glyph] {
+            pieces.map { Plan.Glyph(segment: $0.segment, position: CGPoint(x: $0.x + $0.advance / 2, y: 0), animates: Self.moves($0, time)) }
+        }
+        let plan = Plan(from: planned(old), leaving: planned(outgoing), to: planned(pieces), animated: true, reversed: reversed)
+        func replace(_ i: Int?, by piece: Piece) {
+            if let i { leave(Self.moved(old[i], to: piece, at: time, keepsText: true), plan.direction, at: time) }
+        }
+        for i in plan.removed { leave(old[i], plan.direction, at: time) }
+        current = zip(plan.steps, pieces).map { step, piece in
+            switch step {
+            case let .keep(i):
+                return Self.moved(old[i], to: piece, at: time)
+            case let .revive(i, replaced):
+                replace(replaced, by: piece)
+                return Self.animated(outgoing.remove(at: i), to: .rest, at: time)
+            case let .enter(replaced):
+                replace(replaced, by: piece)
+                var entering = piece
+                entering.from = Self.pose(plan.direction)
+                entering.start = time
+                return entering
             }
-            if let returning { return Self.animated(outgoing.remove(at: returning), to: .rest, at: time) }
-            var entering = fresh
-            entering.from = Self.pose(direction)
-            entering.start = time
-            return entering
         }
         line = next
         end = time + Self.timing.duration
@@ -127,7 +183,7 @@ public struct LoomCounterRoll {
     }
 
     private static func pose(_ distance: Double) -> LoomContentPose {
-        LoomContentPose(offset: distance * travel, scale: minScale, opacity: 0)
+        LoomContentPose(offset: distance * TextRollModel.offsetFactor, scale: TextRollModel.minScale, opacity: 0)
     }
 
     private static func pose(_ piece: Piece, _ time: Double) -> LoomContentPose {

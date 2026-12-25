@@ -15,14 +15,7 @@ pub async fn status(connection: &zbus::Connection, generation: u64) -> Option<(b
         )
         .await
         .ok()?;
-    let header = message.header();
-    let sender = header.sender()?.as_str();
-    let current = super::portal(|p| {
-        p.owner_generation == generation
-            && p.owner == sender
-            && p.connection.unique_name() == connection.unique_name()
-    })?;
-    if !current {
+    if !super::current(connection, generation, &message) {
         return None;
     }
     read(&message)

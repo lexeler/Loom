@@ -41,6 +41,20 @@ final class NativeContainerTests: XCTestCase {
     }.frame(width: 300, height: 200)
     """
 
+    private let now = LoomHostMotion.now
+    private var time = 0.0
+
+    override func setUp() {
+        super.setUp()
+        time = max(LoomHostClock.now, LoomHostMotion.latest)
+        LoomHostMotion.now = { [unowned self] in time }
+    }
+
+    override func tearDown() {
+        LoomHostMotion.now = now
+        super.tearDown()
+    }
+
     private func stage(_ control: LoomNativeControl, _ source: String? = nil) throws -> (LoomView, LoomNativeContainer) {
         let container = LoomNativeContainer.wrapping(control)
         return (try show(source ?? self.source) { _, _ in container }, container)
@@ -86,22 +100,48 @@ final class NativeContainerTests: XCTestCase {
     func testCornersClipTheContainerAndTakeTheLargestRadius() throws {
         let (view, container) = try stage(LibraryControl())
         XCTAssertEqual(container.view.cornerRadius, 12)
+        XCTAssertEqual(container.view.layer?.loomContinuousCorners, true)
         XCTAssertTrue(container.view.masksToBounds)
         set(view, "big", .bool(true))
         XCTAssertEqual(container.view.cornerRadius, 20)
         let (_, topped) = try stage(LibraryControl(), "Media(\"video\").frame(width: 80, height: 60).cornerRadius(topLeading: 6, topTrailing: 9)")
         XCTAssertEqual(topped.view.cornerRadius, 9)
+        XCTAssertEqual(topped.view.layer?.loomContinuousCorners, false)
+    }
+
+    private func pass(_ seconds: Double) {
+        time += seconds
+        LoomHostMotion.advance(to: time)
+    }
+
+    func testARadiusGlidesFromWhatIsShownAndJumpsWithoutAnAnimation() throws {
+        let (view, container) = try stage(LibraryControl(), """
+        state radius = 10
+        state seconds = 1
+        Media("video").frame(width: 80, height: 60).cornerRadius(radius).animation(duration: seconds, curve: "linear")
+        """)
+        func shows(_ radius: CGFloat, line: UInt = #line) { XCTAssertEqual(container.view.shownCornerRadius, radius, accuracy: 0.01, line: line) }
+        set(view, "radius", .int(20))
+        XCTAssertEqual(container.view.cornerRadius, 20)
+        shows(10)
+        pass(0.5)
+        shows(15)
+        set(view, "radius", .int(5))
+        shows(15)
+        pass(0.5)
+        shows(10)
+        pass(0.6)
+        shows(5)
+        set(view, "seconds", .int(0))
+        set(view, "radius", .int(12))
+        shows(12)
+        window.inLiveResize = true
+        set(view, "seconds", .int(1))
+        set(view, "radius", .int(30))
+        shows(30)
     }
 
     func testAMoveSlidesFromWhatIsShownAndStopsWithoutACurve() throws {
-        let now = LoomHostMotion.now
-        defer { LoomHostMotion.now = now }
-        var time = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { time }
-        func pass(_ seconds: Double) {
-            time += seconds
-            LoomHostMotion.advance(to: time)
-        }
         let control = LibraryControl()
         let (_, container) = try stage(control)
         let view = container.view, linear = LoomCurve(kind: .timing("linear"), duration: 1, delay: 0)

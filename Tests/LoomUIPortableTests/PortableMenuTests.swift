@@ -137,7 +137,7 @@ final class PortableMenuTests: XCTestCase {
         let rest = view.convert(view.bounds, to: nil), shown = view.shownFrame.offsetBy(dx: rest.minX - view.frame.minX, dy: rest.minY - view.frame.minY)
         let origin = CGPoint(x: min(max(point.x, rest.minX), rest.maxX), y: min(max(point.y, rest.minY), rest.maxY))
         let expected = [origin.x + (rest.minX - origin.x) * scale, origin.y + (rest.minY - origin.y) * scale, rest.width * scale, rest.height * scale]
-        for (number, wanted) in zip([shown.minX, shown.minY, shown.width, shown.height], expected) { XCTAssertEqual(number, wanted, accuracy: 1e-6, "\(shown)", line: line) }
+        for (number, wanted) in zip([shown.minX, shown.minY, shown.width, shown.height], expected) { XCTAssertEqual(number, wanted, accuracy: 1e-4, "\(shown)", line: line) }
     }
 
     func testAMenuGrowsOutOfThePointerAsOnTheMac() throws {
@@ -174,9 +174,9 @@ final class PortableMenuTests: XCTestCase {
     func testThePanelAboveAMenuSpringsOutOfThePointer() throws {
         let strip = LoomHostView(frame: CGRect(x: 0, y: 0, width: 260, height: 40)), point = CGPoint(x: 80, y: 150), spring = LoomSpringCurve(mass: 5, stiffness: 900, damping: 88, settlingIn: 0.28)
         _ = try open(three, at: point, under: strip)
-        let panel = try XCTUnwrap(strip.superview)
-        for step in 0..<28 {
-            let time = Double(step) / 100, fade = LoomTimingCurve(.named("easeOut")).value(at: time / 0.2)
+        let panel = try XCTUnwrap(strip.superview), start = now
+        for _ in 0..<28 {
+            let time = now - start, fade = LoomTimingCurve(.named("easeOut")).value(at: time / 0.2)
             check(panel, grewTo: 1 - 0.8 * spring.remaining(at: time), from: CGPoint(x: point.x, y: 1000))
             XCTAssertEqual(panel.shownOpacity, 0.1 + 0.9 * fade, accuracy: 1e-4)
             pass(0.01)

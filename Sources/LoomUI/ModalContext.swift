@@ -2,10 +2,6 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
-extension LoomModalMorphContext {
-    static func picture(of host: LoomHost, _ rect: CGRect) -> CGImage? { LoomModalMorph.controlImage(host, rect: rect) }
-}
-
 extension LoomModalMorph {
     public static var roundedCornerRadius: ((LoomHost) -> CGFloat?)?
 

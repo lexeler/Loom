@@ -26,8 +26,8 @@ public final class LoomSpriteSimulation {
         var partial = 0.0
 
         init(_ emission: SpriteEmission, seed: UInt64, number: Int, at born: Double, center: Vector) {
-            var random = GPUIParticleRandom(seed ^ UInt64(number) &* 0xD1B5_4A32_D192_ED03)
-            func offset(_ range: CGFloat) -> Double { Double((random.unit() - 0.5) * range) }
+            var random = LoomParticleRandom(seed, number: number)
+            func offset(_ range: CGFloat) -> Double { (random.unit() - 0.5) * Double(range) }
             self.number = number
             self.born = born
             lifetime = min(600, emission.lifetime + offset(emission.lifetimeRange))

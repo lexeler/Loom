@@ -8,12 +8,6 @@ extension LoomView {
         return responder.view === self
     }
 
-    public static let keyFieldKeyCodes: [UInt16] = [48, 123, 124]
-
-    public func keyFieldTakes(_ keyCode: UInt16) -> Bool {
-        LoomView.keyFieldKeyCodes.contains(keyCode) && focusesKeyField
-    }
-
     func timePicker(at p: CGPoint) -> TimePickerLayer? {
         guard renderer.timePickersCount > 0, let e = uncoveredControl(.timePicker, at: p) else { return nil }
         return e.renderObject as? TimePickerLayer

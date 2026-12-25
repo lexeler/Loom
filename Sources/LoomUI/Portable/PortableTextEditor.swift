@@ -157,6 +157,13 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     override func pastedText(rich _: Bool) -> NSAttributedString? { Self.pastesText().map { NSAttributedString(string: $0, attributes: typingAttributes) } }
     override func writeCopy(_ text: NSAttributedString) -> Bool { view?.copyAttributedText?(text) == true || Self.copiesText(text.string) }
 
+    override func announceTextChange() { requestReading() }
+    override func announceSelectionChange() { requestReading() }
+
+    private func requestReading() {
+        if view?.window != nil { LoomHostMotion.requestFrame() }
+    }
+
     override func checkingResults(in range: NSRange, spelling: Bool, grammar _: Bool, typingAt caret: Int?) -> [LoomTextCheckingSession.CheckResult] {
         spelling ? misspellings(in: range, typingAt: caret).map { .spelling($0) } : []
     }

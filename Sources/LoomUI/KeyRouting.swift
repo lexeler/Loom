@@ -2,8 +2,6 @@ import Foundation
 import LoomCore
 
 extension LoomView {
-    public static func keyName(_ event: LoomInputEvent) -> String? { LoomKeyNames.navigation(event.keyCode) }
-
     @_disfavoredOverload public static func keyModifiers(_ flags: LoomModifierFlags) -> Value { flags.names }
 
     public static func shortcutKeyName(_ event: LoomInputEvent) -> String? {

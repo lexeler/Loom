@@ -15,8 +15,8 @@ public extension CAEmitterCell {
 }
 
 public enum SpoilerDust {
-    package static let hideDuration: Double = 0.2
-    package static let revealDuration: Double = 0.2
+    package static let hideDuration = SpoilerDustPlan.fadeDuration
+    package static let revealDuration = SpoilerDustPlan.fadeDuration
 
     package static let speckle: CGImage? = {
         let data = SpoilerDustPlan.specklePixels()
@@ -290,7 +290,7 @@ public final class LoomMediaDustLayer: LoomEmitterLayer {
         let size = layout.frame.size
         emitterSize = size
         emitterPosition = layout.center
-        cell.birthRate = SpoilerDustPlan.mediaBirthRate(size: size, density: layout.density, cap: cap, lifetime: cell.lifetime)
+        cell.birthRate = Float(SpoilerDustPlan.mediaBirthRate(size: size, density: layout.density, cap: cap, lifetime: cell.lifetime))
         emitterCells = [cell]
         if mode == .moving {
             holes.frame = CGRect(origin: .zero, size: size)

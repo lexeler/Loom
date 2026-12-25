@@ -3,7 +3,7 @@ import Foundation
 import PlatformLinux
 import PlatformServices
 
-public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus, PortalContrastBus {
+public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus, PortalProxyBus, PortalContrastBus, @unchecked Sendable {
     private typealias Listeners<Value> = [UInt32: (handle: String, handler: (Value) -> Void)]
 
     private static let lock = NSLock()
@@ -25,6 +25,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     private var hasHighContrast = false
     private var networkReaders: [UInt32: (PortalNetworkStatus?) -> Void] = [:]
     private var networkObservers: [UInt32: () -> Void] = [:]
+    private var lookups: [UInt32: (proxies: [String], reply: @Sendable (PortalProxyReply) -> Void)] = [:]
     private var bindings: Listeners<PortalShortcutResponse> = [:]
     private var signals: [UInt32: (PortalShortcutSignal) -> Void] = [:]
     private var warnings: [UInt32: (UInt8) -> Void] = [:]
@@ -33,7 +34,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     private var answer: (session: String?, shortcuts: [PortalBoundShortcut]?)
     private var isConnected = false
 
-    private init() {}
+    init() {}
 
     public static func connect() -> HostPortalBus? {
         lock.withLock {
@@ -180,6 +181,20 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.networkObservers[id] = nil } }
     }
 
+    public func lookUpProxies(for uri: String, _ reply: @escaping @Sendable (PortalProxyReply) -> Void) {
+        guard let id = expectProxies(reply) else { return reply(.failed) }
+        loom_portal_proxies(id, uri)
+    }
+
+    func expectProxies(_ reply: @escaping @Sendable (PortalProxyReply) -> Void) -> UInt32? {
+        lock.withLock {
+            guard isConnected else { return nil }
+            let id = nextID()
+            lookups[id] = ([], reply)
+            return id
+        }
+    }
+
     public func read(_ reply: @escaping (PortalAppearanceSnapshot?) -> Void) {
         let id: UInt32? = lock.withLock {
             guard isConnected else { return nil }
@@ -283,7 +298,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         lock.withLock { readers.removeValue(forKey: id) }?(snapshot)
     }
 
-    private func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
+    func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
         switch kind {
         case 0:
             lock.withLock {
@@ -326,13 +341,21 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
             signal(.changed(session: text, shortcuts: takeShortcuts()))
         case 13:
             lock.withLock { Array(warnings.values) }.forEach { $0(UInt8(clamping: code)) }
+        case 14:
+            lock.withLock { lookups[id]?.proxies.append(text) }
+        case 15:
+            guard let lookup = lock.withLock({ lookups.removeValue(forKey: id) }) else { return }
+            lookup.reply(code == 0 ? .proxies(lookup.proxies) : code == 1 ? .missing : .failed)
         default:
-            let (handlers, unanswered) = lock.withLock {
-                guard id == 1 else { return (Array(losses.values), [(String?) -> Void]()) }
+            let (handlers, unanswered, pending) = lock.withLock {
+                let pending = Array(lookups.values)
+                lookups.removeAll()
+                guard id == 1 else { return (Array(losses.values), [(String?) -> Void](), pending) }
                 defer { replies = [:] }
                 isConnected = false
-                return (Array(losses.values), Array(replies.values))
+                return (Array(losses.values), Array(replies.values), pending)
             }
+            pending.forEach { $0.reply(.failed) }
             handlers.forEach { $0() }
             signal(.serviceLost)
             unanswered.forEach { $0(nil) }

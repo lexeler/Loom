@@ -31,7 +31,8 @@ public extension LoomView {
 
     func routeGameKey(_ event: LoomInputEvent, down: Bool) {
         if down, event.keyCode == LoomPointerLockPolicy.escapeKeyCode { releasePointerLock() }
-        let name = LoomPluginHostPlan.keyName(keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers)
+        if pluginTakesKey(event, down: down) { return }
+        let name = LoomPlugins.keyName(event)
         if surface.takesGameKey(name, down: down, isRepeat: event.isARepeat) { return }
         if down {
             _ = handle("key", [.string(name), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)])

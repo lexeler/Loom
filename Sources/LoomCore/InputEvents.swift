@@ -94,6 +94,8 @@ public extension LoomInputHost {
 public enum LoomKeyNames {
     private static let digits: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 82: 0, 83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9]
 
+    public static let otherLetter = UInt16.max - 1
+
     private static let codes: [String: UInt16] = {
         var codes: [String: UInt16] = ["left": 123, "right": 124, "down": 125, "up": 126, "escape": 53, "pageup": 116, "pagedown": 121, "home": 115, "end": 119,
                                        "enter": 36, "backspace": 51, "delete": 117, "space": 49, "tab": 48, "-": 27, "=": 24, "[": 33, "]": 30, ",": 43, ".": 47, "/": 44, ";": 41, "'": 39, "`": 50, "\\": 42]

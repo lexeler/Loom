@@ -103,6 +103,21 @@ final class EditMenuPlaceTests: XCTestCase {
         }
     }
 
+    func testPastingWithTheKeyboardClosesTheMenuBeforeTheNextLetter() throws {
+        let (stage, field, screen) = try searchField(at: CGPoint(x: 60, y: 60))
+        defer { withExtendedLifetime(field) {} }
+        let editor = try XCTUnwrap(screen.painter.field)
+        editor.edit.select(0..<5)
+        for kind: UInt32 in 1...2 { mouse(kind, 80, 75, 1, 1, 0) }
+        XCTAssertTrue(stage.screen.showsMenu)
+        stage.screen.paste("Anna")
+        draw()
+        XCTAssertEqual(editor.edit.text, "Anna")
+        XCTAssertFalse(stage.screen.showsMenu)
+        stage.screen.edit(0, session: editor.session, range: nil, text: "s", selected: nil)
+        XCTAssertEqual(editor.edit.text, "Annas")
+    }
+
     func testTheKeysOfTheMenuLeaveTheSearchFieldAlone() throws {
         let (stage, field, screen) = try searchField(at: CGPoint(x: 60, y: 60))
         defer { withExtendedLifetime(field) {} }

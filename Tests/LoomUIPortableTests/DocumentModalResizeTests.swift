@@ -29,4 +29,9 @@ final class DocumentModalResizeTests: XCTestCase {
         XCTAssertNil(LoomDocumentModal.Relayout(from: old, to: old, contentSize: self.old, resizing: true, duration: nil, morphOpening: true))
         XCTAssertEqual(LoomDocumentModal.Relayout(from: old, to: old, contentSize: self.new, resizing: true, duration: nil, morphOpening: false)?.frame.size, old)
     }
+
+    func testContentKeepsItsSizeWhileThePageIsNotMeasuredYet() {
+        XCTAssertNil(LoomDocumentModal.Relayout(from: .zero, to: .zero, contentSize: self.new, resizing: true, duration: nil, morphOpening: false))
+        XCTAssertEqual(LoomDocumentModal.Relayout(from: .zero, to: new, contentSize: self.new, resizing: true, duration: nil, morphOpening: false)?.frame.size, new)
+    }
 }

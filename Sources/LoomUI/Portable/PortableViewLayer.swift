@@ -13,10 +13,10 @@ public final class LoomViewLayer: SimpleLayer {
         super.init()
         keeper = view
         view.pose = { [weak self] in
-            guard let self, self.runs != nil || self.keyframes != nil || self.press != nil || self.isConcealed || !self.placedTransform.isIdentity else { return nil }
-            let transforms = self.runs?.pose.shows("transform") == true
+            guard let self, self.runs != nil || self.keyframes != nil || self.press != nil || self.isConcealed || self.isBackfaceHidden || !self.placedTransform.isIdentity else { return nil }
+            let transforms = self.cullsBackface || self.runs?.pose.shows("transform") == true
             let own = self.restingFrame, moved = self.transformedFrame(around: transforms ? self.anchorPoint : .zero), played = self.keyframes?.pose, pressed = self.press?.pose ?? LoomLayerKeyframes.Pose()
-            let grown = transforms ? self.shownScale : played?.scale ?? CGSize(width: 1, height: 1), opacity = self.isConcealed ? 0 : self.playedOpacity
+            let grown = transforms ? self.shownScale : played?.scale ?? CGSize(width: 1, height: 1), opacity = self.isConcealed || self.isBackfaceHidden ? 0 : self.playedOpacity
             let offset = CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0) + pressed.offset.x, y: moved.midY - own.midY + (played?.offset.y ?? 0) + pressed.offset.y)
             let scale = CGSize(width: grown.width * pressed.scale.width, height: grown.height * pressed.scale.height)
             let content = self.shownContent, size = content == nil ? nil : self.runFrame.size

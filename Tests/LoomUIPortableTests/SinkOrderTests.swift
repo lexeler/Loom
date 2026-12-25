@@ -1,5 +1,5 @@
 import XCTest
-@testable import LoomUI
+import LoomCore
 
 final class SinkOrderTests: XCTestCase {
     private func target(_ current: Int, _ prefix: String, _ owners: [String?]) -> Int? {

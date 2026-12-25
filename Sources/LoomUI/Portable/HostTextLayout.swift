@@ -85,9 +85,7 @@ struct TextQuote {
     var headerHeight: CGFloat = 0
     var link: String?
 
-    var headerFrame: CGRect? {
-        header == nil ? nil : CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: TextQuoteMetrics.headerBar)
-    }
+    var headerFrame: CGRect? { TextQuoteMetrics.headerFrame(in: frame, hasHeader: header != nil) }
 }
 
 public struct LoomHostTextLayout {

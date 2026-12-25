@@ -97,7 +97,7 @@ final class ListMoveAnimationTests: XCTestCase {
     func testARowFromOutsideSlidesInFromTheEdgeWhenTheHostAsksForIt() throws {
         for (key, scrolled, index, edge) in [(40, 0, 1, 100), (5, 800, 42, -20)] as [(Int, CGFloat, Int, CGFloat)] {
             for enters in [true, false] {
-                let view = try view { $0.animatesEnteringListMoves = enters }
+                let view = try view { ($0.listMoveBackdrop, $0.animatesEnteringListMoves) = ("card", enters) }
                 view.lazyKeep = 0.25
                 let scroll = try XCTUnwrap(view.firstScroll())
                 if scrolled > 0 {

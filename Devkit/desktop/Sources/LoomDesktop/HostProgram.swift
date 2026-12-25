@@ -3,6 +3,10 @@ import CLoomHost
 import Foundation
 import LoomNavigation
 import LoomUI
+#if LOOM_PLATFORM_SERVICES && os(Linux)
+import LinuxPortal
+import PlatformServices
+#endif
 
 extension Desktop {
     #if os(Linux)
@@ -45,6 +49,12 @@ extension DesktopStage {
 public final class LoomHostProgram {
     public static let arguments: Set<String> = ["--size", "--min-size", "--place", "--scale", "--verbose", "--glass", "--shot", "--element", "--tree", "--click", "--tap", "--menu", "--hover", "--scroll", "--type", "--key",
                                                 "--key-down", "--key-up", "--preedit", "--commit", "--drag", "--drop", "--select", "--swipe", "--pinch", "--wait", "--mouse-down", "--mouse-drag", "--mouse-up"]
+    #if LOOM_PLATFORM_SERVICES && os(Linux)
+    public static var filmEncoders: PlatformMovieEncoders? {
+        get { LinuxPlatform.filmEncoders }
+        set { LinuxPlatform.filmEncoders = newValue }
+    }
+    #endif
     public let size: CGSize
     public var staysInTray = false {
         didSet { loom_host_stay_in_tray(staysInTray) }

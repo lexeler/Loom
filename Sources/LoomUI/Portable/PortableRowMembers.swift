@@ -132,66 +132,15 @@ struct LoomBackingTarget {
     }
 }
 
-public final class LoomTextGhost {
-    let layer = SimpleLayer()
-    private let ink: SimpleLayer?
-    private let blurs: Bool
-    public private(set) var image: LoomPixelImage?
+extension SimpleLayer {
+    func show(_ image: LoomPixelImage?, in color: LoomColor) { (contents, contentsTint) = (image, color) }
 
-    public init(_ image: LoomPixelImage? = nil, frame: CGRect = .zero, scale: CGFloat = 0, tint: LoomColor? = nil, blurs: Bool = false, name: String? = nil) {
-        ink = tint.map { color in
-            let ink = SimpleLayer(frame: CGRect(origin: .zero, size: frame.size))
-            (ink.contents, ink.contentsTint) = (image, color)
-            return ink
-        }
-        (self.image, self.blurs) = (image, blurs)
-        layer.frame = frame
-        layer.contents = image
-        if scale > 0 { ([layer] + (ink.map { [$0] } ?? [])).forEach { $0.contentsScale = scale } }
-        ink.map(layer.addSublayer)
+    func blur(_ image: LoomPixelImage?, radius: Double) {
+        guard let image else { return }
+        let scale = max(1, contentsScale)
+        contents = radius < 0.25 ? image
+            : LoomImageTransform.apply(image, size: CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale), scale: scale, options: LoomImageOptions(radius: 0, blur: CGFloat(radius))) ?? image
     }
-
-    deinit { layer.removeFromSuperlayer() }
-
-    public var frame: CGRect { layer.frame }
-    public var opacity: Double {
-        get { Double(layer.opacity) }
-        set { layer.opacity = Float(newValue) }
-    }
-
-    public var tintOpacity: Double {
-        get { Double(ink?.opacity ?? 0) }
-        set { ink?.opacity = Float(newValue) }
-    }
-
-    public var blurRadius: Double = 0 {
-        didSet {
-            guard blurs, blurRadius != oldValue, let image else { return }
-            let scale = max(1, layer.contentsScale)
-            layer.contents = blurRadius < 0.25 ? image
-                : LoomImageTransform.apply(image, size: CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale), scale: scale, options: LoomImageOptions(radius: 0, blur: CGFloat(blurRadius))) ?? image
-        }
-    }
-
-    public func attach(to host: LoomHost, below other: LoomTextGhost? = nil) {
-        guard let parent = host.hostView?.layer else { return }
-        if let other, let index = parent.sublayers?.firstIndex(where: { $0 === other.layer }) { parent.insertSublayer(layer, at: UInt32(index)) } else { parent.addSublayer(layer) }
-    }
-
-    public func pose(y: Double, scale: Double) { layer.setAffineTransform(LoomTransform(a: CGFloat(scale), b: 0, c: 0, d: CGFloat(scale), tx: 0, ty: CGFloat(y))) }
-
-    public func mark(_ image: LoomPixelImage) {
-        layer.contentsGravity = .center
-        layer.contents = image
-        self.image = image
-    }
-
-    public func center(in rect: CGRect, atLeast size: CGSize? = nil) {
-        let size = size.map { CGSize(width: max(rect.width, $0.width), height: max(rect.height, $0.height)) } ?? layer.bounds.size
-        layer.frame = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
-    }
-
-    public func motion(_ carrier: String, in host: LoomHost) -> LoomKeyframePlayer.Target { .play(carrier, on: layer) }
 }
 
 public enum LoomLayerSnapshot {
