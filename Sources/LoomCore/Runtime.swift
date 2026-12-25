@@ -1564,8 +1564,6 @@ public final class LoomRuntime {
         if !pending.changed.isEmpty || pending.needsLayout || !valueChanges.isEmpty { delegate?.loomRuntimeNeedsFlush(self) }
     }
 
-    private static let spanMeasures: Set<String> = ["text.measure", "text.size", "text.drawingSize"]
-
     private func resolveHost() {
         guard !document.functions.isEmpty else {
             if hostEnvironment == nil { hostEnvironment = HostEnvironment(inner: environment, pure: []) }
@@ -1590,20 +1588,12 @@ public final class LoomRuntime {
             guard let query = LoomStandardLibrary.environmentQueries[name] else { continue }
             bindings.pure[index] = { [weak self] args in query(args, self?.environment) }
         }
-        #if !(canImport(AppKit) && canImport(CoreText))
-        for (index, name) in document.functions.enumerated() where Self.spanMeasures.contains(name) && LoomStandardLibrary.environmentQueries[name] == nil {
-            guard let fallback = bindings.pure[index] else { continue }
-            bindings.pure[index] = { [weak self] args in
-                (self?.environment as? LoomSpanTextLayout).flatMap { LoomTextMeasure.hostMeasurement(name, args, layout: $0) } ?? fallback(args)
-            }
-        }
-        #endif
-        if let spanTextLayout {
-            for (index, name) in document.functions.enumerated() where Self.spanMeasures.contains(name) {
-                guard let fallback = bindings.pure[index] else { continue }
-                bindings.pure[index] = { args in
-                    LoomTextMeasure.hostMeasurement(name, args, layout: spanTextLayout) ?? fallback(args)
-                }
+        for (index, name) in document.functions.enumerated() where name == "text.measure" || name == "text.size" || name == "text.drawingSize" {
+            let asksEnvironment = LoomStandardLibrary.environmentQueries[name] == nil
+            guard let fallback = bindings.pure[index], spanTextLayout != nil || asksEnvironment else { continue }
+            bindings.pure[index] = { [weak self, given = spanTextLayout] args in
+                let layout = given ?? (asksEnvironment ? self?.environment as? LoomSpanTextLayout : nil)
+                return layout.flatMap { LoomTextMeasure.hostMeasurement(name, args, layout: $0) } ?? fallback(args)
             }
         }
         #if DEBUG || LOOM_DIAGNOSTICS
