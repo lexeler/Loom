@@ -53,13 +53,6 @@ public enum LoomScrollTargeting {
         min(max(0, offset), max(0, contentLength - viewportLength))
     }
 
-    public static func offsetShowing(_ start: CGFloat, length: CGFloat, from current: CGFloat, visible: CGFloat) -> CGFloat {
-        let end = start + length
-        let before = current - start, after = end - current - visible
-        guard before * after < 0 else { return current }
-        return abs(before) < abs(after) ? start : current + after
-    }
-
     public static func isEndAnchor(_ anchor: String) -> Bool {
         switch anchor {
         case "bottom", "trailing", "end": return true

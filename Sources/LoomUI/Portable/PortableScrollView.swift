@@ -131,20 +131,4 @@ open class ScrollView: LoomHostView {
         return scrolls(event)
     }
 }
-
-public extension LoomHostView {
-    var enclosingScrollView: ScrollView? {
-        sequence(first: self) { $0.superview }.dropFirst().lazy.compactMap { $0 as? ScrollView }.first
-    }
-
-    @discardableResult
-    func scrollToVisible(_ rect: CGRect) -> Bool {
-        guard let scroll = enclosingScrollView, let document = scroll.documentView, isDescendant(of: document) else { return false }
-        let target = convert(rect, to: document), visible = scroll.documentVisibleRect, before = scroll.offset
-        let x = LoomScrollTargeting.offsetShowing(target.minX, length: target.width, from: visible.minX, visible: visible.width)
-        let y = LoomScrollTargeting.offsetShowing(target.minY, length: target.height, from: visible.minY, visible: visible.height)
-        scroll.offset = CGPoint(x: before.x + (x - visible.minX), y: before.y + (y - visible.minY))
-        return scroll.offset != before
-    }
-}
 #endif
