@@ -249,6 +249,42 @@ private struct Fields {
     }
 }
 
+struct FileStamp: Equatable {
+    let size, file: UInt64?
+    let modified: Date?
+
+    init(_ path: String) {
+        let found = try? FileManager.default.attributesOfItem(atPath: path)
+        size = (found?[.size] as? NSNumber)?.uint64Value
+        file = (found?[.systemFileNumber] as? NSNumber)?.uint64Value
+        modified = found?[.modificationDate] as? Date
+    }
+}
+
+enum StringsFiles {
+    static let limit = 4
+    private(set) static var readings = 0
+    private static let lock = NSLock()
+    private static var known: [(file: URL, stamp: FileStamp, strings: [String: String])] = []
+
+    static func strings(_ file: URL) throws -> [String: String] {
+        let stamp = FileStamp(file.resolvingSymlinksInPath().path)
+        if let kept = lock.withLock({ known.first { $0.file == file && $0.stamp == stamp } }) { return kept.strings }
+        let strings = try Environment.parse(text(Data(contentsOf: file), of: file))
+        lock.withLock {
+            readings += 1
+            known = known.filter { $0.file != file }.suffix(limit - 1) + [(file, stamp, strings)]
+        }
+        return strings
+    }
+
+    private static func text(_ data: Data, of file: URL) throws -> String {
+        let encoding: String.Encoding = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) ? .utf16 : .utf8
+        guard let text = String(data: data, encoding: encoding) else { throw Failure("\(file.lastPathComponent) is neither UTF-8 nor UTF-16 text") }
+        return text
+    }
+}
+
 final class Environment: LoomEnvironment {
     var strings: [String: String] = [:]
     var fallback: LoomEnvironment?
@@ -258,14 +294,7 @@ final class Environment: LoomEnvironment {
 
     init(_ file: URL?) throws {
         _ = TextQueries.install
-        guard let file else { return }
-        strings = try Self.parse(Self.text(Data(contentsOf: file), of: file))
-    }
-
-    private static func text(_ data: Data, of file: URL) throws -> String {
-        let encoding: String.Encoding = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) ? .utf16 : .utf8
-        guard let text = String(data: data, encoding: encoding) else { throw Failure("\(file.lastPathComponent) is neither UTF-8 nor UTF-16 text") }
-        return text
+        if let file { strings = try StringsFiles.strings(file) }
     }
 
     static func parse(_ text: String) throws -> [String: String] {

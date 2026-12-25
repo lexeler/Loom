@@ -77,6 +77,51 @@ final class StringsTests: XCTestCase {
         }
     }
 
+    func testAFileIsReadOnceUntilItChanges() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = ["en", "de"].map { folder.appendingPathComponent($0 + ".strings") }, link = folder.appendingPathComponent("link.strings")
+        func write(_ text: String, to file: URL, at seconds: Double) throws {
+            try Data("\"Title\" = \"\(text)\";".utf8).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: seconds)], ofItemAtPath: file.path)
+        }
+        func titles(_ files: [URL]) throws -> [String?] { try files.map { try Environment($0).strings["Title"] } }
+        try write("Title", to: files[0], at: 1000)
+        try write("Titel", to: files[1], at: 1000)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: files[0])
+
+        let before = StringsFiles.readings
+        for _ in 0..<3 { XCTAssertEqual(try titles(files + [link]), ["Title", "Titel", "Title"]) }
+        XCTAssertEqual(StringsFiles.readings - before, 3)
+        let own = try Environment(files[0])
+        own.strings["Title"] = "Own"
+        XCTAssertEqual(try titles(files), ["Title", "Titel"])
+
+        try write("Later", to: files[0], at: 2000)
+        XCTAssertEqual(try titles(files + [link]), ["Later", "Titel", "Later"])
+        try write("Longer title", to: files[0], at: 2000)
+        XCTAssertEqual(try titles(files + [link]), ["Longer title", "Titel", "Longer title"])
+        XCTAssertEqual(StringsFiles.readings - before, 7)
+        try FileManager.default.removeItem(at: files[0])
+        XCTAssertThrowsError(try Environment(files[0]))
+    }
+
+    func testOnlyAFewFilesAreKept() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = (0...StringsFiles.limit).map { folder.appendingPathComponent("\($0).strings") }, before = StringsFiles.readings
+        for file in files {
+            try Data("\"Name\" = \"\(file.lastPathComponent)\";".utf8).write(to: file)
+            XCTAssertEqual(try Environment(file).strings["Name"], file.lastPathComponent)
+        }
+        _ = try Environment(files[StringsFiles.limit])
+        XCTAssertEqual(StringsFiles.readings - before, files.count)
+        XCTAssertEqual(try Environment(files[0]).strings["Name"], "0.strings")
+        XCTAssertEqual(StringsFiles.readings - before, files.count + 1)
+    }
+
     func testAFileInUTF16ReadsLikeOneInUTF8() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".strings")
         defer { try? FileManager.default.removeItem(at: file) }

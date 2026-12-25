@@ -5,33 +5,21 @@ import LoomCore
 @_spi(LoomDesktop) import LoomUI
 
 struct FileWatch {
-    private struct Stamp: Equatable {
-        let size, file: UInt64?
-        let modified: Date?
-
-        init(_ path: String) {
-            let found = try? FileManager.default.attributesOfItem(atPath: path)
-            size = (found?[.size] as? NSNumber)?.uint64Value
-            file = (found?[.systemFileNumber] as? NSNumber)?.uint64Value
-            modified = found?[.modificationDate] as? Date
-        }
-    }
-
-    private var stamps: [String: Stamp] = [:]
+    private var stamps: [String: FileStamp] = [:]
     private var changed: Set<String> = []
 
     mutating func follow(_ files: Set<String>) {
         stamps = stamps.filter { files.contains($0.key) }
         changed.formIntersection(files)
         for file in files where stamps[file] == nil {
-            stamps[file] = Stamp(file)
+            stamps[file] = FileStamp(file)
             changed.insert(file)
         }
     }
 
     mutating func settledChanges() -> Set<String> {
-        let moved = stamps.keys.filter { stamps[$0] != Stamp($0) }
-        for file in moved { stamps[file] = Stamp(file) }
+        let moved = stamps.keys.filter { stamps[$0] != FileStamp($0) }
+        for file in moved { stamps[file] = FileStamp(file) }
         changed.formUnion(moved)
         guard moved.isEmpty else { return [] }
         defer { changed = [] }

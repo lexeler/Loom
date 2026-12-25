@@ -679,7 +679,9 @@ final class CardTests: XCTestCase {
         try write("modal", "title \"Title\"\nmeta presentation = \"modal\"\nmeta button = \"Save\"\nVStack { Badge(text: \"New\") }")
         try start("page", "--prelude", path("inner/parts"), "--strings", strings.path)
         page?.repaint(dark: true)
+        let readings = StringsFiles.readings
         try tap("open")
+        XCTAssertEqual(StringsFiles.readings, readings)
         XCTAssertNoThrow(try place("badge"))
         XCTAssertEqual([look("title"), look("button")], [.string("Titel"), .string("Sichern")])
         XCTAssertEqual([top, Desktop.screen].map { $0?.type.palette.isDark }, [true, true])
