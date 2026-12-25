@@ -1,4 +1,4 @@
-use gpui::Window as Shown;
+use gpui::{Bounds, DevicePixels, Pixels};
 use x11rb::{
     connection::Connection,
     errors::ReplyError,
@@ -13,23 +13,10 @@ const KEPT_STATES: [&str; 5] = [
     "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_ABOVE", "_NET_WM_STATE_STICKY",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Frame {
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-}
-
 pub struct Withdrawn {
+    pub frame: Bounds<Pixels>,
     window: Window,
-    frame: Frame,
     states: Vec<Atom>,
-}
-
-pub fn frame(window: &Shown) -> Frame {
-    let frame = window.window_bounds().get_bounds().to_device_pixels(window.scale_factor());
-    Frame { x: frame.origin.x.0, y: frame.origin.y.0, width: frame.size.width.0.max(1) as u32, height: frame.size.height.0.max(1) as u32 }
 }
 
 fn connect() -> Option<(RustConnection, Window)> {
@@ -42,9 +29,9 @@ fn atom(connection: &RustConnection, name: &str) -> Result<Atom, ReplyError> {
     Ok(connection.intern_atom(false, name.as_bytes())?.reply()?.atom)
 }
 
-pub fn withdraw(window: Window, frame: Frame) -> Option<Withdrawn> {
+pub fn withdraw(window: Window, frame: Bounds<Pixels>) -> Option<Withdrawn> {
     let (connection, root) = connect()?;
-    unmap(&connection, root, window).ok().map(|states| Withdrawn { window, frame, states })
+    unmap(&connection, root, window).ok().map(|states| Withdrawn { frame, window, states })
 }
 
 fn unmap(connection: &RustConnection, root: Window, window: Window) -> Result<Vec<Atom>, ReplyError> {
@@ -61,12 +48,12 @@ fn unmap(connection: &RustConnection, root: Window, window: Window) -> Result<Ve
 }
 
 impl Withdrawn {
-    pub fn map(self) -> bool {
-        connect().is_some_and(|(connection, _)| self.put_back(&connection).is_ok())
+    pub fn map(&self, frame: Bounds<DevicePixels>) -> bool {
+        connect().is_some_and(|(connection, _)| self.put_back(&connection, frame).is_ok())
     }
 
-    fn put_back(&self, connection: &RustConnection) -> Result<(), ReplyError> {
-        let Frame { x, y, width, height } = self.frame;
+    fn put_back(&self, connection: &RustConnection, frame: Bounds<DevicePixels>) -> Result<(), ReplyError> {
+        let (x, y, width, height) = (frame.origin.x.0, frame.origin.y.0, frame.size.width.0.max(1) as u32, frame.size.height.0.max(1) as u32);
         let mut hints = WmSizeHints::get_normal_hints(connection, self.window)?.reply()?.unwrap_or_default();
         hints.position = Some((WmSizeHintsSpecification::UserSpecified, x, y));
         hints.win_gravity = Some(Gravity::STATIC);
@@ -81,6 +68,7 @@ impl Withdrawn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{point, px, size};
     use std::env;
     use x11rb::protocol::{
         Event,
@@ -103,14 +91,15 @@ mod tests {
         let events = ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY);
         manager.change_window_attributes(root, &events).unwrap().check().unwrap();
 
-        let withdrawn = withdraw(window, Frame { x: 70, y: 80, width: 300, height: 200 }).unwrap();
+        let frame = |scale: i32| Bounds::new(point(DevicePixels(35 * scale), DevicePixels(40 * scale)), size(DevicePixels(150 * scale), DevicePixels(100 * scale)));
+        let withdrawn = withdraw(window, Bounds::new(point(px(35.), px(40.)), size(px(150.), px(100.)))).unwrap();
         assert!(!is_mapped());
         for _ in 0..2 {
             let Event::UnmapNotify(gone) = manager.wait_for_event().unwrap() else { panic!("the manager heard nothing") };
             assert_eq!((gone.event, gone.window), (root, window));
         }
         set(&[]);
-        assert!(withdrawn.map());
+        assert!(withdrawn.map(frame(2)));
         assert!(is_mapped());
         assert_eq!(states(), [wide]);
         let place = manager.get_geometry(window).unwrap().reply().unwrap();
@@ -119,6 +108,7 @@ mod tests {
         assert!(matches!(hints.position, Some((WmSizeHintsSpecification::UserSpecified, 70, 80))));
         assert_eq!(hints.win_gravity, Some(Gravity::STATIC));
         manager.destroy_window(window).unwrap().check().unwrap();
-        assert!(withdraw(window, Frame { x: 0, y: 0, width: 1, height: 1 }).is_none());
+        assert!(withdraw(window, Bounds::default()).is_none());
+        assert!(!withdrawn.map(frame(1)));
     }
 }

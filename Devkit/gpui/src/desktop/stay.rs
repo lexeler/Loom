@@ -1,18 +1,26 @@
 use super::{panes, window};
+#[cfg(target_os = "windows")]
+use super::processes;
+#[cfg(target_os = "linux")]
+use super::place;
 use gpui::{App, Window};
+#[cfg(target_os = "linux")]
+use gpui::{Bounds, Pixels};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
 #[cfg(target_os = "windows")]
-use winsafe::{HWND, co, prelude::*};
+use winsafe::co;
 
 #[cfg(target_os = "linux")]
 mod x11;
 
 const MAIN: u32 = 0;
+const PATIENCE: Duration = Duration::from_secs(3);
 
 enum Way {
     #[cfg(target_os = "linux")]
@@ -20,7 +28,7 @@ enum Way {
     #[cfg(target_os = "linux")]
     Minimized,
     #[cfg(target_os = "windows")]
-    Handle(isize),
+    Handle(u64),
     #[cfg(test)]
     Test,
 }
@@ -28,6 +36,8 @@ enum Way {
 thread_local! {
     static WANTED: Cell<bool> = const { Cell::new(false) };
     static ASKED: Cell<bool> = const { Cell::new(false) };
+    static TURN: Cell<u64> = const { Cell::new(0) };
+    static WAITS: Cell<Option<u64>> = const { Cell::new(None) };
     static QUITS: Cell<bool> = const { Cell::new(false) };
     static HIDDEN: RefCell<Option<Way>> = const { RefCell::new(None) };
 }
@@ -68,12 +78,17 @@ pub fn quits() {
 }
 
 pub fn takes_close(pane: u32, window: &Window) -> bool {
-    if pane != MAIN || !stays() || is_hidden() {
+    if pane != MAIN || !stays() || is_hidden() || QUITS.get() {
         return false;
     }
     let way = hide(window);
     HIDDEN.replace(way);
     is_hidden()
+}
+
+#[cfg(target_os = "linux")]
+fn frame(window: &Window) -> Bounds<Pixels> {
+    window.window_bounds().get_bounds()
 }
 
 fn hide(window: &Window) -> Option<Way> {
@@ -83,9 +98,9 @@ fn hide(window: &Window) -> Option<Way> {
     }
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         #[cfg(target_os = "linux")]
-        RawWindowHandle::Xcb(handle) => x11::withdraw(handle.window.get(), x11::frame(window)).map(Way::X11),
+        RawWindowHandle::Xcb(handle) => x11::withdraw(handle.window.get(), frame(window)).map(Way::X11),
         #[cfg(target_os = "linux")]
-        RawWindowHandle::Xlib(handle) => x11::withdraw(handle.window as u32, x11::frame(window)).map(Way::X11),
+        RawWindowHandle::Xlib(handle) => x11::withdraw(handle.window as u32, frame(window)).map(Way::X11),
         #[cfg(target_os = "linux")]
         RawWindowHandle::Wayland(_) if window.window_controls().minimize => {
             window.minimize_window();
@@ -93,38 +108,52 @@ fn hide(window: &Window) -> Option<Way> {
         }
         #[cfg(target_os = "windows")]
         RawWindowHandle::Win32(handle) => {
-            let hwnd = handle.hwnd.get();
-            unsafe { HWND::from_ptr(hwnd as _) }.ShowWindowAsync(co::SW::HIDE).ok().map(|()| Way::Handle(hwnd))
+            let handle = handle.hwnd.get() as u64;
+            processes::find(handle)?.ShowWindowAsync(co::SW::HIDE).ok().map(|()| Way::Handle(handle))
         }
         _ => None,
     }
 }
 
-fn show(window: &Window) {
+fn show(window: &Window, cx: &App, asked: bool) {
+    #[cfg(not(target_os = "linux"))]
+    let _ = cx;
     let Some(way) = HIDDEN.take() else { return };
-    match way {
+    let comes = match &way {
         #[cfg(target_os = "linux")]
-        Way::X11(withdrawn) => {
-            if !withdrawn.map() {
-                window.activate_window();
-            }
+        Way::X11(withdrawn) => withdrawn.map(place::on_screen(withdrawn.frame, cx).to_device_pixels(window.scale_factor())),
+        #[cfg(target_os = "linux")]
+        Way::Minimized => {
+            window.activate_window();
+            true
         }
-        #[cfg(target_os = "linux")]
-        Way::Minimized => window.activate_window(),
         #[cfg(target_os = "windows")]
-        Way::Handle(handle) => {
-            let hwnd = unsafe { HWND::from_ptr(handle as _) };
-            _ = hwnd.ShowWindowAsync(if hwnd.IsIconic() { co::SW::RESTORE } else { co::SW::SHOW });
-        }
+        Way::Handle(handle) => processes::find(*handle).is_some_and(|window| {
+            let way = match (window.IsIconic(), asked) {
+                (true, true) => co::SW::RESTORE,
+                (true, false) => co::SW::SHOWNOACTIVATE,
+                (false, true) => co::SW::SHOW,
+                (false, false) => co::SW::SHOWNA,
+            };
+            window.ShowWindowAsync(way).is_ok()
+        }),
         #[cfg(test)]
-        Way::Test => window.activate_window(),
+        Way::Test => true,
+    };
+    if !comes {
+        HIDDEN.set(Some(way));
+    } else if asked {
+        activate(window);
     }
 }
 
 pub fn seen(pane: u32, window: &Window) {
+    #[cfg(target_os = "linux")]
     if pane == MAIN && window.is_window_active() {
-        HIDDEN.take();
+        HIDDEN.with_borrow_mut(|way| way.take_if(|way| matches!(way, Way::Minimized)));
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (pane, window);
 }
 
 pub fn closed(pane: u32) {
@@ -141,14 +170,33 @@ pub fn comes_back() -> bool {
 pub fn settle(cx: &mut App) {
     let asked = ASKED.take();
     if !is_hidden() || QUITS.get() || !asked && stays() {
+        return WAITS.set(None);
+    }
+    if asked || !WANTED.get() {
+        return come(cx, asked);
+    }
+    if WAITS.get().is_some() {
         return;
     }
-    main(cx, |window| {
-        show(window);
-        if asked {
-            activate(window);
-        }
-    });
+    let turn = TURN.get() + 1;
+    TURN.set(turn);
+    WAITS.set(Some(turn));
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(PATIENCE).await;
+        cx.update(|cx| {
+            if WAITS.get() == Some(turn) && !stays() {
+                come(cx, false);
+            }
+        });
+    })
+    .detach();
+}
+
+fn come(cx: &mut App, asked: bool) {
+    WAITS.set(None);
+    if let Some(handle) = panes::handle(MAIN) {
+        let _ = handle.update(cx, |_, window, cx| show(window, cx, asked));
+    }
 }
 
 fn activate(window: &Window) {
@@ -156,12 +204,6 @@ fn activate(window: &Window) {
     super::activation::activate(window);
     #[cfg(not(target_os = "linux"))]
     window.activate_window();
-}
-
-fn main(cx: &mut App, change: impl FnOnce(&Window)) {
-    if let Some(handle) = panes::handle(MAIN) {
-        let _ = handle.update(cx, |_, window, _| change(window));
-    }
 }
 
 #[cfg(all(test, feature = "capture"))]

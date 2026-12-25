@@ -1,6 +1,6 @@
 use super::*;
 use crate::desktop::{media, panes::loom_host_open_window, place};
-use gpui::{AnyWindowHandle, AppContext, QuitMode, TestAppContext, VisualTestContext, px, size};
+use gpui::{AnyWindowHandle, AppContext, QuitMode, TestAppContext, TestBackgroundExecutorExt as _, VisualTestContext, px, size};
 
 struct Kept;
 
@@ -10,6 +10,7 @@ impl Drop for Kept {
         WANTED.set(false);
         QUITS.set(false);
         ASKED.set(false);
+        WAITS.set(None);
         ICON.store(false, Ordering::Relaxed);
     }
 }
@@ -90,18 +91,75 @@ fn activating_the_program_brings_the_window_back() {
 }
 
 #[test]
-fn the_window_comes_back_when_the_icon_or_the_setting_goes() {
-    for icon in [false, true] {
+fn the_window_comes_back_when_the_setting_goes() {
+    open(|cx, main| {
+        assert!(!closes(cx, main));
+        ask(cx, main);
+        assert!(is_hidden());
+        loom_host_stay_in_tray(false);
+        ask(cx, main);
+        assert!(!is_hidden());
+        assert!(closes(cx, main));
+    });
+}
+
+#[test]
+fn a_panel_may_start_again_but_without_an_icon_the_window_comes_back() {
+    for returns in [true, false] {
         open(|cx, main| {
             assert!(!closes(cx, main));
+            icon_shown(false);
             ask(cx, main);
             assert!(is_hidden());
-            if icon { icon_shown(false) } else { loom_host_stay_in_tray(false) }
-            ask(cx, main);
-            assert!(!is_hidden());
-            assert!(closes(cx, main));
+            if returns {
+                icon_shown(true);
+                ask(cx, main);
+            }
+            cx.executor().advance_clock(PATIENCE);
+            cx.run_until_parked();
+            assert_eq!(is_hidden(), returns);
         });
     }
+}
+
+#[test]
+fn an_activation_that_arrives_late_does_not_show_a_hidden_window() {
+    open(|cx, main| {
+        assert!(!closes(cx, main));
+        cx.update_window(main, |_, window, _| {
+            window.activate_window();
+            seen(MAIN, window);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(is_hidden());
+        window::loom_host_activate();
+        ask(cx, main);
+        assert!(!is_hidden());
+    });
+}
+
+#[test]
+fn a_program_that_quits_lets_its_window_close() {
+    open(|cx, main| {
+        window::loom_host_quit();
+        assert!(closes(cx, main));
+        assert!(!is_hidden());
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_window_whose_screen_went_comes_back_on_another() {
+    open(|cx, _| {
+        cx.update(|cx| {
+            let screen = cx.primary_display().unwrap().bounds();
+            let kept = Bounds::new(screen.origin, size(px(300.), px(200.)));
+            let lost = Bounds::new(gpui::point(screen.right() + px(50.), px(40.)), kept.size);
+            assert_eq!(place::on_screen(kept, cx), kept);
+            assert_eq!(place::on_screen(lost, cx), Bounds::centered_at(screen.center(), kept.size));
+        });
+    });
 }
 
 #[test]

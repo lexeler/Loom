@@ -5,7 +5,7 @@ use safer_ffi::prelude::*;
 use std::{
     borrow::Cow,
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::Cursor,
     path::{Component, Path, PathBuf},
     sync::{
@@ -345,6 +345,7 @@ struct Registered {
 #[derive(Default)]
 struct Tray {
     items: HashMap<u32, Registered>,
+    lost: HashSet<u32>,
     shell: Option<HWND>,
     dpi: u32,
     debounce: Debounce,
@@ -386,7 +387,7 @@ fn put(id: u32, registered: Registered) {
 }
 
 fn report() {
-    stay::icon_shown(TRAY.with_borrow(|tray| !tray.items.is_empty()));
+    stay::icon_shown(TRAY.with_borrow(|tray| tray.items.keys().any(|id| !tray.lost.contains(id))));
 }
 
 fn add(owner: &HWND, id: u32, staged: Staged) -> bool {
@@ -411,6 +412,7 @@ fn add(owner: &HWND, id: u32, staged: Staged) -> bool {
     }
     TRAY.with_borrow_mut(|tray| tray.dpi = dpi);
     put(id, Registered { name: staged.icon, tip, layout: Layout::new(&staged.entries), icon });
+    TRAY.with_borrow_mut(|tray| tray.lost.remove(&id));
     report();
     true
 }
@@ -505,7 +507,8 @@ fn poll(owner: &HWND) {
         _ => true,
     };
     if changed {
-        stay::icon_shown(false);
+        TRAY.with_borrow_mut(|tray| tray.lost = tray.items.keys().copied().collect());
+        report();
         if before.is_some() {
             emit(LOST, 0, 0);
         }

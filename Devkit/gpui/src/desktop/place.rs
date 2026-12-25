@@ -117,6 +117,12 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
     (bounds, start.minimum, display)
 }
 
+#[cfg(target_os = "linux")]
+pub fn on_screen(frame: Bounds<Pixels>, cx: &App) -> Bounds<Pixels> {
+    let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| display.bounds()).collect();
+    settled(frame, &screens)
+}
+
 pub fn report(window: &Window) {
     if TURNING.get().is_some_and(|(wanted, _)| wanted == window.is_fullscreen()) {
         TURNING.set(None);
