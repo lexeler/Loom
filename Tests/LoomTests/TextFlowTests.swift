@@ -169,7 +169,7 @@ final class TextFlowTests: XCTestCase {
             XCTAssertEqual(right.origins.map(\.x), zip(left.lines, left.origins).map { left.size.width - $1.x - $0.flowWidth })
         }
         let left = flow(.start, fromRight: false), trailing = flow(.end, fromRight: false)
-        XCTAssertEqual(left.origins.map(\.x), [20, 0])
+        XCTAssertEqual(left.origins.map(\.x), [20, 0, 0])
         XCTAssertEqual(trailing.origins.map(\.x), trailing.lines.map { trailing.size.width - $0.flowWidth })
     }
 
