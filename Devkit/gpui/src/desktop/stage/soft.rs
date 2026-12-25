@@ -177,6 +177,7 @@ pub(super) struct Layers {
     drawn: Vec<Drawn>,
     held: FastMap<Vec<u32>, Held<Arc<RenderImage>>>,
     turned: FastMap<Vec<u32>, Held<(u64, Rc<EffectImage>)>>,
+    stencils: blend::soft::Stencils,
     canvases: FastMap<Vec<u32>, Canvas>,
     flats: FastMap<Vec<u32>, still::Flat>,
     is_moving: bool,
@@ -274,6 +275,7 @@ impl Layers {
         }
         self.lenses.sweep();
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
+        self.stencils.sweep();
         self.canvases.retain(|_, canvas| std::mem::take(&mut canvas.used));
         self.flats.retain(|_, flat| std::mem::take(&mut flat.used));
         self.sources.sweep();

@@ -1,12 +1,11 @@
 use super::{Group, Held, STILL_AREA, bitmap, edges, flat::{is_drawable, picture}};
 use crate::desktop::{
-    blend::{Blend, area, soft::Mixed},
+    blend::{Blend, area, soft::{Mixed, Stencils}},
     media,
     stage::{Item, Shape, Stage, hidden, layer::is_on_grid},
 };
 use gpui::{Bounds, CornerCurve, Corners, Pixels, RenderImage, px};
 use std::sync::Arc;
-use tiny_skia::Pixmap;
 
 const MOST_TEXELS: f32 = STILL_AREA / 4.;
 const READ: u32 = u32::MAX - 4;
@@ -33,6 +32,10 @@ pub(in crate::desktop) trait Look {
 
     fn sign(&self, key: &mut Vec<u32>);
     fn change(&self, below: Texels, place: &Place) -> Texels;
+
+    fn stamp(&self, _: &[[u8; 4]], _: &Place, _: &mut Stencils) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 fn padded(texels: &[[f32; 4]], [width, height]: [usize; 2], pad: usize) -> Vec<u8> {
@@ -46,8 +49,8 @@ fn padded(texels: &[[f32; 4]], [width, height]: [usize; 2], pad: usize) -> Vec<u
         .into_flattened()
 }
 
-fn texels(map: &Pixmap) -> Texels {
-    map.data().as_chunks::<4>().0.iter().map(|pixel| pixel.map(|v| f32::from(v) / 255.)).collect()
+fn texels(pixels: &[[u8; 4]]) -> Texels {
+    pixels.iter().map(|pixel| pixel.map(|v| f32::from(v) / 255.)).collect()
 }
 
 fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Option<Arc<RenderImage>> {
@@ -77,7 +80,9 @@ fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Opt
             let (cells, pad) = (size.map(|side| side as usize), usize::from(step > 1.));
             let [width, height] = size.map(|side| side + 2 * pad as u32);
             let texel = [f32::from(area.size.width) / size[0] as f32, f32::from(area.size.height) / size[1] as f32];
-            bitmap(width, height, padded(&look.change(texels(&map), &Place { size: cells, start, texel }), cells, pad))
+            let (below, place) = (map.data().as_chunks::<4>().0, Place { size: cells, start, texel });
+            let stamped = look.stamp(below, &place, &mut s.layers.stencils);
+            bitmap(width, height, stamped.unwrap_or_else(|| padded(&look.change(texels(below), &place), cells, pad)))
         });
         if let Some(image) = &image {
             s.layers.held.insert(key.clone(), Held { image: Arc::clone(image), painted: true });
@@ -156,16 +161,19 @@ mod tests {
     use super::*;
     use crate::desktop::{
         backdrop::{LoomBackdrop, loom_backdrop},
+        blend::Pattern,
         glass::set_window_effects,
         media::tests::exclusive,
         stage::{
-            STAGE, begin, end, expect_single_frame,
+            STAGE, begin, end, expect_single_frame, pattern,
             layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end},
             loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_name, loom_quad, loom_shadow, rect,
             replay::{LoomStretch, loom_record_begin, loom_record_end, loom_replay, loom_replay_number},
             reset,
         },
     };
+    use gpui::{EffectContents, EffectFormat, EffectImage, EffectTexture};
+    use std::rc::Rc;
 
     fn start() {
         reset();
@@ -243,6 +251,31 @@ mod tests {
         loom_shadow(20., 20., 100., 80., 6., 6., 6., 6., 0., 0., 20., 0., false, 0x000000ff);
         assert!(drop(20., 20., 100., 80.));
         assert_eq!(at(&last(), 25., 60.), [255; 4]);
+    }
+
+    #[test]
+    fn a_pattern_is_kept_only_while_what_is_below_it_changes() {
+        let _guard = exclusive();
+        start();
+        let pixels = (0..64_u8).flat_map(|i| [0, 0, 0, i * 4]).collect();
+        let texture = EffectTexture { size: [8, 8], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+        let picture = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(pixels) });
+        let area = rect(0., 0., 200., 200.);
+        let mut paint = |color: u32| {
+            quad(0., 0., 200., 200., color);
+            let picture = Rc::clone(&picture);
+            assert!(pattern(Pattern { blend: Blend::new(8, false).unwrap(), bounds: area, radii: Corners::default(), tile: area, columns: 1, opacity: 1., id: 1, picture }));
+            let pixel = at(&last(), 199., 199.);
+            let kept = STAGE.with_borrow_mut(|s| {
+                s.layers.sweep(drop);
+                s.layers.stencils.len()
+            });
+            frame();
+            (pixel, kept)
+        };
+        assert_eq!(paint(0x808080ff), ([0x41, 0x41, 0x41, 255], 1));
+        assert_eq!(paint(0xff8000ff), ([255, 0x41, 0, 255], 1));
+        assert_eq!(paint(0xff8000ff), ([255, 0x41, 0, 255], 0));
     }
 
     #[test]
