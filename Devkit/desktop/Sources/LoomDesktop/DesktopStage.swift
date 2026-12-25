@@ -1010,7 +1010,7 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func pluginsTakeKey(_ name: String, modifiers: UInt32, down: Bool) -> Bool {
-        guard !(down && isTyping), let view = keyView, view.hasPlugins, (view.surface as? Screen)?.showsMenu != true, let event = keyEvent(name, modifiers: modifiers, kind: down ? .keyDown : .keyUp) else { return false }
+        guard !(down && isTyping), Desktop.screen?.showsMenu != true, let view = keyView, view.hasPlugins, let event = keyEvent(name, modifiers: modifiers, kind: down ? .keyDown : .keyUp) else { return false }
         return view.pluginTakesKey(event, down: down)
     }
 

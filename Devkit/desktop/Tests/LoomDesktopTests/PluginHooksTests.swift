@@ -171,7 +171,7 @@ final class PluginHooksTests: XCTestCase {
         XCTAssertTrue(surface.showMenu(rows, covering: CGRect(x: 10, y: 10, width: 100, height: 20)) { _ in })
         try press("down")
         XCTAssertEqual(probe.log, [])
-        surface.hostMenu?.finish(nil)
+        try XCTUnwrap(stage.screen.hostMenu).finish(nil)
         draw()
         try press("down")
         XCTAssertEqual(probe.log, ["down down"])
