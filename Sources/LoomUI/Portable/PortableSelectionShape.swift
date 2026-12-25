@@ -11,7 +11,13 @@ public struct LoomShapePath: Equatable {
         case close
     }
 
-    public internal(set) var elements: [Element] = []
+    public internal(set) var elements: [Element] = [] { didSet { rounded = nil } }
+    var rounded: Rounded?
+
+    struct Rounded: Equatable {
+        let rect: CGRect
+        let corners: LoomCornerGeometry
+    }
 
     public var isEmpty: Bool { elements.isEmpty }
 

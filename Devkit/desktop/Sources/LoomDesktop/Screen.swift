@@ -214,6 +214,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private weak var draggedChild: Screen?
     private(set) var placement = Affine()
     var keyScreen: (() -> Screen?)?
+    var turnsSection: (() -> Bool)?
     var hasKeyboard = { true }
     var paintsBackground = true
     var startsSourcesOnOpen = true
@@ -2818,7 +2819,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 }
                 var target = ScrollTarget(id: id, axis: .horizontal, offset: Double(e.scrollOffset.x), maxOffset: Double(max(0, e.contentSize.width - e.frame.width)))
                 target.mapsVerticalWheel = !e.isPager && (!e.style.stripWheel || !precise && e.passingWheelDistance(CGFloat(dy)) != nil)
-                target.mirrorsVerticalWheel = e.style.stripPassesWheel && e.rightToLeft
+                target.mirrorsVerticalWheel = !precise && e.mirrorsPlainWheel
                 if !e.isPager, target.maxOffset > 0 { blocksPaging = true }
                 targets.append(target)
                 elements[id] = e
@@ -3990,6 +3991,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func takesShortcut(_ name: String, modifiers: UInt32) -> Bool {
+        if name == "tab", modifiers & 30 == 0, let turnsSection, !keepsShortcuts, turnsSection() { return true }
         if let menu = painter.hostMenu, name.count == 1 {
             if modifiers & 16 != 0, modifiers & 5 == 0 { menu.press(LoomMenuKeyPress(command: name)) }
             loom_host_redraw()

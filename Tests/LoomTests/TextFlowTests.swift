@@ -51,8 +51,8 @@ final class TextFlowTests: XCTestCase {
 
     func testFlowWrapsIndentsAndStopsAtTheLimit() {
         let breaker = breaker("one two three four")
-        var flow = LoomTextFlow<LoomClusterLine>(grid: LoomLineGrid(height: 15, spacing: 1), width: 75)
-        flow.wrap(breaker, breakWidth: 75, indent: 20, limit: 2) { start, count, width in
+        var flow = LoomTextFlow<LoomClusterLine>(grid: LoomLineGrid(height: 15, spacing: 1), width: 75, indent: LoomFirstLineIndent(20))
+        flow.wrap(breaker, breakWidth: 75, limit: 2) { start, count, width in
             breaker.lastLine(at: start, count: count, width: width, truncation: .end) { self.breaker("…").rest(at: 0) }
         }
         XCTAssertEqual(flow.lines.map(\.characterRange), [NSRange(location: 0, length: 4), NSRange(location: 4, length: 14)])
@@ -183,6 +183,33 @@ final class TextFlowTests: XCTestCase {
         XCTAssertEqual(line.glyphs.map(\.style.strikethrough), [false, false, true, true, false, false, false, false, false])
         XCTAssertEqual(line.glyphs[6].range, NSRange(location: 6, length: 3))
         XCTAssertEqual(line.metrics.width, 104)
+    }
+
+    func testAnIndentFromTheRightMirrorsTheLines() {
+        let breaker = breaker("one two three four")
+        func flow(_ align: Align, fromRight: Bool) -> LoomTextFlow<LoomClusterLine> {
+            var flow = LoomTextFlow<LoomClusterLine>(grid: LoomLineGrid(height: 15, spacing: 1), width: 95, indent: LoomFirstLineIndent(20, in: 95, fromRight: fromRight))
+            flow.wrap(breaker, breakWidth: 95) { _, _, _ in fatalError() }
+            flow.align(align)
+            return flow
+        }
+        for (align, mirrored) in [(Align.start, Align.end), (.center, .center), (.end, .start)] {
+            let left = flow(align, fromRight: false), right = flow(mirrored, fromRight: true)
+            XCTAssertEqual(right.size, left.size)
+            XCTAssertEqual(right.lines.map(\.characterRange), left.lines.map(\.characterRange))
+            XCTAssertEqual(right.origins.map(\.x), zip(left.lines, left.origins).map { left.size.width - $1.x - $0.flowWidth })
+        }
+        let left = flow(.start, fromRight: false), trailing = flow(.end, fromRight: false)
+        XCTAssertEqual(left.origins.map(\.x), [20, 0, 0])
+        XCTAssertEqual(trailing.origins.map(\.x), trailing.lines.map { trailing.size.width - $0.flowWidth })
+    }
+
+    func testAnIndentLeavesAPointForTheLine() {
+        XCTAssertEqual(LoomFirstLineIndent(60, in: 24).left, 23)
+        XCTAssertEqual(LoomFirstLineIndent(60, in: 24, fromRight: true).left, 0)
+        XCTAssertEqual(LoomFirstLineIndent(60, in: 24, fromRight: true).free(0, 23), 0)
+        XCTAssertEqual(LoomFirstLineIndent(60, in: 24, fromRight: true).free(1, 23), 23)
+        XCTAssertEqual(LoomFirstLineIndent(60, in: 0).width, 0)
     }
 
     func testReusedLineKeepsItsDirectionWhenWrappingResumes() {

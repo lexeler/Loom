@@ -15,15 +15,31 @@ public struct LoomVectorPicture {
     }
 }
 
+public struct LoomSymbolPicture {
+    public let name: String
+    public let size: CGFloat
+    public let weight: LoomFontWeight
+    public let scale: CGFloat
+
+    public init(name: String, size: CGFloat, weight: LoomFontWeight, scale: CGFloat) {
+        self.name = name
+        self.size = size
+        self.weight = weight
+        self.scale = scale
+    }
+}
+
 public protocol LoomPictureBackend: AnyObject {
     func image(of picture: LoomVectorPicture) -> LoomPixelImage?
     func image(from data: Data, size: CGSize?, scale: CGFloat) -> LoomPixelImage?
     func image(named name: String) -> LoomPixelImage?
+    func image(of symbol: LoomSymbolPicture) -> LoomImage?
 }
 
 public extension LoomPictureBackend {
     func image(from data: Data, size: CGSize?, scale: CGFloat) -> LoomPixelImage? { nil }
     func image(named name: String) -> LoomPixelImage? { nil }
+    func image(of symbol: LoomSymbolPicture) -> LoomImage? { nil }
 }
 
 public enum LoomPictureBackends {

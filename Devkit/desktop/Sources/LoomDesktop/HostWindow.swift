@@ -26,7 +26,7 @@ final class HostWindow {
     init(id: UInt32) { self.id = id }
 
     var flights: Flights? { screen?.flights }
-    var shown: [Screen] { ([screen, leaving?.window, leaving?.content] + layers.flatMap { [$0.screen, $0.document] }).compactMap { $0 } }
+    var shown: [Screen] { ([screen, leaving?.window] + (leaving?.documents ?? []) + layers.flatMap { [$0.screen] + $0.documents }).compactMap { $0 } }
 
     func perform<T>(_ work: () throws -> T) rethrows -> T {
         let current = Desktop.window, selected = loom_host_select_window(id)
@@ -47,9 +47,7 @@ final class HostWindow {
         PointerLock.end(in: self)
         flights?.end()
         for layer in layers.reversed() {
-            layer.screen.makeWay()
-            layer.document.unfocus()
-            layer.document.reportSteps()
+            layer.leave()
         }
         (leaving, screen, layers, back, stage) = (nil, nil, [], nil, nil)
     }
