@@ -143,6 +143,25 @@ final class WheelTests: XCTestCase {
         }
     }
 
+    func testAPlainWheelMovesAStripTowardsItsEndInBothDirections() throws {
+        for direction in ["leftToRight", "rightToLeft"] {
+            let screen = try open("ScrollView(.horizontal) { Rect().frame(width: 130, height: 100) }.frame(width: 100, height: 100).id(\"strip\").layoutDirection(.\(direction))")
+            screen.frame(size, scale: 1, time: 0)
+            let strip = try XCTUnwrap(screen.hit(point) { $0.kind == .hscroll }).element
+            func turn(_ dy: Double, dx: Double = 0, precise: Bool = false) -> CGFloat {
+                _ = screen.scroll(point, dx: dx, dy: dy, precise: precise)
+                return strip.leadingScrollOffset(strip.scrollOffset.x)
+            }
+            XCTAssertEqual(turn(20), 0, "up at the start, \(direction)")
+            XCTAssertEqual(turn(-20), 20, "down at the start, \(direction)")
+            XCTAssertEqual(turn(-20), 30, "down to the end, \(direction)")
+            XCTAssertEqual(turn(-20), 30, "down at the end, \(direction)")
+            XCTAssertEqual(turn(20), 10, "up at the end, \(direction)")
+            let sideways: Double = direction == "rightToLeft" ? -5 : 5
+            XCTAssertEqual(turn(0, dx: sideways, precise: true), 5, "a trackpad sideways, \(direction)")
+        }
+    }
+
     func testAPassingStripGivesThePlainWheelToThePageAtItsEnd() throws {
         for direction in ["leftToRight", "rightToLeft"] {
             let screen = try open("""
