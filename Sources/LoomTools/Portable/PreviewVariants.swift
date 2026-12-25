@@ -1,6 +1,15 @@
 import Foundation
 @_spi(LoomTools) import LoomUI
 
+public struct LoomPreviewSkin {
+    public let prelude: String
+    public let style: (LoomUIContext) -> LoomUIContext
+    public init(prelude: String, style: @escaping (LoomUIContext) -> LoomUIContext) {
+        self.prelude = prelude
+        self.style = style
+    }
+}
+
 public struct LoomPreviewSheet {
     public typealias Row = [String: Any]
     public struct Candidate {

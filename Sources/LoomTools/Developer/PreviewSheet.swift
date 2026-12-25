@@ -3,15 +3,6 @@ import LoomCore
 import LoomCompiler
 @_spi(LoomTools) import LoomUI
 
-public struct LoomPreviewSkin {
-    public let prelude: String
-    public let style: (LoomUIContext) -> LoomUIContext
-    public init(prelude: String, style: @escaping (LoomUIContext) -> LoomUIContext) {
-        self.prelude = prelude
-        self.style = style
-    }
-}
-
 extension LoomPreviewSheet {
     static func candidates(_ variants: [Row], source: String, file: URL?, skins: [String]) throws -> [Candidate] {
         try candidates(variants, source: source, scenarios: file.map { try LoomScenarioFile.load(beside: $0) }, skins: skins) {
