@@ -149,7 +149,8 @@ final class Pace {
     init(_ curve: LoomCurve, from start: Double) {
         (self.curve, self.start) = (curve, start)
         var played = curve
-        played.duration = curve.playingDuration
+        let playing = curve.playingDuration
+        played.duration = playing < Double(Float.greatestFiniteMagnitude) ? playing : curve.duration
         self.played = played
     }
 

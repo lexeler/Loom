@@ -26,7 +26,7 @@ public struct LoomMotionLimits: Equatable {
     }
 
     public func limited(_ curve: LoomCurve) -> LoomCurve {
-        guard case let .spring(mass, stiffness, damping, 0) = curve.kind, curve.playingDuration > duration else { return curve }
+        guard case let .spring(mass, stiffness, damping, 0) = curve.kind, curve.playingDuration > duration, curve.playingDuration < Double(Float.greatestFiniteMagnitude) else { return curve }
         var cut = curve
         cut.kind = .spring(mass: mass, stiffness: stiffness, damping: damping, springDuration: duration)
         cut.duration = duration
