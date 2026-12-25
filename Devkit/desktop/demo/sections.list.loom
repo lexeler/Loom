@@ -1,0 +1,12 @@
+state kind = "Song"
+state count = 40
+state chosen = 0
+
+ScrollView {
+    List(spacing: 0) {
+        for i in range(0, count) key i {
+            HStack { Text(kind + " " + (i + 1)); Spacer(); if chosen == i + 1 { Text("✓").color(.accent) } }
+                .padding(h: 20, v: 11).fillWidth().hoverColor(.highlight).onTap { chosen = i + 1 }.id("row-" + i)
+        }
+    }
+}

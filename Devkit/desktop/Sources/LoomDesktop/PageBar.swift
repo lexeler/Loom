@@ -27,7 +27,7 @@ struct PageBar {
     private(set) var actions: [Action] = []
     private var doneTitle: String?
 
-    static func isDeclared(by content: Screen) -> Bool { ["done", "rightButton", "barButtons", "search"].contains { content.meta($0)?.asString != nil } }
+    static func isDeclared(by content: Screen) -> Bool { PageSections.isDeclared(by: content) || ["done", "rightButton", "barButtons", "search"].contains { content.meta($0)?.asString != nil } }
 
     private static func slot(_ key: String, of content: Screen) -> Value? { content.meta(key)?.asString.flatMap { content.runtime.value(of: $0) } }
 
@@ -53,8 +53,8 @@ struct PageBar {
         return Action(button: LoomBarButtonSpec(id: "done", kind: .text(doneTitle ?? key), hidden: hidden, enabled: enabled), event: "done", weight: "medium", loading: loading)
     }
 
-    func content(of page: Screen, back: Bool, in room: CGFloat, width: (String, String) -> CGFloat) -> [String: Value] {
-        let title = page.localized(page.document.title), leading = Self.margin + (back ? Self.button + Self.gap : 0)
+    func content(of page: Screen, sections: [String]? = nil, back: Bool, in room: CGFloat, width: (String, CGFloat, String) -> CGFloat) -> [String: Value] {
+        let title = sections == nil ? page.localized(page.document.title) : "", leading = Self.margin + (back ? Self.button + Self.gap : 0)
         var trailing = Self.margin
         let shown: [Value] = actions.filter(\.isShown).map { action in
             var title = "", image = ""
@@ -62,12 +62,13 @@ struct PageBar {
             case let .text(key): title = page.localized(key)
             case let .image(name): image = name
             }
-            trailing += (title.isEmpty ? Self.button : width(title, action.weight) + 2 * Self.padding) + Self.gap
+            trailing += (title.isEmpty ? Self.button : width(title, 14, action.weight) + 2 * Self.padding) + Self.gap
             return .record(["id": .string(action.button.id), "title": .string(title), "image": .string(image), "label": .string(action.button.label.map(page.localized) ?? title),
                             "enabled": .bool(action.button.enabled && !action.loading), "loading": .bool(action.loading), "menu": .bool(action.button.menu), "weight": .string(action.weight)])
         }
         let bar = Self.plans.evaluate("navigationBar", [.bool(back), .string("back"), .string("Back"), .bool(false), .string(title), .string(""), .list(shown)])
-        let length = width(title, "medium"), x = max(leading, min((room - length) / 2, room - trailing - length))
+        let length = sections.map { LoomSegmentsGeometry.contentSize(labelWidths: $0.map { width($0, 13, "medium") }, fits: true, compact: true, maxWidth: .infinity)?.width ?? 0 } ?? width(title, 14, "medium")
+        let x = max(leading, min((room - length) / 2, room - trailing - length))
         return ["bar": .record(bar), "leading": .double(Double(x)), "trailing": .double(Double(max(trailing, room - x - length)))]
     }
 }
