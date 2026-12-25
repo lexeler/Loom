@@ -26,11 +26,13 @@ final class NativeControlStageTests: XCTestCase {
     }
     """
     private var stage: DesktopStage!
+    private var drew = false
 
     override func setUp() {
         super.setUp()
         DesktopStage.install()
         prepareDesktopText()
+        (drew, Desktop.drawsFrames) = (Desktop.drawsFrames, true)
     }
 
     override func tearDown() {
@@ -38,6 +40,7 @@ final class NativeControlStageTests: XCTestCase {
         LoomView.makeSurface = nil
         LoomHostMotion.now = { LoomHostClock.now }
         LoomHostMotion.onNeedsFrame = nil
+        Desktop.drawsFrames = drew
         stage = nil
         super.tearDown()
     }
