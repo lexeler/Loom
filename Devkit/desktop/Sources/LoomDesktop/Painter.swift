@@ -1617,7 +1617,12 @@ final class Painter {
         }
     }
 
+    func isHosted(_ e: Element) -> Bool {
+        (nativeControls.contains(e.kind) || e.kind == .searchField || e.kind == .tokenField) && e.kind != .media && hostsContent?(e) == true
+    }
+
     private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ padding: Insets, _ radii: Radii, _ visible: Area, _ shown: Moving?, blurred: Bool) {
+        if isHosted(e) { return }
         let s = e.style
         let inner = Self.inner(CGRect(origin: .zero, size: bounds.size), padding)
         switch e.kind {

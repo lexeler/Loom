@@ -59,7 +59,8 @@ public extension LoomHostView {
 }
 
 public extension LoomView {
-    private var focusedInput: Element? { (window?.focusTarget as? LoomViewInput).flatMap { $0.view === self ? $0.element : nil } }
+    internal var focusedOwnInput: Element? { (window?.focusTarget as? LoomViewInput).flatMap { $0.view === self ? $0.element : nil } }
+    private var focusedInput: Element? { focusedOwnInput ?? focusedControl }
     private var inputs: [Element] { elements(where: LoomInputLookup.isInput, limit: .max) }
 
     var focusedFieldId: String? { focusedInput.flatMap(LoomFocusTraversal.fieldId) }
@@ -89,9 +90,9 @@ public extension LoomView {
     func fieldFocused(_ element: Element?) {
         guard let window else { return }
         if let element {
-            guard focusedInput !== element else { return }
+            guard focusedOwnInput !== element else { return }
             window.makeFirstResponder(focusTarget(of: element))
-        } else if focusedInput != nil {
+        } else if focusedOwnInput != nil {
             window.makeFirstResponder(nil)
         }
     }
@@ -268,11 +269,11 @@ public extension LoomView {
     func focusField(id: String) -> Bool {
         updateIfPending()
         guard let window, let input = element(id: id).flatMap(LoomInputLookup.input), !input.style.disabled else { return false }
-        return window.makeFirstResponder(focusTarget(of: input))
+        return window.makeFirstResponder(inputTarget(of: input))
     }
 
     func firstTextInputResponder() -> LoomFocusTarget? {
-        LoomInputLookup.first(in: runtime.root) { focusTarget(of: $0) }
+        LoomInputLookup.first(in: runtime.root) { inputTarget(of: $0) }
     }
 
     internal func focusTarget(of element: Element) -> LoomViewInput {

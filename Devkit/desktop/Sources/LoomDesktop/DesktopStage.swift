@@ -118,6 +118,16 @@ extension Screen: LoomViewSurface {
         }
     }
 
+    var measuresControls: LoomNativeControlMeasure? {
+        get { type.measureNative }
+        set { type.measureNative = newValue }
+    }
+
+    var nativeControls: Set<NodeKind> {
+        get { painter.nativeControls }
+        set { painter.nativeControls = newValue }
+    }
+
     func conceal(_ element: Element, _ hidden: Bool) { painter.conceal(element, hidden) }
     func dragFiles(_ paths: [String]) -> Bool { Desktop.dragFiles(paths, from: self) }
     func press(_ element: Element, _ pressed: Bool) {

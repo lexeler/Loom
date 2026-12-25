@@ -964,6 +964,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #if os(Linux) || os(Windows)
     private var hostRow: Element? { hostingView?.accessibilityRow }
     private var hostLeavesOut: (Element) -> Bool { hostingView?.leavesOutAccessibilityRow() ?? { _ in false } }
+    private func hostFocuses(_ e: Element) { hostingView?.focusHostedControl(e) }
     private func hostShows(_ e: Element) -> Bool { hostingView?.prepareAccessibilityRowAction(e) != false }
     private func hostKeepsFocus(at p: CGPoint) -> Bool { hostingView?.preservesPointerFocus?(p) == true }
     private func checksWindowPointer(_ e: Element) -> Bool { hostingView?.checksWindowPointer(e) == true }
@@ -974,6 +975,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #else
     private var hostRow: Element? { nil }
     private var hostLeavesOut: (Element) -> Bool { { _ in false } }
+    private func hostFocuses(_ e: Element) {}
     private func hostShows(_ e: Element) -> Bool { true }
     private func hostKeepsFocus(at p: CGPoint) -> Bool { false }
     private func checksWindowPointer(_ e: Element) -> Bool { false }
@@ -3075,6 +3077,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func focus(_ e: Element?, notify: Bool = true) {
+        if let e, painter.isHosted(e) {
+            focus(nil)
+            return hostFocuses(e)
+        }
         if focused != nil {
             focused = nil
             loom_host_redraw()
@@ -4176,7 +4182,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let screen = menuScreen, let nodes = screen.painter.hostMenu?.accessNodes(for: screen) ?? screen.painter.menu?.accessNodes(for: screen) { return nodes }
         let current = focused ?? painter.field?.element ?? painter.timeEntry?.element, shown = placement.bounds(CGRect(origin: .zero, size: size))
         var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: current, texts: painter.texts, strings: environment.strings, readsSensitive: readsSensitive,
-                           hidesText: sequence(first: self, next: \.parent).contains(where: \.isSecret), leavesOut: hostLeavesOut, place: { self.stableLayer($0).then(self.placement) },
+                           hidesText: sequence(first: self, next: \.parent).contains(where: \.isSecret), leavesOut: { [painter, hostLeavesOut] in painter.isHosted($0) || hostLeavesOut($0) }, place: { self.stableLayer($0).then(self.placement) },
                            embedded: { $0.kind == .media ? self.nested[Painter.source($0)].flatMap { $0.isOutsideAccess ? nil : $0 } : nil }).nodes(runtime.root, in: area?.intersection(shown) ?? shown)
         for index in nodes.indices where nodes[index].screen === self && !nodes[index].frame.isEmpty && !takesAccess(CGPoint(x: nodes[index].frame.midX, y: nodes[index].frame.midY)) { nodes[index].frame = .zero }
         if let viewRole {

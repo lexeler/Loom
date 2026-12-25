@@ -6,8 +6,12 @@ import LoomGeometry
 final class LoomLabelMeasurer: TextMeasurer {
     var theme = LoomTheme.light
     var measuresMedia: LoomNativeControlMeasure?
+    var measuresControls: LoomNativeControlMeasure?
 
-    func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { element.kind == .media ? measuresMedia?(element, maxWidth) : nil }
+    func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
+        if element.kind == .media { return measuresMedia?(element, maxWidth) }
+        return measuresControls?(element, maxWidth)
+    }
 
     func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { shaped(element, maxWidth: maxWidth)?.size ?? .zero }
 
