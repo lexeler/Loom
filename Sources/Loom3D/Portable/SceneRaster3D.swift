@@ -501,12 +501,19 @@ extension RasterFrame3D {
         let base = vertices.count, whole = view.viewProj * instance, tint = Self.unpacked(color), turn = Self.normals(instance)
         let scale = surface.glyph >= 0 && glyphs?.usesLocalSpace(surface.glyph) == true ? Self.scale(instance) : nil
         let (c0, c1, c2, c3) = whole.columns, (m0, m1, m2, m3) = instance.columns
+        var lastNormal: UInt32?, lastColor: UInt32?, packed = F3.zero, normal = F3.zero, color = F4.zero
         for v in data.vertices {
             let clip = c0 * v.x + c1 * v.y + c2 * v.z + c3, world = m0 * v.x + m1 * v.y + m2 * v.z + m3
-            let packed = MeshEntry.unpackedNormal(v.normal)
-            let normal = turn.0 * packed.x + turn.1 * packed.y + turn.2 * packed.z
-            var color = Self.unpacked(v.color)
-            color = F4(color.x * tint.x, color.y * tint.y, color.z * tint.z, color.w)
+            if lastNormal != v.normal {
+                lastNormal = v.normal
+                packed = MeshEntry.unpackedNormal(v.normal)
+                normal = turn.0 * packed.x + turn.1 * packed.y + turn.2 * packed.z
+            }
+            if lastColor != v.color {
+                lastColor = v.color
+                let own = Self.unpacked(v.color)
+                color = F4(own.x * tint.x, own.y * tint.y, own.z * tint.z, own.w)
+            }
             var vertex = RasterVertex3D(clip: clip, world: F3(world.x, world.y, world.z), normal: normal, color: color, half: half)
             if let scale, let glyphs {
                 vertex.glyph = glyphs.append(.init(point: F3(v.x, v.y, v.z) * scale, normal: packed))
@@ -666,7 +673,9 @@ extension RasterFrame3D {
     mutating func add(_ indices: ArraySlice<UInt32>, base: Int, _ surface: RasterSurface3D, casters: [F3] = []) {
         let count = vertices.count, index = surfaces.count, uniform = asciiSets == nil && light.isUniform(surface)
         surfaces.append(surface)
-        let shadow = surface.casts ? light.shadow : nil
+        let hasHoles = surface.cutout && glyphs != nil || surface.finish >= 0 && finishes[surface.finish].readsAlpha
+        if surface.casts, !hasHoles { light.shadow?.castPlain(indices, base: base, vertices, casters, culls: surface.culls) }
+        let shadow = surface.casts && hasHoles ? light.shadow : nil
         var i = indices.startIndex
         while i + 2 < indices.endIndex {
             let a = base + Int(indices[i]), b = base + Int(indices[i + 1]), c = base + Int(indices[i + 2])
@@ -819,10 +828,14 @@ extension RasterFrame3D {
             swap(&q, &r)
             area = -area
         }
-        let low = pointwiseMin(p, pointwiseMin(q, r)), high = pointwiseMax(p, pointwiseMax(q, r))
-        let minX = max(0, (low.x - 0.875).rounded(.up)), maxX = min(Double(width - 1), (high.x - 0.125).rounded(.down))
-        let minY = max(0, (low.y - 0.875).rounded(.up)), maxY = min(Double(height - 1), (high.y - 0.125).rounded(.down))
-        guard minX <= maxX, minY <= maxY else { return }
+        let lastX = Double(width - 1), lastY = Double(height - 1)
+        let lowX = min(p.x, min(q.x, r.x)) - 0.875, highX = max(p.x, max(q.x, r.x)) - 0.125
+        let lowY = min(p.y, min(q.y, r.y)) - 0.875, highY = max(p.y, max(q.y, r.y)) - 0.125
+        guard lowX <= lastX, highX >= 0, lowY <= lastY, highY >= 0 else { return }
+        let left = RasterEdge3D.whole(max(0, lowX)), right = Int(min(lastX, highX))
+        let top = RasterEdge3D.whole(max(0, lowY)), bottom = Int(min(lastY, highY))
+        guard left <= right, top <= bottom else { return }
+        let minX = Double(left), minY = Double(top)
         let b = vertices[last].screen, c = vertices[other].screen
         let across = SIMD3(q.y - r.y, r.y - p.y, p.y - q.y) / area, down = SIMD3(r.x - q.x, p.x - r.x, q.x - p.x) / area
         let offset = SIMD3(q.x * r.y - r.x * q.y, r.x * p.y - p.x * r.y, p.x * q.y - q.x * p.y) / area
@@ -833,10 +846,10 @@ extension RasterFrame3D {
         let id = UInt32(triangles.count)
         triangles.append(RasterTriangle3D(
             a: Int32(first), b: Int32(last), c: Int32(other), surface: Int32(index), turned: turned, isEven: even != nil, even: even ?? .zero,
-            minX: Int32(minX), maxX: Int32(maxX), minY: Int32(minY), maxY: Int32(maxY),
+            minX: Int32(left), maxX: Int32(right), minY: Int32(top), maxY: Int32(bottom),
             edges: (RasterEdge3D(q, r), RasterEdge3D(r, p), RasterEdge3D(p, q)),
             depth: SIMD3<Float>(Float((start * z).sum()), Float((across * z).sum()), Float((down * z).sum())),
             weight: F3((start + (across + down) * 0.5) * inverse), weightX: F3(across * inverse), weightY: F3(down * inverse)))
-        for band in Int(minY) / RasterLane3D.bandHeight...Int(maxY) / RasterLane3D.bandHeight { bands[band].append(id) }
+        for band in top / RasterLane3D.bandHeight...bottom / RasterLane3D.bandHeight { bands[band].append(id) }
     }
 }

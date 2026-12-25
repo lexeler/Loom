@@ -40,4 +40,8 @@ final class GrayImages {
         pictures[id] = made
         return made.id
     }
+
+    func discard(_ id: UInt32) -> UInt32? { pictures.removeValue(forKey: id)?.id }
+
+    func discardVectors() { vectors = [:] }
 }

@@ -23,36 +23,6 @@ extension LoomSpinnerBinding {
     public static var presentToast: ((LoomHostWindow, Bool, @escaping () -> Void) -> (() -> Void)?)?
 }
 
-private extension LoomDrawerCurvePlan {
-    var stageTiming: LoomStageTiming {
-        switch self {
-        case .linear: return LoomStageTiming(name: .linear)
-        case .easeIn: return LoomStageTiming(name: .easeIn)
-        case .easeOut: return LoomStageTiming(name: .easeOut)
-        case .easeInOut: return LoomStageTiming(name: .easeInEaseOut)
-        case let .cubic(x1, y1, x2, y2): return LoomStageTiming(controlPoints: x1, y1, x2, y2)
-        }
-    }
-}
-
-public struct LoomDrawerMotion {
-    public let duration: TimeInterval
-    public let enter, exit: LoomStageTiming
-
-    public static func named(_ curve: String?, milliseconds: Double? = nil) -> LoomDrawerMotion {
-        let plan = LoomDrawerMotionPlan.named(curve, milliseconds: milliseconds)
-        return LoomDrawerMotion(duration: plan.duration, enter: plan.enter.stageTiming, exit: plan.exit.stageTiming)
-    }
-
-    public func move(_ host: LoomHost, to frame: CGRect) {
-        guard let view = host.hostView else { return }
-        let from = view.shownFrame.origin
-        view.frame = frame
-        guard duration > 0, from != frame.origin else { return }
-        view.slide(from: CGPoint(x: from.x - frame.minX, y: from.y - frame.minY), .named("easeOut", duration), completion: nil)
-    }
-}
-
 public extension LoomView {
     static func releaseActivePointerLock() { releasePointerLocks() }
 
