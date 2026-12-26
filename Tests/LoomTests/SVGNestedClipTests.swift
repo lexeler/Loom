@@ -87,4 +87,35 @@ final class SVGNestedClipTests: XCTestCase {
         let (c, _) = try compile("<defs>\(half)<clipPath id='round' clip-path='url(#half)'><circle cx='30' cy='30' r='25'/></clipPath></defs><g clip-path='url(#round)'></g>")
         XCTAssertEqual(c.nodes.count, 0)
     }
+
+    private func message(_ body: String, limits: VectorLimits) -> String? {
+        do {
+            _ = try LoomSVG.compile("<svg viewBox='0 0 60 60'>\(body)</svg>", limits: limits)
+            return nil
+        } catch { return (error as? SVGError)?.message }
+    }
+
+    func testClipPathsNestAsDeepAsUse() {
+        for (limits, most) in [(VectorLimits.app, 8), (.untrusted, 4), (.skinIcon, 2)] {
+            for count in [most, most + 1, 5_000] where count * 60 < limits.maxSourceBytes {
+                for onShape in [false, true] {
+                    let chain = (0..<count).map { i in
+                        let next = i + 1 < count ? "clip-path='url(#c\(i + 1))'" : ""
+                        return "<clipPath id='c\(i)' \(onShape ? "" : next)><rect width='9' height='9' \(onShape ? next : "")/></clipPath>"
+                    }.joined()
+                    XCTAssertEqual(message("\(chain)<rect width='9' height='9' clip-path='url(#c0)'/>", limits: limits), count > most ? "clip paths nested deeper than \(most)" : nil)
+                }
+            }
+        }
+    }
+
+    func testClipPathsThatDoubleAtEachLevelAreRefused() {
+        for (limits, levels) in [(VectorLimits.app, 24), (.untrusted, 12), (.skinIcon, 8)] {
+            let body = (0..<levels).map { i in
+                let next = i == 0 ? "" : "clip-path='url(#c\(i - 1))'"
+                return "<clipPath id='c\(i)' \(next)><rect width='9' height='9' \(next)/></clipPath><rect width='9' height='9' clip-path='url(#c\(i))'/>"
+            }.joined()
+            XCTAssertEqual(message(body, limits: limits), "more than \(limits.maxClips) clip paths")
+        }
+    }
 }
