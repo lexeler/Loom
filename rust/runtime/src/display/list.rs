@@ -92,6 +92,37 @@ pub struct DisplayLayer {
     pub ops: u32,
 }
 
+const NONE: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+struct Rec {
+    element: u32,
+    instance: u32,
+    parent: u32,
+    term_parent: u32,
+    near: u32,
+    end: u32,
+    depth: u32,
+    scrolls: bool,
+    kind: Kind,
+    own: Frame,
+    inner: Frame,
+    term: [f64; 2],
+}
+
+#[derive(Default)]
+struct Plan {
+    recs: Vec<Rec>,
+    scrolls: Vec<u32>,
+    terms: Vec<[f64; 2]>,
+    next: Vec<Frame>,
+    ink: Vec<Ink>,
+    stack: Vec<(u32, [f64; 2])>,
+    order: Vec<(f64, u32)>,
+    valid: Option<([u64; 4], Size, Grid)>,
+    seen: Option<([u64; 4], Size, Grid)>,
+}
+
 #[derive(Default)]
 pub struct Display {
     pub layers: Vec<DisplayLayer>,
@@ -99,6 +130,7 @@ pub struct Display {
     above: Vec<[f64; 2]>,
     order: Vec<(f64, u32)>,
     overflow: bool,
+    plan: Plan,
     shown: Option<([u64; 5], Size, Grid)>,
 }
 
@@ -154,26 +186,177 @@ impl PageLayout {
     }
 
     pub fn display(&mut self, viewport: Size, grid: Grid, into: &mut Display) -> bool {
-        let shown = Some((self.stamp(), viewport, grid));
+        let stamp = self.stamp();
+        let shown = Some((stamp, viewport, grid));
         if into.shown == shown {
             return false;
         }
         into.shown = shown;
         into.layers.clear();
         into.ops.clear();
+        into.overflow = false;
         into.above.clear();
         into.order.clear();
-        into.overflow = false;
-        let clip = Frame {
-            x: 0.0,
-            y: 0.0,
-            width: viewport.width,
-            height: viewport.height,
-        };
         if self.root() != crate::layout::tree::NIL {
-            self.show_element(self.root(), clip, Ink::NONE, None, grid, into);
+            let layout = Some(([stamp[0], stamp[1], stamp[2], stamp[4]], viewport, grid));
+            let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
+            let mut plan = std::mem::take(&mut into.plan);
+            if plan.valid != layout && plan.seen == layout {
+                self.plan(&mut plan);
+                plan.valid = layout;
+            }
+            if plan.valid == layout {
+                self.replay(&mut plan, clip, grid, into);
+            } else {
+                plan.seen = layout;
+                self.show_element(self.root(), clip, Ink::NONE, None, grid, into);
+            }
+            into.plan = plan;
         }
         true
+    }
+
+    fn plan(&self, plan: &mut Plan) {
+        plan.recs.clear();
+        plan.scrolls.clear();
+        plan.stack.clear();
+        plan.order.clear();
+        self.plan_element(self.root(), None, plan, NONE, NONE, NONE);
+        let count = plan.recs.len();
+        plan.terms.clear();
+        plan.terms.extend(plan.recs.iter().map(|rec| rec.term));
+        plan.next.resize(count, Frame::default());
+        plan.ink.resize(count, Ink::NONE);
+    }
+
+    fn plan_element(&self, e: u32, chosen: Option<u32>, plan: &mut Plan, parent: u32, term_parent: u32, near: u32) {
+        let tree = &self.layout.tree;
+        let node = tree.n(e);
+        let (kind, own) = (node.kind, node.frame);
+        if tree.style(e).has(flag::HIDDEN) {
+            return;
+        }
+        let index = plan.recs.len() as u32;
+        let transparent = kind.transparent();
+        let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
+        let mut inner = own;
+        for &(rec, by) in plan.stack.iter().rev() {
+            if rec == near {
+                break;
+            }
+            inner.x += by[0];
+            inner.y += by[1];
+        }
+        let offset = if scrolls { tree.offset(e) } else { Default::default() };
+        let term = [own.x - offset.x, own.y - offset.y];
+        plan.recs.push(Rec {
+            element: e,
+            instance: self.instance_of(e),
+            parent,
+            term_parent,
+            near,
+            end: index + 1,
+            depth: plan.stack.len() as u32,
+            scrolls,
+            kind,
+            own,
+            inner,
+            term,
+        });
+        if scrolls {
+            plan.scrolls.push(index);
+        }
+        let children = tree.children(e);
+        if plan.stack.len() >= MAX_DEPTH || children.is_empty() {
+            return;
+        }
+        let chosen = match kind {
+            Kind::Fits => Some(tree.chosen(e)),
+            _ if transparent => chosen,
+            _ => None,
+        };
+        let (term_parent, near) = if transparent {
+            (term_parent, near)
+        } else {
+            plan.stack.push((index, term));
+            (index, if scrolls { index } else { near })
+        };
+        if children.iter().any(|&child| self.paints[child as usize].depth != 0.0) {
+            let first = plan.order.len();
+            plan.order.extend(children.iter().map(|&child| (self.paints[child as usize].depth, child)));
+            plan.order[first..].sort_by(|a, b| a.0.total_cmp(&b.0));
+            for at in first..plan.order.len() {
+                let child = plan.order[at].1;
+                if chosen.is_none_or(|chosen| self.holds(child, chosen)) {
+                    self.plan_element(child, chosen, plan, index, term_parent, near);
+                }
+            }
+            plan.order.truncate(first);
+        } else {
+            for &child in children {
+                if chosen.is_none_or(|chosen| self.holds(child, chosen)) {
+                    self.plan_element(child, chosen, plan, index, term_parent, near);
+                }
+            }
+        }
+        if !transparent {
+            plan.stack.pop();
+        }
+        plan.recs[index as usize].end = plan.recs.len() as u32;
+    }
+
+    fn replay(&self, plan: &mut Plan, viewport: Frame, grid: Grid, into: &mut Display) {
+        let tree = &self.layout.tree;
+        for &scroll in &plan.scrolls {
+            let rec = &plan.recs[scroll as usize];
+            let offset = tree.offset(rec.element);
+            plan.terms[scroll as usize] = [rec.own.x - offset.x, rec.own.y - offset.y];
+        }
+        let Plan { recs, terms, next, ink, .. } = plan;
+        let mut at = 0;
+        while at < recs.len() {
+            let rec = recs[at];
+            let (clip, above) = match rec.parent {
+                NONE => (viewport, Ink::NONE),
+                parent => (next[parent as usize], ink[parent as usize]),
+            };
+            if into.layers.len() >= MAX_LAYERS || rec.depth as usize >= MAX_DEPTH {
+                into.overflow = true;
+                at = rec.end as usize;
+                continue;
+            }
+            let mut frame = rec.inner;
+            if rec.near != NONE {
+                frame.x += terms[rec.near as usize][0];
+                frame.y += terms[rec.near as usize][1];
+                let mut up = recs[rec.near as usize].term_parent;
+                while up != NONE {
+                    frame.x += terms[up as usize][0];
+                    frame.y += terms[up as usize][1];
+                    up = recs[up as usize].term_parent;
+                }
+            }
+            let e = rec.element;
+            let kind = rec.kind;
+            let paint = &self.paints[e as usize];
+            let foreground = paint.foreground.or(above);
+            ink[at] = foreground;
+            let cross = crossing(frame, clip);
+            if !kind.transparent() && !empty(frame) && !empty(cross) {
+                into.layers.push(DisplayLayer {
+                    element: e,
+                    instance: rec.instance,
+                    frame,
+                    clip,
+                    opacity: paint.opacity,
+                    ops: into.ops.len() as u32,
+                });
+                self.draw(e, kind, paint, frame, foreground, grid, &mut into.ops);
+            }
+            let after = if paint.clips || rec.scrolls { cross } else { clip };
+            next[at] = after;
+            at = if rec.end as usize == at + 1 || empty(after) { rec.end as usize } else { at + 1 };
+        }
     }
 
     fn show_element(
