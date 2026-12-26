@@ -2,5 +2,6 @@ module CLoomBridge {
     header "loom_bridge.h"
     header "loom_spelling.h"
     header "loom_svg.h"
+    header "loom_clock.h"
     export *
 }

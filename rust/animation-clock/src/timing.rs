@@ -67,6 +67,10 @@ impl Timing {
         }
     }
 
+    pub fn from_parts(kind: Kind, duration: f64, delay: f64, finite: bool) -> Self {
+        Self { kind, duration, delay, finite }
+    }
+
     pub fn spring(response: f64, bounce: f64, delay: f64) -> Self {
         let r = swift::min(Self::MAXIMUM_RESPONSE, swift::max(0.05, response));
         let natural = 2.0 * std::f64::consts::PI / r;

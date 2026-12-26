@@ -1,6 +1,8 @@
 #![allow(unsafe_code)]
 
-use crate::{DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, find, free, read, spelling, svg};
+use crate::{
+    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, clock, find, free, read, spelling, svg,
+};
 use std::{
     mem::forget,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -129,6 +131,29 @@ extern "C" fn loom_svg_compile(
         lend(source, length, |source| {
             lend(limits, count, |limits| svg::compile(source, limits))
         })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_clock_timeline_new() -> u64 {
+    guard(0, clock::create)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_clock_timeline_free(handle: u64) -> bool {
+    guard(false, || clock::destroy(handle))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_clock_timeline_step(
+    handle: u64,
+    input: *const u64,
+    count: usize,
+    output: *mut u64,
+    length: usize,
+) -> u32 {
+    fill(input, count, output, length, |input, output| {
+        clock::step(handle, input, output)
     })
 }
 

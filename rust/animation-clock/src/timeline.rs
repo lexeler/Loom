@@ -27,8 +27,16 @@ pub struct LayerId {
 }
 
 impl LayerId {
+    pub fn new(index: u32, generation: u32) -> Self {
+        Self { index, generation }
+    }
+
     pub fn index(self) -> u32 {
         self.index
+    }
+
+    pub fn generation(self) -> u32 {
+        self.generation
     }
 }
 
@@ -111,12 +119,14 @@ pub struct Completion {
 #[derive(Debug, Default)]
 pub struct Output {
     pub updates: Vec<Update>,
+    pub models: Vec<Update>,
     pub completions: Vec<Completion>,
 }
 
 impl Output {
     pub fn clear(&mut self) {
         self.updates.clear();
+        self.models.clear();
         self.completions.clear();
     }
 }
@@ -302,6 +312,7 @@ impl Timeline {
             let from = if self.starts[slot].is_nan() { self.layers[layer].presentation[change.property.index()] } else { self.starts[slot] };
             let to = change.property.constrained(change.destination);
             self.layers[layer].model[change.property.index()] = to;
+            out.models.push(Update { layer: change.layer, property: change.property, value: to });
             match change.timing {
                 Some(timing) if timing.duration > 0.0 && (change.frames.as_ref().is_some_and(|frames| !frames.keyframes.is_empty()) || animates(from, to, timing.duration)) => {
                     let end = (now + (timing.delay + timing.duration)).next_down().next_down();

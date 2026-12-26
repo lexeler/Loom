@@ -3,6 +3,7 @@
 extern crate loom_physics_ffi as _;
 
 mod border;
+mod clock;
 mod spelling;
 mod svg;
 

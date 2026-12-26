@@ -1,7 +1,4 @@
-private struct Slot: Hashable {
-    let layer: ObjectIdentifier
-    let property: LoomAnimationProperty
-}
+import CLoomBridge
 
 private struct Change {
     let layer: LoomAnimationLayer
@@ -12,75 +9,60 @@ private struct Change {
     let segments: [StrokeKeyframes.Segment]?
     let completion: ((Bool) -> Void)?
 
-    var slot: Slot { Slot(layer: ObjectIdentifier(layer), property: property) }
-
-    var isValid: Bool {
-        guard destination.isFinite else { return false }
-        if let timing, !timing.isPlayable { return false }
-        if let segments, segments.count != keyframes.count + 1 { return false }
-        var last = 0.0
-        for frame in keyframes {
-            guard frame.time > last, frame.time < 1, frame.value.isFinite else { return false }
-            last = frame.time
+    func words(token: UInt64, into input: inout [UInt64], timeline: LoomAnimationTimeline) {
+        let property = [LoomAnimationProperty.positionX, .positionY, .opacity].firstIndex(of: property) ?? 0
+        let frames: UInt64 = keyframes.isEmpty && segments == nil ? 0 : 2
+        input += [layer.timeline === timeline ? layer.place : .max, UInt64(property), destination.bitPattern, token, (timing == nil ? 0 : 1) | frames | (segments == nil ? 0 : 4)]
+        if let timing { timing.append(to: &input) }
+        guard frames != 0 else { return }
+        input.append(UInt64(keyframes.count))
+        for frame in keyframes { input += [frame.time.bitPattern, frame.value.bitPattern] }
+        guard let segments else { return }
+        input.append(UInt64(segments.count))
+        for segment in segments {
+            switch segment {
+            case .hold: input += [0, 0, 0, 0, 0]
+            case .linear: input += [1, 0, 0, 0, 0]
+            case let .eased(e): input += [2, e.x1.bitPattern, e.y1.bitPattern, e.x2.bitPattern, e.y2.bitPattern]
+            }
         }
-        return true
     }
 }
 
-private struct Track {
-    let change: Change
-    let timing: LoomAnimationTiming
-    let start: Double
-    let end: Double
-    let from: Double
-    let to: Double
-
-    func value(at time: Double) -> Double {
-        let value = interpolate(timing.progress(at: time - start))
-        return value.isFinite ? change.property.constrained(value) : from
-    }
-
-    private func interpolate(_ fraction: Double) -> Double {
-        if change.keyframes.isEmpty, change.segments == nil { return from * (1 - fraction) + to * fraction }
-        let frames = change.keyframes
-        var low = 0
-        var high = frames.count
-        while high - low > 8 {
-            let mid = low + (high - low) / 2
-            if fraction <= frames[mid].time {
-                high = mid
-            } else {
-                low = mid + 1
-            }
+private extension LoomAnimationTiming {
+    func append(to input: inout [UInt64]) {
+        var head: UInt64 = hasFiniteParameters ? 1 << 8 : 0
+        var parameters = [0.0, 0, 0, 0]
+        switch kind {
+        case let .timing(name): head |= UInt64(["linear", "easeIn", "easeOut", "easeInOut"].firstIndex(of: name) ?? 4) << 16
+        case let .spring(mass, stiffness, damping, springDuration): (head, parameters) = (head | 1, [mass, stiffness, damping, springDuration])
+        case let .bezier(a, b, c, d): (head, parameters) = (head | 2, [a, b, c, d])
         }
-        while low < high, frames[low].time < fraction { low += 1 }
-        let a = low == 0 ? LoomAnimationKeyframe(time: 0, value: from) : frames[low - 1]
-        let b = low == frames.count ? LoomAnimationKeyframe(time: 1, value: to) : frames[low]
-        let segment = change.segments?[low] ?? .linear
-        let t = segment.progress(at: fraction, start: a.time, end: b.time)
-        return a.value * (1 - t) + b.value * t
+        input += [head] + parameters.map(\.bitPattern) + [duration.bitPattern, delay.bitPattern]
     }
 }
 
 public final class LoomAnimationTimeline {
     public struct Transaction {
         fileprivate var changes: [Change] = []
-        fileprivate var last: [Slot: Int] = [:]
 
         public mutating func set(_ layer: LoomAnimationLayer, _ property: LoomAnimationProperty, to value: Double,
                                  timing: LoomAnimationTiming? = nil, keyframes: [LoomAnimationKeyframe] = [],
                                  segments: [StrokeKeyframes.Segment]? = nil,
                                  completion: ((Bool) -> Void)? = nil) {
-            let change = Change(layer: layer, property: property, destination: value, timing: timing,
-                                keyframes: keyframes, segments: segments, completion: completion)
-            last[change.slot] = changes.count
-            changes.append(change)
+            changes.append(Change(layer: layer, property: property, destination: value, timing: timing,
+                                  keyframes: keyframes, segments: segments, completion: completion))
         }
     }
 
     private let render: ([LoomAnimationUpdate]) -> Void
-    private var time = 0.0
-    private var active: [Track] = []
+    private let handle = loom_clock_timeline_new()
+    private var layers: [LoomAnimationLayer?] = []
+    private var running = 0
+    private var tokens: [UInt64: (Bool) -> Void] = [:]
+    private var lastToken: UInt64 = 0
+    private var reply: [UInt64] = []
+    private var shown: [LoomAnimationUpdate] = []
 
     private enum Delivery {
         case transaction(Transaction, Double)
@@ -94,21 +76,25 @@ public final class LoomAnimationTimeline {
         self.render = render
     }
 
-    public var hasAnimations: Bool { !active.isEmpty }
+    deinit { _ = loom_clock_timeline_free(handle) }
+
+    public var hasAnimations: Bool { running > 0 }
 
     public func makeLayer(_ state: LoomLayerState = .init()) -> LoomAnimationLayer {
-        LoomAnimationLayer(state, timeline: self)
+        let layer = LoomAnimationLayer(state, timeline: self)
+        let made = step([0] + [layer.model.positionX, layer.model.positionY, layer.model.opacity].map(\.bitPattern), changes: 0)
+        layer.place = made.id
+        let index = Int(layer.place & 0xffff_ffff)
+        if index == layers.count { layers.append(layer) } else { layers[index] = layer }
+        return layer
     }
 
     public func remove(_ layer: LoomAnimationLayer) {
         guard layer.timeline === self else { return }
         layer.timeline = nil
-        var cancelled: [(Bool) -> Void] = []
-        active.removeAll { track in
-            guard track.change.layer === layer else { return false }
-            if let callback = track.change.completion { cancelled.append(callback) }
-            return true
-        }
+        let gone = step([1, layer.place], changes: 0)
+        layers[Int(layer.place & 0xffff_ffff)] = nil
+        let cancelled = gone.completions.compactMap { tokens.removeValue(forKey: $0.token) }
         if !cancelled.isEmpty { submit(.cancellation(cancelled)) }
     }
 
@@ -155,61 +141,52 @@ public final class LoomAnimationTimeline {
         delivering = false
     }
 
-    private func applyNow(_ transaction: Transaction, at timestamp: Double) {
-        guard timestamp.isFinite else {
-            for change in transaction.changes { change.completion?(false) }
-            return
+    private func step(_ input: [UInt64], changes: Int) -> (id: UInt64, completions: [(token: UInt64, finished: Bool)]) {
+        let capacity = 5 + 4 * running + 6 * changes
+        if reply.count < capacity { reply = [UInt64](repeating: 0, count: capacity) }
+        guard loom_clock_timeline_step(handle, input, input.count, &reply, capacity) == LOOM_BRIDGE_DONE else {
+            preconditionFailure("the clock refused a call")
         }
-        time = max(time, timestamp)
-        let now = time
-        var updates: [LoomAnimationUpdate] = []
-        var callbacks: [((Bool) -> Void, Bool)] = []
-        func finish(_ change: Change, _ success: Bool) {
-            if let callback = change.completion { callbacks.append((callback, success)) }
-        }
-        func present(_ change: Change, _ value: Double) {
-            guard value != change.layer.presentation[change.property] else { return }
-            change.layer.presentation[change.property] = value
-            updates.append(LoomAnimationUpdate(layer: change.layer, property: change.property, value: value))
-        }
-
-        updates.reserveCapacity(active.count)
-        var starts: [Slot: Double] = [:]
-        active.removeAll { track in
-            let change = track.change
-            let done = now > track.start && now >= track.end
-            let value = done ? track.to : track.value(at: now)
-            if !transaction.changes.isEmpty, let index = transaction.last[change.slot],
-               transaction.changes[index].isValid {
-                starts[change.slot] = value
-                finish(change, done)
-                return true
+        running = Int(reply[3])
+        let updates = Int(reply[0]), models = Int(reply[1])
+        shown.removeAll(keepingCapacity: true)
+        for entry in 0 ..< updates + models {
+            let at = 5 + 2 * entry
+            let layer = layers[Int(reply[at] >> 8)]!
+            let property: LoomAnimationProperty
+            switch reply[at] & 0xff {
+            case 0: property = .positionX
+            case 1: property = .positionY
+            default: property = .opacity
             }
-            present(change, value)
-            if done { finish(change, true) }
-            return done
-        }
-
-        for (index, change) in transaction.changes.enumerated() {
-            guard change.layer.timeline === self, transaction.last[change.slot] == index, change.isValid else {
-                finish(change, false)
-                continue
-            }
-            let from = starts[change.slot] ?? change.layer.presentation[change.property]
-            let to = change.property.constrained(change.destination)
-            change.layer.model[change.property] = to
-            if let timing = change.timing, timing.duration > 0,
-               !change.keyframes.isEmpty || LoomBasicAnimation(from: from, to: to, duration: timing.duration) != nil {
-                let end = (now + (timing.delay + timing.duration)).nextDown.nextDown
-                active.append(Track(change: change, timing: timing, start: now, end: end, from: from, to: to))
-                present(change, from)
+            let value = Double(bitPattern: reply[at + 1])
+            if entry < updates {
+                layer.presentation[property] = value
+                shown.append(LoomAnimationUpdate(layer: layer, property: property, value: value))
             } else {
-                present(change, to)
-                finish(change, true)
+                layer.model[property] = value
             }
         }
+        var done: [(token: UInt64, finished: Bool)] = []
+        for entry in 0 ..< Int(reply[2]) {
+            let at = 5 + 2 * (updates + models + entry)
+            done.append((token: reply[at], finished: reply[at + 1] == 1))
+        }
+        return (reply[4], done)
+    }
 
-        if !updates.isEmpty { render(updates) }
-        for (callback, success) in callbacks { callback(success) }
+    private func applyNow(_ transaction: Transaction, at timestamp: Double) {
+        var input: [UInt64] = [2, timestamp.bitPattern, UInt64(transaction.changes.count)]
+        for change in transaction.changes {
+            var token: UInt64 = 0
+            if let completion = change.completion {
+                lastToken += 1
+                (token, tokens[lastToken]) = (lastToken, completion)
+            }
+            change.words(token: token, into: &input, timeline: self)
+        }
+        let result = step(input, changes: transaction.changes.count)
+        if !shown.isEmpty { render(shown) }
+        for done in result.completions { tokens.removeValue(forKey: done.token)?(done.finished) }
     }
 }

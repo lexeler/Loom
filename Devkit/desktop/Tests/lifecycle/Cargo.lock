@@ -3142,9 +3142,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-animation-clock"
+version = "0.1.0"
+
+[[package]]
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
+ "loom-animation-clock",
  "loom-spelling",
 ]
 
