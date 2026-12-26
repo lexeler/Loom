@@ -1,5 +1,7 @@
 #![deny(unsafe_code)]
 
+extern crate loom_physics_ffi as _;
+
 mod border;
 mod page;
 pub use page::with_page_snapshot;
