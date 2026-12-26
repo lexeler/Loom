@@ -198,8 +198,8 @@ final class NavigationMotionTests: XCTestCase {
 
     func testKeysOfAMainAndAnEmbeddedStack() {
         XCTAssertEqual(NavigationKey.commandBack.rawValue, 33)
-        XCTAssertEqual(NavigationKey.plain(inMainStack: true).map(\.rawValue), [53, 36, 123, 124])
-        XCTAssertEqual(NavigationKey.plain(inMainStack: false).map(\.rawValue), [53])
+        XCTAssertEqual(NavigationKey.plain(inMainStack: true).map(\.rawValue), [53, 36, 123, 124, LoomKeyNames.pointerBack])
+        XCTAssertEqual(NavigationKey.plain(inMainStack: false).map(\.rawValue), [53, LoomKeyNames.pointerBack])
         XCTAssertEqual(NavigationKey.escape.priority(inMainStack: true, own: .low), .medium)
         XCTAssertEqual(NavigationKey.escape.priority(inMainStack: false, own: .low), .low)
         XCTAssertEqual(NavigationKey.submit.priority(inMainStack: true, own: .low), .low)

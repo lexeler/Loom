@@ -47,7 +47,7 @@ final class Documents {
     var reader: OpenedDocument? { layers.last(where: \.hasKeys) ?? layers.first }
     var menu: DocumentMenu? { Desktop.window(of: stage.screen).menu }
     var showsMenu: Bool { stage.screen.showsMenu || menu?.isShown == true }
-    private var popover: DocumentPopover? { layers.last as? DocumentPopover }
+    var popover: DocumentPopover? { layers.last as? DocumentPopover }
 
     private static func kind(of document: Screen) -> Kind {
         switch document.meta("presentation")?.asString {

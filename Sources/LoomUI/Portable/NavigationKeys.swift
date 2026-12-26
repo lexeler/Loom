@@ -3,10 +3,10 @@
 import LoomCore
 
 enum NavigationKey: UInt16 {
-    case commandBack = 33, submit = 36, escape = 53, back = 123, next = 124
+    case commandBack = 33, submit = 36, escape = 53, back = 123, next = 124, pointerBack = 65533
 
     static func plain(inMainStack main: Bool) -> [NavigationKey] {
-        main ? [.escape, .submit, .back, .next] : [.escape]
+        (main ? [.escape, .submit, .back, .next] : [.escape]) + [.pointerBack]
     }
 
     func priority(inMainStack main: Bool, own: HandlerPriority) -> HandlerPriority {

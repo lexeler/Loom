@@ -57,7 +57,6 @@ extension DesktopStage {
     func show() {
         Desktop.stage = self
         Desktop.screen = screen
-        Desktop.back = { [weak self] in self?.takesKey("escape", modifiers: 0) ?? false }
     }
 }
 
@@ -191,7 +190,7 @@ public final class LoomHostPictures {
 
     private static func restore(_ before: Before) {
         Desktop.main.documents?.end()
-        (Desktop.main.documents, Desktop.screen, Desktop.back, Desktop.stage) = (nil, nil, nil, nil)
+        (Desktop.main.documents, Desktop.screen, Desktop.stage) = (nil, nil, nil)
         LoomView.makeSurface = nil
         LoomHostMotion.onNeedsFrame = nil
         RenderWindows.current = before.renderWindow

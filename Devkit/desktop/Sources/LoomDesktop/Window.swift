@@ -138,9 +138,26 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     LeftTimers.stop()
 }
 
+private var pressedButtons = Set<UInt32>()
+
+func goBack() {
+    guard pressedButtons.isEmpty, PointerLock.active == nil, Desktop.screen?.isComposingText != true, let stage = Desktop.stage, !stage.isComposingText else { return }
+    if stage.showsMenu || Desktop.documents?.popover != nil {
+        key(0, UInt32(Screen.editKeys.firstIndex(of: "escape") ?? 0), 0)
+    } else {
+        _ = stage.goBack()
+    }
+}
+
 func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
     defer { RunLoopAlarm.follow() }
+    if kind == 1 || kind == 2, button > 2 {
+        if kind == 1, button == 3 { goBack() }
+        return
+    }
+    if kind == 1 { pressedButtons.insert(button) } else if kind == 2 { pressedButtons.remove(button) }
     if kind == 4 {
+        pressedButtons = []
         Desktop.stage?.settlePress()
         Desktop.screen?.settlePress()
         return
@@ -229,12 +246,11 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         }
         let windowFirst = modifiers & 14 != 0 || isTyping || name == "escape" || Int(code) >= Screen.editKeys.count
         if windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+        if name == "[" && modifiers & 28 == 16 || name == "left" && modifiers & 30 == 4 && !isTyping && Desktop.screen?.editing != true { return goBack() }
         if Int(code) >= Screen.editKeys.count { return }
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }
-            if name == "escape" {
-                if Desktop.stage == nil, Desktop.back?() == true { return }
-            } else if !windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+            if name != "escape", !windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
             if name == "enter", Desktop.documents?.reader?.takesReturn() == true { return }
         }
         Desktop.screen?.key(name, modifiers: modifiers)

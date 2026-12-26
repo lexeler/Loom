@@ -24,7 +24,7 @@ extension Desktop {
     static func endDocuments() {
         window.documents?.end()
         LoomView.setInterfaceRightToLeft(false)
-        (window.documents, screen, back, window.stage) = (nil, nil, nil, nil)
+        (window.documents, screen, window.stage) = (nil, nil, nil)
     }
 
     static func leaveStage() {

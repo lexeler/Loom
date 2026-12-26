@@ -22,7 +22,6 @@ final class HostWindow: LoomRenderWindow {
     var isBorderless = false
     private var fling = LoomScrollFling()
     private var flung = CGPoint.zero
-    var back: (() -> Bool)?
     var stage: DesktopStage? { didSet { withExtendedLifetime(oldValue) {} } }
     var announcements = Announcements()
     var size = CGSize.zero
@@ -122,7 +121,7 @@ final class HostWindow: LoomRenderWindow {
         flights?.end()
         documents?.end()
         documents = nil
-        (screen, back, stage, RenderWindows.parts[id]) = (nil, nil, nil, nil)
+        (screen, stage, RenderWindows.parts[id]) = (nil, nil, nil)
         Desktop.leaves(self)
     }
 }
@@ -141,10 +140,6 @@ extension Desktop {
     static var screen: Screen? {
         get { window.screen }
         set { window.screen = newValue }
-    }
-    static var back: (() -> Bool)? {
-        get { window.back }
-        set { window.back = newValue }
     }
     static var stage: DesktopStage? {
         get { window.stage }

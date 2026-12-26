@@ -40,7 +40,7 @@ final class WebPaneTests: XCTestCase {
         DesktopStage.install()
         let window = Window(size: CGSize(width: 300, height: 200)), pane = WebPane(), page = HostWebPage([:], pane: pane, client: Client()), stage = try DesktopStage(window, title: "")
         stage.show()
-        defer { (Desktop.stage, Desktop.screen, Desktop.back) = (nil, nil, nil) }
+        defer { Desktop.endDocuments() }
         window.root.addSubview(pane)
         window.mouseLocationOutsideOfEventStream = CGPoint(x: 90, y: 55)
         var answers: [Int?] = []

@@ -210,16 +210,10 @@ final class HeldKeysTests: ScreenTestCase {
     }
 
     func testEscapeLeavesAPlatformerUnlessTheDocumentTakesIt() throws {
-        for (handler, closes) in [("", true), (Self.report, false)] {
+        for (handler, takes) in [("", false), (Self.report, true)] {
             _ = try open(handler + Self.platformer)
-            var closed = false
-            Desktop.back = {
-                closed = true
-                return true
-            }
             try down("escape")
-            XCTAssertEqual(closed, closes)
-            XCTAssertEqual(taken(), closes ? [] : ["key escape true"])
+            XCTAssertEqual(taken(), takes ? ["key escape true"] : [])
         }
     }
 

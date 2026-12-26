@@ -1871,6 +1871,14 @@ public final class DesktopStage: LoomWindowSystem {
         return window.send(event)
     }
 
+    public var showsMenu: Bool { screen.showsMenu || LoomMenuPresenter.isShown }
+
+    public func goBack() -> Bool {
+        let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
+        event.keyCode = LoomKeyNames.pointerBack
+        return window.send(event)
+    }
+
     private func key(_ kind: LoomEventKind, _ name: String, modifiers: UInt32) -> Input? {
         guard let code = LoomKeyNames.code(of: name) ?? (name.count == 1 && name.first?.isWhitespace == false ? LoomKeyNames.otherLetter : nil) else { return nil }
         let event = Input(kind, in: window, at: window.mouseLocationOutsideOfEventStream)

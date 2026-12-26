@@ -1357,6 +1357,59 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(heard, 1)
     }
 
+    private func openSecond() throws {
+        if navigation == nil { _ = try startList() }
+        let p = try XCTUnwrap(Desktop.holder(of: "second")).tapPoint("second")
+        for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), 0, 1, 0) }
+        settle()
+        XCTAssertEqual(navigation.controller.barTitle, "second")
+    }
+
+    private func pressMouse(_ button: UInt32, at p: CGPoint = CGPoint(x: 5, y: 5)) {
+        for kind: UInt32 in 1...2 { mouse(kind, Float(p.x), Float(p.y), button, 1, 0) }
+        settle()
+    }
+
+    func testTheBackButtonOfTheMouseGoesBackOnPressAndNoNavigationButtonIsAClick() throws {
+        _ = try startList()
+        let row = try XCTUnwrap(Desktop.holder(of: "second")).tapPoint("second")
+        for button: UInt32 in 3...4 { pressMouse(button, at: row) }
+        XCTAssertEqual(navigation.controller.barTitle, "Chats")
+        try openSecond()
+        pressMouse(4)
+        mouse(1, 300, 300, 0, 1, 0)
+        pressMouse(3)
+        mouse(2, 300, 300, 0, 1, 0)
+        XCTAssertEqual(navigation.controller.barTitle, "second", "forward does nothing, back waits for the held button")
+        mouse(1, 5, 5, 3, 1, 0)
+        settle()
+        XCTAssertEqual(navigation.controller.barTitle, "Chats")
+    }
+
+    func testCtrlBracketAndAltLeftGoBack() throws {
+        for (name, modifiers) in [("[", UInt32(18)), ("left", 4)] {
+            try openSecond()
+            try press(name, modifiers)
+            settle()
+            XCTAssertEqual(navigation.controller.barTitle, "Chats", name)
+        }
+    }
+
+    func testAltLeftStaysWithAFieldAndTheBackButtonClosesItsMenuFirst() throws {
+        _ = try startList()
+        let page = Page("Field", try LoomCompiler.compile("VStack { TextField(\"Name\").id(\"name\").frame(width: 200, height: 40) }"), context(.standard))
+        navigation.push(page)
+        settle()
+        let screen = try XCTUnwrap(page.document.surface as? Screen), p = try screen.tapPoint("name")
+        XCTAssertTrue(screen.focus(on: "name"))
+        try press("left", 4)
+        for kind: UInt32 in 1...2 { mouse(kind, Float(p.x), Float(p.y), 1, 1, 0) }
+        XCTAssertTrue(stage.screen.showsMenu)
+        pressMouse(3)
+        XCTAssertFalse(stage.screen.showsMenu)
+        XCTAssertEqual(navigation.controller.barTitle, "Field")
+    }
+
     func testEscapeCancelsADragBeforeTheHostedPageGoesBack() throws {
         let root = try startList()
         let source = """
@@ -6917,7 +6970,7 @@ final class DesktopStageTests: XCTestCase {
         let info = try XCTUnwrap(navigation.controller as? Page)
         settle()
         XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === info.document.surface })
-        Desktop.back.map { _ = $0() }
+        try press("escape")
         settle()
         XCTAssertTrue(navigation.controller === settings)
         XCTAssertEqual(info.events, ["shown", "hidden"])

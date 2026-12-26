@@ -124,8 +124,7 @@ final class InterfaceScaleTests: DesktopTextTestCase {
         DesktopStage.install()
         defer {
             LoomWindowScale.shared.setPercent(100)
-            Desktop.main.documents?.end()
-            (Desktop.main.documents, Desktop.screen, Desktop.back, Desktop.stage) = (nil, nil, nil, nil)
+            Desktop.endDocuments()
         }
         for (percent, width) in [(100, 600.0), (150, 400)] {
             let file = temporaryFile(".png")

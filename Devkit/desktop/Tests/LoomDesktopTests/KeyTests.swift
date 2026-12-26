@@ -7,7 +7,7 @@ import XCTest
 final class KeyTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
 
-    override func tearDown() { (Desktop.screen, Desktop.back) = (nil, nil) }
+    override func tearDown() { Desktop.screen = nil }
 
     private func show(_ screen: Screen) -> Screen {
         screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
@@ -300,9 +300,7 @@ final class KeyTests: ScreenTestCase {
         on key(name) { if name == "escape" && open { open = false; emit("closed") } else { ui.pass() } }
         Rect().frame(width: 200, height: 100)
         """)
-        Desktop.back = { self.events.append("back"); return true }
         XCTAssertEqual(try press("escape"), ["closed"])
-        XCTAssertEqual(try press("escape"), ["back"])
     }
 
     func testAFocusedFieldKeepsItsKeys() throws {
