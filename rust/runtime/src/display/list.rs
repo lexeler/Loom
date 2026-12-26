@@ -177,7 +177,7 @@ impl PageLayout {
     }
 
     fn show_element(
-        &mut self,
+        &self,
         e: u32,
         clip: Frame,
         above: Ink,
@@ -186,7 +186,7 @@ impl PageLayout {
         into: &mut Display,
     ) {
         let node = self.layout.tree.n(e);
-        let (kind, mut frame) = (node.kind, node.frame);
+        let (kind, own, mut frame) = (node.kind, node.frame, node.frame);
         if self.layout.tree.style(e).has(flag::HIDDEN) {
             return;
         }
@@ -198,10 +198,11 @@ impl PageLayout {
             frame.x += by[0];
             frame.y += by[1];
         }
-        let paint = self.paints[e as usize];
+        let paint = &self.paints[e as usize];
         let foreground = paint.foreground.or(above);
         let transparent = kind.transparent();
-        if !transparent && !empty(frame) && !empty(crossing(frame, clip)) {
+        let cross = crossing(frame, clip);
+        if !transparent && !empty(frame) && !empty(cross) {
             into.layers.push(DisplayLayer {
                 element: e,
                 instance: self.instance_of(e),
@@ -210,10 +211,14 @@ impl PageLayout {
                 opacity: paint.opacity,
                 ops: into.ops.len() as u32,
             });
-            self.draw(e, kind, &paint, frame, foreground, grid, &mut into.ops);
+            self.draw(e, kind, paint, frame, foreground, grid, &mut into.ops);
         }
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
-        let next = if paint.clips || scrolls { crossing(clip, frame) } else { clip };
+        let children = self.layout.tree.children(e);
+        if children.is_empty() {
+            return;
+        }
+        let next = if paint.clips || scrolls { cross } else { clip };
         if empty(next) {
             return;
         }
@@ -223,24 +228,27 @@ impl PageLayout {
             _ => None,
         };
         if !transparent {
-            let own = self.layout.tree.n(e).frame;
             let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
             into.above.push([own.x - offset.x, own.y - offset.y]);
         }
-        let first = into.order.len();
-        for &child in self.layout.tree.children(e) {
-            into.order.push((self.paints[child as usize].depth, child));
-        }
-        if into.order[first..].iter().any(|c| c.0 != 0.0) {
+        if children.iter().any(|&child| self.paints[child as usize].depth != 0.0) {
+            let first = into.order.len();
+            into.order.extend(children.iter().map(|&child| (self.paints[child as usize].depth, child)));
             into.order[first..].sort_by(|a, b| a.0.total_cmp(&b.0));
-        }
-        for at in first..into.order.len() {
-            let child = into.order[at].1;
-            if chosen.is_none_or(|chosen| self.holds(child, chosen)) {
-                self.show_element(child, next, foreground, chosen, grid, into);
+            for at in first..into.order.len() {
+                let child = into.order[at].1;
+                if chosen.is_none_or(|chosen| self.holds(child, chosen)) {
+                    self.show_element(child, next, foreground, chosen, grid, into);
+                }
+            }
+            into.order.truncate(first);
+        } else {
+            for &child in children {
+                if chosen.is_none_or(|chosen| self.holds(child, chosen)) {
+                    self.show_element(child, next, foreground, chosen, grid, into);
+                }
             }
         }
-        into.order.truncate(first);
         if !transparent {
             into.above.pop();
         }
