@@ -11,3 +11,4 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 loom-physics-ffi = { path = "../physics-ffi" }
 loom-spelling = { path = "../spelling" }
+loom-svg = { path = "../svg" }

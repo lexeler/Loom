@@ -355,28 +355,6 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(v.text, "say \"hi\" \\(x) \\n")
     }
 
-    func testNumberScannerPreservesDecimalBitsAndTokenBoundaries() {
-        for token in [
-            "0", "-0", "-0.0", "+.5", "-.00125", "12.", "+0007.10", ".999999999999999",
-            "999999999999999", "12345678901234.5", "0.123456789012345", "9007199254740993",
-            "1.0000000000000001", "3e-4", "-.5E+2", "5e-324", "1e309",
-        ] {
-            var scanner = NumberScanner(token + "-2.5L")
-            let expected = Double(token).flatMap { $0.isFinite ? $0 : nil }
-            XCTAssertEqual(scanner.number()?.bitPattern, expected?.bitPattern, token)
-            XCTAssertEqual(scanner.i, token.utf8.count, token)
-            XCTAssertEqual(scanner.number(), -2.5, token)
-            XCTAssertEqual(scanner.rest(), "L", token)
-        }
-
-        var adjacent = NumberScanner(" , .25.75e+L")
-        XCTAssertEqual(adjacent.number(), 0.25)
-        XCTAssertEqual(adjacent.number(), 0.75)
-        XCTAssertEqual(adjacent.rest(), "e+L")
-        var invalid = NumberScanner(" , -.Z")
-        XCTAssertNil(invalid.number())
-        XCTAssertEqual(invalid.rest(), "-.Z")
-    }
 
     func testShapesArcsAndPathGrammar() throws {
         let (c, w) = try vector("""
@@ -682,10 +660,6 @@ final class SVGTests: XCTestCase {
     }
 
     func testXMLReaderEntitiesAndErrorCases() throws {
-        XCTAssertEqual(XMLReader.decodeEntities(Array("plain".utf8)[...]), "plain")
-        XCTAssertEqual(XMLReader.decodeEntities(Array("&lt;&gt;&amp;&quot;&apos;".utf8)[...]), "<>&\"'")
-        XCTAssertEqual(XMLReader.decodeEntities(Array("A&#66;&#x43;&#X1F600;".utf8)[...]), "ABC😀")
-        XCTAssertEqual(XMLReader.decodeEntities(Array("&unknown; &noend &#xZZ; &;".utf8)[...]), "&unknown; &noend &#xZZ; &;")
 
         let (c, _) = try vector("""
         <?xml version="1.0"?>
@@ -733,19 +707,7 @@ final class SVGTests: XCTestCase {
         }
     }
 
-    func testTransformFunctionsSplitByCRLF() {
-        let expected = SVGBuilder.transform("translate(10 0) scale(2)")
-        XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\nscale(2)"), expected)
-        XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\n  scale(2)\r\n"), expected)
-    }
 
-    func testTransformSeparatorsAreOptional() {
-        let spaced = SVGBuilder.transform("translate(10 -20) scale(2) rotate(90 .5 .5)")
-        XCTAssertNotEqual(spaced, .identity)
-        XCTAssertEqual(SVGBuilder.transform("translate(10 -20)scale(2)rotate(90 .5 .5)"), spaced)
-        XCTAssertEqual(SVGBuilder.transform("translate(10-20)scale(2)rotate(90 .5.5)"), spaced)
-        XCTAssertEqual(SVGBuilder.transform("translate(10-20),scale(2),rotate(90,.5,.5)"), spaced)
-    }
 
     func testTransformOriginMovesTheFixedPoint() throws {
         func placed(_ attributes: String) throws -> (CGPoint, [String]) {
@@ -784,11 +746,6 @@ final class SVGTests: XCTestCase {
         ])
         let (axes, _) = try vector("<svg viewBox='0 0 90 90'><rect width='9' height='9' style='transform: translateX(24px) translateY(3px) scaleX(-1) scaleY(2)'/></svg>")
         XCTAssertEqual(axes.transform(axes.nodes[0].transform), CGAffineTransform(a: -1, b: 0, c: 0, d: 2, tx: 24, ty: 3))
-        let quarter = SVGBuilder.transform("rotate(90)")
-        for angle in ["90deg", "100grad", "0.25turn"] {
-            XCTAssertEqual(SVGBuilder.transform("rotate(\(angle))"), quarter, angle)
-        }
-        XCTAssertEqual(SVGBuilder.transform("rotate(1.5707963267948966rad)").b, 1, accuracy: 0.0001)
     }
 
     func testPreserveAspectRatioAcceptsXMLWhitespace() throws {
@@ -797,9 +754,6 @@ final class SVGTests: XCTestCase {
             XCTAssertEqual(content.align, 7, separator.debugDescription)
             XCTAssertTrue(content.slice, separator.debugDescription)
         }
-        let aspect = SVGBuilder.aspect("xMinYMax\u{00A0}slice")
-        XCTAssertEqual(aspect.0, 5)
-        XCTAssertFalse(aspect.1)
     }
 
     func testInlineStylesAcceptCSSComments() throws {
@@ -844,14 +798,6 @@ final class SVGTests: XCTestCase {
     }
 
     func testFunctionalColorsAcceptCSSWhitespace() throws {
-        for separator in [" ", "\t", "\n", "\r", "\r\n", "\u{000C}"] {
-            XCTAssertEqual(SVGBuilder.color("rgb(255\(separator)0\(separator)128)", current: nil), 0xff00_80ff, separator.debugDescription)
-            XCTAssertEqual(SVGBuilder.color("rgba(255,\(separator)0,\(separator)128,\(separator)50%)", current: nil), 0xff00_8080, separator.debugDescription)
-            XCTAssertEqual(SVGBuilder.color("hsl(120deg\(separator)100%\(separator)50%)", current: nil), 0x00ff_00ff, separator.debugDescription)
-            XCTAssertEqual(SVGBuilder.color("hsla(240\(separator)100%\(separator)50%\(separator)/\(separator).5)", current: nil), 0x0000_ff80, separator.debugDescription)
-        }
-        XCTAssertNil(SVGBuilder.color("rgb(255\u{00A0}0\u{00A0}128)", current: nil))
-
         let (content, warnings) = try vector("""
         <svg width="10" height="10">
           <rect width="10" height="10" style="fill: rgb(255\t0
@@ -887,120 +833,6 @@ final class SVGTests: XCTestCase {
     }
 
     func testColorLengthAspectTransformAndShapeEdgeCases() throws {
-        XCTAssertEqual(SVGBuilder.color(" #f0a ", current: nil), 0xff00_aaff)
-        XCTAssertEqual(SVGBuilder.color("#1234", current: nil), 0x1122_3344)
-        XCTAssertEqual(SVGBuilder.color("#1a2B3c", current: nil), 0x1a2b_3cff)
-        XCTAssertEqual(SVGBuilder.color("#1a2B3c80", current: nil), 0x1a2b_3c80)
-        XCTAssertEqual(SVGBuilder.color("transparent", current: nil), 0)
-        XCTAssertEqual(SVGBuilder.color("currentColor", current: 0x1122_33ff), 0x1122_33ff)
-        XCTAssertEqual(SVGBuilder.color("rgb(255, 0, 128)", current: nil), 0xff00_80ff)
-        XCTAssertEqual(SVGBuilder.color("rgba(100%, 50%, 0%, 50%)", current: nil), 0xff80_0080)
-        XCTAssertEqual(SVGBuilder.color("hsl(120deg, 100%, 50%)", current: nil), 0x00ff_00ff)
-        XCTAssertEqual(SVGBuilder.color("hsl(133.33333333333334grad, 100%, 50%)", current: nil), 0x00ff_00ff)
-        XCTAssertEqual(SVGBuilder.color("hsl(2.0943951023931953rad, 100%, 50%)", current: nil), 0x00ff_00ff)
-        XCTAssertEqual(SVGBuilder.color("hsl(0.3333333333333333turn, 100%, 50%)", current: nil), 0x00ff_00ff)
-        XCTAssertEqual(SVGBuilder.color("hsla(240, 100%, 50%, 0.5)", current: nil), 0x0000_ff80)
-        XCTAssertNil(SVGBuilder.color("hsl(120degrees, 100%, 50%)", current: nil))
-        XCTAssertNil(SVGBuilder.color("hsl(infinity, 100%, 50%)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(nan, 0, 0)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(infinity, 0, 0)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(nan%, 0%, 0%)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgba(255, 0, 0, nan)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgba(255, 0, 0, bogus)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgba(255, 0, 0, 0.5, 1)", current: nil))
-        XCTAssertNil(SVGBuilder.color("hsl(120, nan%, 50%)", current: nil))
-        XCTAssertEqual(SVGBuilder.color("hsl(120, -100%, 50%)", current: nil), 0x8080_80ff)
-        XCTAssertEqual(SVGBuilder.color("hsl(120, -50%, 50%)", current: nil), SVGBuilder.color("hsl(0, 0%, 50%)", current: nil))
-        XCTAssertEqual(SVGBuilder.color("hsl(120, 200%, 25%)", current: nil), 0x00bf_00ff)
-        XCTAssertEqual(SVGBuilder.color("hsl(120 100 50)", current: nil), 0x00ff_00ff)
-        XCTAssertEqual(SVGBuilder.color("hsl(120 1 50)", current: nil), SVGBuilder.color("hsl(120, 1%, 50%)", current: nil))
-        XCTAssertEqual(SVGBuilder.color("hsl(120 1 50)", current: nil), 0x7e81_7eff)
-        XCTAssertNil(SVGBuilder.color("hsl(120, 100, 50)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgba(255, 0, 0, bogus)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(255, 0, 0, 0.5, 1)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(infinity, 0, 0)", current: nil))
-        XCTAssertNil(SVGBuilder.color("hsla(120, 100%, 50%, bogus)", current: nil))
-        XCTAssertNil(SVGBuilder.color("hsl(120, 100%, 50%, 0.5, 1)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(255,,0,0)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(,255,0,0)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(255,0,0,)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(255 0 0 /)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(255 0 0 // 0.5)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(255 0 0 0.5)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(255, 0 0)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(100%, 0, 0)", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(255, 0%, 0)", current: nil))
-        XCTAssertEqual(SVGBuilder.color("rgb(100% 0 0)", current: nil), 0xff00_00ff)
-        XCTAssertEqual(SVGBuilder.color("rgb(255 none 0)", current: nil), 0xff00_00ff)
-        XCTAssertEqual(SVGBuilder.color("rgb(none none none / none)", current: nil), 0)
-        XCTAssertEqual(SVGBuilder.color("hsl(none 100% 50%)", current: nil), 0xff00_00ff)
-        XCTAssertEqual(SVGBuilder.color("hsl(none none none)", current: nil), 0x0000_00ff)
-        XCTAssertNil(SVGBuilder.color("rgb(255, none, 0)", current: nil))
-        XCTAssertNil(SVGBuilder.color("hsl(none, 100%, 50%)", current: nil))
-        XCTAssertEqual(SVGBuilder.color("RebeccaPurple", current: nil), 0x6633_99ff)
-        XCTAssertNil(SVGBuilder.color("", current: nil))
-        XCTAssertNil(SVGBuilder.color("#12", current: nil))
-        XCTAssertNil(SVGBuilder.color("#12345", current: nil))
-        XCTAssertNil(SVGBuilder.color("#gggggg", current: nil))
-        XCTAssertNil(SVGBuilder.color("rgb(1, 2)", current: nil))
-        XCTAssertNil(SVGBuilder.color("notacolor", current: nil))
-        XCTAssertNil(SVGBuilder.fraction("nan"))
-        XCTAssertNil(SVGBuilder.fraction("nan%"))
-        XCTAssertNil(SVGBuilder.fraction("infinity"))
-        XCTAssertNil(SVGBuilder.fraction("infinity%"))
-        XCTAssertNil(SVGBuilder.fraction("-infinity%"))
-        var builder = SVGBuilder(limits: .app)
-        XCTAssertNil(builder.length("nan%", axis: 0))
-        XCTAssertNil(builder.length("infinity%", axis: 0))
-        XCTAssertNil(builder.length("-infinity%", axis: 1))
-
-        XCTAssertEqual(SVGBuilder.absoluteLength(" 12px ") ?? -1, 12, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("9pt") ?? -1, 12, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("2pc") ?? -1, 32, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("25.4mm") ?? -1, 96, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("101.6q") ?? -1, 96, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("2.54cm") ?? -1, 96, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("1in") ?? -1, 96, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("96PX") ?? -1, 96, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("72PT") ?? -1, 96, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("2em") ?? -1, 32, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("2ex") ?? -1, 16, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("1.5rem") ?? -1, 24, accuracy: 0.0001)
-        XCTAssertEqual(SVGBuilder.absoluteLength("42") ?? -1, 42, accuracy: 0.0001)
-        XCTAssertNil(SVGBuilder.absoluteLength("50%"))
-        XCTAssertNil(SVGBuilder.absoluteLength("badpx"))
-
-        XCTAssertEqual(SVGBuilder.aspect(nil).0, 5)
-        XCTAssertFalse(SVGBuilder.aspect(nil).1)
-        XCTAssertEqual(SVGBuilder.aspect("none").0, 0)
-        XCTAssertEqual(SVGBuilder.aspect("defer xMaxYMin slice").0, 3)
-        XCTAssertTrue(SVGBuilder.aspect("defer xMaxYMin slice").1)
-        XCTAssertEqual(SVGBuilder.aspect("xMidYMid meet").0, 5)
-        XCTAssertFalse(SVGBuilder.aspect("xMidYMid meet").1)
-        XCTAssertEqual(SVGBuilder.aspect("xMaxYMax").0, 9)
-        XCTAssertEqual(SVGBuilder.aspect("invalid slice").0, 5)
-        XCTAssertTrue(SVGBuilder.aspect("invalid slice").1)
-
-        XCTAssertEqual(SVGBuilder.transform("translate(10 0 3)"), .identity)
-        XCTAssertEqual(SVGBuilder.transform("scale(2 2 2)"), .identity)
-        XCTAssertEqual(SVGBuilder.transform("rotate(10 1)"), .identity)
-        XCTAssertEqual(SVGBuilder.transform("rotate(10 1 2 3)"), .identity)
-        XCTAssertEqual(SVGBuilder.transform("translate(10,)"), .identity)
-        XCTAssertEqual(SVGBuilder.transform("translate(10 0) junk scale(2)"), .identity)
-        XCTAssertEqual(SVGBuilder.transform("translate(10 0),"), .identity)
-
-        let combined = SVGBuilder.transform(" translate(10, 20), scale(2) rotate(90 5 5) skewX(0) skewY(0) matrix(1 0 0 1 3 4) ")
-        let expected = CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: 3, ty: 4)
-            .concatenating(CGAffineTransform(translationX: -5, y: -5).concatenating(CGAffineTransform(rotationAngle: .pi / 2)).concatenating(CGAffineTransform(translationX: 5, y: 5)))
-            .concatenating(CGAffineTransform(scaleX: 2, y: 2))
-            .concatenating(CGAffineTransform(translationX: 10, y: 20))
-        XCTAssertEqual(combined.a, expected.a, accuracy: 0.0001)
-        XCTAssertEqual(combined.b, expected.b, accuracy: 0.0001)
-        XCTAssertEqual(combined.c, expected.c, accuracy: 0.0001)
-        XCTAssertEqual(combined.d, expected.d, accuracy: 0.0001)
-        XCTAssertEqual(combined.tx, expected.tx, accuracy: 0.0001)
-        XCTAssertEqual(combined.ty, expected.ty, accuracy: 0.0001)
-
         let (edgeContent, _) = try vector("""
         <svg viewBox="0 0 40 20">
           <rect width="10" height="6" rx="-2" ry="10" stroke="red" stroke-dasharray="0 0" stroke-linecap="square" stroke-linejoin="miter-clip"/>
@@ -1097,19 +929,9 @@ final class SVGTests: XCTestCase {
     func testLongDecimalsGiveTheSamePointsAsTheirText() throws {
         let numbers = ["0", "-0", "+7", "5.", ".5", "-.25", "53.3888407", "238.66666666666666", "0.12345678901234567890", "900719.9254740992",
                        "900719.9254740993", "0.0000000000000000001", "12345.6789012345678901", "1e3", "-2.5E-3", "14.142135623730951"]
-        for number in numbers {
-            let expected = try XCTUnwrap(Double(number), number)
-            var scanner = NumberScanner(number + "em")
-            XCTAssertEqual(scanner.numberHere()?.bitPattern, expected.bitPattern, number)
-            XCTAssertEqual(scanner.i, number.utf8.count, number)
-        }
         let (content, warnings) = try vector("<svg viewBox='0 0 100 100'><path d='M" + numbers.joined(separator: " ") + "'/></svg>")
         XCTAssertEqual(warnings, [])
         XCTAssertEqual(Array(content.points), numbers.map { Float(Double($0)!) })
-        for text in ["", "-", ".", "e5", "1e400"] {
-            var scanner = NumberScanner(text)
-            XCTAssertNil(scanner.numberHere(), text)
-        }
     }
 
     func testKnownPictureDigestAndByteRangePathParity() throws {

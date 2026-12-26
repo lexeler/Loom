@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
 
-use crate::{DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, find, free, read, spelling};
+use crate::{DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, find, free, read, spelling, svg};
 use std::{
     mem::forget,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -116,6 +116,20 @@ extern "C" fn loom_bridge_free(id: u64) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn loom_spelling_words(text: *const u16, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || lend(text, length, spelling::words))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_svg_compile(
+    source: *const u8,
+    length: usize,
+    limits: *const u64,
+    count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(source, length, |source| {
+            lend(limits, count, |limits| svg::compile(source, limits))
+        })
+    })
 }
 
 #[cfg(test)]

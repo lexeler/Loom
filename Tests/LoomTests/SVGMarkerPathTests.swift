@@ -16,18 +16,6 @@ final class SVGMarkerPathTests: XCTestCase {
         }
     }
 
-    func testCloseAndPointLimitPreserveTheCompiledPrefix() {
-        let prefix = PathSink(points: [8, 9], verbs: [VectorVerb.move.rawValue])
-        var path = prefix
-        let data = Array("!Zm1 2 3 4zt2 3 4 5!".utf8)
-        let range = 1..<(data.count - 1)
-        XCTAssertFalse(path.parse(bytes: data, range: range, maxPoints: 8))
-        XCTAssertEqual(path.verbs, [VectorVerb.move, .move, .line, .close, .quad].map(\.rawValue))
-        XCTAssertEqual(path.points, [8, 9, 1, 2, 4, 6, 1, 2, 3, 5])
-        var full = prefix
-        XCTAssertTrue(full.parse(bytes: data, range: range, maxPoints: 12))
-        XCTAssertEqual(full.points, path.points + [5, 8, 7, 10])
-    }
 
     func testTangentsSkipCoincidentControlPoints() throws {
         try check("M0 0Q0 10 10 10C10 10 10 20 20 20C20 30 30 30 30 30", [

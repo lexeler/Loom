@@ -4,6 +4,7 @@ extern crate loom_physics_ffi as _;
 
 mod border;
 mod spelling;
+mod svg;
 
 use std::{
     any::Any,

@@ -31,6 +31,7 @@ version = "0.1.0"
 dependencies = [
  "loom-physics-ffi",
  "loom-spelling",
+ "loom-svg",
 ]
 
 [[package]]
