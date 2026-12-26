@@ -1,4 +1,7 @@
-use crate::{Cel, Document, Layer, Result, blend::over};
+use crate::{
+    Cel, Document, Layer, Result,
+    blend::{blend_row, lay, over_with},
+};
 
 #[derive(Default)]
 struct Node {
@@ -70,64 +73,111 @@ struct Compositor<'a> {
     layers: Vec<Vec<Draw<'a>>>,
     active: Vec<bool>,
 }
+struct Area {
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+    opacity: f32,
+}
+
 impl<'a> Compositor<'a> {
     fn draw(&self, draw: Draw<'_>, layer: &Layer<'_>, mode: u16, canvas: &mut [u32]) {
         let Draw { cel, source } = draw;
         let ox = i32::from(cel.x);
         let oy = i32::from(cel.y);
-        let left = (-ox).max(0);
-        let right = (self.doc.width as i32 - ox).min(source.width as i32);
-        let top = (-oy).max(0);
-        let bottom = (self.doc.height as i32 - oy).min(source.height as i32);
-        if left >= right || top >= bottom {
+        let area = Area {
+            left: (-ox).max(0),
+            right: (self.doc.width as i32 - ox).min(source.width as i32),
+            top: (-oy).max(0),
+            bottom: (self.doc.height as i32 - oy).min(source.height as i32),
+            opacity: cel.opacity as f32 / 255.0 * layer.opacity as f32 / 255.0,
+        };
+        if area.left >= area.right || area.top >= area.bottom {
             return;
         }
-        let opacity = cel.opacity as f32 / 255.0 * layer.opacity as f32 / 255.0;
+        match mode {
+            0 => self.paint::<0>(draw, layer, &area, canvas),
+            1 => self.paint::<1>(draw, layer, &area, canvas),
+            2 => self.paint::<2>(draw, layer, &area, canvas),
+            3 => self.paint::<3>(draw, layer, &area, canvas),
+            4 => self.paint::<4>(draw, layer, &area, canvas),
+            5 => self.paint::<5>(draw, layer, &area, canvas),
+            6 => self.paint::<6>(draw, layer, &area, canvas),
+            7 => self.paint::<7>(draw, layer, &area, canvas),
+            8 => self.paint::<8>(draw, layer, &area, canvas),
+            9 => self.paint::<9>(draw, layer, &area, canvas),
+            10 => self.paint::<10>(draw, layer, &area, canvas),
+            11 => self.paint::<11>(draw, layer, &area, canvas),
+            12 => self.paint::<12>(draw, layer, &area, canvas),
+            13 => self.paint::<13>(draw, layer, &area, canvas),
+            14 => self.paint::<14>(draw, layer, &area, canvas),
+            15 => self.paint::<15>(draw, layer, &area, canvas),
+            16 => self.paint::<16>(draw, layer, &area, canvas),
+            17 => self.paint::<17>(draw, layer, &area, canvas),
+            18 => self.paint::<18>(draw, layer, &area, canvas),
+            _ => self.paint::<19>(draw, layer, &area, canvas),
+        }
+    }
+    fn paint<const MODE: u16>(
+        &self,
+        draw: Draw<'_>,
+        layer: &Layer<'_>,
+        area: &Area,
+        canvas: &mut [u32],
+    ) {
+        let Draw { cel, source } = draw;
+        let ox = i32::from(cel.x);
+        let oy = i32::from(cel.y);
+        let opacity = area.opacity;
         let bytes = &source.pixels;
-        let columns = (right - left) as usize;
-        for y in top..bottom {
-            let from = y as usize * source.width + left as usize;
-            let to = (oy + y) as usize * self.doc.width + (ox + left) as usize;
-            if self.doc.depth == 32 && mode == 0 && opacity == 1.0 {
-                let rgba = bytes[from * 4..(from + columns) * 4].as_chunks::<4>().0;
-                for (dst, &pixel) in canvas[to..to + columns].iter_mut().zip(rgba) {
-                    if pixel[3] == 255 {
-                        *dst = u32::from_be_bytes(pixel);
-                    } else if pixel[3] != 0 {
-                        *dst = over(u32::from_be_bytes(pixel), *dst, 1.0, 0)
+        let columns = (area.right - area.left) as usize;
+        for y in area.top..area.bottom {
+            let from = y as usize * source.width + area.left as usize;
+            let to = (oy + y) as usize * self.doc.width + (ox + area.left) as usize;
+            let target = &mut canvas[to..to + columns];
+            match self.doc.depth {
+                32 => {
+                    let rgba = bytes[from * 4..(from + columns) * 4].as_chunks::<4>().0;
+                    if MODE == 0 && opacity == 1.0 {
+                        for (dst, &pixel) in target.iter_mut().zip(rgba) {
+                            if pixel[3] == 255 {
+                                *dst = u32::from_be_bytes(pixel);
+                            } else if pixel[3] != 0 {
+                                *dst = over_with::<0>(u32::from_be_bytes(pixel), *dst, 1.0)
+                            }
+                        }
+                    } else {
+                        blend_row::<MODE>(target, opacity, |i| u32::from_be_bytes(rgba[i]));
                     }
                 }
-                continue;
-            }
-            for (i, dst) in canvas[to..to + columns].iter_mut().enumerate() {
-                let index = from + i;
-                let color = match self.doc.depth {
-                    32 => {
-                        let base = index * 4;
-                        u32::from_be_bytes([
-                            bytes[base],
-                            bytes[base + 1],
-                            bytes[base + 2],
-                            bytes[base + 3],
-                        ])
-                    }
-                    16 => {
-                        let gray = bytes[index * 2];
-                        u32::from_be_bytes([gray, gray, gray, bytes[index * 2 + 1]])
-                    }
-                    _ => {
-                        let key = bytes[index];
+                16 => {
+                    let pairs = bytes[from * 2..(from + columns) * 2].as_chunks::<2>().0;
+                    blend_row::<MODE>(target, opacity, |i| {
+                        let [gray, alpha] = pairs[i];
+                        u32::from_be_bytes([gray, gray, gray, alpha])
+                    });
+                }
+                _ => {
+                    let keys = &bytes[from..from + columns];
+                    blend_row::<MODE>(target, opacity, |i| {
+                        let key = keys[i];
                         if !layer.background && Some(key) == self.doc.transparent {
-                            continue;
+                            0
+                        } else {
+                            self.doc.palette.get(key as usize).copied().unwrap_or(0)
                         }
-                        self.doc.palette.get(key as usize).copied().unwrap_or(0)
-                    }
-                };
-                *dst = over(color, *dst, opacity, mode);
+                    });
+                }
             }
         }
     }
-    fn compose(&self, siblings: &[usize], canvas: &mut [u32]) -> Result<()> {
+    fn compose(
+        &self,
+        siblings: &[usize],
+        canvas: &mut [u32],
+        spare: &mut Vec<Vec<u32>>,
+    ) -> Result<()> {
         let mut items = Vec::with_capacity(siblings.len());
         let mut needs_sort = false;
         for (order, &index) in siblings.iter().enumerate() {
@@ -167,14 +217,15 @@ impl<'a> Compositor<'a> {
             } else {
                 let node = &self.tree.nodes[index];
                 if !node.picture {
-                    self.compose(&node.children, canvas)?;
+                    self.compose(&node.children, canvas, spare)?;
                 } else {
-                    let mut picture = vec![0; canvas.len()];
-                    self.compose(&node.children, &mut picture)?;
+                    let mut picture = spare.pop().unwrap_or_default();
+                    picture.clear();
+                    picture.resize(canvas.len(), 0);
+                    self.compose(&node.children, &mut picture, spare)?;
                     let opacity = layer.opacity as f32 / 255.0;
-                    for (dst, color) in canvas.iter_mut().zip(picture) {
-                        *dst = over(color, *dst, opacity, mode);
-                    }
+                    lay(canvas, &picture, opacity, mode);
+                    spare.push(picture);
                 }
             }
         }
@@ -235,6 +286,7 @@ impl Document<'_> {
             active: vec![false; self.layers.len()],
         };
         let mut canvas = vec![0; cells];
+        let mut spare = Vec::new();
         for (i, frame) in self.frames.iter().enumerate() {
             if i > 0 {
                 canvas.fill(0);
@@ -260,7 +312,7 @@ impl Document<'_> {
                     node = state.tree.nodes[n].parent;
                 }
             }
-            state.compose(&state.tree.roots, &mut canvas)?;
+            state.compose(&state.tree.roots, &mut canvas, &mut spare)?;
             visit(i, &canvas);
         }
         Ok(())

@@ -39,8 +39,8 @@ fn hard_light(b: f32, s: f32) -> f32 {
         1.0 - 2.0 * (1.0 - b) * (1.0 - s)
     }
 }
-fn channel(b: f32, s: f32, mode: u16) -> f32 {
-    match mode {
+fn channel<const MODE: u16>(b: f32, s: f32) -> f32 {
+    match MODE {
         1 => b * s,
         2 => b + s - b * s,
         3 => hard_light(s, b),
@@ -72,45 +72,110 @@ fn channel(b: f32, s: f32, mode: u16) -> f32 {
         _ => s,
     }
 }
-fn mix(b: Rgb, s: Rgb, mode: u16) -> Rgb {
-    match mode {
+fn mix<const MODE: u16>(b: Rgb, s: Rgb) -> Rgb {
+    match MODE {
         12 => illuminate(saturate(s, saturation(b)), luminosity(b)),
         13 => illuminate(saturate(b, saturation(s)), luminosity(b)),
         14 => illuminate(s, luminosity(b)),
         15 => illuminate(b, luminosity(s)),
-        _ => std::array::from_fn(|i| channel(b[i], s[i], mode)),
+        _ => std::array::from_fn(|i| channel::<MODE>(b[i], s[i])),
     }
 }
-pub(super) fn over(color: u32, pixel: u32, opacity: f32, mode: u16) -> u32 {
+const UNIT: [f32; 256] = {
+    let mut table = [0.0; 256];
+    let mut i = 0;
+    while i < 256 {
+        table[i] = i as f32 / 255.0;
+        i += 1;
+    }
+    table
+};
+
+pub(super) fn lay(canvas: &mut [u32], picture: &[u32], opacity: f32, mode: u16) {
+    match mode {
+        0 => lay_with::<0>(canvas, picture, opacity),
+        1 => lay_with::<1>(canvas, picture, opacity),
+        2 => lay_with::<2>(canvas, picture, opacity),
+        3 => lay_with::<3>(canvas, picture, opacity),
+        4 => lay_with::<4>(canvas, picture, opacity),
+        5 => lay_with::<5>(canvas, picture, opacity),
+        6 => lay_with::<6>(canvas, picture, opacity),
+        7 => lay_with::<7>(canvas, picture, opacity),
+        8 => lay_with::<8>(canvas, picture, opacity),
+        9 => lay_with::<9>(canvas, picture, opacity),
+        10 => lay_with::<10>(canvas, picture, opacity),
+        11 => lay_with::<11>(canvas, picture, opacity),
+        12 => lay_with::<12>(canvas, picture, opacity),
+        13 => lay_with::<13>(canvas, picture, opacity),
+        14 => lay_with::<14>(canvas, picture, opacity),
+        15 => lay_with::<15>(canvas, picture, opacity),
+        16 => lay_with::<16>(canvas, picture, opacity),
+        17 => lay_with::<17>(canvas, picture, opacity),
+        18 => lay_with::<18>(canvas, picture, opacity),
+        _ => lay_with::<19>(canvas, picture, opacity),
+    }
+}
+
+fn lay_with<const MODE: u16>(canvas: &mut [u32], picture: &[u32], opacity: f32) {
+    let length = canvas.len().min(picture.len());
+    blend_row::<MODE>(&mut canvas[..length], opacity, |i| picture[i]);
+}
+
+#[inline(always)]
+pub(super) fn blend_row<const MODE: u16>(
+    row: &mut [u32],
+    opacity: f32,
+    color: impl Fn(usize) -> u32,
+) {
+    for (i, dst) in row.iter_mut().enumerate() {
+        *dst = over_with::<MODE>(color(i), *dst, opacity);
+    }
+}
+
+#[inline(always)]
+pub(super) fn over_with<const MODE: u16>(color: u32, pixel: u32, opacity: f32) -> u32 {
     if color & 255 == 0 {
         return pixel;
     }
-    if opacity == 1.0 && (pixel == 0 || (mode == 0 && color & 255 == 255)) {
+    if opacity == 1.0 && (pixel == 0 || (MODE == 0 && color & 255 == 255)) {
         return color;
     }
     let source = color.to_be_bytes();
     let backdrop = pixel.to_be_bytes();
     let sa = source[3] as f32 * opacity / 255.0;
-    let ba = backdrop[3] as f32 / 255.0;
+    let ba = UNIT[backdrop[3] as usize];
+    if MODE != 0 && sa == 1.0 && ba == 1.0 {
+        let s = std::array::from_fn(|i| UNIT[source[i] as usize]);
+        let b = std::array::from_fn(|i| UNIT[backdrop[i] as usize]);
+        let m = mix::<MODE>(b, s);
+        let [r, g, b] = m.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+        return u32::from_be_bytes([r, g, b, 255]);
+    }
     let uncovered = 1.0 - sa;
     let alpha = sa + ba * uncovered;
     if alpha == 0.0 {
         return 0;
     }
-    let [r, g, b]: [u8; 3] = if mode == 0 {
+    let [r, g, b]: [u8; 3] = if MODE == 0 {
         std::array::from_fn(|i| {
             ((source[i] as f32 * sa + backdrop[i] as f32 * ba * uncovered) / alpha + 0.5) as u8
         })
     } else {
-        let s = std::array::from_fn(|i| source[i] as f32 / 255.0);
-        let b = std::array::from_fn(|i| backdrop[i] as f32 / 255.0);
-        let m = mix(b, s, mode);
-        let own = sa * (1.0 - ba) / alpha;
+        let s = std::array::from_fn(|i| UNIT[source[i] as usize]);
+        let b = std::array::from_fn(|i| UNIT[backdrop[i] as usize]);
+        let m = mix::<MODE>(b, s);
         let both = sa * ba / alpha;
         let behind = ba * uncovered / alpha;
-        std::array::from_fn(|i| {
-            ((s[i] * own + m[i] * both + b[i] * behind).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
-        })
+        if ba == 1.0 {
+            std::array::from_fn(|i| {
+                ((m[i] * both + b[i] * behind).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+            })
+        } else {
+            let own = sa * (1.0 - ba) / alpha;
+            std::array::from_fn(|i| {
+                ((s[i] * own + m[i] * both + b[i] * behind).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+            })
+        }
     };
     u32::from_be_bytes([r, g, b, (alpha * 255.0 + 0.5) as u8])
 }
