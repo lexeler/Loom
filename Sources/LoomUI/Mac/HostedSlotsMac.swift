@@ -273,7 +273,6 @@ extension Renderer {
                         rect = l.hostedScrollContent?.convert(rect, to: root) ?? .null
                     }
                 }
-                hostedPlaybackChecks &+= 1
                 let area = LoomHostedPlayback.area(visible, playing: l.hostedPlaying && dwell == 0)
                 playable = FlatLevels.overlaps(rect, area)
                 if !rect.isNull, l.hostedScrollID != nil {

@@ -65,7 +65,6 @@ final class LoomGlassSegmentedControl {
     var targets = LoomMetalGlassTargets()
     var redraw: (() -> Void)?
     private var link: LoomFrameLink?
-    var lastSeconds = 0.0
     var lastGPUSeconds = 0.0
     var lastCopiedLayers = 0
 

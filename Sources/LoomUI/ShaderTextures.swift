@@ -48,7 +48,6 @@ final class LoomShaderTextures {
     let capturesElements: Bool
     private(set) static var elementCaptures = 0
     private(set) static var composedCaptures = 0
-    private(set) static var captureSeconds = 0.0
 
     init(_ specs: [LoomShaderTextureSpec], renderer: Renderer, state: LoomShaderTextureConsumer, replacing previous: LoomShaderTextures? = nil) {
         self.specs = specs
@@ -181,10 +180,8 @@ final class LoomShaderTextures {
             guard let reservation = LoomTextureReservation(width: width, height: height, mipmapped: slot.spec.mipmapped) else { clear(slot); continue }
             var copy: LoomLayerCopy?
             if let composed {
-                let start = CACurrentMediaTime()
                 guard let made = LoomLayerCopy(composed.layer, presentation: composed.active) else { clear(slot); continue }
                 copy = made
-                Self.captureSeconds += CACurrentMediaTime() - start
                 Self.composedCaptures += 1
             } else if let source {
                 guard let ctx = LoomShaderState.context(width, height) else { clear(slot); continue }

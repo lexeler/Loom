@@ -10,6 +10,7 @@ public struct Announcements {
     static let limit = 8
 
     private var lines: [Line] = []
+    var row: String?
     private var last: UInt32 = 0
 
     public init() {}

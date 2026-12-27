@@ -2604,7 +2604,6 @@ final class ImageLayer: LoomLayer {
         fixed = nil
         plainKey = nil
         if !keepContents, contents != nil { contents = nil }
-        bakesTransforms = false
         stateImage = nil
         stateTint = nil
         shownTint = nil
@@ -2661,8 +2660,6 @@ final class ImageLayer: LoomLayer {
         layer.sublayers?.forEach { endRequests(under: $0) }
     }
 
-    var bakesTransforms = false
-
     static func gravity(_ mode: String) -> CALayerContentsGravity {
         if mode.hasPrefix("slice") || mode.hasPrefix("nine") || mode.hasPrefix("viewport") { return .resize }
         return ordinaryGravity(mode)
@@ -2703,7 +2700,6 @@ final class ImageLayer: LoomLayer {
         if appliedGravity != gravity { contentsGravity = gravity }
         if !transforms, ImageLayer.clips(mode), !modelMasksToBounds { masksToBounds = true }
         let options = transforms ? ImageLayer.options(e) : LoomImageOptions()
-        bakesTransforms = transforms
         if transforms {
             if modelCornerRadius != 0 { cornerRadius = 0 }
             let morphology = surface?.morphology?.filters
@@ -2903,7 +2899,6 @@ final class ImageLayer: LoomLayer {
             if !e.style.holdsFirst, let held = picture.letGo() { applyLoaded(held.image, animated: false) }
             return
         }
-        bakesTransforms = false
         if isSourceBacked || request != nil {
             removeAnimation(forKey: "contents")
             reset()

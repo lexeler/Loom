@@ -2183,7 +2183,6 @@ extension LoomGlassSegmentedControl {
         case .wait: return false
         case .draw: break
         }
-        let start = LoomHostClock.now
         let limit = LoomLayerCopyLimit(stop: host, skipped: skipped, clip: plan.canvas)
         guard let copy = LoomLayerCopy(root, presentation: !still, limit: limit),
               let backdrop = pipelines.capture(copy, origin: plan.canvas.origin, width: plan.width, height: plan.height, scale: scale,
@@ -2218,7 +2217,6 @@ extension LoomGlassSegmentedControl {
             }
         }
         pacing.finish()
-        lastSeconds = LoomHostClock.now - start
         if still { place(self, false) }
         return true
     }
