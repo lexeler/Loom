@@ -4,20 +4,108 @@ use crate::{LoomBridgeAnswer, bytes};
 use loom_glass::{
     CaptureFormat, Element, Foreground, Inputs, Number, Options, Point, Rect, Rgba, Rim, Scene,
     ShapeTransform, Size, Snap, Tint,
-    builder::{Builder, ContentPixels, Frame, Glass, Member, Outline, Parts, Press, Shape},
+    builder::{Builder, ContentPixels, Frame, Glass, Mask, Member, Outline, Parts, Press, Shape},
     drawing::{EncodeResult, encode_result},
+    lens::LensState,
     outline,
     plan::Plan,
     press::PressState,
     program_controls::Vibrant,
     sdf::Step,
+    segmented::{LensDraw, Segmented, lens_plan},
+    segments::{SegmentSize, SegmentedLayout},
+    tab_lens::TabLens,
+    tabs::Tabs,
 };
 
 const GLASS: u64 = 0;
+const VIBRANT: u64 = 1;
+const LIGHT: u64 = 2;
+const LENS: u64 = 3;
+const TABS: u64 = 4;
+const TAB_INK: u64 = 5;
+const SEGMENTED: u64 = 6;
+const MAX_SEGMENTS: usize = 64;
 const MAX_SIDE: i64 = 8192;
 const MAX_PIXELS: i64 = 16_777_216;
 const MAX_ITEMS: usize = 16;
 const MAX_COMMANDS: usize = 64;
+
+enum Layer {
+    Highlight(f64),
+    Backdrop,
+    Glass,
+    Content(usize),
+    Edge,
+}
+
+struct Ink {
+    matrix: [f64; 20],
+    area: Rect,
+    press: Option<Press>,
+}
+
+#[derive(Clone, Copy)]
+struct Canvas {
+    size: Size,
+    scale: f64,
+    gamma: f64,
+}
+
+enum Command {
+    Glass(Box<Glass>, Vec<Command>),
+    Vibrant(Box<Vibrant>, Option<Mask>, Canvas),
+    Light(Box<Press>, Canvas),
+    Lens(LensDraw, Option<Box<Plan>>),
+    Tabs(Tabs, Layer, Option<Box<Plan>>, f64),
+    Ink(Box<Ink>, Canvas),
+    Segmented(Box<Segmented>, Option<Box<Plan>>, Vec<Option<Mask>>),
+}
+
+impl Command {
+    fn plan(&self) -> Option<&Plan> {
+        match self {
+            Self::Glass(glass, _) => Some(&glass.plan),
+            Self::Lens(_, plan) | Self::Tabs(_, _, plan, _) | Self::Segmented(_, plan, _) => {
+                plan.as_deref()
+            }
+            Self::Vibrant(..) | Self::Light(..) | Self::Ink(..) => None,
+        }
+    }
+
+    fn run(&self, builder: &mut Builder) -> bool {
+        match self {
+            Self::Glass(glass, before) if before.is_empty() => builder.glass(glass, None),
+            Self::Glass(glass, before) => builder.glass(
+                glass,
+                Some(&|builder| before.iter().all(|command| command.run(builder))),
+            ),
+            Self::Vibrant(vibrant, mask, c) => {
+                builder.vibrant((**vibrant).clone(), mask.clone(), c.size, c.scale, c.gamma)
+            }
+            Self::Light(press, c) => builder.light(press, c.size, c.scale, c.gamma),
+            Self::Lens(draw, plan) => plan.as_ref().is_some_and(|plan| builder.lens(*draw, plan)),
+            Self::Tabs(tabs, layer, plan, gamma) => plan.as_ref().is_some_and(|plan| match layer {
+                Layer::Highlight(opacity) => builder.tab_highlight(tabs, *opacity, *gamma),
+                Layer::Backdrop => builder.tab_backdrop(tabs, plan),
+                Layer::Glass => builder.tab_glass(tabs, plan),
+                Layer::Content(bend) => builder.tab_content(tabs, *bend, plan),
+                Layer::Edge => builder.tab_edge(tabs, plan),
+            }),
+            Self::Ink(ink, c) => builder.tab_ink(
+                ink.matrix,
+                ink.area,
+                ink.press.as_ref(),
+                c.size,
+                c.scale,
+                c.gamma,
+            ),
+            Self::Segmented(control, plan, labels) => plan
+                .as_ref()
+                .is_some_and(|plan| builder.segmented(control, plan, labels)),
+        }
+    }
+}
 
 struct Words<'a> {
     words: &'a [u64],
@@ -413,26 +501,177 @@ impl<'a> Words<'a> {
         let is_inside = members == 0 || glass.lit.iter().flatten().all(|index| *index < members);
         is_inside.then_some(glass)
     }
+
+    fn canvas(&mut self) -> Option<Canvas> {
+        Some(Canvas {
+            size: self.size()?,
+            scale: self.number()?,
+            gamma: self.number()?,
+        })
+    }
+
+    fn mask(&mut self) -> Option<Mask> {
+        let rect = self.rect()?;
+        let [width, height] = self.sides()?;
+        let length = usize::try_from(width * height).ok()?;
+        let (coverage, rest) = self.pixels.split_at_checked(length)?;
+        self.pixels = rest;
+        Some(Mask {
+            coverage: coverage.to_vec(),
+            width,
+            height,
+            rect,
+        })
+    }
+
+    fn label(&mut self) -> Option<Option<Mask>> {
+        self.optional(Self::mask)
+    }
+
+    fn lens(&mut self) -> Option<Command> {
+        let draw = LensDraw {
+            rect: self.rect()?,
+            canvas: self.size()?,
+            scale: self.number()?,
+            progress: self.number()?,
+            dark: self.flag()?,
+            draws_pill: self.flag()?,
+            follows_tabs: self.flag()?,
+            parts: Parts::from_raw(u8::try_from(self.next()?).ok()?),
+        };
+        let plan = lens_plan(draw.rect, draw.canvas, draw.scale).map(Box::new);
+        Some(Command::Lens(draw, plan))
+    }
+
+    fn tabs(&mut self) -> Option<Command> {
+        let rect = self.rect()?;
+        let size = self.size()?;
+        let [optics, progress] = self.numbers()?;
+        let tabs = Tabs {
+            tabs: TabLens::new(rect, size, optics, progress),
+            dark: self.flag()?,
+            canvas: self.size()?,
+            scale: self.number()?,
+        };
+        let bar = self.rect()?;
+        let gamma = self.number()?;
+        let layer = match self.next()? {
+            0 => Layer::Highlight(self.number()?),
+            1 => Layer::Backdrop,
+            2 => Layer::Glass,
+            3 => Layer::Content(usize::try_from(self.next()?).ok()?),
+            4 => Layer::Edge,
+            _ => return None,
+        };
+        let plan = tabs.plan(bar, gamma).map(Box::new);
+        Some(Command::Tabs(tabs, layer, plan, gamma))
+    }
+
+    fn ink(&mut self) -> Option<Command> {
+        let ink = Ink {
+            matrix: self.numbers()?,
+            area: self.rect()?,
+            press: self.optional(Self::press)?,
+        };
+        Some(Command::Ink(Box::new(ink), self.canvas()?))
+    }
+
+    fn lens_state(&mut self) -> Option<LensState> {
+        Some(LensState {
+            rect: self.rect()?,
+            p: self.number()?,
+            lifted: self.flag()?,
+            selected: usize::try_from(self.next()?).ok()?,
+            platter: self.press_state()?,
+            animating: self.flag()?,
+            pill_layers: self.integer()?,
+            clones_grouped: self.flag()?,
+            lens_scale: self.size()?,
+        })
+    }
+
+    fn segmented(&mut self) -> Option<Command> {
+        let advances = self.list(MAX_SEGMENTS, Self::number)?;
+        let size = match self.next()? {
+            0 => SegmentSize::ExtraLarge,
+            1 => SegmentSize::Large,
+            2 => SegmentSize::Regular,
+            _ => return None,
+        };
+        let control = Segmented {
+            layout: SegmentedLayout::new(&advances, size),
+            state: self.lens_state()?,
+            dark: self.flag()?,
+            key: self.flag()?,
+            origin: self.point()?,
+        };
+        let canvas = self.size()?;
+        let [scale, zoom, gamma] = self.numbers()?;
+        let labels = self.list(MAX_SEGMENTS, Self::label)?;
+        if control.state.selected >= advances.len() || labels.len() > advances.len() {
+            return None;
+        }
+        let plan = control
+            .plan(canvas, scale, zoom, gamma)
+            .map(|(plan, _)| Box::new(plan));
+        Some(Command::Segmented(Box::new(control), plan, labels))
+    }
+
+    fn command(&mut self, is_nested: bool) -> Option<Command> {
+        match self.next()? {
+            GLASS if !is_nested => {
+                let glass = self.glass()?;
+                let before = (0..self.count(MAX_COMMANDS)?)
+                    .map(|_| self.command(true))
+                    .collect::<Option<_>>()?;
+                Some(Command::Glass(Box::new(glass), before))
+            }
+            VIBRANT => {
+                let vibrant = Box::new(self.vibrant()?);
+                let mask = self.label()?;
+                Some(Command::Vibrant(vibrant, mask, self.canvas()?))
+            }
+            LIGHT => {
+                let press = Box::new(self.press()?);
+                Some(Command::Light(press, self.canvas()?))
+            }
+            LENS => self.lens(),
+            TABS => self.tabs(),
+            TAB_INK => self.ink(),
+            SEGMENTED => self.segmented(),
+            _ => None,
+        }
+    }
 }
 
 fn program(words: &[u64], pixels: &[u8]) -> Option<Vec<u8>> {
     let mut words = Words { words, pixels };
-    let frame = Frame {
-        origin_pixels: words.pair()?,
-        size: words.sides()?,
-    };
-    let glasses = words.list(MAX_COMMANDS, |words| match words.next()? {
-        GLASS => words.glass(),
-        _ => None,
+    let frame = words.optional(|words| {
+        Some(Frame {
+            origin_pixels: words.pair()?,
+            size: words.sides()?,
+        })
     })?;
+    let commands = (0..words.count(MAX_COMMANDS)?)
+        .map(|_| words.command(false))
+        .collect::<Option<Vec<_>>>()?;
     if !words.words.is_empty() || !words.pixels.is_empty() {
         return None;
     }
+    let planned = || {
+        commands
+            .iter()
+            .find_map(Command::plan)
+            .map(|plan| Frame::window(plan.root_pixels))
+    };
+    let Some(frame) = frame.or_else(planned) else {
+        return Some(vec![2]);
+    };
     let (mut builder, mut out) = (Builder::new(frame), Vec::new());
     let result = encode_result(
         &mut builder,
         frame,
-        |builder| glasses.iter().all(|glass| builder.glass(glass, None)),
+        |builder| commands.iter().all(|command| command.run(builder)),
         &mut out,
     );
     let state = match result {

@@ -43,8 +43,18 @@ impl Writer {
         self.ints(&[0, 0, 0, 0]);
         let rim = s.rim.as_ref().unwrap();
         self.ints(&[1]);
-        self.numbers(&[rim.key_angle, rim.fill_angle, rim.key_spread, rim.fill_spread]);
-        self.numbers(&[rim.key_height, rim.fill_height, rim.key_amount, rim.fill_amount]);
+        self.numbers(&[
+            rim.key_angle,
+            rim.fill_angle,
+            rim.key_spread,
+            rim.fill_spread,
+        ]);
+        self.numbers(&[
+            rim.key_height,
+            rim.fill_height,
+            rim.key_amount,
+            rim.fill_amount,
+        ]);
         self.numbers(&[rim.curvature, rim.diffuse_amount_scale]);
         self.numbers(&[rim.diffuse_height_scale, rim.diffuse_spread_scale]);
         for c in [rim.key_color, rim.fill_color] {
@@ -92,7 +102,7 @@ fn expected(glass: &Glass, frame: Frame) -> Vec<u8> {
 
 fn panel(plan: &Plan) -> Writer {
     let mut w = Writer::default();
-    w.ints(&[0, 0]);
+    w.ints(&[1, 0, 0]);
     w.ints(&plan.root_pixels);
     w.ints(&[1, 0]);
     w.plan(plan);
@@ -103,9 +113,12 @@ fn panel(plan: &Plan) -> Writer {
 fn a_plain_panel_gives_the_bytes_of_the_crate() {
     let plan = plan();
     let mut w = panel(&plan);
-    w.ints(&[0, 0, 0, 0, 0, 7, 0]);
+    w.ints(&[0, 0, 0, 0, 0, 7, 0, 0]);
     let out = program(&w.0, &[]).unwrap();
-    assert_eq!(out, expected(&Glass::new(plan.clone()), Frame::window(plan.root_pixels)));
+    assert_eq!(
+        out,
+        expected(&Glass::new(plan.clone()), Frame::window(plan.root_pixels))
+    );
     assert!(out.len() > 100);
 }
 
@@ -155,7 +168,7 @@ fn an_outline_a_press_and_a_picture_give_the_bytes_of_the_crate() {
     w.ints(&[1]);
     w.rect(frame);
     w.numbers(&[30.0]);
-    w.ints(&[0, 0, 0, 0, 7, 0]);
+    w.ints(&[0, 0, 0, 0, 7, 0, 0]);
     let pixels: Vec<u8> = (0..16).collect();
     let mut glass = Glass::new(plan.clone());
     glass.shape = Shape::Path(outline::outline(&steps, frame, image, origin, 2.0), false);
@@ -182,7 +195,7 @@ fn an_outline_a_press_and_a_picture_give_the_bytes_of_the_crate() {
 #[test]
 fn short_and_damaged_input_is_refused() {
     let mut w = panel(&plan());
-    w.ints(&[0, 0, 0, 0, 0, 7, 0]);
+    w.ints(&[0, 0, 0, 0, 0, 7, 0, 0]);
     for length in 0..w.0.len() {
         assert!(program(&w.0[..length], &[]).is_none(), "{length}");
     }
@@ -194,4 +207,238 @@ fn short_and_damaged_input_is_refused() {
             let _ = std::panic::catch_unwind(|| program(&damaged, &[]));
         }
     }
+}
+
+fn direct(frame: [i64; 2], build: impl FnOnce(&mut Builder) -> bool) -> Vec<u8> {
+    let mut builder = Builder::new(Frame::window(frame));
+    assert!(build(&mut builder));
+    let mut out = vec![1];
+    assert!(builder.finish().unwrap().encode_into(&mut out));
+    out
+}
+
+fn command(frame: Option<[i64; 2]>, tag: i64) -> Writer {
+    let mut w = Writer::default();
+    match frame {
+        Some(size) => {
+            w.ints(&[1, 0, 0]);
+            w.ints(&size);
+        }
+        None => w.ints(&[0]),
+    }
+    w.ints(&[1, tag]);
+    w
+}
+
+const CANVAS: Size = Size::new(400.0, 300.0);
+const RECT: Rect = Rect::new(60.0, 40.0, 120.0, 40.0);
+
+#[test]
+fn a_lens_needs_no_frame_and_gives_the_bytes_of_the_crate() {
+    let draw = LensDraw {
+        rect: RECT,
+        canvas: CANVAS,
+        scale: 2.0,
+        progress: 1.0,
+        dark: false,
+        draws_pill: true,
+        follows_tabs: false,
+        parts: Parts::WHOLE,
+    };
+    let plan = lens_plan(RECT, CANVAS, 2.0).unwrap();
+    let mut w = command(None, 3);
+    w.rect(RECT);
+    w.numbers(&[400.0, 300.0, 2.0, 1.0]);
+    w.ints(&[0, 1, 0, 7]);
+    let out = program(&w.0, &[]).unwrap();
+    assert_eq!(out, direct(plan.root_pixels, |b| b.lens(draw, &plan)));
+}
+
+#[test]
+fn every_layer_of_tabs_gives_the_bytes_of_the_crate() {
+    let size = Size::new(80.0, 40.0);
+    let tabs = Tabs {
+        tabs: TabLens::new(RECT, size, 0.5, 0.5),
+        dark: false,
+        canvas: CANVAS,
+        scale: 2.0,
+    };
+    let bar = Rect::new(40.0, 30.0, 320.0, 60.0);
+    let plan = tabs.plan(bar, 2.2).unwrap();
+    for layer in 0..5 {
+        let mut w = command(None, 4);
+        w.rect(RECT);
+        w.numbers(&[80.0, 40.0, 0.5, 0.5]);
+        w.ints(&[0]);
+        w.numbers(&[400.0, 300.0, 2.0]);
+        w.rect(bar);
+        w.numbers(&[2.2]);
+        w.ints(&[layer]);
+        match layer {
+            0 => w.numbers(&[0.5]),
+            3 => w.ints(&[1]),
+            _ => {}
+        }
+        let mut builder = Builder::new(Frame::window(plan.root_pixels));
+        let mut bytes = Vec::new();
+        let result = encode_result(
+            &mut builder,
+            Frame::window(plan.root_pixels),
+            |b| match layer {
+                0 => b.tab_highlight(&tabs, 0.5, 2.2),
+                1 => b.tab_backdrop(&tabs, &plan),
+                2 => b.tab_glass(&tabs, &plan),
+                3 => b.tab_content(&tabs, 1, &plan),
+                _ => b.tab_edge(&tabs, &plan),
+            },
+            &mut bytes,
+        );
+        let out = program(&w.0, &[]).unwrap();
+        if result == EncodeResult::Encoded {
+            assert_eq!(out[1..], bytes[..], "layer {layer}");
+        } else {
+            assert_eq!(out.len(), 1, "layer {layer}");
+        }
+    }
+}
+
+#[test]
+fn a_tab_ink_a_light_and_a_masked_vibrant_give_the_bytes_of_the_crate() {
+    let matrix = loom_glass::tab_ink::highlight(false);
+    let press = Press {
+        state: PressState {
+            glow_opacity: 0.5,
+            active: true,
+            ..PressState::REST
+        },
+        frame: RECT,
+        radius: 20.0,
+        dark: false,
+        highlight: None,
+        origin: None,
+        stretch: None,
+    };
+    let pressed = |w: &mut Writer| {
+        let s = &press.state;
+        w.numbers(&[s.scale, 0.0, 0.0, 90.0, 90.0, s.glow_limit]);
+        w.ints(&[0]);
+        w.numbers(&[0.5, 0.0]);
+        w.ints(&[1]);
+        w.rect(RECT);
+        w.numbers(&[20.0]);
+        w.ints(&[0, 0, 0, 0]);
+    };
+    let canvas = |w: &mut Writer| w.numbers(&[400.0, 300.0, 2.0, 2.2]);
+    let frame = [800, 600];
+
+    let mut w = command(Some(frame), 5);
+    w.numbers(&matrix);
+    w.rect(RECT);
+    w.ints(&[1]);
+    pressed(&mut w);
+    canvas(&mut w);
+    let expected = direct(frame, |b| {
+        b.tab_ink(matrix, RECT, Some(&press), CANVAS, 2.0, 2.2)
+    });
+    assert_eq!(program(&w.0, &[]).unwrap(), expected);
+
+    let mut w = command(Some(frame), 2);
+    pressed(&mut w);
+    canvas(&mut w);
+    let expected = direct(frame, |b| b.light(&press, CANVAS, 2.0, 2.2));
+    assert_eq!(program(&w.0, &[]).unwrap(), expected);
+
+    let mut w = command(Some(frame), 1);
+    w.numbers(&matrix);
+    w.numbers(&[0.0, 1.0]);
+    w.ints(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    w.ints(&[1]);
+    w.rect(RECT);
+    w.ints(&[4, 2]);
+    canvas(&mut w);
+    let coverage: Vec<u8> = (0..8).collect();
+    let mask = Mask {
+        coverage: coverage.clone(),
+        width: 4,
+        height: 2,
+        rect: RECT,
+    };
+    let vibrant = Vibrant {
+        clamp: 0.0,
+        ..Vibrant::new(matrix)
+    };
+    let expected = direct(frame, |b| b.vibrant(vibrant, Some(mask), CANVAS, 2.0, 2.2));
+    assert_eq!(program(&w.0, &coverage).unwrap(), expected);
+}
+
+#[test]
+fn what_is_drawn_before_the_rim_stands_inside_the_glass() {
+    let plan = plan();
+    let mut w = panel(&plan);
+    w.ints(&[0, 0, 0, 0, 0, 7, 0, 1, 3]);
+    w.rect(RECT);
+    w.numbers(&[400.0, 300.0, 2.0, 1.0]);
+    w.ints(&[0, 1, 0, 7]);
+    let lens = LensDraw {
+        rect: RECT,
+        canvas: CANVAS,
+        scale: 2.0,
+        progress: 1.0,
+        dark: false,
+        draws_pill: true,
+        follows_tabs: false,
+        parts: Parts::WHOLE,
+    };
+    let lens_plan = lens_plan(RECT, CANVAS, 2.0).unwrap();
+    let expected = direct(plan.root_pixels, |b| {
+        b.glass(
+            &Glass::new(plan.clone()),
+            Some(&|b| b.lens(lens, &lens_plan)),
+        )
+    });
+    assert_eq!(program(&w.0, &[]).unwrap(), expected);
+}
+
+#[test]
+fn a_segmented_control_gives_the_bytes_of_the_crate() {
+    let layout = SegmentedLayout::new(&[40.0, 50.0], SegmentSize::Regular);
+    let state = LensState {
+        rect: RECT,
+        p: 0.0,
+        lifted: false,
+        selected: 1,
+        platter: PressState::REST,
+        animating: false,
+        pill_layers: 1,
+        clones_grouped: false,
+        lens_scale: Size::ONE,
+    };
+    let control = Segmented {
+        layout,
+        state,
+        dark: false,
+        key: true,
+        origin: Point::new(40.0, 40.0),
+    };
+    let (plan, _) = control.plan(CANVAS, 2.0, 1.0, 2.2).unwrap();
+    let mut w = command(None, 6);
+    w.ints(&[2]);
+    w.numbers(&[40.0, 50.0]);
+    w.ints(&[2]);
+    w.rect(RECT);
+    w.numbers(&[0.0]);
+    w.ints(&[0, 1]);
+    w.numbers(&[1.0, 0.0, 0.0, 90.0, 90.0, PressState::REST.glow_limit]);
+    w.ints(&[0]);
+    w.numbers(&[0.0, 0.0]);
+    w.ints(&[0, 0, 1, 0]);
+    w.numbers(&[1.0, 1.0]);
+    w.ints(&[0, 1]);
+    w.numbers(&[40.0, 40.0, 400.0, 300.0, 2.0, 1.0, 2.2]);
+    w.ints(&[0]);
+    let expected = direct(plan.root_pixels, |b| b.segmented(&control, &plan, &[]));
+    assert_eq!(program(&w.0, &[]).unwrap(), expected);
+    let mut beyond = w.0.clone();
+    beyond[13] = 2;
+    assert!(program(&beyond, &[]).is_none());
 }
