@@ -9,7 +9,7 @@ use crate::{
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
     physics_2d, pixels, radial, raster, read, regex, shader, signatures, spelling, svg, text_tools,
-    tile_gids, wire_bytes,
+    tile_gids, tiled, wire_bytes,
 };
 use loom_physics_2d::Kernels;
 use loom_physics_ffi::{
@@ -1141,6 +1141,20 @@ extern "C" fn loom_svg_compile(
     guard(FAILED_ANSWER, || {
         lend(source, length, |source| {
             lend(limits, count, |limits| svg::compile(source, limits))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tiled_read(
+    map: *const u8,
+    length: usize,
+    resources: *const u8,
+    count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(map, length, |map| {
+            lend(resources, count, |resources| tiled::read(map, resources))
         })
     })
 }

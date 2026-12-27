@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use loom_tiled_import::{Tilemap, parse, parse_with_resources};
+use loom_tiled_import::{Tilemap, parse_as};
 use std::{
     collections::HashMap,
     io::{self, BufRead, BufWriter, Write},
@@ -92,6 +92,7 @@ impl Output {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sink = BufWriter::new(io::stdout().lock());
     let mut out = Output(Vec::new());
+    let apple = std::env::var_os("TILED_APPLE").map_or(cfg!(target_vendor = "apple"), |v| v == "1");
     for row in io::stdin().lock().lines() {
         let row = row?;
         let mut parts = row
@@ -99,12 +100,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|s| loom_wire_bytes::decode_base64(s.as_bytes()).ok_or("base64"));
         let bytes = parts.next().ok_or("data")??;
         let map = match parts.next() {
-            Some(set) => parse_with_resources(
+            Some(set) => parse_as(
+                apple,
                 &bytes,
-                "maps/main.tmj",
-                &HashMap::from([("tiles/a.tsj".into(), set?)]),
+                Some((
+                    "maps/main.tmj",
+                    &HashMap::from([("tiles/a.tsj".into(), set?)]),
+                )),
             ),
-            None => parse(&bytes),
+            None => parse_as::<Vec<u8>>(apple, &bytes, None),
         };
         out.0.clear();
         match map {

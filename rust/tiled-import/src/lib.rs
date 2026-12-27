@@ -152,6 +152,7 @@ fn properties<'a>(o: &'a Object<'_>) -> Result<Properties<'a>> {
 
 struct Parser {
     map: Tilemap,
+    apple: bool,
     cells: usize,
     explicit: Vec<bool>,
     anchors: BTreeMap<usize, [f32; 2]>,
@@ -261,8 +262,9 @@ impl Parser {
         let kind = o.kind()?.unwrap_or("").into();
         let mut x = o.float("x", 0.0)?;
         let mut y = o.float("y", 0.0)?;
-        let width = o.float("width", 0.0)?.max(0.0);
-        let height = o.float("height", 0.0)?.max(0.0);
+        let size = |v: f32| if v >= 0.0 { v } else { 0.0 };
+        let width = size(o.float("width", 0.0)?);
+        let height = size(o.float("height", 0.0)?);
         if let Some(v) = o.get("gid") {
             let n = v.number().ok_or("object gid must be a number")?;
             let tile = if n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&n) {
@@ -294,22 +296,41 @@ impl Parser {
         })
     }
 }
+const APPLE: bool = cfg!(target_vendor = "apple");
+
 pub fn parse(bytes: &[u8]) -> Result<Tilemap> {
-    read_map(bytes, None)
+    read_map(bytes, None, APPLE)
 }
 pub fn parse_with_resources(
     bytes: &[u8],
     map_path: &str,
-    tilesets: &HashMap<String, Vec<u8>>,
+    tilesets: &HashMap<String, impl AsRef<[u8]>>,
 ) -> Result<Tilemap> {
-    read_map(bytes, Some((tiles::resolve(map_path, "")?, tilesets)))
+    parse_as(APPLE, bytes, Some((map_path, tilesets)))
 }
-type Resources<'a> = (String, &'a HashMap<String, Vec<u8>>);
-fn read_map(bytes: &[u8], resources: Option<Resources<'_>>) -> Result<Tilemap> {
+#[doc(hidden)]
+pub fn parse_as<T: AsRef<[u8]>>(
+    apple: bool,
+    bytes: &[u8],
+    resources: Option<(&str, &HashMap<String, T>)>,
+) -> Result<Tilemap> {
+    let Some((map_path, tilesets)) = resources else {
+        return read_map(bytes, None, apple);
+    };
+    let map_path = tiles::resolve(map_path, "")?;
+    let tilesets = tilesets
+        .iter()
+        .map(|(path, data)| (path.as_str(), data.as_ref()))
+        .collect();
+    read_map(bytes, Some((map_path, tilesets)), apple)
+}
+type Resources<'a> = (String, HashMap<&'a str, &'a [u8]>);
+fn read_map(bytes: &[u8], resources: Option<Resources<'_>>, apple: bool) -> Result<Tilemap> {
     if bytes.len() > MAX_BYTES {
         return Err(format!("map is {} bytes, limit {MAX_BYTES}", bytes.len()));
     }
-    let o = json::object(bytes, "map")?;
+    let text = json::utf8(bytes, apple).ok_or("map is not valid JSON")?;
+    let o = json::object(&text, "map", apple)?;
     let orientation = o.text("orientation")?.unwrap_or("orthogonal");
     if orientation != "orthogonal" {
         return Err(format!(
@@ -337,6 +358,7 @@ fn read_map(bytes: &[u8], resources: Option<Resources<'_>>) -> Result<Tilemap> {
             tile_height,
             ..Default::default()
         },
+        apple,
         cells: MAX_CELLS,
         explicit: Vec::new(),
         anchors: BTreeMap::new(),

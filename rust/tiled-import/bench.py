@@ -16,15 +16,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 import swift_bridge
 
-parser = argparse.ArgumentParser(description="Make Tiled maps of many shapes with a program, parse each with Swift and Rust in turns on one core, print the medians.")
+parser = argparse.ArgumentParser(description="Make Tiled maps of many shapes with a program, parse each with the Swift reader of before, with LoomTiled and with the crate alone in turns on one core, print the medians.")
 parser.add_argument("out", type=Path, help="directory for build products and the map files")
-parser.add_argument("--runs", type=int, default=3, help="rounds of Swift and Rust in turns")
+parser.add_argument("--runs", type=int, default=3, help="rounds of the programs in turns")
 parser.add_argument("--repeats", type=int, default=7, help="parses of one file in one program run")
 parser.add_argument("--core", default=None, help="core for taskset (Linux only; default: the last one allowed)")
 parser.add_argument("--only", help="regular expression for the names of the files")
 parser.add_argument("--stat", default="median", choices=["median", "best"], help="which time of the parses in one program run goes into the table")
 parser.add_argument("--before", type=Path, help="Rust bench program built from the base commit, adds a column")
+parser.add_argument("--swift-tree", type=Path, help="tree with the Swift reader of before (default: taken from the git history)")
 args = parser.parse_args()
+LAST_SWIFT = "5b47eb369"
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
@@ -32,6 +34,12 @@ sources = crate.parents[1] / "Sources"
 env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 swiftc = os.environ.get("SWIFTC", "swiftc")
 swift_program = out / "swift-bench"
+border_program = out / "border-bench"
+old = args.swift_tree.resolve() if args.swift_tree else out / "history"
+if not args.swift_tree:
+    old.mkdir(exist_ok=True)
+    archive = subprocess.run(["git", "-C", crate.parents[1], "archive", LAST_SWIFT, "Sources/LoomTiledImport"], check=True, capture_output=True).stdout
+    subprocess.run(["tar", "-x", "-C", old], input=archive, check=True)
 rust_program = out / "target" / "release" / "examples" / "tiled_bench"
 flags = [swiftc, "-O", "-j", "6", "-package-name", "Loom", "-I", out, *swift_bridge.include(out / "target"), "-module-cache-path", str(out / "modules")]
 if sys.platform == "darwin":
@@ -49,7 +57,8 @@ for module in modules:
                     "-emit-module-path", out / (module + ".swiftmodule"), *files, "-o", obj], check=True, cwd=out)
     objects.append(obj)
 (out / "main.swift").write_text((crate / "bench.swift").read_text())
-subprocess.run([*flags, *sorted((sources / "LoomTiledImport").glob("*.swift")), out / "main.swift", *objects, "-o", swift_program], check=True, cwd=out)
+for tree, program in ((old / "Sources", swift_program), (sources, border_program)):
+    subprocess.run([*flags, *sorted((tree / "LoomTiledImport").glob("*.swift")), out / "main.swift", *objects, "-o", program], check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "tiled_bench"], env=env, check=True)
 
 LAYER_LIMIT = 16
@@ -116,10 +125,12 @@ def tilemap(width, height, layers, tilesets):
 def make():
     rng = random.Random(360)
     maps = {}
+    maps["smallest"] = tilemap(1, 1, [], [])
     maps["ordinary 40x30, 3 layers, 30 objects"] = tilemap(40, 30, [layer(rng, 40, 30, n, "csv") for n in ("ground", "walls", "decor")] + [objects_layer(rng, 30, 3)], [tileset()])
     for encoding in ("csv", "base64", "zlib", "gzip"):
         maps[f"1000x1000 {encoding}"] = tilemap(1000, 1000, [layer(rng, 1000, 1000, "ground", encoding)], [tileset(400)])
     maps["16 layers 250x250 zlib"] = tilemap(250, 250, [layer(rng, 250, 250, f"layer{n}", "zlib") for n in range(LAYER_LIMIT)], [tileset(400)])
+    maps["largest: 1000x1000 csv, 7-digit cells"] = tilemap(1000, 1000, [{"type": "tilelayer", "name": "ground", "data": [rng.randint(1000000, 9999999) for _ in range(1000000)]}], [tileset()])
     maps["4096 objects, 12 properties"] = tilemap(40, 30, [layer(rng, 40, 30, "ground", "csv"), objects_layer(rng, 4096, 12)], [tileset()])
     maps["8000 tiles with properties"] = tilemap(40, 30, [layer(rng, 40, 30, "ground", "csv")], [tileset(8000)])
     maps["3000 tiles with concave polygons"] = tilemap(40, 30, [layer(rng, 40, 30, "ground", "csv")], [tileset(3000, polygons=3000)])
@@ -170,11 +181,11 @@ def memory(program, path):
             count = int(re.search(r"Minor \(reclaiming a frame\) page faults: (\d+)", done.stderr).group(1))
         peaks.append(peak)
         faults.append(count)
-    return {"peak": max(0.0, peaks[1] - peaks[0]), "faults": max(0, faults[1] - faults[0])}
+    return {"peak": peaks[1], "faults": max(0, faults[1] - faults[0])}
 
 
-systems = ["swift", "rust"] + (["before"] if args.before else [])
-programs = {"swift": swift_program, "rust": rust_program, "before": args.before}
+systems = ["swift", "border", "rust"] + (["before"] if args.before else [])
+programs = {"swift": swift_program, "border": border_program, "rust": rust_program, "before": args.before}
 results = {key: {s: [] for s in systems} for key in files}
 for _ in range(args.runs):
     print("load", " ".join(f"{v:.2f}" for v in os.getloadavg()), flush=True)
@@ -187,12 +198,12 @@ def middle(key, system, field):
     return statistics.median(r[field] for r in results[key][system])
 
 
-head = "| map | size MB | result | Swift ms | Swift peak MB | Swift faults |" + (" Rust before ms |" if args.before else "") + " Rust ms | Rust peak MB | Rust faults | times faster |"
+head = "| map | size MB | result | Swift ms | Swift peak MB | LoomTiled ms | LoomTiled peak MB |" + (" Rust before ms |" if args.before else "") + " crate ms | crate peak MB | Swift / LoomTiled |"
 print(head)
 print("|" + "---|" * (head.count("|") - 1))
 for key, path in files.items():
-    swift, rust = middle(key, "swift", args.stat), middle(key, "rust", args.stat)
+    swift, border, rust = (middle(key, system, args.stat) for system in ("swift", "border", "rust"))
     agree = {r["result"] for s in systems for r in results[key][s]}
     before = f" {middle(key, 'before', args.stat):.2f} |" if args.before else ""
-    print(f"| {key} | {path.stat().st_size / 1048576:.2f} | {'/'.join(sorted(agree))} | {swift:.2f} | {middle(key, 'swift', 'peak'):.1f} | {middle(key, 'swift', 'faults'):.0f} |{before} "
-          f"{rust:.2f} | {middle(key, 'rust', 'peak'):.1f} | {middle(key, 'rust', 'faults'):.0f} | {swift / rust:.2f} |")
+    print(f"| {key} | {path.stat().st_size / 1048576:.2f} | {'/'.join(sorted(agree))} | {swift:.3f} | {middle(key, 'swift', 'peak'):.1f} | {border:.3f} | {middle(key, 'border', 'peak'):.1f} |{before} "
+          f"{rust:.3f} | {middle(key, 'rust', 'peak'):.1f} | {swift / border:.2f} |")

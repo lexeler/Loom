@@ -24,6 +24,7 @@ module CLoomBridge {
     header "loom_shader.h"
     header "loom_wire_bytes.h"
     header "loom_svg.h"
+    header "loom_tiled.h"
     header "loom_clock.h"
     header "loom_glass.h"
     header "loom_aseprite.h"

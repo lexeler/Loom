@@ -1,7 +1,7 @@
 import Foundation
 import LoomWireBytes
 import XCTest
-@testable import LoomTiledImport
+import LoomTiledImport
 
 final class LoomInflaterTests: XCTestCase {
     private let cells: [UInt8] = (0..<96).map { (index: Int) -> UInt8 in index % 4 == 0 ? UInt8(truncatingIfNeeded: index * index / 16) : 0 }
@@ -10,6 +10,13 @@ final class LoomInflaterTests: XCTestCase {
     private let dynamic = "eAEFwTERgCAAAMD3jsVNR0fuLEADBgvQgcUItqAGEdwp4p1B+IcFASs2HDiRkFFQ8aChY+ADRFy40fDix44JG68H5Q=="
     private let zeros = "eNpjYBgFo2AUDHcAAAPoAAE="
     private let longCodes = "eAHt7gGCJEmSJEm+DZBY1Dyyevb/z7mPHCCxqHlk9exq977f37///vd//+//0+59v79///3v//7f//f//wft3vf7+/ff//7v//1/////A+3e9/v799///u///X////8HtHvf7+/ff//7v//3//3/+/8BITY8Xw=="
+
+    private func tiledCells(_ stream: [UInt8], _ count: Int) -> [UInt32]? {
+        let map = """
+        {"width":\(count),"height":1,"tilewidth":8,"tileheight":8,"layers":[{"type":"tilelayer","encoding":"base64","compression":"zlib","data":"\(Data(stream).base64EncodedString())"}]}
+        """
+        return (try? LoomTiled.parse(map))?.layers[0].gids
+    }
 
     private func bytes(_ text: String) throws -> [UInt8] { [UInt8](try XCTUnwrap(Data(base64Encoded: text))) }
 
@@ -54,7 +61,7 @@ final class LoomInflaterTests: XCTestCase {
                 for bit in 0..<8 {
                     var damaged = stream
                     damaged[index] ^= 1 << bit
-                    XCTAssertEqual(LoomInflater.zlib(damaged, expected: expected), TiledCompression.inflate(Data(damaged), expected: expected), "byte \(index) bit \(bit)")
+                    XCTAssertEqual(LoomInflater.zlib(damaged, expected: expected).map { LoomWireBytes.words32(Data($0), in: 0..<$0.count) }, tiledCells(damaged, expected / 4), "byte \(index) bit \(bit)")
                 }
             }
         }
@@ -100,7 +107,6 @@ final class LoomInflaterTests: XCTestCase {
         XCTAssertNil(LoomInflater.zlib(emptyZlib, expected: -1))
         XCTAssertNil(LoomInflater.zlib([0x78, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x02], expected: 0))
         XCTAssertNil(LoomInflater.zlib(emptyZlib + [0], expected: 0))
-        XCTAssertNil(TiledCompression.inflate(Data(emptyZlib), expected: 0))
     }
 
     func testChecksums() {

@@ -1,9 +1,40 @@
 use super::*;
 use std::collections::HashSet;
 
+fn is_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61c}'
+            | '\u{6dd}'
+            | '\u{70f}'
+            | '\u{890}'..='\u{891}'
+            | '\u{8e2}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{110bd}'
+            | '\u{110cd}'
+            | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0001}'
+            | '\u{e0020}'..='\u{e007f}'
+    )
+}
+
 pub(super) fn resolve(path: &str, document: &str) -> Result<String> {
-    if path.is_empty()||path.len()>256||path.chars().any(|c|c==':'||c.is_control()||matches!(c,'\u{ad}'|'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')){
-        return Err("expected a relative asset path of at most 256 bytes".into())
+    if path.is_empty()
+        || path.len() > 256
+        || path
+            .chars()
+            .any(|c| c == ':' || c.is_control() || is_format(c))
+    {
+        return Err("expected a relative asset path of at most 256 bytes".into());
     }
     let mut directory: Vec<_> = document.split('/').collect();
     directory.pop();
@@ -34,16 +65,18 @@ fn last(path: &str) -> &str {
         .filter(|s| !matches!(*s, "." | ".."))
         .unwrap_or("")
 }
-fn load<'a>(path: &str, resources: &Resources<'a>, budget: &mut usize) -> Result<Object<'a>> {
+fn load<'a>(path: &str, resources: &Resources<'a>, budget: &mut usize) -> Result<&'a [u8]> {
     let lower = path.to_lowercase();
     if !lower.ends_with(".tsj") && !lower.ends_with(".json") {
         return Err("expected a .tsj or .json tileset".into());
     }
-    let bytes = resources.1.get(path).ok_or("not supplied")?;
+    let bytes = *resources.1.get(path).ok_or("not supplied")?;
     *budget = budget
         .checked_sub(bytes.len())
         .ok_or("map and tilesets exceed 8388608 bytes")?;
-    let o = json::object(bytes, "tileset")?;
+    Ok(bytes)
+}
+fn standalone(o: &Object<'_>) -> Result<()> {
     if ["source", "firstgid", "layers", "tilesets"]
         .iter()
         .any(|&key| o.contains_key(key))
@@ -53,7 +86,7 @@ fn load<'a>(path: &str, resources: &Resources<'a>, budget: &mut usize) -> Result
     {
         return Err("expected a standalone JSON tileset with tilewidth and tileheight".into());
     }
-    Ok(o)
+    Ok(())
 }
 impl Parser {
     pub(super) fn tileset(
@@ -87,7 +120,12 @@ impl Parser {
                 .ok_or("external tileset reference must contain only firstgid and source")?;
             let path = resolve(source, &resources.0)?;
             return load(&path, resources, budget)
-                .and_then(|object| self.embedded(&object, first, Some(&path)))
+                .and_then(|bytes| {
+                    let text = json::utf8(bytes, self.apple).ok_or("tileset is not valid JSON")?;
+                    let object = json::object(&text, "tileset", self.apple)?;
+                    standalone(&object)?;
+                    self.embedded(&object, first, Some(&path))
+                })
                 .map_err(|e| format!("external tileset {path}: {e}"));
         }
         self.embedded(o, first, resources.map(|r| r.0.as_str()))
