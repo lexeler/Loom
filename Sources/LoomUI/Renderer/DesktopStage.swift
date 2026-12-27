@@ -1196,12 +1196,10 @@ public final class DesktopStage: LoomWindowSystem {
         return true
     }
 
-    private static var embedded = LoomWeakSet<DesktopStage>()
-    fileprivate static func holding(_ view: LoomView) -> DesktopStage? { holding(view.window) }
-    private static func holding(_ window: LoomHostWindow?) -> DesktopStage? { embedded.live.first { $0.window === window } ?? RenderWindows.all.lazy.compactMap { $0.stage }.first { $0.window === window } ?? RenderWindows.current.stage }
+    static func holding(_ view: LoomView) -> DesktopStage? { holding(view.window) }
+    private static func holding(_ window: LoomHostWindow?) -> DesktopStage? { (window as? LoomViewWindow)?.system as? DesktopStage ?? RenderWindows.current.stage }
 
     func embed() -> Screen {
-        Self.embedded.insert(self)
         screen.arranged = { [weak self] in self?.arrange(in: $0, scale: $1, time: $2) }
         return screen
     }
@@ -1448,7 +1446,9 @@ public final class DesktopStage: LoomWindowSystem {
             let ink = Ink(item.fill) ?? .clear
             let rounded = item.shape
             let own = item.ownSize
-            var fields: [String: Value] = [
+            let typed = (item.pane as? PaintedPane).flatMap { $0 === window.focusTarget && $0.text?.isSecret == false ? $0.text : nil }
+            let caret = (typed?.caret ?? .zero).offsetBy(dx: item.inset.x, dy: item.inset.y)
+            var fields: LoomRecord = [
                 "id": .string(id), "hosts": .bool(hosts), "raises": .bool(raises), "fill": .string(ink.a > 0 ? ink.text : ""), "opacity": .double(item.opacity), "turn": .double(item.turn), "radius": number(item.radius),
                 "radiusTL": number(rounded.topLeading), "radiusTR": number(rounded.topTrailing), "radiusBL": number(rounded.bottomLeading), "radiusBR": number(rounded.bottomTrailing),
                 "x": number(item.clip.minX), "y": number(item.clip.minY), "clipWidth": number(item.clip.width), "clipHeight": number(item.clip.height),
@@ -1462,13 +1462,15 @@ public final class DesktopStage: LoomWindowSystem {
                              "radiusTL": number(clip.corners.topLeading), "radiusTR": number(clip.corners.topTrailing), "radiusBL": number(clip.corners.bottomLeading), "radiusBR": number(clip.corners.bottomTrailing),
                              "curve": .string(clip.isContinuous ? "continuous" : "circular")])
                 }),
+                "text": .string(typed?.composed ?? ""), "fontSize": .double(typed?.fontSize ?? 13), "ink": .string(typed?.ink.text ?? ""), "paper": .string(typed?.paper.text ?? ""),
+                "textX": .double(Double(caret.minX)), "textY": .double(Double(caret.minY)), "textHeight": .double(Double(caret.height)),
             ]
             if let ground = item.ground, ink.a > 0 {
                 let inset = item.inset(of: ground)
-                fields.merge(["fill": .string(""), "ground": .string(ink.text), "groundLeft": number(inset.x), "groundTop": number(inset.y), "groundWidth": number(ground.width), "groundHeight": number(ground.height)]) { $1 }
+                fields = fields.merging(["fill": .string(""), "ground": .string(ink.text), "groundLeft": number(inset.x), "groundTop": number(inset.y), "groundWidth": number(ground.width), "groundHeight": number(ground.height)])
             }
-            if let blend = item.blend { fields.merge(["blend": .string(blend), "mix": .double(item.opacity), "opacity": .double(1)]) { $1 } }
-            return .record(fields.merging(writing(over: item)) { field, _ in field })
+            if let blend = item.blend { fields = fields.merging(["blend": .string(blend), "mix": .double(item.opacity), "opacity": .double(1)]) }
+            return .record(fields)
         }
         let views = placed.map(record)
         pictures = drawn
@@ -2086,15 +2088,6 @@ public final class DesktopStage: LoomWindowSystem {
         hit.mouse(kind, at: hit.convert(p, from: nil), button: button, clicks: clicks, modifiers: modifiers)
         RenderWindows.current.show(cursor: hit.cursor)
         return true
-    }
-
-    private func writing(over item: Placed) -> [String: Value] {
-        let typed = (item.pane as? PaintedPane).flatMap { $0 === window.focusTarget && $0.text?.isSecret == false ? $0.text : nil }
-        let caret = (typed?.caret ?? .zero).offsetBy(dx: item.inset.x, dy: item.inset.y)
-        return [
-            "text": .string(typed?.composed ?? ""), "fontSize": .double(typed?.fontSize ?? 13), "ink": .string(typed?.ink.text ?? ""), "paper": .string(typed?.paper.text ?? ""),
-            "textX": .double(Double(caret.minX)), "textY": .double(Double(caret.minY)), "textHeight": .double(Double(caret.height)),
-        ]
     }
 
     private var offeredKey: Input?
