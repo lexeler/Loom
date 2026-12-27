@@ -135,10 +135,6 @@ final class ToggleMotionTests: XCTestCase {
         XCTAssertFalse(held.lens.isInstalled)
     }
 
-    private func shot(_ screen: Screen) throws -> Data {
-        return try pictureData(screen)
-    }
-
     func testTheTrackFadesBetweenItsColours() throws {
         defer { Desktop.draw = nil }
         func track(_ off: String, _ on: String, at time: Double) throws -> Data {
@@ -149,7 +145,7 @@ final class ToggleMotionTests: XCTestCase {
                 PressFades.areInstant = false
                 screen.frame(self.size, scale: 1, time: time)
             }
-            return try shot(screen)
+            return try pictureData(screen)
         }
         let middle = try track("#0000ff", "#ff0000", at: 1.1), end = try track("#0000ff", "#ff0000", at: 2.1)
         XCTAssertNotEqual(middle, try track("#00ff00", "#ff0000", at: 1.1))
@@ -159,7 +155,7 @@ final class ToggleMotionTests: XCTestCase {
     }
 
     func testAWhiteTintIsDrawnGray() throws {
-        XCTAssertEqual(try shot(open("Toggle(value: true).tint(\"#ffffff\")")), try shot(open("Toggle(value: true).tint(\"#8a8a8a\")")))
-        XCTAssertNotEqual(try shot(open("Toggle(value: true).disabled(true).disabledTint(\"#ffffff\")")), try shot(open("Toggle(value: true).disabled(true).disabledTint(\"#8a8a8a\")")))
+        XCTAssertEqual(try pictureData(open("Toggle(value: true).tint(\"#ffffff\")")), try pictureData(open("Toggle(value: true).tint(\"#8a8a8a\")")))
+        XCTAssertNotEqual(try pictureData(open("Toggle(value: true).disabled(true).disabledTint(\"#ffffff\")")), try pictureData(open("Toggle(value: true).disabled(true).disabledTint(\"#8a8a8a\")")))
     }
 }

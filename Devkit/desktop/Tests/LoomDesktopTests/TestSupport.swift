@@ -53,6 +53,17 @@ class ScreenTestCase: XCTestCase {
     var events: [String] = []
     var time = 0.0
 
+    func clickShown(_ screen: Screen, _ down: CGPoint, releasedAt up: CGPoint? = nil) {
+        screen.click(down, to: up ?? down)
+        screen.frame(size, scale: 1, time: 0)
+    }
+
+    func readBack(_ screen: Screen) -> String? {
+        events = []
+        screen.send("read")
+        return events.last
+    }
+
     func make(_ source: String, _ state: [String: Value] = [:], size: CGSize? = nil, rightToLeft: Bool = false, trust: LoomTrust = .app, held: Bool = false) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size ?? self.size, state: state, rightToLeft: rightToLeft, trust: trust)
         if held || holdsClock { screen.clock.uptime = { 0 } }

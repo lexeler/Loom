@@ -6,7 +6,7 @@ import XCTest
 
 final class ChartMotionTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 400, height: 340) }
-    private var now = 0.0
+    override var stepsClock: Bool { true }
 
     private func open(_ type: String = "line", chart: String = "", bound: Bool = true, names: [String] = ["Joined", "Left"]) throws -> Screen {
         let days = (0..<11).map { "\(1_704_067_200 + $0 * 86_400).0" }.joined(separator: ", ")
@@ -29,15 +29,14 @@ final class ChartMotionTests: ScreenTestCase {
             ChartLegend(series: series\(bound ? ", visible: $visible" : "")).fillWidth()
         }
         """)
-        now = 0
         screen.frame(size, scale: 2, time: 0)
         return screen
     }
 
     private func run(_ screen: Screen, frames: Int) {
         for _ in 0..<frames {
-            now += 1.0 / 60
-            screen.frame(size, scale: 2, time: now)
+            time += 1.0 / 60
+            screen.frame(size, scale: 2, time: time)
         }
     }
 
@@ -239,11 +238,11 @@ final class ChartMotionTests: ScreenTestCase {
         let screen = try open(), legend = ChartLegend.of(try find(screen, .chartLegend))
         try tapChip(screen, 0)
         run(screen, frames: 60)
-        XCTAssertEqual(legend.shift(1, at: now), 0)
+        XCTAssertEqual(legend.shift(1, at: time), 0)
         try tapChip(screen, 1)
         XCTAssertEqual(legend.state.visibleMask, [false, true])
         run(screen, frames: 1)
-        let start = now
+        let start = time
         XCTAssertEqual(legend.shift(1, at: start), 0)
         XCTAssertEqual(legend.shift(1, at: start + 0.28 / 6), -5, accuracy: 1e-6)
         XCTAssertEqual(legend.shift(1, at: start + 0.28 / 4), 0, accuracy: 1e-6)

@@ -2851,6 +2851,31 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(editor.string, "hello")
     }
 
+    func testTheFormFollowsTheCaretOfAHostedEditor() throws {
+        let editorView = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 200), trust: .app)
+        let editor = LoomTypesetEditor()
+        editor.caretBlinkInterval = 0
+        editor.attach(to: editorView)
+        defer { editor.detach() }
+        editor.setAttributedText(NSAttributedString(string: String(repeating: "a\n", count: 8), attributes: editor.typingAttributes))
+        editor.select(NSRange(location: 0, length: 0))
+        let form = LoomView(document: try LoomCompiler.compile("""
+        ScrollView { Media("editor").frame(width: 80, height: 200) }.fillWidth().fillHeight()
+        """), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        form.media = { _, _ in LoomViewSlot(editorView) }
+        try show(form)
+        try XCTUnwrap(editorView.window).makeFirstResponder(editorView)
+        settle()
+        let scroll = try XCTUnwrap((form.surface as? Screen)?.runtime.root)
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+        editor.select(NSRange(location: (editor.string as NSString).length, length: 0))
+        settle()
+        XCTAssertGreaterThan(scroll.scrollOffset.y, 0)
+        (form.surface as? Screen)?.scroll(CGPoint(x: 40, y: 40), dx: 0, dy: 4000, precise: true)
+        settle()
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+    }
+
     func testAPictureHasTheBoardTypeOfItsFormat() {
         func type(_ name: String) -> String? { DraggedContent.Picture(mimeType: name, data: Data([1]))?.type }
         XCTAssertEqual(["image/png", "image/jpeg", "image/svg+xml", ""].map(type), ["public.png", "public.jpeg", nil, nil])

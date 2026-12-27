@@ -1233,8 +1233,26 @@ public final class DesktopStage: LoomWindowSystem {
 
     private typealias Editor = (view: LoomView, input: LoomDocumentTextInput)
 
+    private var followedCaret: (view: ObjectIdentifier, selection: NSRange, caret: CGRect)?
     private func editor(_ view: LoomView?) -> Editor? { view.flatMap { view in view.documentTextInput.map { (view, $0) } } }
     private var editing: Editor? { RenderWindows.current.screen?.editing == true ? nil : editor(window.focusedTextInput) }
+
+    func movedCaret(in screen: Screen) -> (Element, CGRect)? {
+        guard let (view, input) = editing else { return nil }
+        var host: LoomHostView = view
+        while let up = host.superview {
+            if let owner = up as? LoomView, owner.surface as? Screen === screen, let element = owner.element(mounting: host) {
+                let selection = input.selection
+                guard let caret = input.rect(for: NSRange(location: NSMaxRange(selection), length: 0))?.rect else { return nil }
+                let state = (view: ObjectIdentifier(view), selection: selection, caret: caret), last = followedCaret
+                followedCaret = state
+                guard let last, last != state, selection.length == 0 || selection.location == last.selection.location else { return nil }
+                return (element, view.convert(caret, to: host))
+            }
+            host = up
+        }
+        return nil
+    }
 
     private func followText() {
         if followedTarget !== window.focusTarget {
@@ -2475,6 +2493,7 @@ extension LoomPixelImage {
 public final class DesktopStage {
     public func offersKey(_: String, modifiers _: UInt32) -> Bool { false }
     func publishText(on _: Screen) -> Bool { false }
+    func movedCaret(in _: Screen) -> (Element, CGRect)? { nil }
 }
 #endif
 

@@ -310,6 +310,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var busySpeech = BusySpeech()
     private let loadMore = LoomLoadMoreTracker()
     private var unrevealed: Element?
+    private var followed: Field?
     public private(set) weak var focused: Element? { didSet { if let focused { hostFocus?(focused) } } }
     private weak var spoken: Element?
     public func speak(_ element: Element?) { spoken = element }
@@ -663,6 +664,15 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 reveal(e, pages: false, margin: LoomFocusTraversal.revealMargin)
                 root = layout(in: size)
             }
+        }
+        var moved = RenderWindows.current.stage?.movedCaret(in: self)
+        if let field = followed, field === painter.field, let e = field.element, Field.multiline(e) {
+            moved = (e, FieldLayout(e, type, field: field, texts: painter.texts).caret(field.edit.caret))
+        }
+        followed = nil
+        if let (e, caret) = moved {
+            reveal(e, caret, pages: false)
+            root = layout(in: size)
         }
         if documentLiveScroll != nil {
             if liveScrollRests { endLiveScroll() } else { followLiveScroll() }
@@ -3102,6 +3112,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func refresh(_ field: Field, notify: Bool = true) {
         field.since = clock.now
         reveal(field)
+        if field.edit != field.followedEdit, field.edit.selection.isEmpty || field.edit.anchor == field.followedEdit?.anchor { followed = field }
+        field.followedEdit = field.edit
         publish()
         loom_host_redraw()
         if notify, painter.field === field, field.editor.batchDepth == 0 { onFieldSync?(field, false) }

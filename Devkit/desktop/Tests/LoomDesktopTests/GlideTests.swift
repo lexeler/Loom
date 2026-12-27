@@ -6,19 +6,17 @@ import XCTest
 
 final class GlideTests: ScreenTestCase {
     private let point = CGPoint(x: 100, y: 50)
-    private var now = 0.0
+    override var stepsClock: Bool { true }
 
     private func open(_ source: String) throws -> Screen {
         let screen = try make(source)
-        now = 0
-        screen.clock.uptime = { [unowned self] in self.now }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
 
     private func flick(_ screen: Screen, dx: Double = 0, dy: Double = 0) -> Bool {
         for _ in 0..<4 {
-            now += 0.01
+            time += 0.01
             _ = screen.scroll(point, dx: dx / 4, dy: dy / 4, precise: true)
         }
         return screen.lift()
@@ -26,7 +24,7 @@ final class GlideTests: ScreenTestCase {
 
     private func glide(_ screen: Screen, dx: Double = 0, dy: Double = 0, steps: Int = 60) -> Int {
         for step in 1...steps {
-            now += 1.0 / 60
+            time += 1.0 / 60
             guard screen.glide(point, dx: dx, dy: dy) else { return step }
         }
         return steps
@@ -56,7 +54,7 @@ final class GlideTests: ScreenTestCase {
         XCTAssertEqual(glide(screen, dy: -20), 3)
         XCTAssertEqual(offset(screen, "inner"), 150)
         XCTAssertEqual(offset(screen, "outer"), 0)
-        now += 1
+        time += 1
         XCTAssertFalse(flick(screen, dy: -40))
         XCTAssertEqual(glide(screen, dy: -10, steps: 5), 5)
         XCTAssertEqual(offset(screen, "outer"), 90)
@@ -74,7 +72,7 @@ final class GlideTests: ScreenTestCase {
         XCTAssertEqual(glide(screen, dy: -10, steps: 10), 10)
         XCTAssertEqual(events, [])
         XCTAssertEqual(offset(screen, "list"), 140)
-        now += 1
+        time += 1
         XCTAssertFalse(flick(screen, dy: -40))
         XCTAssertEqual(glide(screen, dy: -10, steps: 2), 2)
         XCTAssertFalse(screen.glide(point, dx: 0, dy: 0))
@@ -108,7 +106,7 @@ final class GlideTests: ScreenTestCase {
         XCTAssertEqual(glide(screen, dy: -10, steps: 2), 2)
         XCTAssertEqual(events.count, 7)
         screen.send("hide")
-        screen.frame(size, scale: 1, time: now)
+        screen.frame(size, scale: 1, time: time)
         XCTAssertFalse(screen.glide(point, dx: 0, dy: -10))
         XCTAssertEqual(events.count, 7)
 
@@ -119,7 +117,7 @@ final class GlideTests: ScreenTestCase {
         XCTAssertFalse(flick(window, dy: -40))
         XCTAssertEqual(glide(window, dy: -10, steps: 2), 2)
         window.embedded = { _ in nil }
-        window.frame(size, scale: 1, time: now)
+        window.frame(size, scale: 1, time: time)
         XCTAssertFalse(window.glide(point, dx: 0, dy: -10))
         XCTAssertEqual(offset(child, "inner"), 60)
     }
@@ -149,18 +147,18 @@ final class GlideTests: ScreenTestCase {
 
     private func move(_ host: HostWindow, dx: Double = 0, dy: Double, times: Int = 12) {
         for _ in 0..<times {
-            now += 0.008
+            time += 0.008
             host.scrolled(point, dx: dx, dy: dy, precise: true)
             _ = host.screen?.scroll(point, dx: dx, dy: dy, precise: true)
         }
-        now += 0.008
+        time += 0.008
     }
 
     private func run(_ host: HostWindow, frames: Int = 90) {
         for _ in 0..<frames {
-            now += 1.0 / 60
-            host.glide(at: now)
-            host.screen?.frame(size, scale: 1, time: now)
+            time += 1.0 / 60
+            host.glide(at: time)
+            host.screen?.frame(size, scale: 1, time: time)
         }
     }
 
@@ -184,7 +182,7 @@ final class GlideTests: ScreenTestCase {
         host.screen = screen
         HostWindow.glidesAfterLift = true
         for _ in 0..<5 {
-            now += 0.016
+            time += 0.016
             host.scrolled(point, dx: 0, dy: -40, precise: false)
             _ = screen.scroll(point, dx: 0, dy: -40, precise: false)
         }
@@ -292,8 +290,8 @@ final class GlideTests: ScreenTestCase {
             XCTAssertEqual(flick(screen, dx: dx), dx < 0)
             XCTAssertEqual(events, page)
             XCTAssertFalse(screen.glide(point, dx: dx, dy: 0))
-            now += 1
-            screen.frame(size, scale: 1, time: now)
+            time += 1
+            screen.frame(size, scale: 1, time: time)
             XCTAssertEqual(events, page)
         }
     }
@@ -315,9 +313,9 @@ final class GlideTests: ScreenTestCase {
 
     private func drag(_ screen: Screen, dx: Double, dy: Double, steps: Int, size: CGSize, scale: CGFloat) {
         for _ in 0..<steps {
-            now += 0.016
+            time += 0.016
             screen.scroll(point, dx: dx, dy: dy, precise: true)
-            screen.frame(size, scale: scale, time: now)
+            screen.frame(size, scale: scale, time: time)
         }
     }
 
@@ -358,7 +356,7 @@ final class GlideTests: ScreenTestCase {
         screen.scroll(right, dx: 0, dy: -40, precise: false)
         XCTAssertEqual(offsets(), [146, 60])
         screen.scroll(left, dx: 0, dy: -10, precise: true)
-        now += 0.3
+        time += 0.3
         screen.scroll(right, dx: 0, dy: -10, precise: true)
         XCTAssertEqual(offsets(), [156, 70])
     }
@@ -379,7 +377,7 @@ final class GlideTests: ScreenTestCase {
         XCTAssertEqual(offset(first, "list"), 25)
         XCTAssertEqual(try element(first, "strip").scrollOffset.x, 0)
         first.runtime.set("height", .int(80))
-        first.frame(size, scale: 1, time: now)
+        first.frame(size, scale: 1, time: time)
         first.scroll(outside, dx: -30, dy: -5, precise: true)
         XCTAssertEqual(try element(first, "strip").scrollOffset.x, 30)
         second.scroll(inside, dx: -5, dy: -20, precise: true)
@@ -393,7 +391,7 @@ final class GlideTests: ScreenTestCase {
             let removed = try element(screen, "tabs")
             XCTAssertEqual(removed.scrollOffset.x, 16)
             screen.runtime.set("shown", .bool(false))
-            screen.frame(size, scale: scale, time: now)
+            screen.frame(size, scale: scale, time: time)
             XCTAssertNil(find(screen, "tabs"))
             drag(screen, dx: -1, dy: -12, steps: 3, size: size, scale: scale)
             XCTAssertEqual(offset(screen, "list"), 36)
@@ -419,7 +417,7 @@ final class GlideTests: ScreenTestCase {
         for scale in [CGFloat(1), 2] {
             let screen = try open(tabs)
             drag(screen, dx: -8, dy: 0, steps: 2, size: size, scale: scale)
-            screen.frame(wide, scale: scale, time: now)
+            screen.frame(wide, scale: scale, time: time)
             drag(screen, dx: -1, dy: -12, steps: 3, size: wide, scale: scale)
             XCTAssertEqual(offset(screen, "list"), 36)
         }

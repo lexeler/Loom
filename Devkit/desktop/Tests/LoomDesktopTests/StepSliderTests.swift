@@ -52,10 +52,6 @@ final class StepSliderTests: XCTestCase {
         screen.frame(size, scale: 1, time: screen.clock.now + 0.42)
     }
 
-    private func shot(_ screen: Screen) throws -> Data {
-        return try pictureData(screen)
-    }
-
     private func titles(_ count: Int, _ shown: [Int: String]) -> String {
         "[" + (0..<count).map { "[\"title\": \"\(shown[$0] ?? "")\"]" }.joined(separator: ", ") + "]"
     }
@@ -84,15 +80,15 @@ final class StepSliderTests: XCTestCase {
 
     func testTheThumbFollowsThePointerAndSnapsOnRelease() throws {
         let steps = #"[["label": "1h"], ["label": "1d"], ["label": "1w"], ["label": "Never"]]"#
-        let screen = try open(steps), first = try shot(screen), second = try shot(open(steps, value: 1))
+        let screen = try open(steps), first = try pictureData(screen), second = try pictureData(open(steps, value: 1))
         screen.down(CGPoint(x: 14, y: 30), button: 0, clicks: 1, modifiers: 0)
         screen.move(CGPoint(x: 90, y: 30), held: true)
-        let held = try shot(screen)
+        let held = try pictureData(screen)
         XCTAssertNotEqual(held, first)
         XCTAssertNotEqual(held, second)
         release(screen, 90)
         screen.frame(size, scale: 1, time: screen.clock.now + 2)
-        XCTAssertEqual(try shot(screen), second)
+        XCTAssertEqual(try pictureData(screen), second)
     }
 
     func testADisabledOrBusySliderDropsItsDrag() throws {
@@ -282,12 +278,12 @@ final class StepSliderTests: XCTestCase {
         let pictures = try [
             make(titles(3, [:])), make(titles(3, [:]), value: 1), make(titles(4, [:])), make(#"["A", "B", "C"]"#), make(markers),
             make(markers, meta: #"meta tokens = ["text": "accent"]"#), make(markers, meta: #"meta tokens = ["card": "accent"]"#),
-        ].map(shot)
+        ].map { try pictureData($0) }
         XCTAssertEqual(Set(pictures).count, pictures.count)
     }
 
     func testCrowdedStepsKeepTheirTitles() throws {
-        let pictures = try [[:], [0: "First"], [100: "Last"], [0: "First", 50: "Middle", 100: "Last"]].map { try shot(make(titles(101, $0))) }
+        let pictures = try [[:], [0: "First"], [100: "Last"], [0: "First", 50: "Middle", 100: "Last"]].map { try pictureData(make(titles(101, $0))) }
         XCTAssertEqual(Set(pictures).count, pictures.count)
     }
 
@@ -297,7 +293,7 @@ final class StepSliderTests: XCTestCase {
     }
 
     private func inks(_ screen: Screen, in parts: [ClosedRange<Double>]) throws -> [(columns: ClosedRange<Int>, pixels: [[UInt8]])] {
-        let picture = try XCTUnwrap(TestPNG.decode(shot(screen))), band = 0..<30 * (picture.width / Int(size.width))
+        let picture = try XCTUnwrap(TestPNG.decode(pictureData(screen))), band = 0..<30 * (picture.width / Int(size.width))
         func pixel(_ x: Int, _ y: Int) -> [UInt8] { Array(picture.rgba[(y * picture.width + x) * 4..<(y * picture.width + x) * 4 + 4]) }
         let page = pixel(0, 0)
         return try parts.map { part in
@@ -331,7 +327,7 @@ final class StepSliderTests: XCTestCase {
     func testRightToLeftTitlesKeepTheirDistanceToTheOtherEdge() throws {
         let steps = #"["Rag", "", "Forever"]"#, halves = [0...0.5, 0.5...1.0]
         let left = try inks(make(steps), in: halves), right = try inks(make(steps, rightToLeft: true), in: halves)
-        let last = try XCTUnwrap(TestPNG.decode(shot(make(steps)))).width - 1
+        let last = try XCTUnwrap(TestPNG.decode(pictureData(make(steps)))).width - 1
         for (title, mirrored) in [(left[0], right[1]), (left[1], right[0])] {
             XCTAssertEqual(mirrored.columns.lowerBound, last - title.columns.upperBound, accuracy: 2)
             XCTAssertEqual(mirrored.columns.upperBound, last - title.columns.lowerBound, accuracy: 2)
@@ -344,7 +340,7 @@ final class StepSliderTests: XCTestCase {
     func testALeftToRightPartOfARightToLeftPageKeepsItsSteps() throws {
         func open(_ modifier: String, rightToLeft: Bool) throws -> Data {
             let source = ##"VStack { StepSlider(value: 1, steps: ["Rag", "", "Forever"]).padding(h: 14, v: 12).fillWidth() }.fillWidth()"## + modifier
-            return try shot(Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft))
+            return try pictureData(Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft))
         }
         let left = try open("", rightToLeft: false)
         XCTAssertEqual(try open(".layoutDirection(.leftToRight)", rightToLeft: true), left)

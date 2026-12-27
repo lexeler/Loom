@@ -92,6 +92,7 @@ public final class Field {
     private(set) var synced: String
     var shift = 0.0
     var scroll = 0.0
+    var followedEdit: LoomTextEdit?
     var revealed: [CGSize] = []
     var since: Double
     var blinks = true

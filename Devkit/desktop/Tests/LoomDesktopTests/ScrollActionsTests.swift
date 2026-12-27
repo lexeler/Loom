@@ -8,8 +8,7 @@ final class ScrollActionsTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 180, height: 100) }
 
     private func open(_ source: String, rtl: Bool = false) throws -> Screen {
-        let screen = try open("import scroll\n" + source, size: size, rightToLeft: rtl)
-        return screen
+        try open("import scroll\n" + source, size: size, rightToLeft: rtl)
     }
 
     private func assertFlight(_ screen: Screen, _ action: String, at start: Double, from: CGFloat, to: CGFloat, _ samples: [(elapsed: Double, progress: CGFloat)],
