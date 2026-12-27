@@ -216,6 +216,16 @@ extension Screen: LoomViewSurface {
         }
     }
 
+    public func routeTextDrag(at point: CGPoint?, text: String? = nil) -> Bool? {
+        guard let view = hostingView, let stage = DesktopStage.holding(view), stage.window === view.window else { return nil }
+        return stage.routeLocalText(from: view, at: point.map { view.convert($0, to: nil) }, text: text)
+    }
+
+    public func endTextTransfer() {
+        cancelTextDrag()
+        _ = routeTextDrag(at: nil)
+    }
+
     var pressedHost: PressedHost? { hostingView.flatMap { $0.scalesHostLayerOnPress ? $0 : nil } }
     var shownSize: CGSize { hostingView?.bounds.size ?? size }
 
@@ -1108,6 +1118,8 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
     private weak var dropEditor: LoomTypesetEditor?
+    private weak var localDragSource: LoomView?
+    private weak var localDragTarget: LoomView?
     private weak var followedTarget: LoomFocusTarget?
     private var session: UInt32 = 0
     private var isOffered = false
@@ -1948,6 +1960,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func takesKey(_ name: String, modifiers: UInt32) -> Bool {
         guard !screen.showsMenu else { return false }
+        if name == "escape", let source = localDragSource?.surface as? Screen, source.cancelTextDrag() { return true }
         if name == "tab", modifiers & 14 == 0, !isTyping, !screen.editing, entersPane(back: modifiers & 1 != 0) { return true }
         guard let event = offeredKey ?? key(.keyDown, name, modifiers: modifiers) else { return false }
         if !holdsText { window.applyResponder(for: event) }
@@ -2200,7 +2213,8 @@ public final class DesktopStage: LoomWindowSystem {
         case 2 where menuPresses.remove(button) != nil: return false
         default: break
         }
-        let isHeld = window.isPressingText || LoomView.holdsOpeningPress && button == (kind == 0 ? 1 : 0)
+        let holdsField = !panes.isEmpty && kind != 1 && button == (kind == 0 ? 1 : 0) && (localDragSource != nil || keyScreen?.painter.textDrag != nil)
+        let isHeld = window.isPressingText || holdsField || LoomView.holdsOpeningPress && button == (kind == 0 ? 1 : 0)
         if kind == 1 || !isHeld, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
         if kind == 1, button == 2, pastesSelection(at: p) { return true }
@@ -2236,8 +2250,60 @@ public final class DesktopStage: LoomWindowSystem {
         return true
     }
 
-    private func dropExternalText(_ text: String?, at p: CGPoint?) -> Bool {
-        guard let p, let (view, input) = editor(window.textInput(at: p)), let editor = input as? LoomTypesetEditor, editor.isEditable else {
+    fileprivate func routeLocalText(from source: LoomView, at p: CGPoint?, text: String?) -> Bool? {
+        func clear() {
+            guard let target = localDragTarget else { return }
+            localDragTarget = nil
+            (target.surface as? Screen)?.clearExternalFieldDrop()
+            endDropEditor()
+            loom_host_redraw()
+        }
+        guard let p else {
+            if localDragSource === source { localDragSource = nil; clear() }
+            else if localDragTarget === source { clear() }
+            return nil
+        }
+        if localDragSource !== source { clear() }
+        localDragSource = source
+        defer { if text != nil { localDragSource = nil; clear() } }
+        let hit = window.root.bounds.contains(p) ? window.root.hitTest(p) : nil
+        let owner = hit.flatMap { hit in sequence(first: hit, next: \.superview).lazy.compactMap { $0 as? LoomView }.first }
+        guard owner !== source else { clear(); return nil }
+        func document(_ view: LoomView) -> LoomHostView? {
+            sequence(first: view as LoomHostView, next: \.superview).dropFirst().first { $0 is LoomView }
+        }
+        func sameForm(_ field: LoomView, _ editor: LoomView) -> Bool {
+            if document(field) === document(editor) { return true }
+            guard field.mountsTextEditor(editor), let form = field.surface as? Screen else { return false }
+            return !form.shieldsTextDrop(at: field.convert(p, from: nil))
+        }
+        func trusted(_ view: LoomView) -> Bool {
+            for holder in sequence(first: view as LoomHostView, next: \.superview) {
+                if let host = holder as? LoomView, host.trust != .app { return false }
+                if holder === window.root { return true }
+            }
+            return false
+        }
+        guard !source.isInSecureTextField, !source.isHiddenOrHasHiddenAncestor,
+              let target = hit as? LoomView, !target.isInSecureTextField, !target.isHiddenOrHasHiddenAncestor,
+              (target.documentTextInput == nil) != (source.documentTextInput == nil),
+              target.bounds.contains(target.convert(p, from: nil)), target.reachedHit(at: p) === target,
+              trusted(source), trusted(target), !screen.shieldsTextDrop(at: p),
+              source.documentTextInput == nil ? sameForm(source, target) : sameForm(target, source),
+              let page = target.surface as? Screen, !page.shieldsTextDrop(at: target.convert(p, from: nil)) else {
+            clear()
+            return false
+        }
+        if localDragTarget !== target { clear() }
+        localDragTarget = target
+        if target.documentTextInput != nil { return dropExternalText(text, at: p, target: target) }
+        let accepted = page.transferFieldText(at: target.convert(p, from: nil), contents: LoomDropContents(kinds: DropKinds.text, text: text ?? ""), inserting: text != nil)
+        loom_host_redraw()
+        return accepted
+    }
+
+    private func dropExternalText(_ text: String?, at p: CGPoint?, target: LoomView? = nil) -> Bool {
+        guard let p, let (view, input) = editor(target ?? window.textInput(at: p)), let editor = input as? LoomTypesetEditor, editor.isEditable else {
             endDropEditor()
             return false
         }

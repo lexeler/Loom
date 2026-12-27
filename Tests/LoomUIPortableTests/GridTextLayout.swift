@@ -1,6 +1,19 @@
 import Foundation
 import LoomCore
 @testable import LoomUI
+import XCTest
+
+enum EditorExpectation {
+    case string(String)
+    case selection(NSRange)
+
+    func check(_ editor: LoomTextEditor, file: StaticString, line: UInt) {
+        switch self {
+        case let .string(value): XCTAssertEqual(editor.string, value, file: file, line: line)
+        case let .selection(range): XCTAssertEqual(editor.selection, range, file: file, line: line)
+        }
+    }
+}
 
 final class GridTextLayout: TextEditorLayout {
     static let cell = CGSize(width: 10, height: 20)
@@ -185,12 +198,16 @@ final class GridEditor: LoomTextEditor {
     }
 
     @discardableResult
-    func send(_ names: String...) -> Bool { names.map { performAction($0, sender: nil) }.last ?? false }
+    func send(_ names: String..., expecting result: EditorExpectation? = nil, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        defer { result?.check(self, file: file, line: line) }
+        return names.map { performAction($0, sender: nil) }.last ?? false
+    }
 
-    func pointer(_ kind: LoomEventKind, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1, modifiers: LoomModifierFlags = []) {
+    func pointer(_ kind: LoomEventKind, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1, modifiers: LoomModifierFlags = [], expecting result: EditorExpectation? = nil, file: StaticString = #filePath, line: UInt = #line) {
         let event = InputEventStub()
         (event.eventKind, event.clickCount, event.eventModifiers, event.locationInWindow) = (kind, clicks, modifiers, CGPoint(x: x, y: y))
         _ = press(event, at: event.locationInWindow)
+        result?.check(self, file: file, line: line)
     }
 }
 

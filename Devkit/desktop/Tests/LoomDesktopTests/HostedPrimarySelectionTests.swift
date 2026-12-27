@@ -40,10 +40,12 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         return CGPoint(x: caret.minX, y: caret.midY)
     }
 
-    private func press(_ start: CGPoint, to end: CGPoint? = nil, button: UInt32 = 0, clicks: UInt32 = 1, modifiers: UInt32 = 0) {
+    private func press(_ start: CGPoint, to end: CGPoint? = nil, button: UInt32 = 0, clicks: UInt32 = 1, modifiers: UInt32 = 0, hover: (() -> Void)? = nil) {
         let end = end ?? start
         mouse(1, Float(start.x), Float(start.y), button, clicks, modifiers)
+        if hover != nil { mouse(0, Float(start.x + 10), Float(start.y), button + 1, 1, modifiers) }
         if end != start { mouse(0, Float(end.x), Float(end.y), button + 1, 1, modifiers) }
+        hover?()
         mouse(2, Float(end.x), Float(end.y), button, clicks, modifiers)
         settle()
     }
@@ -247,5 +249,57 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertFalse(screen.dropFiles(at: fieldPoint))
         XCTAssertEqual(editor.string, "one two\nthree four")
         XCTAssertEqual(page.runtime.value(of: "name"), .string("hello"))
+    }
+
+    func testRegisteredEditorAndTokenFieldCopySelectionsAndCancelOnReadOnly() throws {
+        let comment = NativeControlStageTests.Input()
+        page.removeFromSuperview()
+        view.removeFromSuperview()
+        view.frame.origin = .zero
+        comment.field.addSubview(view)
+        comment.focusTarget = view
+        let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField],
+                                    makeNativeControl: { element, _ in element.kind == .textField ? comment : nil })
+        let form = try LoomCompiler.compile("""
+        state name = "[]"
+        VStack(spacing: 0) {
+            TokenField("To", text: $name, tokens: []).frame(width: 300, height: 40).id("field")
+            TextField("Comment").frame(width: 300, height: 160).id("comment")
+        }
+        """)
+        page = LoomView(document: form, context: context, frame: CGRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        window.root.addSubview(page)
+        settle()
+        XCTAssertTrue(page.focusField(id: "field", selectAll: true))
+        settle()
+        let screen = try XCTUnwrap(page.surface as? Screen)
+        let box = try XCTUnwrap(screen.painter.field.flatMap { screen.caret($0.session, 1..<1) })
+        let token = CGPoint(x: box.minX, y: box.midY)
+        hold(Screen.copy, { _ in XCTFail("Local drag tried to copy text"); return false }) { Screen.copy = $0 }
+        hold(Screen.dragBoard, ("drag", { _, _ in XCTFail("Local drag tried to write the drag board") })) { Screen.dragBoard = $0 }
+        press(token, to: point(4)) { XCTAssertEqual(self.editor.dropCaretIndex, 4) }
+        XCTAssertNil(editor.dropCaretIndex)
+        XCTAssertTrue(window.focusTarget === view)
+        XCTAssertEqual(editor.string, "one []two\nthree four")
+        XCTAssertEqual(page.runtime.value(of: "name"), .string("[]"))
+        XCTAssertTrue(editor.performCommand("undo:"))
+        XCTAssertEqual(editor.string, "one two\nthree four")
+        for cancel in [true, false] {
+            press(point(0))
+            press(point(4), to: point(7))
+            press(point(5), to: token) {
+                XCTAssertNotNil(screen.painter.fieldDrop)
+                guard cancel else { return }
+                self.editor.isEditable = false
+                XCTAssertNil(self.editor.draggedRange)
+                XCTAssertNil(screen.painter.fieldDrop)
+                self.editor.isEditable = true
+            }
+            XCTAssertEqual(page.runtime.value(of: "name"), .string(cancel ? "[]" : "[two]"))
+            XCTAssertEqual(editor.string, "one two\nthree four")
+        }
+        XCTAssertEqual(page.focusedFieldId, "field")
+        screen.key("z", modifiers: 18)
+        XCTAssertEqual(page.runtime.value(of: "name"), .string("[]"))
     }
 }

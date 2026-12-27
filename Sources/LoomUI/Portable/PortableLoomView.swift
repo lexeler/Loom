@@ -35,6 +35,8 @@ public protocol LoomViewSurface: AnyObject {
     func capturesGesture(_ kind: LoomEventKind, at point: CGPoint) -> Bool
     func deliverGesture(_ event: LoomInputEvent, at point: CGPoint)
     func passEvent()
+    func routeTextDrag(at point: CGPoint?, text: String?) -> Bool?
+    func endTextTransfer()
     var isComposingText: Bool { get }
     func conceal(_ element: Element, _ hidden: Bool)
     func press(_ element: Element, _ pressed: Bool)
@@ -204,6 +206,8 @@ public extension LoomViewSurface {
     func capturesGesture(_ kind: LoomEventKind, at point: CGPoint) -> Bool { false }
     func deliverGesture(_ event: LoomInputEvent, at point: CGPoint) {}
     func passEvent() {}
+    func routeTextDrag(at point: CGPoint?, text: String?) -> Bool? { nil }
+    func endTextTransfer() {}
     var isComposingText: Bool { false }
     func conceal(_ element: Element, _ hidden: Bool) {}
     func press(_ element: Element, _ pressed: Bool) {}
@@ -726,6 +730,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func viewDidHide() {
         anchoredPopover?.close(.noneDelayed(0))
         onHostHide?()
+        endTextTransfer()
         surface.resetPointerTransforms()
         refreshInlinePlayback()
         (documentTextInput as? LoomTextEditor)?.visibilityChanged()
@@ -991,7 +996,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         retired.stopSources()
         retired.cancelPendingAwaits()
         retired.delegate = nil
-        (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
+        endHostPresses()
         contextEnvironment = ContextEnvironment(context)
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
         surface.report(to: self)
@@ -1246,6 +1251,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     func flushForTextInputLookup() { updateIfPending() }
     func directTextInputResponder(for element: Element) -> LoomFocusTarget? { slots?.focusTarget(of: element) }
     func fallbackTextInputResponder(for element: Element) -> LoomFocusTarget? { inputTarget(of: element) }
+
+    @_spi(LoomDesktop) public func mountsTextEditor(_ editor: LoomView) -> Bool {
+        mountedControls.contains { element in
+            guard element.kind == .textField, !element.style.disabled, !element.style.secure, element.style.secretField.isEmpty,
+                  directTextInputResponder(for: element) as? LoomView === editor, let mount = nativeView(for: element) else { return false }
+            return mount.isDescendant(of: self) && editor.isDescendant(of: mount)
+        }
+    }
 
     func regain(_ element: Element) { released[ObjectIdentifier(element)] = nil }
 
@@ -1621,10 +1634,20 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return hit as? LoomHostView === self ? accessibilityHitFallback?(point) ?? self : hit
     }
 
+    private func endTextTransfer() {
+        (documentTextInput as? LoomTypesetEditor)?.cancelTextDrag(in: self)
+        surface.endTextTransfer()
+    }
+
+    private func endHostPresses() {
+        endTextTransfer()
+        (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
+    }
+
     public override func viewWillMove(toWindow window: LoomViewWindow?) {
         super.viewWillMove(toWindow: window)
         if self.window !== window {
-            if self.window != nil { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
+            if self.window != nil { endHostPresses() }
             surface.resetPointerTransforms()
         }
         isPointerInside = false

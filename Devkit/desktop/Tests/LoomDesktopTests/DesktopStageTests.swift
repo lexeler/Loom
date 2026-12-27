@@ -85,7 +85,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func slotted(_ source: String) throws -> (stage: DesktopStage, view: LoomView, slot: LoomViewSlot) {
         let window = LoomViewWindow(size: CGSize(width: 100, height: 100)), slot = LoomViewSlot(LoomHostView(frame: .zero))
-        prepareDesktopText()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, media: { _, _ in slot }, trust: .app)
         window.root.addSubview(view)
@@ -227,7 +226,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testEveryRowScrolledIntoALongListHasItsSlotInPlace() throws {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
-        prepareDesktopText()
         let window = LoomViewWindow(size: CGSize(width: 100, height: 100))
         let source = "ScrollView { List { for i in range(200) key i { Media(\"row\").frame(width: 20, height: 20).id(\"r\\(i)\") } } }"
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, media: { _, _ in LoomViewSlot(LoomHostView(frame: .zero)) }, trust: .app)
@@ -355,7 +353,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testALabelBecomesAPicture() throws {
-        prepareDesktopText()
         let label = LoomCoreTextBackend.Label("Hi", font: LoomFont.systemFont(ofSize: 20), color: LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
         let picture = try XCTUnwrap(label.picture(size: CGSize(width: 40, height: 30), at: CGPoint(x: 1, y: 1), scale: 2))
         XCTAssertEqual([picture.width, picture.height], [80, 60])
@@ -384,7 +381,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testALabelPictureIsPlacedFromTheBottomLeft() throws {
-        prepareDesktopText()
         let label = LoomCoreTextBackend.Label("Hi", font: LoomFont.systemFont(ofSize: 20), color: .black), side = 60
         let picture = try XCTUnwrap(label.picture(size: CGSize(width: side, height: side), at: CGPoint(x: 6, y: 4), scale: 1))
         let inked = (0 ..< side * side).filter { picture.pixels[$0 * 4 + 3] > 128 }
@@ -985,7 +981,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func fieldView(_ source: String, keys: [String] = []) throws -> LoomView {
-        prepareDesktopText()
         let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
         libraries.declare(LoomLibrary(name: "ui", summary: "", functions: [LoomFunction("pass", [], kind: .action, access: .app, summary: "")]))
         libraries.implementAction("ui.pass") { _, call in (call.origin as? LoomView)?.passEvent() }
@@ -1306,7 +1301,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testEscapeCancelsMarkedTextBeforeTheModalHandler() throws {
-        prepareDesktopText()
         let view = LoomView(document: try LoomCompiler.compile("Rect()"), frame: CGRect(origin: .zero, size: size), trust: .app)
         let editor = LoomTypesetEditor()
         editor.attach(to: view)
@@ -3407,7 +3401,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func presentedCounter(_ text: String, _ order: LoomHostView.Order) throws -> (view: LoomView, screen: Screen, word: Element) {
-        prepareDesktopText()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let view = LoomView(document: try LoomCompiler.compile("""
         state open = "a1234"
@@ -4426,7 +4419,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAnEditorOfAViewTakesKeysTextCompositionsAndPresses() throws {
-        prepareDesktopText()
         let view = LoomView(document: try LoomCompiler.compile("state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
         let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
         try show(view)
@@ -4481,7 +4473,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func typedEditor() throws -> (editor: LoomTypesetEditor, session: UInt32) {
-        prepareDesktopText()
         let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
         try show(view)
         let editor = LoomTypesetEditor()
@@ -4578,7 +4569,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAnEditorAndSelectedTextShareThePressesAndTheKeys() throws {
-        prepareDesktopText()
         let words = LoomView(document: try LoomCompiler.compile("VStack(spacing: 0) { Text(\"plain words\").id(\"words\").selectable() }"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
         let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
         try show(words)
@@ -4982,7 +4972,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testTheHostHearsActionsInsideItsText() throws {
-        prepareDesktopText()
         let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), label = LoomCoreTextBackend.Label("at 1:30 stop", font: LoomFont.systemFont(ofSize: 20), color: .black)
         let layout = try XCTUnwrap(label.layout(width: 1000)).withActions([LoomHostTextAction(range: NSRange(location: 3, length: 4), id: "time", payload: .int(90))]).withFixedColors()
         let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
@@ -5014,7 +5003,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testUnknownTextActionCursorFallsBackToPointingHand() throws {
-        prepareDesktopText()
         let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), label = LoomCoreTextBackend.Label("tap here", font: LoomFont.systemFont(ofSize: 20), color: .black)
         let layout = try XCTUnwrap(label.layout(width: 1000)).withActions([LoomHostTextAction(range: NSRange(location: 0, length: 8), id: "act", cursor: "unknown")]).withFixedColors()
         let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
@@ -5034,7 +5022,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAnImageOfATextHasThePixelsOfTheScreen() throws {
-        prepareDesktopText()
         let scale: CGFloat = 2, size = CGSize(width: 240, height: 60), registry = LoomHostText(limit: 1, keepsTextForRegistration: true)
         let font = LoomFont.systemFont(ofSize: 17), slanted = font.italicized(), source = "state text = nil\nVStack(alignment: .leading) { Text(spans: text).id(\"label\") Spacer() }.frame(width: 240, height: 60)"
         for (string, font) in [("Slanted fjord", slanted), ("Joy \u{1F600}\u{1F44D}\u{1F3FD}", font), ("\u{0645}\u{0631}\u{062D}\u{0628}\u{0627} abc", font)] {
@@ -5057,7 +5044,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testATurnedViewIsDrawnMirrored() throws {
-        prepareDesktopText()
         let view = try shownView("HStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 20, height: 40) Spacer() }.fillWidth()", CGRect(x: 0, y: 0, width: 100, height: 40))
         func isRed(_ x: Int) throws -> Bool {
             let image = try XCTUnwrap(view.snapshotImage(scale: 1)), at = 20 * image.bytesPerRow + x * 4
@@ -5073,7 +5059,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAnOpenPageIsDrawnAndClickedMirroredWhenTheInterfaceTurns() throws {
         defer { LoomView.setInterfaceRightToLeft(false) }
-        prepareDesktopText()
         let view = try shownView("""
         state clicks = 0
         VStack(spacing: 0) {
@@ -5310,7 +5295,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAFocusedFieldCanSelectItsTextSoThatTypingReplacesIt() throws {
-        prepareDesktopText()
         let source = """
         state code = "+49"
         state number = "151"
@@ -5336,7 +5320,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAnActionKnowsTheElementThatWasClicked() throws {
-        prepareDesktopText()
         let source = """
         state side = 0
         VStack(spacing: 0) {
@@ -5684,7 +5667,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     private func pressCopyKeys() throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "c"))), 18) }
 
     private func viewOfSelectableText(_ context: LoomUIContext) throws -> (view: LoomView, body: Element) {
-        prepareDesktopText()
         let view = try shownView("""
         VStack(alignment: .leading, spacing: 10) {
             Text("Read **the** [guide](https://example.com/guide) today", markdown: true).selectable().font(size: 14).id("body")
@@ -6672,7 +6654,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testARegionHasExactlyThePixelsOfTheWholeSnapshot() throws {
-        prepareDesktopText()
         func rows(_ image: LoomPixelImage) -> [ArraySlice<UInt8>] {
             let (pixels, stride) = (image.pixels, image.bytesPerRow)
             return (0 ..< image.height).map { pixels[$0 * stride ..< $0 * stride + image.width * 4] }
@@ -6802,7 +6783,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         let body = try LoomCompiler.compile("state title = \"Loom\"\nText(title)")
         let view = LoomView(document: body, context: context(.standard), frame: CGRect(x: 0, y: 0, width: 90, height: 32))
         XCTAssertNil(view.snapshotImage(scale: 2))
-        prepareDesktopText()
         Desktop.drawsFrames = true
         let text = try XCTUnwrap(view.snapshotImage(scale: 2))
         XCTAssertTrue(text.pixels.contains { $0 != 0 })
@@ -7100,7 +7080,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAttributedTextHitsOnlyOverLinksAndPassesPlainClicksThrough() throws {
         typealias Label = LoomCoreTextBackend.Label
-        prepareDesktopText()
         size = CGSize(width: 300, height: 80)
 
         let host = LoomHostView(frame: CGRect(origin: .zero, size: size))
@@ -7192,7 +7171,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func walk(_ documents: [(stops: [String], frame: CGRect, accepts: Bool, through: Bool)], size: CGSize = CGSize(width: 600, height: 400)) throws -> Walk {
-        prepareDesktopText()
         let window = LoomViewWindow(size: size)
         var views: [String: LoomView] = [:]
         for document in documents {
@@ -7301,7 +7279,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testDesktopStageReportsComposingForFieldAndEditorAndResetsCursorForModal() throws {
-        prepareDesktopText()
         DesktopStage.install()
         let size = CGSize(width: 400, height: 300)
         let fieldView = LoomView(document: try LoomCompiler.compile("state text = \"\"\nTextField(text: $text).fillWidth().frame(height: 40).id(\"field\")"),
