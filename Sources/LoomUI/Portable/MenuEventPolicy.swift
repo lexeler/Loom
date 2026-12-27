@@ -144,7 +144,7 @@ enum LoomMenuEventPolicy {
             }
             return blockedParentEvent ? .swallow : .passThrough
         case .mouseEntered, .mouseExited, .scrollWheel:
-            return blockedParentEvent ? .swallow : .passThrough
+            return blockedParentEvent || event == .scrollWheel && context.isParentEvent && context.appearMode == .click ? .swallow : .passThrough
         case .other:
             return .passThrough
         }

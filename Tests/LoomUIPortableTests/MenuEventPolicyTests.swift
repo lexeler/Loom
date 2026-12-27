@@ -207,6 +207,7 @@ final class MenuEventPolicyTests: XCTestCase {
         XCTAssertEqual(LoomMenuEventPolicy.route(.scrollWheel, context: hoverParent, interacted: &interacted), .swallow)
         XCTAssertEqual(LoomMenuEventPolicy.route(.mouseEntered, context: hoverParent, interacted: &interacted), .swallow)
         XCTAssertEqual(LoomMenuEventPolicy.route(.mouseExited, context: clickOutside, interacted: &interacted), .passThrough)
+        XCTAssertEqual(LoomMenuEventPolicy.route(.scrollWheel, context: clickOutside, interacted: &interacted), .swallow)
         XCTAssertEqual(LoomMenuEventPolicy.route(.other, context: hoverParent, interacted: &interacted), .passThrough)
 
         XCTAssertEqual(LoomMenuEventPolicy.outsideClickMonitor(sameButton: false, isDrag: true, isUp: false), .init(swallows: false, removesMonitor: false))
