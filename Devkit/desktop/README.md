@@ -880,7 +880,7 @@ System dialogs that don't name a window belong to the app window: file panels, o
 
 `swift test --filter LinuxPortalTests` skips the native test by default. In a disposable X session with a portal, set `LOOM_PORTAL_SMOKE` to a program that operates the dialog. It receives the step name and the folder.
 
-`Platform.current.application.keepDisplayAwake` asks the Inhibit portal to keep the session from going idle and closes that request when it is cancelled. If the portal restarts, the request is sent again.
+`Platform.current.application.keepDisplayAwake` asks the Inhibit portal to keep the session from going idle and closes that request when it is cancelled. If the portal restarts, the request is sent again. In window managers that portal is often missing or answers without an effect, so the host also holds the screen itself: with `ScreenSaverSuspend` on X11 and with an idle inhibitor on Wayland, which follows the focus between the windows of the app.
 
 Notifications go through `org.freedesktop.Notifications` in the same way. The host accepts signals only from the owner of that name, with at most 64 KiB of text each. `LOOM_NOTIFICATION_SMOKE` names a program that clicks, counts and replies to alerts for the native test.
 
@@ -896,7 +896,7 @@ Tokens also come from the status icon (`ProvideXdgActivationToken`) and from the
 
 In the other direction the host asks the Wayland compositor for a token when the app opens a link, a file, a folder or a preview, so that the other program can come to the front. The token names the last click or key press of the user in a window of the app, at most 5 seconds old. A compositor that doesn't answer within half a second is not waited for, and the link opens without a token.
 
-`wayland_window` in `Devkit/gpui` holds the two calls that need the raw pointers of the window. The native test needs a session bus and a headless sway with `focus_on_window_activation focus`:
+`wayland_window` in `Devkit/gpui` holds the two calls that need the raw pointers of the window. The native tests need a session bus, `wtype` and a headless sway with `focus_on_window_activation focus`:
 
 ```sh
 GPUI_TEST_ISOLATED_DISPLAY=$WAYLAND_DISPLAY dbus-run-session -- cargo test --features capture sway_tests -- --ignored

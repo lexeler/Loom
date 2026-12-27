@@ -1304,6 +1304,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
             tell_presence_after_the_next_window(window, cx);
         }
         #[cfg(target_os = "linux")]
+        super::activation::heard();
+        #[cfg(target_os = "linux")]
         super::monitors::follow(pane, window, cx);
         if !window.is_window_active() && held_keys::release_all() {
             settle(window, cx);

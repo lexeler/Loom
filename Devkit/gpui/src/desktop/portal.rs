@@ -1,4 +1,4 @@
-use super::{activation, bus, parent};
+use super::{activation, awake, bus, parent};
 use location::LoomLocation;
 use safer_ffi::prelude::*;
 use settings::LoomPortalAppearance;
@@ -52,17 +52,26 @@ type Filter = (String, Vec<(u32, String)>);
 #[derive(Clone)]
 enum Reply {
     Handle(u32, &'static str, String),
+    Awake(u32, String),
     Appearance(u32, Appeared),
 }
 
 impl Reply {
+    fn request(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::Handle(_, interface, token) => Some((*interface, token)),
+            Self::Awake(_, token) => Some((REQUEST, token)),
+            Self::Appearance(..) => None,
+        }
+    }
+
     fn timeout(self, event: Event) {
-        if let Self::Handle(_, interface, token) = &self
+        if let Some((interface, token)) = self.request()
             && !token.is_empty()
             && let Some(sender) = portal(|p| p.connection.unique_name().cloned()).flatten()
         {
             let sender = sender.as_str().trim_start_matches(':').replace('.', "_");
-            let folder = if *interface == SESSION { "session" } else { "request" };
+            let folder = if interface == SESSION { "session" } else { "request" };
             close(&format!("{PATH}/{folder}/{sender}/{token}"), interface);
         }
         self.fail(event);
@@ -71,7 +80,7 @@ impl Reply {
     fn fail(self, event: Event) {
         match self {
             Self::Handle(id, ..) => emit(event, 1, id, 2, ""),
-            Self::Appearance(..) => self.finish(event, None),
+            Self::Awake(..) | Self::Appearance(..) => self.finish(event, None),
         }
     }
 
@@ -79,6 +88,13 @@ impl Reply {
         match self {
             Self::Handle(id, ..) => {
                 let (code, handle) = handle(message);
+                emit(event, 1, id, code, &handle);
+            }
+            Self::Awake(id, _) => {
+                let (code, handle) = match handle(message) {
+                    (0 | 1, handle) => awake::hold(handle),
+                    refused => refused,
+                };
                 emit(event, 1, id, code, &handle);
             }
             Self::Appearance(id, appeared) => {
@@ -175,9 +191,11 @@ fn receive(event: Event, located: Located, message: &Message) {
         Type::MethodReturn | Type::Error if genuine => {
             match header.reply_serial().and_then(|serial| portal(|p| p.pending.take(serial)).flatten()) {
                 Some(bus::Answer::OnTime(reply)) => reply.finish(event, Some(message)),
-                Some(bus::Answer::Late(Reply::Handle(_, interface, _))) if message.message_type() == Type::MethodReturn => {
+                Some(bus::Answer::Late(reply)) if message.message_type() == Type::MethodReturn => {
                     let (code, handle) = handle(Some(message));
-                    if code == 1 {
+                    if code == 1
+                        && let Some((interface, _)) = reply.request()
+                    {
                         close(&handle, interface);
                     }
                 }
@@ -257,6 +275,7 @@ fn receive(event: Event, located: Located, message: &Message) {
                         p.pending.reset()
                     });
                     if !old.is_empty() {
+                        awake::release_all();
                         emit(event, 4, 0, 0, "");
                         for reply in lost.unwrap_or_default() {
                             reply.fail(event);
@@ -312,6 +331,7 @@ fn connect(connection: Connection, event: Event, located: Located) -> zbus::Resu
         if let Some(changed) = changed {
             changed();
         }
+        awake::release_all();
         emit(event, 4, 1, 0, "");
     })?;
     Ok(())
@@ -496,7 +516,7 @@ pub fn loom_portal_start_session(id: u32, session: char_p::Ref<'_>, token: char_
 #[ffi_export]
 pub fn loom_portal_inhibit(id: u32, token: char_p::Ref<'_>, reason: char_p::Ref<'_>) {
     let options = HashMap::from([("handle_token", Value::from(token.to_str())), ("reason", Value::from(reason.to_str()))]);
-    call(id, INHIBIT, "Inhibit", token.to_str(), &(parent::or_window(""), IDLE, options));
+    request(Reply::Awake(id, token.to_str().to_owned()), INHIBIT, "Inhibit", &(parent::or_window(""), IDLE, options));
 }
 
 #[cfg(feature = "pipewire-camera")]
@@ -545,6 +565,7 @@ fn close(handle: &str, interface: &str) {
 
 #[ffi_export]
 pub fn loom_portal_close(handle: char_p::Ref<'_>) {
+    awake::release(handle.to_str());
     close(handle.to_str(), REQUEST);
 }
 
