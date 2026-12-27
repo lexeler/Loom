@@ -374,7 +374,7 @@ fn push_value(buf: &mut Vec<u8>, values: Values<'_>, value: Value, depth: usize)
 }
 
 fn affects_text(key: u16) -> bool {
-    matches!(key, 0 | 27 | 37 | 54 | 55 | 67 | 125 | 131 | 132 | 134 | 139 | 145 | 149 | 271)
+    matches!(key, 0 | 27 | 37 | 54 | 55 | 67 | 125 | 131 | 132 | 134 | 139 | 145 | 149 | 271 | 272)
 }
 
 fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {

@@ -1,5 +1,6 @@
 use crate::{list::Error, path::coordinate_count};
 use std::{
+    cell::RefCell,
     collections::HashMap,
     hash::{BuildHasher, Hasher},
 };
@@ -378,8 +379,22 @@ pub struct StrokeOutlines {
     verbs: usize,
 }
 
+thread_local! {
+    static CACHED_OUTLINES: RefCell<StrokeOutlines> = RefCell::new(StrokeOutlines::default());
+}
+
 impl StrokeOutlines {
     pub const CAPACITY: usize = 4096;
+    pub fn with_cached<R>(f: impl FnOnce(&mut Self) -> R) -> R {
+        CACHED_OUTLINES.with(|cell| {
+            if let Ok(mut cache) = cell.try_borrow_mut() {
+                f(&mut cache)
+            } else {
+                let mut fallback = Self::default();
+                f(&mut fallback)
+            }
+        })
+    }
     pub fn count(&self) -> usize {
         self.known.len()
     }

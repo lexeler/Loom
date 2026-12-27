@@ -1749,7 +1749,8 @@ public final class LoomRuntime {
         public var elements = 0, evaluations = 0, flushes = 0, rowUpdates = 0
     }
 
-    private var changedSlots = SlotSet(), deferredRustSlots = SlotSet(), activeSlotChanges = SlotSet()
+    private var changedSlots = SlotSet(), deferredRustSlots = SlotSet(), activeSlotChanges = SlotSet(), rustDirtySlots = SlotSet(), rustFullSlots = SlotSet()
+    private var rustSyncing = false, rustListOps: [(slot: Int, field: String?, ops: [Value])] = []
     package var deferLazyForRust = false
     private var deferredLazyLists: [Element] = [], pendingHydrateLazy: [Element] = []
     private var slotNodes: [Int: Int] = [:]
@@ -3478,6 +3479,7 @@ public final class LoomRuntime {
     }
 
     private func invalidateListState(slot: Int, fields: [String]?) {
+        if rustSyncing { rustDirtySlots.insert(slot); rustFullSlots.insert(slot); if !rustListOps.isEmpty { rustListOps.removeAll { $0.slot == slot } } }
         if !pendingListOps.isEmpty {
             let drop = pendingListOps.keys.filter { $0.matches(slot: slot, fields: fields) }
             for t in drop {
@@ -3643,8 +3645,9 @@ public final class LoomRuntime {
             return nil
         }
 
-        var resolved: [ResolvedListOp] = []
-        if !needsFullReconcile { resolved.reserveCapacity(ops.count) }
+        var resolved: [ResolvedListOp] = [], rustOps: [Value] = []
+        let trackRust = rustSyncing && !needsFullReconcile && !rustFullSlots.contains(slot)
+        if !needsFullReconcile { resolved.reserveCapacity(ops.count); if trackRust { rustOps.reserveCapacity(ops.count) } }
         var structural = false
         var rekeyedLists = Set<ObjectIdentifier>()
         let resourceLists = lazyRowResources.flatMap { resources in
@@ -3669,7 +3672,7 @@ public final class LoomRuntime {
             case let .insert(at, record):
                 guard list.count < VM.collectionLimit else { continue }
                 let idx = Swift.max(0, Swift.min(list.count, at))
-                if !needsFullReconcile { resolved.append(.insert(at: idx, item: record)) }
+                if !needsFullReconcile { resolved.append(.insert(at: idx, item: record)); if trackRust { rustOps.append(.list([.int(0), .int(idx), record])) } }
                 structural = true
                 keyIndex?.insert(itemKey(record, idx), at: idx)
                 guard nextOp < ops.count, case let .insert(next, _) = ops[nextOp], list.count + 1 < VM.collectionLimit,
@@ -3685,14 +3688,14 @@ public final class LoomRuntime {
                     records.append(item)
                     indices.append(next)
                     gapStart = next + 1
-                    if !needsFullReconcile { resolved.append(.insert(at: next, item: item)) }
+                    if !needsFullReconcile { resolved.append(.insert(at: next, item: item)); if trackRust { rustOps.append(.list([.int(0), .int(next), item])) } }
                     keyIndex?.insert(itemKey(item, next), at: next)
                     nextOp += 1
                 }
                 list.insert(records, atEach: indices, placeholder: .null)
             case let .remove(key, at):
                 guard let idx = findIndex(key: key, hint: at) else { continue }
-                if !needsFullReconcile { resolved.append(.remove(at: idx)) }
+                if !needsFullReconcile { resolved.append(.remove(at: idx)); if trackRust { rustOps.append(.list([.int(5), .int(idx), .int(1), .list([])])) } }
                 structural = true
                 keyIndex?.remove(at: idx)
                 var gap = idx..<(idx + 1)
@@ -3704,7 +3707,7 @@ public final class LoomRuntime {
                     guard itemKey(list[position], next) == key else { break }
                     list.growGap(gap, over: next, placeholder: .null)
                     gap = next..<(next + gap.count + 1)
-                    if !needsFullReconcile { resolved.append(.remove(at: next)) }
+                    if !needsFullReconcile { resolved.append(.remove(at: next)); if trackRust { rustOps.append(.list([.int(5), .int(next), .int(1), .list([])])) } }
                     keyIndex?.remove(at: next)
                     nextOp += 1
                 }
@@ -3716,7 +3719,7 @@ public final class LoomRuntime {
                 let moved = list.remove(at: src)
                 list.insert(moved, at: dst)
                 keyIndex?.move(from: src, to: dst)
-                if !needsFullReconcile { resolved.append(.move(from: src, to: dst, key: key)) }
+                if !needsFullReconcile { resolved.append(.move(from: src, to: dst, key: key)); if trackRust { rustOps.append(.list([.int(4), key, .int(dst), .int(src)])) } }
                 structural = true
             case let .update(key, record, at):
                 guard let idx = findIndex(key: key, hint: at) else { continue }
@@ -3735,7 +3738,7 @@ public final class LoomRuntime {
                 list[idx] = record
                 keyIndex?.replace(at: idx, with: itemKey(record, idx))
                 patchIndex?.replace(old: itemKey(old, idx), new: itemKey(record, idx), at: idx)
-                if !needsFullReconcile { resolved.append(.update(at: idx, item: record, changedFields: changedKeysList)) }
+                if !needsFullReconcile { resolved.append(.update(at: idx, item: record, changedFields: changedKeysList)); if trackRust { rustOps.append(.list([.int(5), .int(idx), .int(1), .list([record])])) } }
             case let .patch(key, fields, at):
                 guard !fields.isEmpty, let idx = findIndex(key: key, hint: at) else { continue }
                 let old = list[idx]
@@ -3756,27 +3759,14 @@ public final class LoomRuntime {
                 list[idx] = updated
                 keyIndex?.replace(at: idx, with: itemKey(updated, idx))
                 patchIndex?.replace(old: itemKey(old, idx), new: itemKey(updated, idx), at: idx)
-                if !needsFullReconcile { resolved.append(.update(at: idx, item: updated, changedFields: changedKeysList)) }
+                if !needsFullReconcile { resolved.append(.update(at: idx, item: updated, changedFields: changedKeysList)); if trackRust { rustOps.append(.list([.int(2), key, .record(changedKeysList.count == fields.count ? fields : Dictionary(uniqueKeysWithValues: changedKeysList.map { ($0, fields[$0]!) })), .int(idx)])) } }
             }
         }
 
-        let applied: Bool
-        if !needsFullReconcile {
-            applied = !resolved.isEmpty
-        } else if let originalList {
-            applied = list != originalList
-        } else {
-            applied = structural || originalRows.contains { list[$0.key] != $0.value }
-        }
+        let applied = !needsFullReconcile ? !resolved.isEmpty : originalList.map { list != $0 } ?? (structural || originalRows.contains { list[$0.key] != $0.value })
 
-        let newListVal = Value.list(list)
-        let newSlot: Value
-        if var rec = recHolder {
-            rec.putValue(newListVal, at: fieldIdx)
-            newSlot = .record(rec)
-        } else {
-            newSlot = newListVal
-        }
+        let newListVal = Value.list(list), newSlot: Value
+        if var rec = recHolder { rec.putValue(newListVal, at: fieldIdx); newSlot = .record(rec) } else { newSlot = newListVal }
         #if DEBUG || LOOM_DIAGNOSTICS
         if diagnostics != nil, !needsFullReconcile || applied {
             observeState(slot, newSlot, replacing: previousSlot)
@@ -3801,6 +3791,10 @@ public final class LoomRuntime {
             pendingListOps[target] = existing
         } else {
             pendingListOps[target] = PendingListOpBatch(oldCount: oldCount, ops: resolved, structural: structural, rekeyedLists: rekeyedLists)
+        }
+        if trackRust, !rustOps.isEmpty {
+            rustDirtySlots.insert(slot)
+            if let i = rustListOps.firstIndex(where: { $0.slot == slot && $0.field == field }) { rustListOps[i].ops.append(contentsOf: rustOps) } else { rustListOps.append((slot, field, rustOps)) }
         }
 
         let wasClean = changedSlots.isEmpty
@@ -5069,6 +5063,16 @@ public final class LoomRuntime {
     public var hasPendingChanges: Bool { !changedSlots.isEmpty || pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty }
     package var hasPendingTreeChanges: Bool { pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty || !retiringLazyRows.isEmpty || !pendingHydrateLazy.isEmpty }
     package var hasDeferredRust: Bool { !deferredRustSlots.isEmpty || !deferredLazyLists.isEmpty }
+
+    package func setRustSync(_ on: Bool) { rustSyncing = on; rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true) }
+
+    package func takeRustEvents() -> [Value] {
+        guard !rustDirtySlots.isEmpty else { return [] }
+        var events = rustListOps.compactMap { rustFullSlots.contains($0.slot) ? nil : Value.list([.int(7), .int($0.slot), $0.field.map(Value.string) ?? .null, .null, .list($0.ops)]) }
+        for slot in rustFullSlots.slots where slot < slots.count { events.append(.list([.int(0), .int(slot), slots[slot]])) }
+        rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true)
+        return events
+    }
 
     package func deferFlushForRust() {
         if sourcesStarted && !changedSlots.isEmpty && sourceDeps.intersects(changedSlots) {

@@ -46,6 +46,7 @@ pub struct ControlPage {
     revision: u64,
     targets: Vec<Target>,
     cursors: Vec<String>,
+    tooltips: Vec<String>,
     sliders: Vec<super::tracking::SliderInput>,
     pub(crate) choices: Vec<ChoiceInput>,
     pub scale: f64,
@@ -114,6 +115,7 @@ fn read_properties(
     focus: &mut FocusNode,
     target: &mut Target,
     cursors: &mut Vec<String>,
+    tooltips: &mut Vec<String>,
 ) -> Result<f64> {
     let control = &mut target.control;
     let mut z = 0.;
@@ -220,6 +222,15 @@ fn read_properties(
             184 => target.on_drop = p.action.is_some(),
             185 => target.on_drop_hover = p.action.is_some(),
             188 => control.vertical = values.truth(v)?,
+            189 => {
+                let text = values.text(v)?;
+                if text.is_empty() {
+                    target.tooltip = None;
+                } else {
+                    tooltips.push(text);
+                    target.tooltip = Some((tooltips.len() - 1) as u32);
+                }
+            }
             200 => target.on_double_tap = p.action,
             201 => {
                 node.above_natives = match v {
@@ -335,6 +346,7 @@ impl ControlPage {
         self.focus.clear();
         self.targets.clear();
         self.cursors.clear();
+        self.tooltips.clear();
         self.sliders.clear();
         self.choices.clear();
         self.logical.clear();
@@ -417,6 +429,7 @@ impl ControlPage {
                 &mut focus,
                 &mut target,
                 &mut self.cursors,
+                &mut self.tooltips,
             )?);
             if let Some(parent) = item.parent {
                 target.control.busy |= self.targets[parent as usize].control.busy;
@@ -585,7 +598,7 @@ impl ControlPage {
     pub(crate) fn written(&self) -> String {
         let tree = (&self.nodes, &self.poses, &self.edges, &self.by_element);
         let focus = (&self.focus, &self.logical, self.order.items());
-        let read = (&self.targets, &self.cursors, &self.sliders, &self.choices, &self.z, &self.rows);
+        let read = (&self.targets, &self.cursors, &self.tooltips, &self.sliders, &self.choices, &self.z, &self.rows);
         format!("{:?}", (self.revision, tree, focus, read))
     }
 
@@ -906,6 +919,250 @@ impl ControlPage {
     pub fn cursor_kind_at(&mut self, point: Point, button_pointer: bool) -> Option<u32> {
         self.cursor_at(point, button_pointer)
             .map(super::hover::cursor_kind)
+    }
+
+    pub fn tooltip_text(&self, instance: u32) -> &str {
+        self.targets
+            .get(instance as usize)
+            .and_then(|t| t.tooltip)
+            .and_then(|i| self.tooltips.get(i as usize))
+            .map_or("", String::as_str)
+    }
+
+    fn translation_offset(&self, node: &HitNode) -> (f64, f64) {
+        let Some(pi) = node.pose else {
+            return (0., 0.);
+        };
+        let Some(pose) = self.poses.get(pi as usize) else {
+            return (0., 0.);
+        };
+        if pose.is_translation() {
+            (pose.tx, pose.ty)
+        } else {
+            (0., 0.)
+        }
+    }
+
+    fn pinned_shift_for(&self, parent: u32, child: u32) -> f64 {
+        let Some(pnode) = self.nodes.get(parent as usize) else {
+            return 0.;
+        };
+        pnode
+            .pinned_children
+            .slice(&self.edges)
+            .into_iter()
+            .flatten()
+            .find(|e| e.child == child)
+            .and_then(|e| e.pinned_shift)
+            .unwrap_or(0.)
+    }
+
+    fn absolute_frame(&self, instance: u32) -> crate::model::Frame {
+        let Some(node) = self.nodes.get(instance as usize) else {
+            return crate::model::Frame::default();
+        };
+        let (dx, dy) = self.translation_offset(node);
+        let mut x = node.frame.x + dx;
+        let mut y = node.frame.y + dy;
+        let width = node.frame.width;
+        let height = node.frame.height;
+        let mut child = instance;
+        let mut current = node.parent;
+        let mut steps = self.nodes.len();
+        while let Some(parent) = current {
+            if steps == 0 {
+                break;
+            }
+            steps -= 1;
+            let Some(pnode) = self.nodes.get(parent as usize) else {
+                break;
+            };
+            y += self.pinned_shift_for(parent, child);
+            if !pnode.transparent {
+                if let Some(scroll) = pnode.scroll_offset {
+                    x -= scroll.x;
+                    y -= scroll.y;
+                }
+                let (pdx, pdy) = self.translation_offset(pnode);
+                x += pnode.frame.x + pdx;
+                y += pnode.frame.y + pdy;
+            }
+            child = parent;
+            current = pnode.parent;
+        }
+        crate::model::Frame {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    fn is_visible_instance(&self, instance: u32) -> bool {
+        let mut current = Some(instance);
+        let mut steps = self.nodes.len();
+        while let Some(index) = current {
+            if steps == 0 {
+                return false;
+            }
+            steps -= 1;
+            let Some(node) = self.nodes.get(index as usize) else {
+                return false;
+            };
+            if node.hidden || node.invisible {
+                return false;
+            }
+            current = node.parent;
+        }
+        true
+    }
+
+    fn tooltip_hit_index(&mut self, point: Point) -> Option<u32> {
+        if !self.ready {
+            return None;
+        }
+        let mut walk = super::hit::HitWalk::default();
+        let tree = HitTree {
+            nodes: &mut self.nodes,
+            edges: &self.edges,
+            poses: &self.poses,
+            lazy: &[],
+            offsets: &[],
+            grid_starts: &[],
+            row_edges: &[],
+            content_poses: &[],
+        };
+        let targets = &self.targets;
+        let hit = walk.first(&tree, 0, point, |hit| {
+            targets
+                .get(hit.instance as usize)
+                .is_some_and(|t| t.tooltip.is_some())
+        })?;
+        let target = self.targets.get(hit.instance as usize)?;
+        (!target.control.busy).then_some(hit.instance)
+    }
+
+    pub fn tooltip_at(&mut self, point: Point) -> Option<&str> {
+        let index = self.tooltip_hit_index(point)?;
+        let text = self.tooltip_text(index);
+        (!text.is_empty()).then_some(text)
+    }
+
+    pub fn tooltip_target_at(
+        &mut self,
+        point: Point,
+    ) -> Option<(crate::identity::InstanceId, crate::model::Frame)> {
+        let index = self.tooltip_hit_index(point)?;
+        let target = self.targets.get(index as usize)?;
+        Some((target.identity, self.absolute_frame(index)))
+    }
+
+    pub fn tooltip_for_identity(
+        &self,
+        identity: crate::identity::InstanceId,
+    ) -> Option<(&str, crate::model::Frame)> {
+        let (index, target) = self
+            .targets
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.identity == identity)?;
+        let index = index as u32;
+        if target.control.busy || !self.is_visible_instance(index) {
+            return None;
+        }
+        let text = self.tooltip_text(index);
+        (!text.is_empty()).then_some((text, self.absolute_frame(index)))
+    }
+
+    pub fn tooltip_regions(&self, clip: crate::model::Frame) -> Vec<super::tooltip::TooltipRegion> {
+        fn intersect(a: crate::model::Frame, b: crate::model::Frame) -> crate::model::Frame {
+            let x0 = a.x.max(b.x);
+            let y0 = a.y.max(b.y);
+            let x1 = (a.x + a.width).min(b.x + b.width);
+            let y1 = (a.y + a.height).min(b.y + b.height);
+            crate::model::Frame {
+                x: x0,
+                y: y0,
+                width: (x1 - x0).max(0.),
+                height: (y1 - y0).max(0.),
+            }
+        }
+        let mut found = Vec::new();
+        if !self.ready || self.nodes.is_empty() {
+            return found;
+        }
+        let mut stack = vec![(0u32, Point { x: 0., y: 0. }, clip, 0.)];
+        let mut budget = self.nodes.len().saturating_mul(4).max(16);
+        while let Some((index, origin, cur_clip, pinned_dy)) = stack.pop() {
+            if budget == 0 {
+                break;
+            }
+            budget -= 1;
+            let Some(node) = self.nodes.get(index as usize) else {
+                continue;
+            };
+            if node.hidden || node.invisible {
+                continue;
+            }
+            let Some(target) = self.targets.get(index as usize) else {
+                continue;
+            };
+            let (child_origin, child_clip) = if node.transparent {
+                (
+                    Point {
+                        x: origin.x,
+                        y: origin.y + pinned_dy,
+                    },
+                    cur_clip,
+                )
+            } else {
+                let (dx, dy) = self.translation_offset(node);
+                let drawn = crate::model::Frame {
+                    x: origin.x + node.frame.x + dx,
+                    y: origin.y + node.frame.y + dy + pinned_dy,
+                    width: node.frame.width,
+                    height: node.frame.height,
+                };
+                let visible = intersect(drawn, cur_clip);
+                let on_screen = super::tooltip::is_visible_on_screen(visible);
+                if !on_screen && !node.escapes_frame {
+                    continue;
+                }
+                if on_screen {
+                    let text = self.tooltip_text(index);
+                    if !text.is_empty() {
+                        found.push(super::tooltip::TooltipRegion {
+                            rect: visible,
+                            text: text.to_owned(),
+                        });
+                    }
+                }
+                let scroll = node.scroll_offset.unwrap_or_default();
+                let next_origin = Point {
+                    x: drawn.x - scroll.x,
+                    y: drawn.y - scroll.y,
+                };
+                let next_clip = if target.is_scroll_control || node.clips {
+                    visible
+                } else {
+                    cur_clip
+                };
+                (next_origin, next_clip)
+            };
+            for range in [node.pinned_children, node.children] {
+                if let Some(edges) = range.slice(&self.edges) {
+                    for edge in edges.iter().rev() {
+                        stack.push((
+                            edge.child,
+                            child_origin,
+                            child_clip,
+                            edge.pinned_shift.unwrap_or(0.),
+                        ));
+                    }
+                }
+            }
+        }
+        found
     }
 }
 

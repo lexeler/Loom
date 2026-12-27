@@ -29,6 +29,7 @@ impl TableRange {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(u64)]
 pub enum Value {
     Null,
     Bool(bool),
@@ -41,6 +42,8 @@ pub enum Value {
 }
 
 const _: () = assert!(size_of::<Value>() <= 16);
+const _: () = assert!(size_of::<Option<Value>>() <= 16 && size_of::<PropertyValue>() <= 16);
+const _: () = assert!(size_of::<crate::document::Instruction>() <= 16);
 
 impl Value {
     pub(crate) fn scalar(self) -> Option<Number> {

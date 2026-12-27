@@ -157,6 +157,10 @@ impl Keyframes {
         self.letters = None;
     }
 
+    pub(super) fn is_only_numbers(&self) -> bool {
+        self.only_numbers
+    }
+
     pub(super) fn is_constant(&self) -> bool {
         !self.is_partial
             && self.letters.is_none()

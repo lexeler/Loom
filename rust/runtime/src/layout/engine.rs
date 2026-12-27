@@ -264,6 +264,15 @@ impl Layout {
         self.tree.recycle();
     }
 
+    pub fn probe_size<M: Measurer>(&mut self, host: &mut M, root: u32, viewport: Size) {
+        let mut pass = Pass { l: self, host };
+        pass.start_pass();
+        pass.hold_hidden_pages(root);
+        let previous = pass.enter_top_down(root);
+        let _ = pass.size(root, viewport);
+        (pass.top_down, pass.baseline_depth) = previous;
+    }
+
     pub fn root_size<M: Measurer>(&mut self, host: &mut M, root: u32, proposal: Size) -> Size {
         let mut pass = Pass { l: self, host };
         if !pass.boundaries.is_empty() {

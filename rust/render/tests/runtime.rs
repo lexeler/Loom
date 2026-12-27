@@ -4141,3 +4141,215 @@ VStack(alignment: .leading, spacing: 0) {
     set_bool(&mut page, 2, true);
     assert_eq!(page.cursor_at(on_field, false).unwrap(), None);
 }
+
+#[test]
+fn tooltip_property_help_alias_busy_and_state_machine() {
+    use loom_runtime::{
+        controls::{
+            Point,
+            tooltip::{ShownTooltip, TooltipState},
+        },
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+state down = 0
+state wait = false
+state gone = false
+VStack(alignment: .leading, spacing: 0) {
+    Rect().frame(width: 200, height: down)
+    Rect().fill("#111111").frame(width: 200, height: 50).tooltip("First").busy(wait)
+    Rect().fill("#222222").frame(width: 200, height: 50).help("Second")
+    Rect().fill("#333333").frame(width: 200, height: 100)
+}.frame(width: 200, height: 200).hidden(gone)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size { width: 200., height: 200. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = page.snapshot().unwrap();
+
+    let p_first = Point { x: 20., y: 20. };
+    let p_second = Point { x: 20., y: 70. };
+    let p_empty = Point { x: 20., y: 150. };
+
+    assert_eq!(page.tooltip_at(p_first).unwrap(), Some("First"));
+    assert_eq!(page.tooltip_at(p_second).unwrap(), Some("Second"));
+    assert_eq!(page.tooltip_at(p_empty).unwrap(), None);
+
+    let mut tips = TooltipState::default();
+    let t1 = page.tooltip_target_at(p_first).unwrap();
+    tips.aim(t1, Some(p_first), 0.);
+    tips.advance(0.8, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    assert!(!tips.is_shown());
+
+    tips.advance(1.1, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    assert_eq!(
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        Some(ShownTooltip { text: "First", at: p_first })
+    );
+
+    tips.aim(t1, Some(Point { x: 150., y: 40. }), 1.2);
+    assert_eq!(
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        Some(ShownTooltip { text: "First", at: p_first })
+    );
+
+    let t2 = page.tooltip_target_at(p_second).unwrap();
+    tips.aim(t2, Some(p_second), 1.3);
+    assert_eq!(
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        Some(ShownTooltip { text: "Second", at: p_second })
+    );
+
+    tips.dismiss();
+    tips.aim(t2, Some(Point { x: 25., y: 70. }), 2.0);
+    tips.advance(4.0, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    assert!(!tips.is_shown());
+
+    tips.exit();
+    let t1_again = page.tooltip_target_at(p_first).unwrap();
+    tips.aim(t1_again, Some(p_first), 4.0);
+    tips.advance(5.1, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    assert!(tips.is_shown());
+
+    page.step(&[Event::Set(SlotId(1), Input::Bool(true))], &[], surface, &mut Room)
+        .unwrap();
+    assert_eq!(page.tooltip_at(p_first).unwrap(), None);
+    assert_eq!(tips.current(|id| page.tooltip_for_identity(id).ok().flatten()), None);
+
+    page.step(&[Event::Set(SlotId(1), Input::Bool(false))], &[], surface, &mut Room)
+        .unwrap();
+    assert_eq!(
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        Some(ShownTooltip { text: "First", at: p_first })
+    );
+
+    page.step(&[Event::Set(SlotId(0), Input::Double(100.))], &[], surface, &mut Room)
+        .unwrap();
+    assert_eq!(tips.current(|id| page.tooltip_for_identity(id).ok().flatten()), None);
+
+    tips.exit();
+    let moved_p = Point { x: 20., y: 120. };
+    let t_moved = page.tooltip_target_at(moved_p).unwrap();
+    tips.aim(t_moved, Some(moved_p), 6.0);
+    tips.advance(7.1, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    assert!(tips.is_shown());
+
+    page.step(&[Event::Set(SlotId(2), Input::Bool(true))], &[], surface, &mut Room)
+        .unwrap();
+    assert_eq!(tips.current(|id| page.tooltip_for_identity(id).ok().flatten()), None);
+}
+
+#[test]
+fn tooltip_regions_hidden_opacity_scroll_and_clip() {
+    use loom_runtime::{
+        controls::{
+            Point,
+            batch::{Input, TimedInput},
+        },
+        model::Frame,
+        page::{Page, Surface},
+    };
+    let clip = Frame { x: 0., y: 0., width: 200., height: 200. };
+    let surface = Surface {
+        viewport: Size { width: 200., height: 200. },
+        now: 0.,
+        ..Surface::default()
+    };
+
+    let vis_source = r##"
+VStack(alignment: .leading, spacing: 0) {
+    Rect().frame(width: 40, height: 30).tooltip("shown")
+    Rect().frame(width: 40, height: 30).tooltip("hidden").hidden(true)
+    Rect().frame(width: 40, height: 30).tooltip("clear").opacity(0)
+    VStack { Rect().frame(width: 40, height: 30).tooltip("inside") }.opacity(0)
+}.frame(width: 200, height: 200)
+"##;
+    let vis_bytes = compiled(vis_source);
+    let mut vis_page = Page::open_bytes(&vis_bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = vis_page.snapshot().unwrap();
+    let regions = vis_page.tooltip_regions(clip).unwrap();
+    assert_eq!(regions.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), vec!["shown"]);
+    assert_eq!(regions[0].rect.width, 40.);
+    assert_eq!(regions[0].rect.height, 30.);
+
+    let scroll_source = r##"
+VStack(alignment: .leading, spacing: 0) {
+    ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().frame(width: 40, height: 30).tooltip("first")
+            Rect().frame(width: 40, height: 30).tooltip("second")
+            Rect().frame(width: 40, height: 30).tooltip("third")
+            Rect().frame(width: 40, height: 30).tooltip("fourth")
+        }
+    }.frame(width: 200, height: 60)
+}.frame(width: 200, height: 200)
+"##;
+    let scroll_bytes = compiled(scroll_source);
+    let mut scroll_page =
+        Page::open_bytes(&scroll_bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = scroll_page.snapshot().unwrap();
+    let before = scroll_page.tooltip_regions(clip).unwrap();
+    assert_eq!(
+        before.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        vec!["first", "second"]
+    );
+    let scroll_instance = scroll_page
+        .snapshot()
+        .unwrap()
+        .session
+        .instances()
+        .iter()
+        .position(|item| item.kind == loom_runtime::layout::tree::Kind::Scroll as u8)
+        .unwrap() as u32;
+    scroll_page
+        .step_inputs(
+            &[],
+            &[TimedInput {
+                time: 0.01,
+                event: Input::ScrollBy {
+                    instance: scroll_instance,
+                    distance: 40.,
+                },
+            }],
+            surface,
+            &mut Room,
+            |_, local, _| loom_runtime::controls::actions::Tap {
+                local: local.unwrap_or_default(),
+                window: Point::default(),
+                modifiers: 0,
+            },
+        )
+        .unwrap();
+    let after = scroll_page.tooltip_regions(clip).unwrap();
+    assert_eq!(
+        after.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        vec!["second", "third", "fourth"]
+    );
+    assert_eq!(
+        after.iter().map(|r| r.rect.height).collect::<Vec<_>>(),
+        vec![20., 30., 10.]
+    );
+
+    let clip_check = |clipped: bool| {
+        let mod_str = if clipped { ".clip()" } else { "" };
+        let src = format!(
+            "ZStack(alignment: .topLeading) {{ ZStack(alignment: .topLeading) {{ Rect().frame(width: 40, height: 30).offset(x: 100, y: 0).tooltip(\"moved\") }}.frame(width: 50, height: 50){mod_str} }}.frame(width: 200, height: 200)"
+        );
+        let b = compiled(&src);
+        let mut p = Page::open_bytes(&b, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let _ = p.snapshot().unwrap();
+        p.tooltip_regions(clip)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(clip_check(false), vec!["moved"]);
+    assert!(clip_check(true).is_empty());
+}

@@ -322,3 +322,55 @@ fn adjacent_colors_are_distinguished_in_each_channel() {
     );
     assert_eq!(source[0], 0);
 }
+
+#[test]
+fn halve_matches_reference_across_even_and_odd_sizes() {
+    fn reference_halve(pixels: &mut [u8], w: usize, h: usize) {
+        let pixels = pixels.as_chunks_mut::<4>().0;
+        let (width, height) = (w / 2, h / 2);
+        for y in 0..height {
+            let rows = if y + 1 == height { h - 2 * y } else { 2 };
+            for x in 0..width {
+                let columns = if x + 1 == width { w - 2 * x } else { 2 };
+                let start = 2 * (y * w + x);
+                let count = (rows * columns) as u16;
+                let mut sum = [count / 2; 4];
+                for row in 0..rows {
+                    let i = start + row * w;
+                    for pixel in &pixels[i..i + columns] {
+                        for ch in 0..4 {
+                            sum[ch] += u16::from(pixel[ch]);
+                        }
+                    }
+                }
+                pixels[y * width + x] = sum.map(|v| (v / count) as u8);
+            }
+        }
+    }
+
+    for [w, h] in [[2, 2], [3, 2], [2, 3], [3, 3], [16, 16], [17, 16], [16, 17], [17, 17], [37, 29]] {
+        let mut seed = (w * 131 + h * 17) as u64;
+        let input: Vec<u8> = (0..w * h * 4)
+            .map(|_| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (seed >> 56) as u8
+            })
+            .collect();
+        for times in 1..=3 {
+            let (actual, actual_w) = sample(Step::Halve(times), input.clone(), [w, h]).unwrap();
+            let mut expected = input.clone();
+            let (mut ew, mut eh) = (w, h);
+            for _ in 0..times {
+                if ew <= 1 || eh <= 1 {
+                    break;
+                }
+                reference_halve(&mut expected, ew, eh);
+                ew /= 2;
+                eh /= 2;
+            }
+            expected.truncate(ew * eh * 4);
+            assert_eq!(actual_w, ew, "size {w}x{h} times {times}");
+            assert_eq!(actual, expected, "size {w}x{h} times {times}");
+        }
+    }
+}

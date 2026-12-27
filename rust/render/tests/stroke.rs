@@ -246,3 +246,25 @@ fn long_dashes_fall_back_to_native_pattern() {
     assert_eq!(out.verbs, [0, 1]);
     assert_eq!(out.dashes, [1., 1.]);
 }
+
+#[test]
+fn with_cached_reuses_outlines_across_calls() {
+    let verbs = [0, 3, 3, 3, 3, 4];
+    let k = 0.5522847498_f32 * 24.;
+    let points = [
+        24., 0.,
+        24. + k, 0., 48., 24. - k, 48., 24.,
+        48., 24. + k, 24. + k, 48., 24., 48.,
+        24. - k, 48., 0., 24. + k, 0., 24.,
+        0., 24. - k, 24. - k, 0., 24., 0.,
+    ];
+    let trim = Trim { start: 0.15, end: 0.72, ..Default::default() };
+    let mut fresh_out = Stroke::default();
+    StrokeOutlines::default().trace(&verbs, &points, trim, &mut fresh_out).unwrap();
+    let mut cached_out = Stroke::default();
+    StrokeOutlines::with_cached(|outlines| outlines.trace(&verbs, &points, trim, &mut cached_out)).unwrap();
+    assert_eq!(cached_out.verbs, fresh_out.verbs);
+    assert_eq!(cached_out.points, fresh_out.points);
+    let count = StrokeOutlines::with_cached(|outlines| outlines.count());
+    assert!(count >= 1);
+}

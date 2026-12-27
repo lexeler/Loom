@@ -108,6 +108,9 @@ pub(super) struct ScrollScratch {
     pub(super) join_removed: Vec<u32>,
     pub(super) joined_fresh: Vec<Range<usize>>,
     pub(super) joined_lists: Vec<u32>,
+    pub(super) prep: Vec<TextPrep>,
+    pub(super) prep_stack: Vec<u32>,
+    pub(super) saved_heights: Vec<(u32, usize, f64)>,
 }
 
 #[derive(Default)]
@@ -153,6 +156,14 @@ pub struct TextItem<'a> {
     pub instance: u32,
 }
 
+#[derive(Clone, Copy)]
+pub struct TextPrep {
+    pub instance: u32,
+    pub line_limit: i64,
+    pub width: f64,
+    pub exact: bool,
+}
+
 pub trait TextHost {
     fn media_time(&mut self) -> Option<f64> { None }
     fn segment_width(&mut self, _label: &str, _size: f32) -> Option<f64> { None }
@@ -194,6 +205,14 @@ pub trait TextHost {
     }
     fn field_baseline(&mut self, _: &Session<'_>, _instance: u32, _height: f64) -> Option<f64> {
         None
+    }
+    fn wants_prepare_texts(&self) -> bool {
+        false
+    }
+    fn prepare_texts(&mut self, _items: &[TextPrep], _session: &Session<'_>) {}
+    fn set_deferring_texts(&mut self, _deferring: bool) {}
+    fn take_deferred_texts(&mut self) -> Vec<(u32, i64, f64)> {
+        Vec::new()
     }
 }
 
@@ -1960,6 +1979,89 @@ impl PageLayout {
         y != offset.y
     }
 
+    fn collect_dirty_texts(&mut self, session: &Session<'_>) {
+        let mut prep = std::mem::take(&mut self.scratch.prep);
+        let mut stack = std::mem::take(&mut self.scratch.prep_stack);
+        prep.clear();
+        let tree = &self.layout.tree;
+        let has_bounds = !tree.boundaries.is_empty();
+        let instances = session.instances();
+        let properties = session.properties();
+        let values = session.values();
+        let bound = &self.bound;
+        let mut walk = |start: u32, skip_bounds: bool| {
+            stack.clear();
+            stack.push(start);
+            while let Some(e) = stack.pop() {
+                if e == NIL || !tree.is_live(e) {
+                    continue;
+                }
+                let node = tree.n(e);
+                if node.has(bit::HELD) {
+                    continue;
+                }
+                let style = tree.style(e);
+                if style.has(flag::HIDDEN) {
+                    continue;
+                }
+                if node.kind == Kind::Text {
+                    if (node.has(bit::NEEDS | bit::TEXT_STALE) || !node.has(bit::MEASURED))
+                        && !style.has(flag::COUNTER)
+                    {
+                        let instance = bound[e as usize].instance;
+                        let line_limit = instances
+                            .get(instance as usize)
+                            .and_then(|i| i.properties.slice(properties))
+                            .and_then(|props| last(props, &[LINE_LIMIT]))
+                            .and_then(|v| values.integer(v))
+                            .unwrap_or(0);
+                        let inner_w = node.frame.width - style.padding.horizontal();
+                        let width = if node.frame.width > 0.0
+                            && inner_w > 0.0
+                            && node.text_width.is_finite()
+                            && node.text_width > 0.0
+                        {
+                            inner_w.floor().max(0.0)
+                        } else {
+                            f64::INFINITY
+                        };
+                        prep.push(TextPrep {
+                            instance,
+                            line_limit,
+                            width,
+                            exact: false,
+                        });
+                    }
+                    continue;
+                }
+                if !node.has(bit::PENDING) && e != start {
+                    continue;
+                }
+                if node.kind == Kind::Fits {
+                    let chosen = tree.chosen(e);
+                    if chosen != NIL {
+                        stack.push(chosen);
+                        continue;
+                    }
+                }
+                for &c in tree.children(e).iter().rev() {
+                    if skip_bounds && tree.boundaries.iter().any(|b| b.element == c) {
+                        continue;
+                    }
+                    stack.push(c);
+                }
+            }
+        };
+        for boundary in &tree.boundaries {
+            walk(boundary.element, false);
+        }
+        if self.root != NIL && tree.n(self.root).has(bit::PENDING) {
+            walk(self.root, has_bounds);
+        }
+        self.scratch.prep = prep;
+        self.scratch.prep_stack = stack;
+    }
+
     pub fn layout<H: TextHost>(
         &mut self,
         session: &Session<'_>,
@@ -1974,6 +2076,78 @@ impl PageLayout {
         self.apply_host_insets(session);
         if self.layout.legends.values().any(|legend| legend.above == super::legend::CARD_HEIGHT && legend.letters.len() > 1) {
             self.chart_widths = crate::display::chart_loading::measure(host);
+        }
+        if host.wants_prepare_texts() {
+            self.collect_dirty_texts(session);
+            let count = self.scratch.prep.len();
+            let can_probe = count >= 8
+                && self.layout.tree.boundaries.is_empty()
+                && self.lists.iter().all(|&l| self.layout.tree.rows(l).estimate > 0.0);
+            if can_probe {
+                let saved_resized = self.layout.rows_resized;
+                let mut saved_heights = std::mem::take(&mut self.scratch.saved_heights);
+                saved_heights.clear();
+                let mut all_unmeasured = true;
+                for &l in &self.lists {
+                    let kids = self.layout.tree.n(l).kids;
+                    for k in 0..kids.len() {
+                        let row = self.layout.tree.id(kids, k);
+                        if self.layout.tree.n(row).has(bit::BELOW) {
+                            let idx = self.layout.tree.n(row).row as usize;
+                            if let Some(&h) = self.layout.tree.rows(l).heights.get(idx) {
+                                if super::rows::is_measured(h) {
+                                    all_unmeasured = false;
+                                }
+                                saved_heights.push((l, idx, h));
+                            }
+                        }
+                    }
+                }
+                host.set_deferring_texts(true);
+                {
+                    let mut probe = PageMeasurer {
+                        segment_widths: Some(&mut self.segment_widths),
+                        session,
+                        bound: &self.bound,
+                        host,
+                        failure: None,
+                    };
+                    self.layout.probe_size(&mut probe, self.root, viewport);
+                }
+                host.set_deferring_texts(false);
+                let deferred = host.take_deferred_texts();
+                if !deferred.is_empty() {
+                    let mut batch = std::mem::take(&mut self.scratch.prep);
+                    batch.clear();
+                    for &(instance, line_limit, width) in &deferred {
+                        batch.push(TextPrep { instance, line_limit, width, exact: true });
+                    }
+                    host.prepare_texts(&batch, session);
+                    self.scratch.prep = batch;
+                    for &(instance, _, _) in &deferred {
+                        if let Some(&e) = self.elements.get(instance as usize) {
+                            self.layout.tree.invalidate(e);
+                        }
+                    }
+                    if all_unmeasured {
+                        self.layout.rows_resized = saved_resized;
+                    }
+                    for &(l, idx, h) in &saved_heights {
+                        let row = self.layout.tree.rows(l).elements.get(idx).copied().unwrap_or(NIL);
+                        if row != NIL && self.layout.tree.n(row).has(bit::BELOW) {
+                            let rows = self.layout.tree.rows_mut(l);
+                            if rows.heights.get(idx).is_some_and(|&cur| cur != h) {
+                                rows.heights[idx] = h;
+                                rows.request_reflow(idx, idx, false);
+                            }
+                        }
+                    }
+                }
+                saved_heights.clear();
+                self.scratch.saved_heights = saved_heights;
+            } else if count >= 4 {
+                host.prepare_texts(&self.scratch.prep, session);
+            }
         }
         let mut measure = PageMeasurer {
             segment_widths: Some(&mut self.segment_widths),

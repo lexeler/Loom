@@ -17,6 +17,8 @@ pub(crate) use calls::Calls;
 mod calls_tests;
 mod fast;
 pub(crate) use fast::{ExprPlan, try_eval};
+#[cfg(test)]
+mod limit_tests;
 
 pub(crate) struct Budget {
     calls: calls::Calls,
@@ -712,16 +714,7 @@ impl Machine<'_, '_> {
                 Apply(f, n) => {
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
                     let tail = pc == code.len() && stop == usize::MAX;
-                    if tail {
-                        let next_tail = depth / DEPTH_UNIT + 1;
-                        self.budget.calls.peak_tail = self.budget.calls.peak_tail.max(next_tail);
-                    } else {
-                        let next_depth = depth % DEPTH_UNIT + 1;
-                        self.budget.calls.peak_depth = self.budget.calls.peak_depth.max(next_depth);
-                    }
-                    if (tail && depth / DEPTH_UNIT >= TAIL_DEPTH)
-                        || (!tail && depth % DEPTH_UNIT >= CALL_DEPTH)
-                    {
+                    if !self.budget.calls.enter(depth, tail) {
                         self.stack.truncate(start);
                         Value::Null
                     } else if tail {
@@ -763,9 +756,7 @@ impl Machine<'_, '_> {
                         Value::Null
                     };
                     let source = self.pop(base);
-                    let next_depth = depth % DEPTH_UNIT + 1;
-                    self.budget.calls.peak_depth = self.budget.calls.peak_depth.max(next_depth);
-                    if depth % DEPTH_UNIT >= CALL_DEPTH {
+                    if !self.budget.calls.enter(depth, false) {
                         self.stack.push(Value::Null);
                         continue;
                     }

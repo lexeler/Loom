@@ -412,8 +412,9 @@ struct LoomRustReader {
     private let end: Int
     private var at = 0
 
-    init(_ bytes: [UInt8], count: Int? = nil) { self.bytes = bytes; end = min(count ?? bytes.count, bytes.count) }
+    init(_ bytes: [UInt8], start: Int = 0, count: Int? = nil) { self.bytes = bytes; at = start; end = min(count ?? bytes.count, bytes.count) }
     var isAtEnd: Bool { at >= end }
+    mutating func slice(_ n: Int) -> LoomRustReader? { guard at + n <= end else { return nil }; defer { at += n }; return LoomRustReader(bytes, start: at, count: at + n) }
 
     mutating func byte() -> UInt8? {
         guard at < end else { return nil }
@@ -569,7 +570,7 @@ final class LoomRustPage {
 
     private unowned let view: LoomView
     private let host: UInt64, root = Root(), display: LoomMacDisplay
-    private var page: LoomRustHandle?, opening: Opening?, sent: [Value] = [], surface: Surface?, resources = 1
+    private var page: LoomRustHandle?, opening: Opening?, surface: Surface?, resources = 1
     private var reason: String?, deadline = Double.infinity, isMoving = false, stopFrames: (() -> Void)?, commitObserver: CFRunLoopObserver?, observing = false
     private var drawn: [UInt64: Drawn] = [:], elementBytes = [UInt8](repeating: 0, count: 4096), isWorking = false, waiting: (reason: LoomRustTimes.Reason, swift: Double)?
     private var scrollBranches: [Bool] = [], places: [Place] = [], slid: Int?, shown: CGFloat = 0
@@ -647,9 +648,39 @@ final class LoomRustPage {
                   let size = withExtendedLifetime(made.ancestors, { view.textSystem.measureControl(made.element, maxWidth: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude) }) else { return nil }
             return LoomRustPacket.size(size)
         case 7:
-            guard let slot = request.count(), let start = request.count(), let count = request.count(), slot < sent.count,
-                  case let .list(items) = sent[slot], start <= items.count else { return nil }
+            guard let slot = request.count(), let start = request.count(), let count = request.count(), slot < view.runtime.slots.count,
+                  case let .list(items) = view.runtime.slots[slot], start <= items.count else { return nil }
             return LoomRustPacket(.list(Array(items[start ..< min(start + count, items.count)]))).bytes
+        case 8:
+            guard let count = request.count() else { return nil }
+            let ts = view.textSystem, mainOnly = ts.requiresMainThreadHostText
+            var keys: [TextKey?] = [], widthsList: [[CGFloat]] = [], needsIdeal: [Bool] = [], jobs: [(key: TextKey, widths: [CGFloat])] = [], exact: Set<Int> = []
+            keys.reserveCapacity(count); widthsList.reserveCapacity(count); needsIdeal.reserveCapacity(count)
+            for _ in 0 ..< count {
+                guard let wc = request.byte().map(Int.init), let ideal = request.byte() else { return nil }
+                var ws: [CGFloat] = []; ws.reserveCapacity(wc)
+                for _ in 0 ..< wc { guard let w = request.double() else { return nil }; ws.append(w.isFinite ? max(0, CGFloat(w).rounded(.down)) : .greatestFiniteMagnitude) }
+                guard let len = request.count(), var sub = request.slice(len) else { return nil }
+                var style = Style(), key: TextKey? = nil
+                if let leaf = sub.readLeaf(into: &style), !style.hasCounter {
+                    let k = ts.key(style, font: leaf.font, foreground: leaf.foreground)
+                    if !mainOnly || (k.host == nil && LoomHostText.id(k.spans) == nil) { if ideal == 0 && !ws.isEmpty { exact.insert(jobs.count) }; jobs.append((k, ws)); key = k }
+                }
+                keys.append(key); widthsList.append(ws); needsIdeal.append(ideal != 0)
+            }
+            if !jobs.isEmpty { ts.prepare(jobs, exact: exact) }
+            var out: [UInt8] = []; out.reserveCapacity(count * 34)
+            func put(_ box: TextBox?) {
+                let w = Double(box?.size.width ?? -1).bitPattern, h = Double(box?.size.height ?? -1).bitPattern
+                for s in stride(from: 0, to: 64, by: 8) { out.append(UInt8(truncatingIfNeeded: w &>> s)) }
+                for s in stride(from: 0, to: 64, by: 8) { out.append(UInt8(truncatingIfNeeded: h &>> s)) }
+                let b = box.flatMap { ts.textBrokeLines($0) }; out.append(b == true ? 2 : b == false ? 1 : 0)
+            }
+            for i in 0 ..< count {
+                if needsIdeal[i] { put(keys[i].flatMap { ts.cachedBox($0, width: .greatestFiniteMagnitude) }) }
+                for w in widthsList[i] { put(keys[i].flatMap { ts.cachedBox($0, width: w) }) }
+            }
+            return out
         default: return nil
         }
     }
@@ -794,8 +825,8 @@ final class LoomRustPage {
             }
         }
         for (name, color) in theme.colors { colors[name] = LoomTheme.srgbComponents(color).map { .list($0.map { .double(min(1, max(0, $0))) }) } }
-        let current = currentSurface(); sent = runtime.slots; surface = current
-        let slots = Value.list(sent.enumerated().map {
+        let current = currentSurface(); surface = current; runtime.setRustSync(true)
+        let slots = Value.list(runtime.slots.enumerated().map {
             if case let .list(items) = $0.element, items.count >= 256 { return .list([.int($0.offset), .null, .int(items.count)]) }
             return .list([.int($0.offset), $0.element])
         })
@@ -1122,7 +1153,7 @@ final class LoomRustPage {
 
     private func stop() {
         placeFields(inRust: false)
-        page = nil; isLive = false; hosted.indices.forEach(detachRoute); hosted = []
+        page = nil; isLive = false; view.runtime.setRustSync(false); hosted.indices.forEach(detachRoute); hosted = []
         root.removeFromSuperlayer(); display.lowerRoot.removeFromSuperlayer(); display.upperRoot.removeFromSuperlayer()
         paintSwift(opacity: 1)
         if observing, let commitObserver { observing = false; CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
@@ -1248,20 +1279,7 @@ final class LoomRustPage {
             else { guard settleScrolls(&elements), !deferred || distances(&elements, adoptOffset: true) != nil else { return fail("scroll", reason) } }
         } else {
             guard page != nil else { return }
-            let nextSurface = currentSurface(), slots = runtime.slots
-            var events: [Value] = []
-            if !LoomRustPage.sameStorage(slots, sent) {
-                if slots.count != sent.count { return fail("step", "the number of slots changed") }
-                for index in slots.indices {
-                    let old = sent[index], new = slots[index]
-                    if case let (.list(before), .list(after)) = (old, new) {
-                        guard !LoomRustPage.sameStorage(before, after) else { continue }
-                        let edits = LoomRustPage.splices(before, after)
-                        if !edits.isEmpty { events.append(.list([.int(7), .int(index), .null, .null, .list(edits)])) }
-                    } else if !LoomRustPage.same(old, new) { events.append(contentsOf: LoomRustPage.change(index, from: old, to: new)) }
-                }
-                sent = slots
-            }
+            let nextSurface = currentSurface(), events = runtime.takeRustEvents()
             if events.isEmpty, onlyScrolls(nextSurface) {
                 if looseFields.count > 0 { placeFields(looseFields.allObjects, inRust: true) }
                 return
@@ -1293,48 +1311,32 @@ final class LoomRustPage {
     }
 
     private func paintSwift(opacity: Float) {
-        for layer in [view.content, view.belowView?.content, view.raisedView?.content] + view.scrollRaisedViews.values.map(\.content) {
-            layer?.opacity = opacity
-        }
+        ([view.content, view.belowView?.content, view.raisedView?.content] + view.scrollRaisedViews.values.map(\.content)).forEach { $0?.opacity = opacity }
     }
 
-    func paintBackground(shown: Bool = false) {
-        guard shown || isLive else { return }
-        root.backgroundColor = view.content.backgroundColor
-    }
+    func paintBackground(shown: Bool = false) { if shown || isLive { root.backgroundColor = view.content.backgroundColor } }
 
     private func compareLater() {
         guard LoomRustCompare.folder != nil, !isTicking || comparison == nil else { return }
         comparison?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.comparison = nil
-            self?.compare()
-        }
-        comparison = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+        let work = DispatchWorkItem { [weak self] in self?.comparison = nil; self?.compare() }
+        comparison = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
 
     private func compare() {
         guard isLive, view.window != nil else { return }
         let name = view.runtime.document.rustSignature, shared = adopted?.isHidden == false ? adopted : nil
-        shared?.isHidden = true
-        placeFields(inRust: false)
-        view.restRows(false)
-        defer {
-            shared?.isHidden = false
-            view.restRows(true)
-        }
+        shared?.isHidden = true; placeFields(inRust: false); view.restRows(false)
+        defer { shared?.isHidden = false; view.restRows(true) }
         var swift = [view.belowView?.content, view.content, view.raisedView?.content].compactMap { $0 }.map { LoomRustCompare.Piece(layer: $0) }
         var rust = [display.lowerRoot, root, display.upperRoot].map { LoomRustCompare.Piece(layer: $0) }
         for (index, route) in hosted.enumerated() {
             for layer in route.host?.shownBySwift ?? [] {
-                let origin = CGPoint(x: route.origin.x + layer.frame.minX, y: route.origin.y + layer.frame.minY)
-                swift.append(LoomRustCompare.Piece(layer: layer, origin: origin, opacity: layer.opacityInSwift))
+                swift.append(LoomRustCompare.Piece(layer: layer, origin: CGPoint(x: route.origin.x + layer.frame.minX, y: route.origin.y + layer.frame.minY), opacity: layer.opacityInSwift))
             }
             for isForeground in [false, true] { rust.append(LoomRustCompare.Piece(layer: display.root(route: UInt(index), isForeground: isForeground))) }
         }
-        guard let difference = LoomRustCompare.difference(swift, rust, scale: view.renderer.scale, page: name, between: { self.placeFields(inRust: true) }) else { return }
-        LoomRustFallbacks.noteCompared(name, difference)
+        if let difference = LoomRustCompare.difference(swift, rust, scale: view.renderer.scale, page: name, between: { self.placeFields(inRust: true) }) { LoomRustFallbacks.noteCompared(name, difference) }
     }
 
     private func schedule() {
@@ -1343,18 +1345,11 @@ final class LoomRustPage {
         else if !needsFrames, let stop = stopFrames { stopFrames = nil; stop() }
     }
 
-    private func tick() {
-        guard isMoving || deadline <= Date().timeIntervalSince1970 else { return }
-        isTicking = true; defer { isTicking = false }; sync(.motion)
-    }
+    private func tick() { guard isMoving || deadline <= Date().timeIntervalSince1970 else { return }; isTicking = true; defer { isTicking = false }; sync(.motion) }
 }
 
 private struct Hosted { weak var host: LoomPresentationHost?; let origin: CGPoint }
-
-extension LoomPresentationHost {
-    fileprivate var shownBySwift: [CALayer] { (layer?.sublayers ?? []).filter { $0 === loadedForeground || ($0 as? LoomLayer)?.owner != nil } }
-}
-
+extension LoomPresentationHost { fileprivate var shownBySwift: [CALayer] { (layer?.sublayers ?? []).filter { $0 === loadedForeground || ($0 as? LoomLayer)?.owner != nil } } }
 extension CALayer { fileprivate var opacityInSwift: Float { Float((self as? LoomLayer)?.owner?.style.opacity ?? 1) } }
 extension NodeKind { fileprivate var isInkedField: Bool { [.textField, .searchField, .tokenField, .codeField, .timePicker].contains(self) } }
 extension Document { fileprivate var rustSignature: String { "\(nodes.count).\(exprs.count).\(actions.count).\(state.count).\(handlers.count)." + state.prefix(6).map(\.name).joined(separator: ",") } }
@@ -1362,10 +1357,8 @@ extension Document { fileprivate var rustSignature: String { "\(nodes.count).\(e
 enum LoomRustTimes {
     enum Reason: String { case open, update, theme, scroll, motion }
     static var spent = 0.0
-    private static let path = ProcessInfo.processInfo.environment["TG_RUST_UI_TIMES"]
-    private static let writer = DispatchQueue(label: "loom.rust.times", qos: .utility)
+    private static let path = ProcessInfo.processInfo.environment["TG_RUST_UI_TIMES"], writer = DispatchQueue(label: "loom.rust.times", qos: .utility)
     private static var lines: [(Document, Reason, Double, Double)] = []
-
     static func note(_ document: Document, _ reason: Reason, swift: Double, rust: Double) {
         guard let path else { return }
         lines.append((document, reason, swift, rust))
@@ -1382,7 +1375,6 @@ enum LoomRustTimes {
 
 enum LoomRustFallbacks {
     private static var hasNames = false, live = Set<String>(), refused: [String: Int] = [:]
-
     private static func writeNames(beside path: String) {
         guard !hasNames, let resources = Bundle.main.resourceURL else { return }
         hasNames = true
@@ -1390,21 +1382,15 @@ enum LoomRustFallbacks {
             let files = FileManager.default; var lines = ""
             for bundle in (try? files.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil)) ?? [] where bundle.pathExtension == "bundle" {
                 for file in (try? files.contentsOfDirectory(at: bundle.appendingPathComponent("Contents/Resources/Loom"), includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "loomb" {
-                    guard let data = try? Data(contentsOf: file), let document = try? Document(data: data) else { continue }
-                    lines += document.rustSignature + "\t" + file.deletingPathExtension().lastPathComponent + "\n"
+                    if let data = try? Data(contentsOf: file), let document = try? Document(data: data) { lines += document.rustSignature + "\t" + file.deletingPathExtension().lastPathComponent + "\n" }
                 }
             }
             try? Data(lines.utf8).write(to: URL(fileURLWithPath: path + ".names"))
         }
     }
-
     static func noteLive(_ name: String) { if live.insert(name).inserted { write("live", name, "", "") } }
-    static func note(_ name: String, stage: String, reason: String) {
-        let key = [name, stage, reason].joined(separator: "\t"); refused[key, default: 0] += 1
-        if refused[key] == 1 { write("fallback", name, stage, reason) }
-    }
+    static func note(_ name: String, stage: String, reason: String) { let key = [name, stage, reason].joined(separator: "\t"); refused[key, default: 0] += 1; if refused[key] == 1 { write("fallback", name, stage, reason) } }
     static func noteCompared(_ name: String, _ difference: String) { write(difference.isEmpty ? "same" : "differs", name, "pixels", difference) }
-
     private static func write(_ state: String, _ name: String, _ stage: String, _ reason: String) {
         let line = [state, name, stage, reason.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ")].joined(separator: "\t") + "\n"
         guard let path = ProcessInfo.processInfo.environment["TG_RUST_UI_LOG"] else { return NSLog("[rust-ui] %@", line) }

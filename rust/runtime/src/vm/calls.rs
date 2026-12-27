@@ -30,6 +30,17 @@ impl Calls {
         self.entries.clear();
         self.gates.clear();
     }
+
+    #[inline(never)]
+    pub(super) fn enter(&mut self, depth: usize, tail: bool) -> bool {
+        let (peak, used, most) = if tail {
+            (&mut self.peak_tail, depth / DEPTH_UNIT, TAIL_DEPTH)
+        } else {
+            (&mut self.peak_depth, depth % DEPTH_UNIT, CALL_DEPTH)
+        };
+        *peak = (*peak).max(used + 1);
+        used < most
+    }
 }
 
 #[derive(Clone, Copy)]

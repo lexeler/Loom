@@ -152,25 +152,84 @@ pub fn sample(
     }
 }
 
+fn halve_cell(pixels: &mut [[u8; 4]], w: usize, width: usize, x: usize, y: usize, columns: usize, rows: usize) {
+    let start = 2 * (y * w + x);
+    let count = (rows * columns) as u16;
+    let mut sum = [count / 2; 4];
+    for row in 0..rows {
+        let i = start + row * w;
+        for pixel in &pixels[i..i + columns] {
+            for ch in 0..4 {
+                sum[ch] += u16::from(pixel[ch]);
+            }
+        }
+    }
+    pixels[y * width + x] = sum.map(|v| (v / count) as u8);
+}
+
+#[inline(always)]
+fn avg4(a0: [u8; 4], a1: [u8; 4], b0: [u8; 4], b1: [u8; 4]) -> [u8; 4] {
+    let p0 = u32::from_ne_bytes(a0);
+    let p1 = u32::from_ne_bytes(a1);
+    let q0 = u32::from_ne_bytes(b0);
+    let q1 = u32::from_ne_bytes(b1);
+    let lo = (((p0 & 0x00FF_00FF)
+        + (p1 & 0x00FF_00FF)
+        + (q0 & 0x00FF_00FF)
+        + (q1 & 0x00FF_00FF)
+        + 0x0002_0002)
+        >> 2)
+        & 0x00FF_00FF;
+    let hi = ((((p0 >> 8) & 0x00FF_00FF)
+        + ((p1 >> 8) & 0x00FF_00FF)
+        + ((q0 >> 8) & 0x00FF_00FF)
+        + ((q1 >> 8) & 0x00FF_00FF)
+        + 0x0002_0002)
+        >> 2)
+        & 0x00FF_00FF;
+    (lo | (hi << 8)).to_ne_bytes()
+}
+
 fn halve(pixels: &mut [u8], w: usize, h: usize) {
     let pixels = pixels.as_chunks_mut::<4>().0;
     let (width, height) = (w / 2, h / 2);
-    for y in 0..height {
-        let rows = if y + 1 == height { h - 2 * y } else { 2 };
+    let full_rows = if h & 1 == 0 { height } else { height - 1 };
+    let full_cols = if w & 1 == 0 { width } else { width - 1 };
+    if full_rows > 0 {
+        for x in 0..full_cols {
+            let i = 2 * x;
+            pixels[x] = avg4(pixels[i], pixels[i + 1], pixels[w + i], pixels[w + i + 1]);
+        }
+        if full_cols < width {
+            halve_cell(pixels, w, width, full_cols, 0, w - 2 * full_cols, 2);
+        }
+    }
+    for y in 1..full_rows {
+        let (dst, src) = pixels.split_at_mut(2 * y * w);
+        let out = &mut dst[y * width..y * width + full_cols];
+        let r0 = &src[..full_cols * 2];
+        let r1 = &src[w..w + full_cols * 2];
+        let (out_blocks, out_tail) = out.as_chunks_mut::<4>();
+        let (r0_blocks, r0_tail) = r0.as_chunks::<8>();
+        let (r1_blocks, r1_tail) = r1.as_chunks::<8>();
+        for ((ob, a), b) in out_blocks.iter_mut().zip(r0_blocks).zip(r1_blocks) {
+            for k in 0..4 {
+                ob[k] = avg4(a[k * 2], a[k * 2 + 1], b[k * 2], b[k * 2 + 1]);
+            }
+        }
+        for ((o, a), b) in out_tail.iter_mut().zip(r0_tail.chunks_exact(2)).zip(r1_tail.chunks_exact(2)) {
+            *o = avg4(a[0], a[1], b[0], b[1]);
+        }
+        if full_cols < width {
+            halve_cell(pixels, w, width, full_cols, y, w - 2 * full_cols, 2);
+        }
+    }
+    if full_rows < height {
+        let y = full_rows;
+        let rows = h - 2 * y;
         for x in 0..width {
             let columns = if x + 1 == width { w - 2 * x } else { 2 };
-            let start = 2 * (y * w + x);
-            let count = (rows * columns) as u16;
-            let mut sum = [count / 2; 4];
-            for row in 0..rows {
-                let i = start + row * w;
-                for pixel in &pixels[i..i + columns] {
-                    for ch in 0..4 {
-                        sum[ch] += u16::from(pixel[ch]);
-                    }
-                }
-            }
-            pixels[y * width + x] = sum.map(|v| (v / count) as u8);
+            halve_cell(pixels, w, width, x, y, columns, rows);
         }
     }
 }

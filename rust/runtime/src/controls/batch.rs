@@ -53,6 +53,7 @@ pub struct Target {
     pub is_cursor_field: bool,
     pub role_none: bool,
     pub cursor: Option<u32>,
+    pub tooltip: Option<u32>,
     pub drag_threshold: Option<f64>,
     pub yields_to_controls: bool,
     pub is_scroll_control: bool,

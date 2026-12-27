@@ -25,6 +25,15 @@ final class RustPageChangeTests: XCTestCase {
         try body()
     }
 
+    func testAFlightIsMirroredWhileTheSwiftLayoutStillSleeps() throws {
+        try withRustUI {
+            let (view, window) = try makeHostedView("Rect().frame(width: 40, height: 20).keyframes(opacity: [1, 0], duration: 0.3).id(\"flight\")", state: [:], size: CGSize(width: 100, height: 60))
+            defer { window.close() }
+            XCTAssertEqual(view.rustPage?.isLive, true); XCTAssertTrue(view.rustDeferredLayout)
+            XCTAssertTrue(view.mirrorKeyframes(of: "flight", onto: CALayer())); XCTAssertFalse(view.rustDeferredLayout)
+        }
+    }
+
     func testDeferredSwiftLayoutSupportsClickAccessibilityAndText() throws {
         try withRustUI {
             let items = Value.list((0 ..< 120).map { .record(["id": .int($0), "body": .string("row \($0) " + String(repeating: "word ", count: 1 + ($0 % 5) * 6))]) })

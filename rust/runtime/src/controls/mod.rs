@@ -61,6 +61,7 @@ mod tab_press;
 pub mod tab_session;
 pub mod tabs;
 pub mod tokens;
+pub mod tooltip;
 pub mod track;
 pub mod tracking;
 pub mod wheel;

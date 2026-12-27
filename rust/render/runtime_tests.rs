@@ -1606,6 +1606,7 @@ fn built_in_shader_fills_draw_without_a_document_picture() {
         arguments: [[0.; 4]; 8],
         seconds: 0.,
         moving: false,
+        passes: Vec::new(),
         blurs: Vec::new(),
         starts: Vec::new(),
         columns: 0,
@@ -1655,4 +1656,67 @@ fn built_in_shader_fills_draw_without_a_document_picture() {
     scene.shaders[0].name = "meshGradient".into();
     scene.shaders[0].instances = Some([].into());
     assert!(paint(&scene).items().is_empty());
+}
+
+#[test]
+fn a_hosted_picture_stays_with_the_group_that_leaves() {
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageEvent, PageLayout, PageSurface, Size, SlotId, StateInput};
+    struct Hosted<'a>(&'a PageLayout, &'a [(u32, Picture)]);
+    impl loom_render::runtime::Bindings for Hosted<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+        fn hosted_pictures(&self) -> &[(u32, Picture)] {
+            self.1
+        }
+    }
+    let _guard = media::tests::exclusive();
+    let pixels = [255u8, 0, 0, 255].repeat(4);
+    let decoded = resources::DecodedPicture::rgba(2, 2, &pixels).unwrap();
+    let handle = decoded.handle().unwrap();
+    let hex = "4c4f4f4d040004000473686f7704616e696d127c666164652f302e32352f656173654f757400010102000101010000051700031d0005020a0003600b0003600002000133000503010013000001010f000126010001020200020a000380010b0003800101030400000700";
+    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface {
+        viewport: Size { width: 64., height: 64. },
+        now: 0.,
+        ..PageSurface::default()
+    };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let mut capture = Capture::open(64., 64., 1.).unwrap();
+    let revision = |display| Revision { session: 1, display, resources: 1 };
+    let media_frame = Frame { x: 8., y: 8., width: 48., height: 48. };
+    let picture = Picture {
+        handle,
+        time: 0.,
+        shape: BoxShape { frame: media_frame, ..Default::default() },
+        image: media_frame,
+        tint: None,
+        opacity: 1.,
+        grows: 0.,
+    };
+    let shown = {
+        let snapshot = page.snapshot().unwrap();
+        let instance = (0..snapshot.session.instances().len())
+            .find(|&at| {
+                snapshot.layout.element(at).is_some_and(|e| snapshot.layout.layout.tree.n(e).kind == loom_render::Kind::Media)
+            })
+            .unwrap() as u32;
+        let pictures = [(instance, picture)];
+        let resources = Hosted(snapshot.layout, &pictures);
+        let frame = RuntimeFrame { display: snapshot.display, resources: &resources };
+        capture.render(revision(1), Input::Runtime(frame)).unwrap().unwrap()
+    };
+    surface.now = 0.01;
+    page.step(&[PageEvent::Set(SlotId(0), StateInput::Bool(false))], &[], surface, &mut measure)
+        .unwrap();
+    surface.now = 0.11;
+    let next = page.step(&[], &[], surface, &mut measure).unwrap();
+    let resources = Hosted(next.layout, &[]);
+    let frame = RuntimeFrame { display: next.display, resources: &resources };
+    let leaving = capture.render(revision(2), Input::Runtime(frame)).unwrap().unwrap();
+    assert_eq!(shown.get_pixel(32, 32).0, [255, 0, 0, 255]);
+    let [red, green, blue, _] = leaving.get_pixel(32, 32).0;
+    assert!(red > 0 && red < 255 && green == 0 && blue == 0, "{:?}", leaving.get_pixel(32, 32));
 }

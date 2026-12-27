@@ -101,16 +101,22 @@ impl Entrances {
         self.active.remove(&e);
     }
 
+    #[inline(always)]
     pub(crate) fn pose(&self, e: u32) -> Option<Pose> {
+        if self.active.is_empty() {
+            return None;
+        }
         self.active.get(&e).map(|moving| moving.pose(self.time))
     }
 
+    #[inline(always)]
     pub(crate) fn moves(&self) -> bool {
         !self.active.is_empty() || !self.paths.is_empty()
     }
 
+    #[inline(always)]
     pub(crate) fn affects_reach(&self, e: u32) -> bool {
-        self.paths.contains(&e)
+        !self.paths.is_empty() && self.paths.contains(&e)
     }
 }
 

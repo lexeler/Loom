@@ -544,3 +544,50 @@ fn a_roll_turns_the_digits_in_and_ends_as_the_plain_text() {
     let start = [PageEvent::Set(SlotId(2), StateInput::Double(surface.now))];
     assert!(!hosted.step(&start, &[], surface, &mut measure).unwrap().moves_on);
 }
+
+#[test]
+fn a_glyph_range_draws_only_its_part_of_the_text() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let pages = [
+        concat!(
+            "4c4f4f4d090006000466726f6d02746f0631322020333407236666303030300a746f704c656164696e670000020103000203",
+            "c601000103010001010b02000203000400000503190003281200050410050000020003020005050a0003c8010b0003500100",
+            "010000070000",
+        ),
+        concat!(
+            "4c4f4f4d090007000466726f6d02746f06313220203334072366663030303009746578744d6f7270680a746f704c65616469",
+            "6e670000020103000203c601000103010001010b020002030005000005031900032812000504950005051005000002000302",
+            "0005060a0003c8010b0003500100010000070000",
+        ),
+        concat!(
+            "4c4f4f4d090006000466726f6d02746f0631322020333407236666303030300a746f704c656164696e670000020103000203",
+            "c601000103010001010b02000203000500000503190003281200050483000210050000020003020005050a0003c8010b0003",
+            "500100010000070000",
+        ),
+    ];
+    let _guard = media::tests::exclusive();
+    for hex in pages {
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let mut capture = Capture::open(100., 40., 1.).unwrap();
+        let mut measure = DesktopMeasurer::new(1.);
+        let mut surface = PageSurface { viewport: Size { width: 100., height: 40. }, ..Default::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        let mut shown = |from, to| {
+            surface.now += 1.;
+            let bounds = [(0, from), (1, to)].map(|(slot, unit)| PageEvent::Set(SlotId(slot), StateInput::Int(unit)));
+            let snapshot = page.step(&bounds, &[], surface, &mut measure).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            capture.expose().unwrap()
+        };
+        let [whole, left, right, none, back] = [(0, 99), (0, 3), (3, 6), (3, 3), (-9, 99)].map(|(from, to)| shown(from, to));
+        let inked = |image: &image::RgbaImage| image.pixels().any(|p| p.0[0] != 0);
+        assert!(inked(&left) && inked(&right) && !inked(&none));
+        assert!(whole.pixels().zip(left.pixels()).zip(right.pixels()).all(|((whole, left), right)| {
+            whole == left && right.0[0] == 0 || whole == right && left.0[0] == 0
+        }));
+        assert!(whole == back);
+    }
+}

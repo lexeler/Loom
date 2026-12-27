@@ -448,12 +448,7 @@ pub(super) fn draw(
             }
             picture = picture.transformed(transform);
         }
-        let start = stage(|s| s.frame.items.len());
         batch.picture(picture, opacity)?;
-        if batch.hosted_depth == 0 {
-            let end = stage(|s| s.frame.items.len());
-            batch.exit_skips.extend(start..end);
-        }
     }
     if let Some(page) = input.hosted(layer.instance) {
         if batch.hosted_depth >= super::MAX_GROUP_DEPTH {

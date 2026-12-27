@@ -30,7 +30,7 @@ struct Counter {
     glyphs: HashMap<String, ShapedText>,
 }
 
-pub(super) fn property<'a>(request: &TextRequest<'a>, key: u16) -> Value {
+pub(super) fn property(request: &TextRequest<'_>, key: u16) -> Value {
     request
         .properties
         .iter()

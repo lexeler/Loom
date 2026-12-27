@@ -720,6 +720,48 @@ impl<'doc> Page<'doc> {
             .and_then(|state| state.view.cursor_kind_at(point, button_pointer)))
     }
 
+    pub fn tooltip_at(&mut self, point: Point) -> Result<Option<&str>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .and_then(|state| state.view.tooltip_at(point)))
+    }
+
+    pub fn tooltip_target_at(
+        &mut self,
+        point: Point,
+    ) -> Result<Option<(crate::identity::InstanceId, crate::model::Frame)>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .and_then(|state| state.view.tooltip_target_at(point)))
+    }
+
+    pub fn tooltip_for_identity(
+        &mut self,
+        identity: crate::identity::InstanceId,
+    ) -> Result<Option<(&str, crate::model::Frame)>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.tooltip_for_identity(identity)))
+    }
+
+    pub fn tooltip_regions(
+        &mut self,
+        clip: crate::model::Frame,
+    ) -> Result<Vec<crate::controls::tooltip::TooltipRegion>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .map(|state| state.view.tooltip_regions(clip))
+            .unwrap_or_default())
+    }
+
     fn sync_controls(&mut self) -> Result<()> {
         let interaction = self.interaction.get_or_insert_with(Box::default);
         if interaction.revision != self.revision || !self.layout.tilts.is_empty() {

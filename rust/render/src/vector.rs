@@ -264,41 +264,43 @@ impl<'a> VectorDrawing<'a> {
             return Ok(());
         }
         let trim = Trim { start, end, ..Trim::default() };
-        let mut outlines = StrokeOutlines::default();
         let mut traced = Stroke::default();
         let mut work = 0usize;
-        for path in &mut self.paths {
-            if !matches!(path.style, PathStyle::Stroke { .. }) {
-                continue;
+        StrokeOutlines::with_cached(|outlines| -> Result<(), Error> {
+            for path in &mut self.paths {
+                if !matches!(path.style, PathStyle::Stroke { .. }) {
+                    continue;
+                }
+                if start.clamp(0., 1.) >= end.clamp(0., 1.) {
+                    path.verbs = TableRange::default();
+                    path.coordinates = TableRange::default();
+                    continue;
+                }
+                if !outlines.trace(
+                    path.verbs.slice(&self.verbs).ok_or(Error::Index)?,
+                    path.coordinates.slice(&self.coordinates).ok_or(Error::Index)?,
+                    trim,
+                    &mut traced,
+                )? {
+                    return Err(Error::Limit);
+                }
+                work = work.checked_add(traced.verbs.len()).ok_or(Error::Limit)?;
+                if work > 1 << 20 {
+                    return Err(Error::Limit);
+                }
+                path.verbs = TableRange {
+                    start: self.verbs.len().try_into().map_err(|_| Error::Limit)?,
+                    count: traced.verbs.len().try_into().map_err(|_| Error::Limit)?,
+                };
+                path.coordinates = TableRange {
+                    start: self.coordinates.len().try_into().map_err(|_| Error::Limit)?,
+                    count: traced.points.len().try_into().map_err(|_| Error::Limit)?,
+                };
+                self.verbs.to_mut().extend_from_slice(&traced.verbs);
+                self.coordinates.extend_from_slice(&traced.points);
             }
-            if start.clamp(0., 1.) >= end.clamp(0., 1.) {
-                path.verbs = TableRange::default();
-                path.coordinates = TableRange::default();
-                continue;
-            }
-            if !outlines.trace(
-                path.verbs.slice(&self.verbs).ok_or(Error::Index)?,
-                path.coordinates.slice(&self.coordinates).ok_or(Error::Index)?,
-                trim,
-                &mut traced,
-            )? {
-                return Err(Error::Limit);
-            }
-            work = work.checked_add(traced.verbs.len()).ok_or(Error::Limit)?;
-            if work > 1 << 20 {
-                return Err(Error::Limit);
-            }
-            path.verbs = TableRange {
-                start: self.verbs.len().try_into().map_err(|_| Error::Limit)?,
-                count: traced.verbs.len().try_into().map_err(|_| Error::Limit)?,
-            };
-            path.coordinates = TableRange {
-                start: self.coordinates.len().try_into().map_err(|_| Error::Limit)?,
-                count: traced.points.len().try_into().map_err(|_| Error::Limit)?,
-            };
-            self.verbs.to_mut().extend_from_slice(&traced.verbs);
-            self.coordinates.extend_from_slice(&traced.points);
-        }
+            Ok(())
+        })?;
         self.list().validate()
     }
 

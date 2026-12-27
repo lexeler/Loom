@@ -81,9 +81,18 @@ impl ScenePaths {
         let (verbs, points) = if let Some([start, end]) = trim {
             use crate::stroke::{Stroke, StrokeOutlines, Trim};
             let mut part = Stroke::default();
-            StrokeOutlines::default().trace(
-                &parsed.verbs, &points, Trim { start, end, ..Default::default() }, &mut part,
-            )?;
+            StrokeOutlines::with_cached(|outlines| {
+                outlines.trace(
+                    &parsed.verbs,
+                    &points,
+                    Trim {
+                        start,
+                        end,
+                        ..Default::default()
+                    },
+                    &mut part,
+                )
+            })?;
             (part.verbs, part.points)
         } else {
             (parsed.verbs, points)

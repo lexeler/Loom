@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(u64)]
 pub enum Number {
     #[default]
     Null,

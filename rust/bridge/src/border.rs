@@ -291,26 +291,34 @@ pub unsafe fn answer_into(
 #[unsafe(no_mangle)]
 extern "C" fn loom_bridge_read(id: u64, buffer: *mut u8, length: usize) -> bool {
     guard(false, || {
-        let Some(bytes) = find::<Vec<u8>>(id).filter(|bytes| bytes.len() == length) else {
-            return false;
-        };
-        fill(bytes.as_ptr(), bytes.len(), buffer, length, read) == DONE
+        if crate::page::host::is_fast_id(id) {
+            return crate::page::host::with_fast_request(id, |bytes| {
+                bytes.len() == length
+                    && fill(bytes.as_ptr(), bytes.len(), buffer, length, read) == DONE
+            })
+            .unwrap_or(false);
+        }
+        crate::with::<Vec<u8>, _>(id, |bytes| {
+            bytes.len() == length && fill(bytes.as_ptr(), bytes.len(), buffer, length, read) == DONE
+        })
+        .unwrap_or(false)
     })
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_bridge_read_numbers(id: u64, buffer: *mut u32, count: usize) -> bool {
     guard(false, || {
-        let Some(bytes) = find::<Vec<u8>>(id).filter(|bytes| bytes.len() / 4 == count) else {
-            return false;
-        };
-        fill(
-            bytes.as_ptr(),
-            bytes.len(),
-            buffer,
-            count,
-            crate::read_numbers,
-        ) == DONE
+        crate::with::<Vec<u8>, _>(id, |bytes| {
+            bytes.len() / 4 == count
+                && fill(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    buffer,
+                    count,
+                    crate::read_numbers,
+                ) == DONE
+        })
+        .unwrap_or(false)
     })
 }
 
