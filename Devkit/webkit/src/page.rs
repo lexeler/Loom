@@ -209,6 +209,7 @@ impl Page {
             content.register_script_message_handler_in_world(scripts::COPY, scripts::WORLD);
             content.add_script(&UserScript::for_world(&scripts::copying_engine_side(), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
             content.add_script(&UserScript::new(&scripts::copying_page_side(), everywhere, UserScriptInjectionTime::Start, &[], &[]));
+            content.add_script(&UserScript::for_world(scripts::STAYS, everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
         }
         for script in command["scripts"].as_array().into_iter().flatten() {
             let frames = if script["main"] == true { UserContentInjectedFrames::TopFrame } else { everywhere };
