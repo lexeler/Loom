@@ -26,5 +26,6 @@ module CLoomBridge {
     header "loom_clock.h"
     header "loom_glass.h"
     header "loom_terrain_particles.h"
+    header "loom_gltf.h"
     export *
 }

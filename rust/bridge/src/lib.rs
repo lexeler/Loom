@@ -4,6 +4,7 @@ mod ascii_3d;
 mod asset_values;
 mod border;
 mod charts;
+mod gltf;
 mod grid_path;
 mod mac_display;
 mod nav_grid;

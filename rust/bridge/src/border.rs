@@ -5,7 +5,7 @@ use crate::terrain_particles as scene;
 use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d,
     asset_values::{self, LoomAssetLimits},
-    charts, clock, find, free, glass,
+    charts, clock, find, free, glass, gltf,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
     physics_2d, pixels, radial, raster, read, regex, shader, signatures, spelling, svg, text_tools,
@@ -1129,6 +1129,31 @@ extern "C" fn loom_nav_grid_cells(
     fill(no_input(), 0, cells, length, |_, cells| {
         nav_grid::cells(id, &segment, cells)
     })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_read(
+    model: *const u8,
+    length: usize,
+    numbers: *const u64,
+    count: usize,
+    files: *const u8,
+    files_length: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(model, length, |model| {
+            lend(numbers, count, |numbers| {
+                lend(files, files_length, |files| {
+                    gltf::read(model, numbers, files)
+                })
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_picture(id: u64, index: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || gltf::picture(id, index))
 }
 
 #[unsafe(no_mangle)]

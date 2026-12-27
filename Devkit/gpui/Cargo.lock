@@ -3270,6 +3270,8 @@ dependencies = [
  "loom-charts",
  "loom-game",
  "loom-glass",
+ "loom-gltf",
+ "loom-model-payload",
  "loom-motion",
  "loom-physics-2d",
  "loom-physics-ffi",
@@ -3303,6 +3305,14 @@ dependencies = [
 [[package]]
 name = "loom-glass"
 version = "0.1.0"
+
+[[package]]
+name = "loom-gltf"
+version = "0.1.0"
+dependencies = [
+ "loom-model-payload",
+ "loom-wire-bytes",
+]
 
 [[package]]
 name = "loom-gpui"

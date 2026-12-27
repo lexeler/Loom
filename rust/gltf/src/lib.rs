@@ -194,6 +194,15 @@ pub fn read_buffers<'a>(
         resolve.map(ResourceSource::Local),
     )
 }
+pub fn ask_for_buffers(data: &[u8], options: Options, resolve: &Resolver<'_>) -> Result<()> {
+    let input = container(data, options)?;
+    buffers::ask_ahead(
+        &input.root,
+        input.bin,
+        options,
+        ResourceSource::Local(resolve),
+    )
+}
 mod math;
 mod scene;
 pub use scene::{Instances, Node, Scene, Skin};
@@ -210,9 +219,17 @@ pub fn read_scene(data: &[u8], options: Options, resolve: Option<&Resolver<'_>>)
 }
 mod model;
 mod morph;
-pub use model::{encoded_payload, encoded_payload_with_budget};
+pub use model::{
+    Picture, encoded_payload, encoded_payload_with_budget, payload_with_pictures_apart,
+};
 mod animation;
 mod image;
+#[cfg(test)]
+mod import_tests;
+#[cfg(test)]
+mod meshopt_tests;
 mod skin;
 mod slerp;
+#[cfg(test)]
+mod testing;
 mod texture;

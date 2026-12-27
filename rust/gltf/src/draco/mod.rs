@@ -359,7 +359,7 @@ mod tests {
     use super::*;
     #[test]
     fn reference_meshes() {
-        let cases = include_str!("../../../../Tests/LoomGLTFTests/GLTFDracoTests.swift");
+        let cases = include_str!("../../tests/fixtures/draco.txt");
         let mut count = 0;
         for sample in cases.lines().filter(|s| s.contains("Sample(name: \"")) {
             let field = |key: &str| {
@@ -411,3 +411,5 @@ mod tests {
         ));
     }
 }
+#[cfg(test)]
+mod twin_tests;

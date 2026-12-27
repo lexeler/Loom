@@ -6,7 +6,7 @@ import XCTest
 @testable import LoomGLTF
 
 final class GLTFMaterialTests: XCTestCase {
-    private let full = GLTFMath.srgb(1)
+    private let full: Float = 0.99999994
 
     private func document(_ material: [String: Any], samplers: [[String: Any]] = [], nodes: [[String: Any]] = [["mesh": 0]], roots: [Int] = [0]) -> Data {
         var w = GLTFWriter()

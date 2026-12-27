@@ -211,7 +211,7 @@ fn value<'a>(s: &mut Scanner<'a>, data: &'a [u8], depth: usize) -> Option<Value<
     Some(match token? {
         ValueStart::Null => Value::Null,
         ValueStart::Bool(b) => Value::Bool(b),
-        ValueStart::String(t) => Value::Text(t),
+        ValueStart::String(t) => Value::Text(unmarked(t)),
         ValueStart::Number(n) => Value::Number(match n {
             Number::Int(i) => i as f64,
             Number::Double(v) => v,
@@ -220,7 +220,7 @@ fn value<'a>(s: &mut Scanner<'a>, data: &'a [u8], depth: usize) -> Option<Value<
             let mut object = Object::new();
             if !s.take(b'}') {
                 loop {
-                    let k = s.read_string(false)?;
+                    let k = unmarked(s.read_string(false)?);
                     if !s.take_member_separator() {
                         return None;
                     }
@@ -247,6 +247,15 @@ fn value<'a>(s: &mut Scanner<'a>, data: &'a [u8], depth: usize) -> Option<Value<
             Value::Array(list)
         }
     })
+}
+fn unmarked(text: Cow<'_, str>) -> Cow<'_, str> {
+    if !cfg!(target_vendor = "apple") || !text.starts_with('\u{feff}') {
+        return text;
+    }
+    match text {
+        Cow::Borrowed(text) => Cow::Borrowed(&text['\u{feff}'.len_utf8()..]),
+        Cow::Owned(text) => Cow::Owned(text['\u{feff}'.len_utf8()..].to_owned()),
+    }
 }
 fn foundation_string_bytes(data: &[u8]) -> Option<String> {
     let mut rest = data;

@@ -111,7 +111,9 @@ env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 suffix = ".exe" if os.name == "nt" else ""
 swift_program = out / f"swift-reference{suffix}"
 rust_program = out / "target" / "release" / "examples" / f"compare{suffix}"
-modules = sorted((args.swift_tree.resolve() / "Sources/LoomWireBytes").glob("*.swift"))
+scanner = out / "JSONScanner.swift"
+scanner.write_bytes(subprocess.run(["git", "show", "a161a3227a80528e7664168632847f24fd3495be:Sources/LoomWireBytes/JSONScanner.swift"], cwd=root, capture_output=True, check=True).stdout)
+modules = [scanner, *sorted(path for path in (args.swift_tree.resolve() / "Sources/LoomWireBytes").glob("*.swift") if path.name != scanner.name)]
 swift = [os.environ.get("SWIFTC", "swiftc"), "-O", "-package-name", "loom", "-module-cache-path", out / "modules", *swift_bridge.include(out / "target")]
 subprocess.run([*swift, *modules, reference, *swift_bridge.build(out / "target", swift), "-o", swift_program], check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "--manifest-path", crate / "Cargo.toml", "--example", "compare"], env=env, check=True)

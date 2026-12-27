@@ -105,7 +105,7 @@ mod tests {
     use super::*;
     #[test]
     fn webp_reference_pixels_and_bounds() {
-        let fixtures = include_str!("../../../../Tests/LoomGLTFTests/GLTFWebPTests.swift");
+        let fixtures = include_str!("../../tests/fixtures/webp.txt");
         let mut count = 0;
         for line in fixtures.lines().filter(|s| s.contains("Sample(name: \"")) {
             let field = |key: &str| {

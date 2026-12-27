@@ -230,7 +230,7 @@ mod tests {
     use super::*;
     #[test]
     fn mip_levels_match_khronos() {
-        let fixtures = include_str!("../../../../Tests/LoomGLTFTests/GLTFKTX2Tests.swift");
+        let fixtures = include_str!("../../tests/fixtures/ktx2.txt");
         let mut count = 0;
         for line in fixtures.lines().filter(|s| s.contains("Sample(name: \"")) {
             let encoded = line

@@ -627,6 +627,7 @@ fn encode(
     clips: &[animation::Clip],
     morphs: &[morph::MorphClip],
     limits: Limits,
+    is_apart: bool,
 ) -> Result<Vec<u8>> {
     let has_targets = meshes.iter().any(|m| !m.targets.deltas.is_empty());
     let extended = has_targets
@@ -682,10 +683,25 @@ fn encode(
             word(&mut out, m.finish as u32)
         }
     }
+    let mut apart = 0;
     for image in textures {
-        word(&mut out, image.width as u32);
-        word(&mut out, image.height as u32);
-        out.extend_from_slice(&image.pixels);
+        if is_apart {
+            let side = 1..=limits.texture_dimension;
+            if !side.contains(&image.width) || !side.contains(&image.height) {
+                return Err(size_error());
+            }
+            apart += image.pixels.len();
+            for n in [1, 1, 0] {
+                word(&mut out, n)
+            }
+        } else {
+            word(&mut out, image.width as u32);
+            word(&mut out, image.height as u32);
+            out.extend_from_slice(&image.pixels);
+        }
+    }
+    if apart > limits.texture_bytes {
+        return Err(size_error());
     }
     for m in meshes {
         let flags = u32::from(!m.normals.is_empty())
@@ -797,7 +813,7 @@ fn encode(
             }
         }
     }
-    if out.len() > limits.payload_bytes {
+    if out.len() + apart > limits.payload_bytes {
         return Err(size_error());
     }
     Ok(out)
@@ -807,7 +823,21 @@ pub fn encoded_payload(
     options: Options,
     resolve: Option<&Resolver<'_>>,
 ) -> Result<Vec<u8>> {
-    build_payload(data, options, resolve.map(ResourceSource::Local))
+    build_payload(data, options, resolve.map(ResourceSource::Local), false).map(|(out, _)| out)
+}
+
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u8>,
+}
+
+pub fn payload_with_pictures_apart(
+    data: &[u8],
+    options: Options,
+    resolve: Option<&Resolver<'_>>,
+) -> Result<(Vec<u8>, Vec<Picture>)> {
+    build_payload(data, options, resolve.map(ResourceSource::Local), true)
 }
 
 pub fn encoded_payload_with_budget(
@@ -815,14 +845,15 @@ pub fn encoded_payload_with_budget(
     options: Options,
     resolve: &BoundedResolver<'_>,
 ) -> Result<Vec<u8>> {
-    build_payload(data, options, Some(ResourceSource::Bounded(resolve)))
+    build_payload(data, options, Some(ResourceSource::Bounded(resolve)), false).map(|(out, _)| out)
 }
 
 fn build_payload(
     data: &[u8],
     options: Options,
     resolve: Option<ResourceSource<'_>>,
-) -> Result<Vec<u8>> {
+    is_apart: bool,
+) -> Result<(Vec<u8>, Vec<Picture>)> {
     let Container { root, bin } = container(data, options)?;
     let mut store = Store::new(&root, bin, options, resolve)?;
     let scene = Scene::new(&root, &mut store, options)?;
@@ -926,7 +957,7 @@ fn build_payload(
     )?;
     let pack = |materials: &[Material], meshes: &[Mesh], textures: &[image::Image]| {
         encode(
-            materials, meshes, textures, &scene, &skeleton, &clips, &morphs, limits,
+            materials, meshes, textures, &scene, &skeleton, &clips, &morphs, limits, is_apart,
         )
     };
     let out = match pack(&materials, &meshes, &textures.decoded) {
@@ -975,5 +1006,18 @@ fn build_payload(
         ModelError::Empty => Malformed("model has no triangle meshes".into()),
         ModelError::Malformed => invalid(),
     })?;
-    Ok(out)
+    let pictures = if is_apart {
+        textures
+            .decoded
+            .into_iter()
+            .map(|image| Picture {
+                width: image.width,
+                height: image.height,
+                pixels: image.pixels,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok((out, pictures))
 }

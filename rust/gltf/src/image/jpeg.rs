@@ -749,4 +749,101 @@ mod tests {
             );
         }
     }
+
+    fn wide(v: [i64; 8], shift: usize) -> [i64; 8] {
+        let shared = (v[2] + v[6]) * 4433;
+        let mix = (v[7] + v[3] + v[5] + v[1]) * 9633;
+        let (even2, even3) = (shared - v[6] * 15137, shared + v[2] * 6270);
+        let (even0, even1) = ((v[0] + v[4]) << 13, (v[0] - v[4]) << 13);
+        let (z1, z2) = ((v[7] + v[1]) * -7373, (v[5] + v[3]) * -20995);
+        let z3 = (v[7] + v[3]) * -16069 + mix;
+        let z4 = (v[5] + v[1]) * -3196 + mix;
+        let even = [even0 + even3, even1 + even2, even1 - even2, even0 - even3];
+        let odd = [
+            v[1] * 12299 + z1 + z4,
+            v[3] * 25172 + z2 + z3,
+            v[5] * 16819 + z2 + z4,
+            v[7] * 2446 + z1 + z3,
+        ];
+        std::array::from_fn(|i| {
+            let sum = if i < 4 {
+                even[i] + odd[i]
+            } else {
+                even[7 - i] - odd[7 - i]
+            };
+            (sum + (1 << (shift - 1))) >> shift
+        })
+    }
+
+    #[test]
+    fn blocks_of_every_loudness_match_the_wide_transform() {
+        let mut state = 88_172_645_463_325_252u64;
+        let mut random = |loudest: i64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % (2 * loudest as u64 + 1)) as i64 - loudest
+        };
+        for loudest in [
+            0,
+            1,
+            40,
+            64,
+            300,
+            900,
+            16_000,
+            32_767,
+            40_000,
+            2_000_000,
+            32_767 * 65_535,
+        ] {
+            for filled in [1, 2, 6, 64] {
+                let step = (loudest as u64).div_ceil(32_767).max(1) as i64;
+                let mut values = [0i16; 64];
+                for index in 0..filled {
+                    let place = if filled == 2 && index == 1 { 63 } else { index };
+                    let value = if index == 0 {
+                        -loudest
+                    } else {
+                        random(loudest)
+                    };
+                    values[place] = (value / step) as i16;
+                }
+                let mut plane = Plane {
+                    name: 0,
+                    h: 1,
+                    v: 1,
+                    table_id: 0,
+                    table: Some([step; 64]),
+                    w: 24,
+                    height: 24,
+                    cols: 3,
+                    rows: 3,
+                    precision: [255; 64],
+                    coeff: Vec::new(),
+                    samples: vec![7; 24 * 24],
+                };
+                plane.draw(&values, 4).unwrap();
+                let full = values.map(|v| i64::from(v) * step);
+                let columns: [_; 8] =
+                    std::array::from_fn(|x| wide(std::array::from_fn(|y| full[y * 8 + x]), 11));
+                let rows: [_; 8] =
+                    std::array::from_fn(|y| wide(std::array::from_fn(|x| columns[x][y]), 18));
+                for y in 0..24 {
+                    for x in 0..24 {
+                        let expected = if y / 8 == 1 && x / 8 == 1 {
+                            (rows[y - 8][x - 8] + 128).clamp(0, 255)
+                        } else {
+                            7
+                        };
+                        assert_eq!(
+                            i64::from(plane.samples[y * 24 + x]),
+                            expected,
+                            "{loudest} {filled} at {x}, {y}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
