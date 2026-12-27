@@ -383,4 +383,10 @@ fn blocks(
 }
 
 #[cfg(test)]
+mod dds_tests;
+#[cfg(test)]
+mod ktx_tests;
+#[cfg(test)]
 mod png_tests;
+#[cfg(test)]
+mod webp_tests;

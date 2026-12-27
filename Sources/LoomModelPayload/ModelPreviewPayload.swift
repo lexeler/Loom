@@ -781,10 +781,14 @@ public struct ModelPreviewPayload: Equatable {
     }
 
     public static func decode(_ data: Data, limits: ModelPreviewLimits) throws -> ModelPreviewPayload {
+        try decode(data, limits: limits, blocks: nil)
+    }
+
+    package static func decode(_ data: Data, limits: ModelPreviewLimits, blocks: ModelPreviewBlocks?) throws -> ModelPreviewPayload {
         guard data.count <= limits.maxPayloadBytes else {
             throw ModelPreviewPayloadError.limitExceeded
         }
-        var reader = ModelPreviewReader(data: data)
+        var reader = ModelPreviewReader(data: data, blocks: blocks)
         guard try reader.u32() == magic else {
             throw ModelPreviewPayloadError.malformed
         }
@@ -905,19 +909,19 @@ public struct ModelPreviewPayload: Equatable {
             guard !vOverflow, !tOverflow, nextVertices <= limits.maxVertices, nextTriangles <= limits.maxTriangles else {
                 throw ModelPreviewPayloadError.limitExceeded
             }
-            guard reader.canFit(sections: [(vertexCount, vertexStride), (triangleCount, 12)]) else {
+            guard reader.canHold(sections: [(vertexCount, vertexStride), (triangleCount, 12)]) else {
                 throw ModelPreviewPayloadError.malformed
             }
             vertices = nextVertices
             triangles = nextTriangles
-            let positions = try reader.floats(count: vertexCount * 3)
-            let normals = flags & normalsFlag != 0 ? try reader.floats(count: vertexCount * 3) : []
-            let texcoords = flags & texcoordsFlag != 0 ? try reader.floats(count: vertexCount * 2) : []
+            let positions = try reader.floatArray(count: vertexCount * 3)
+            let normals = flags & normalsFlag != 0 ? try reader.floatArray(count: vertexCount * 3) : []
+            let texcoords = flags & texcoordsFlag != 0 ? try reader.floatArray(count: vertexCount * 2) : []
             let jointIndices = hasSkin ? try reader.u16s(count: vertexCount * 4) : []
-            let jointWeights = hasSkin ? try reader.floats(count: vertexCount * 4) : []
-            let cards = flags & cardsFlag != 0 ? try reader.floats(count: vertexCount * 2) : []
+            let jointWeights = hasSkin ? try reader.floatArray(count: vertexCount * 4) : []
+            let cards = flags & cardsFlag != 0 ? try reader.floatArray(count: vertexCount * 2) : []
             for c in cards where !(abs(c) <= maxCardOffset) { throw ModelPreviewPayloadError.malformed }
-            let colors = flags & colorsFlag != 0 ? [UInt8](try reader.bytes(count: vertexCount * 4)) : []
+            let colors = flags & colorsFlag != 0 ? try reader.byteArray(count: vertexCount * 4) : []
             let morphs = flags & morphFlag != 0 ? try readMorphs(&reader, vertexCount: vertexCount) : ([], [])
             let indices = try reader.indices(count: triangleCount * 3)
             meshes.append(Mesh(
@@ -981,7 +985,7 @@ public struct ModelPreviewPayload: Equatable {
                     guard trackCount <= jointCount, eventCount <= limits.maxEventsPerClip else {
                         throw ModelPreviewPayloadError.limitExceeded
                     }
-                    guard reader.canFit(sections: [(trackCount, 16), (eventCount, 9)]) else {
+                    guard reader.canHold(sections: [(trackCount, 16), (eventCount, 9)]) else {
                         throw ModelPreviewPayloadError.malformed
                     }
                     var tracks: [AnimationTrack] = []
@@ -1006,13 +1010,13 @@ public struct ModelPreviewPayload: Equatable {
                         totalKeyframes = nextTotal
                         let keyframeStride = 4 + (flags & trackTranslationFlag != 0 ? 12 : 0)
                             + (flags & trackRotationFlag != 0 ? 16 : 0) + (flags & trackScaleFlag != 0 ? 12 : 0)
-                        guard reader.canFit(count: keyframeCount, minBytesPerItem: keyframeStride) else {
+                        guard reader.canHold(sections: [(keyframeCount, keyframeStride)]) else {
                             throw ModelPreviewPayloadError.malformed
                         }
-                        let times = try reader.floats(count: keyframeCount)
-                        let translations = flags & trackTranslationFlag != 0 ? try reader.floats(count: keyframeCount * 3) : []
-                        let rotations = flags & trackRotationFlag != 0 ? try reader.floats(count: keyframeCount * 4) : []
-                        let scales = flags & trackScaleFlag != 0 ? try reader.floats(count: keyframeCount * 3) : []
+                        let times = try reader.floatArray(count: keyframeCount)
+                        let translations = flags & trackTranslationFlag != 0 ? try reader.floatArray(count: keyframeCount * 3) : []
+                        let rotations = flags & trackRotationFlag != 0 ? try reader.floatArray(count: keyframeCount * 4) : []
+                        let scales = flags & trackScaleFlag != 0 ? try reader.floatArray(count: keyframeCount * 3) : []
                         tracks.append(AnimationTrack(
                             jointIndex: jointIndex,
                             times: times,
@@ -1081,12 +1085,25 @@ struct ModelPreviewWriter {
     }
 }
 
+package protocol ModelPreviewBlocks {
+    func floats(_ count: Int) throws -> [Float]
+    func indices(_ count: Int) throws -> [UInt32]
+    func joints(_ count: Int) throws -> [UInt16]
+    func colors(_ count: Int) throws -> [UInt8]
+}
+
 struct ModelPreviewReader {
     private let data: Data
     private var offset: Int = 0
+    private let blocks: ModelPreviewBlocks?
 
-    init(data: Data) {
+    init(data: Data, blocks: ModelPreviewBlocks? = nil) {
         self.data = data
+        self.blocks = blocks
+    }
+
+    func canHold(sections: [(count: Int, stride: Int)]) -> Bool {
+        blocks == nil ? canFit(sections: sections) : sections.allSatisfy { $0.count >= 0 }
     }
 
     var isAtEnd: Bool {
@@ -1157,7 +1174,18 @@ struct ModelPreviewReader {
         return text
     }
 
+    mutating func byteArray(count: Int) throws -> [UInt8] {
+        if let blocks, count > 0 { return try blocks.colors(count) }
+        return [UInt8](try bytes(count: count))
+    }
+
+    mutating func floatArray(count: Int) throws -> [Float] {
+        if let blocks, count > 0 { return try blocks.floats(count) }
+        return try floats(count: count)
+    }
+
     mutating func u16s(count: Int) throws -> [UInt16] {
+        if let blocks, count > 0 { return try blocks.joints(count) }
         let range = try take(try byteCount(count, 2))
         return LoomWireBytes.words16(data, in: range)
     }
@@ -1168,6 +1196,7 @@ struct ModelPreviewReader {
     }
 
     mutating func indices(count: Int) throws -> [UInt32] {
+        if let blocks, count > 0 { return try blocks.indices(count) }
         let range = try take(try byteCount(count, 4))
         return LoomWireBytes.words32(data, in: range)
     }

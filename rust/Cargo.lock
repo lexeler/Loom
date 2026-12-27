@@ -45,6 +45,8 @@ dependencies = [
  "loom-charts",
  "loom-game",
  "loom-glass",
+ "loom-gltf",
+ "loom-model-payload",
  "loom-model-poses",
  "loom-motion",
  "loom-physics-2d",

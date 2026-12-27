@@ -157,3 +157,4 @@ mod picture_layer;
 mod clock;
 mod glass;
 mod tiled;
+mod gltf;

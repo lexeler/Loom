@@ -4,24 +4,6 @@ import LoomWireBytes
 import XCTest
 @testable import LoomGLTF
 
-extension GLTFPNG.Image {
-    func fitted(_ limit: Int) -> Self {
-        Self.render(width: width, height: height, maxDimension: limit) { y, buffer, start in
-            let count = width * 4
-            buffer.replaceSubrange(start..<(start + count), with: pixels[(y * count)..<((y + 1) * count)])
-        }
-    }
-
-    func checkTextureSizes(_ bytes: [UInt8], named name: String) throws {
-        for limit in [1, 3, 7, 32] {
-            let expected = fitted(limit)
-            let texture = try XCTUnwrap(GLTFTextureDecoder.rgba(Data(bytes), maxDimension: limit, maxSourcePixels: width * height), name)
-            XCTAssertEqual([texture.width, texture.height], [expected.width, expected.height], "\(name) at \(limit)")
-            XCTAssertEqual(Array(texture.pixels), expected.pixels, "\(name) at \(limit)")
-        }
-    }
-}
-
 final class GLTFPNGTests: XCTestCase {
     private struct Sample {
         let name: String
@@ -40,39 +22,6 @@ final class GLTFPNGTests: XCTestCase {
     ]
 
     private func bytes(_ sample: Sample) throws -> [UInt8] { [UInt8](try XCTUnwrap(Data(base64Encoded: sample.png))) }
-
-    func testReadsEveryColorKindDepthAndInterlacing() throws {
-        for sample in samples {
-            let image = try XCTUnwrap(GLTFPNG.rgba(bytes(sample), maxSourcePixels: 1024), sample.name)
-            try image.checkTextureSizes(bytes(sample), named: sample.name)
-            XCTAssertEqual([image.width, image.height], [sample.width, sample.height], sample.name)
-            XCTAssertEqual(LoomInflater.crc32(image.pixels[...]), sample.checksum, sample.name)
-        }
-    }
-
-    func testEveryRowFilterRestoresTheSamePixels() throws {
-        var seed: UInt64 = 7
-        func random() -> UInt8 {
-            seed = seed &* 6364136223846793005 &+ 1442695040888963407
-            return UInt8(truncatingIfNeeded: seed >> 56)
-        }
-        for (kind, channels) in [(UInt8(0), 1), (4, 2), (2, 3), (6, 4)] {
-            for depth in kind == 0 ? [1, 8, 16] : [8, 16] {
-                for width in [1, 2, 9, 33] {
-                    let count = (width * channels * depth + 7) / 8
-                    let distance = max(1, channels * depth / 8)
-                    let rows = (0..<40).map { row in (0..<count).map { _ in row % 3 == 0 ? random() : random() & 7 } }
-                    let expected = try XCTUnwrap(GLTFPNG.rgba(png(width, depth, kind, rows, distance) { _ in 0 }, maxSourcePixels: 4096))
-                    for filter in 0...4 {
-                        XCTAssertEqual(GLTFPNG.rgba(png(width, depth, kind, rows, distance) { _ in filter }, maxSourcePixels: 4096)?.pixels, expected.pixels, "\(kind) \(depth) \(width) \(filter)")
-                    }
-                    let mixed = png(width, depth, kind, rows, distance) { ($0 * 7 + $0 / 5) % 5 }
-                    XCTAssertEqual(GLTFPNG.rgba(mixed, maxSourcePixels: 4096)?.pixels, expected.pixels, "\(kind) \(depth) \(width)")
-                    XCTAssertNil(GLTFPNG.rgba(png(width, depth, kind, rows, distance) { $0 == 39 ? 5 : 0 }, maxSourcePixels: 4096))
-                }
-            }
-        }
-    }
 
     private func png(_ width: Int, _ depth: Int, _ kind: UInt8, _ rows: [[UInt8]], _ distance: Int, filter: (Int) -> Int) -> [UInt8] {
         var raw: [UInt8] = []
@@ -117,57 +66,5 @@ final class GLTFPNGTests: XCTestCase {
             let mixed = (0..<count).map { UInt8(truncatingIfNeeded: ($0 &* 2_654_435_761) >> 13) }
             XCTAssertEqual(LoomInflater.adler32(mixed), checksum(mixed), "\(count)")
         }
-    }
-
-    func testBadPaletteIndexDoesNotInheritThePreviousRowsColor() throws {
-        let bytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAMAAACuX0YVAAAAA1BMVEX/AAAZ4gk3AAAADElEQVR4nGNgYGAEAAAFAAL1TUHOAAAAAElFTkSuQmCC"))
-        let fitted = try XCTUnwrap(GLTFTextureDecoder.rgba(bytes, maxDimension: 1, maxSourcePixels: 2))
-        XCTAssertEqual(Array(fitted.pixels), [128, 0, 0, 255])
-    }
-
-    func testResamplingOnlyNeedsOneVisitPerRow() {
-        var seen = [Int]()
-        let fitted = GLTFPNG.Image.render(width: 19, height: 23, maxDimension: 7) { y, output, start in
-            XCTAssertEqual(start, 0)
-            XCTAssertEqual(output.count, 19 * 4)
-            seen.append(y)
-        }
-        XCTAssertEqual(seen, Array(0..<23))
-        XCTAssertEqual([fitted.width, fitted.height], [6, 7])
-    }
-
-    func testStoresPremultipliedColor() throws {
-        let png = try XCTUnwrap(LoomPortablePNG.encodeRGBA(width: 2, height: 1, pixels: [255, 128, 0, 128, 10, 20, 30, 0]))
-        XCTAssertEqual(GLTFPNG.rgba(png, maxSourcePixels: 2)?.pixels, [128, 64, 0, 128, 0, 0, 0, 0])
-    }
-
-    func testRejectsImagesOverThePixelLimitAndCutFiles() throws {
-        for sample in samples {
-            let png = try bytes(sample)
-            XCTAssertNil(GLTFPNG.rgba(png, maxSourcePixels: sample.width * sample.height - 1), sample.name)
-            XCTAssertNil(GLTFPNG.rgba(png, maxSourcePixels: sample.width * sample.height - 1, maxDimension: 1), sample.name)
-            for length in 0..<png.count { XCTAssertNil(GLTFPNG.rgba(Array(png.prefix(length)), maxSourcePixels: 1024), sample.name) }
-        }
-    }
-
-    func testRejectsDamagedImportantChunks() throws {
-        for sample in samples {
-            let png = try bytes(sample)
-            for index in 16..<33 {
-                var damaged = png
-                damaged[index] ^= 1
-                XCTAssertNil(GLTFPNG.rgba(damaged, maxSourcePixels: 1024), "\(sample.name) byte \(index)")
-            }
-        }
-    }
-
-    func testLargeImagesShrinkToTheAverageOfTheirPixels() throws {
-        let pixels = (0..<16).flatMap { index -> [UInt8] in [index % 4 < 2 ? 200 : 40, index < 8 ? 100 : 0, UInt8(index % 2) * 100, 255] }
-        let image = GLTFPNG.Image(width: 4, height: 4, pixels: pixels)
-        XCTAssertEqual(image.fitted(2).pixels, [200, 100, 50, 255, 40, 100, 50, 255, 200, 0, 50, 255, 40, 0, 50, 255])
-        XCTAssertEqual(image.fitted(4).pixels, pixels)
-        let wide = GLTFPNG.Image(width: 9, height: 2, pixels: [UInt8](repeating: 77, count: 72)).fitted(4)
-        XCTAssertEqual([wide.width, wide.height], [4, 1])
-        XCTAssertEqual(wide.pixels, [UInt8](repeating: 77, count: 16))
     }
 }

@@ -190,6 +190,26 @@ fn foundation_number(raw: &[u8]) -> Option<()> {
     Some(())
 }
 
+fn is_overflow(raw: &[u8]) -> bool {
+    let raw = raw.trim_ascii();
+    raw.iter().any(|b| matches!(b, b'e' | b'E'))
+        && raw
+            .iter()
+            .all(|b| matches!(b, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'))
+        && std::str::from_utf8(raw)
+            .ok()
+            .and_then(|text| text.parse::<f64>().ok())
+            .is_some_and(f64::is_infinite)
+}
+fn is_finite(value: &Value<'_>) -> bool {
+    match value {
+        Value::Number(n) => n.is_finite(),
+        Value::Array(list) => list.iter().all(is_finite),
+        Value::Object(object) => object.0.iter().all(|(_, v)| is_finite(v)),
+        _ => true,
+    }
+}
+
 fn value<'a>(s: &mut Scanner<'a>, data: &'a [u8], depth: usize) -> Option<Value<'a>> {
     let start = s.cursor();
     let token = s.read_value_start(depth > 0, NumberMode::Exact, false);
@@ -208,10 +228,16 @@ fn value<'a>(s: &mut Scanner<'a>, data: &'a [u8], depth: usize) -> Option<Value<
             return Some(Value::Null);
         }
     }
+    if !cfg!(target_vendor = "apple")
+        && token.is_none()
+        && is_overflow(data.get(start..s.cursor())?)
+    {
+        return Some(Value::Number(f64::INFINITY));
+    }
     Some(match token? {
         ValueStart::Null => Value::Null,
         ValueStart::Bool(b) => Value::Bool(b),
-        ValueStart::String(t) => Value::Text(t),
+        ValueStart::String(t) => Value::Text(unmarked(data.get(start..s.cursor())?, t)),
         ValueStart::Number(n) => Value::Number(match n {
             Number::Int(i) => i as f64,
             Number::Double(v) => v,
@@ -220,7 +246,9 @@ fn value<'a>(s: &mut Scanner<'a>, data: &'a [u8], depth: usize) -> Option<Value<
             let mut object = Object::new();
             if !s.take(b'}') {
                 loop {
+                    let from = s.cursor();
                     let k = s.read_string(false)?;
+                    let k = unmarked(data.get(from..s.cursor())?, k);
                     if !s.take_member_separator() {
                         return None;
                     }
@@ -247,6 +275,19 @@ fn value<'a>(s: &mut Scanner<'a>, data: &'a [u8], depth: usize) -> Option<Value<
             Value::Array(list)
         }
     })
+}
+fn unmarked<'a>(literal: &[u8], text: Cow<'a, str>) -> Cow<'a, str> {
+    let is_written = literal
+        .iter()
+        .position(|&b| b == b'"')
+        .is_some_and(|at| literal[at + 1..].starts_with("\u{feff}".as_bytes()));
+    if !text.starts_with('\u{feff}') || !(is_written || cfg!(target_vendor = "apple")) {
+        return text;
+    }
+    match text {
+        Cow::Borrowed(text) => Cow::Borrowed(&text['\u{feff}'.len_utf8()..]),
+        Cow::Owned(text) => Cow::Owned(text['\u{feff}'.len_utf8()..].to_owned()),
+    }
 }
 fn foundation_string_bytes(data: &[u8]) -> Option<String> {
     let mut rest = data;
@@ -286,7 +327,7 @@ pub fn parse(data: &[u8], depth: usize) -> Result<Object<'_>> {
     scanner.skip_whitespace();
     if let Some(v) = value(&mut scanner, data, depth.min(128)) {
         scanner.skip_whitespace();
-        if scanner.is_at_end() {
+        if scanner.is_at_end() && is_finite(&v) {
             match v {
                 Value::Object(o) => return Ok(o),
                 Value::Array(_) => return Err(Malformed("JSON root is not an object".into())),

@@ -5,7 +5,7 @@ use crate::terrain_particles as scene;
 use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d, aseprite,
     asset_values::{self, LoomAssetLimits},
-    charts, clock, find, free, glass,
+    charts, clock, find, free, glass, gltf,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
     physics_2d, pixels, radial, raster, read, regex, shader, signatures, spelling, svg, text_tools,
@@ -5487,4 +5487,64 @@ mod spelling_tests {
         assert!(loom_bridge_free(sug.id));
         assert!(loom_bridge_free(opened.id));
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_read(
+    model: *const u8,
+    length: usize,
+    numbers: *const u64,
+    count: usize,
+    files: *const u8,
+    files_length: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(model, length, |model| {
+            lend(numbers, count, |numbers| {
+                lend(files, files_length, |files| {
+                    gltf::read(model, numbers, files)
+                })
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_floats(id: u64, index: usize, output: *mut f32, length: usize) -> bool {
+    guard(false, || {
+        lend_mut(output, length, |output| gltf::floats(id, index, output))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_indices(id: u64, index: usize, output: *mut u32, length: usize) -> bool {
+    guard(false, || {
+        lend_mut(output, length, |output| gltf::indices(id, index, output))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_joints(id: u64, index: usize, output: *mut u16, length: usize) -> bool {
+    guard(false, || {
+        lend_mut(output, length, |output| gltf::joints(id, index, output))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_colors(id: u64, index: usize, output: *mut u8, length: usize) -> bool {
+    guard(false, || {
+        lend_mut(output, length, |output| gltf::colors(id, index, output))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_range(id: u64, offset: usize, output: *mut u8, length: usize) -> bool {
+    guard(false, || {
+        lend_mut(output, length, |output| gltf::range(id, offset, output))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_picture(id: u64, index: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || gltf::picture(id, index))
 }

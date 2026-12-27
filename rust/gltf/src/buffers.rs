@@ -217,6 +217,74 @@ fn offset(obj: &Object<'_>, what: &str) -> Result<usize> {
         .ok_or_else(|| Malformed(format!("{what} byteOffset is invalid")))
 }
 
+type Sources<'a, 'b> = (HashSet<usize>, HashSet<usize>, Vec<Option<&'b Object<'a>>>);
+
+fn sources<'a, 'b>(
+    root: &Object<'_>,
+    bin: Option<&[u8]>,
+    list: &[&'b Object<'a>],
+    entries: &[&'b Object<'a>],
+) -> Sources<'a, 'b> {
+    let required = root
+        .get("extensionsRequired")
+        .and_then(|v| v.array())
+        .is_some_and(|a| {
+            a.iter()
+                .filter_map(|v| v.string())
+                .any(|s| MESHOPT.contains(&s))
+        });
+    let mut needed = HashSet::new();
+    let mut spare = HashSet::new();
+    let mut compressed = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let source = meshopt(entry);
+        let plain = entry.index("buffer");
+        let copy = plain.is_some_and(|i| {
+            list.get(i)
+                .is_some_and(|b| b.contains_key("uri") || i == 0 && bin.is_some())
+        });
+        let packed = source.and_then(|s| s.index("buffer"));
+        let use_packed = source.is_some() && (required || !copy);
+        compressed.push(source.filter(|_| use_packed));
+        needed.extend(if use_packed { packed } else { plain });
+        if source.is_some() {
+            spare.extend(if use_packed { plain } else { packed })
+        }
+    }
+    (needed, spare, compressed)
+}
+
+pub(super) fn ask_ahead(
+    root: &Object<'_>,
+    bin: Option<&[u8]>,
+    options: Options,
+    resolve: ResourceSource<'_>,
+) -> Result<()> {
+    let list = root.list("buffers", options.buffers)?;
+    let entries = root.list("bufferViews", options.views)?;
+    let (needed, spare, _) = sources(root, bin, &list, &entries);
+    let mut room = options.buffer_bytes;
+    for (i, b) in list.iter().enumerate() {
+        let Some(len) = b.index("byteLength").filter(|&n| n > 0) else {
+            break;
+        };
+        if !needed.contains(&i)
+            && (spare.contains(&i) || meshopt(b).and_then(|v| v.boolean("fallback")) == Some(true))
+        {
+            continue;
+        }
+        if len > room {
+            break;
+        }
+        if let Some(uri) = b.get("uri") {
+            let Some(uri) = uri.string() else { break };
+            load(uri, room, Some(resolve))?;
+        }
+        room -= len;
+    }
+    Ok(())
+}
+
 impl<'a> Store<'a> {
     pub(super) fn new(
         root: &Object<'_>,
@@ -226,32 +294,7 @@ impl<'a> Store<'a> {
     ) -> Result<Self> {
         let list = root.list("buffers", options.buffers)?;
         let entries = root.list("bufferViews", options.views)?;
-        let required = root
-            .get("extensionsRequired")
-            .and_then(|v| v.array())
-            .is_some_and(|a| {
-                a.iter()
-                    .filter_map(|v| v.string())
-                    .any(|s| MESHOPT.contains(&s))
-            });
-        let mut needed = HashSet::new();
-        let mut spare = HashSet::new();
-        let mut compressed = Vec::with_capacity(entries.len());
-        for entry in &entries {
-            let source = meshopt(entry);
-            let plain = entry.index("buffer");
-            let copy = plain.is_some_and(|i| {
-                list.get(i)
-                    .is_some_and(|b| b.contains_key("uri") || i == 0 && bin.is_some())
-            });
-            let packed = source.and_then(|s| s.index("buffer"));
-            let use_packed = source.is_some() && (required || !copy);
-            compressed.push(source.filter(|_| use_packed));
-            needed.extend(if use_packed { packed } else { plain });
-            if source.is_some() {
-                spare.extend(if use_packed { plain } else { packed })
-            }
-        }
+        let (needed, spare, compressed) = sources(root, bin, &list, &entries);
         let mut buffers = Vec::with_capacity(list.len());
         let mut lengths = Vec::with_capacity(list.len());
         let mut room = options.buffer_bytes;

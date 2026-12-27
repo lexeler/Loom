@@ -321,3 +321,16 @@ pub(super) struct Weights {
     pub values: Vec<f32>,
     pub skinned: bool,
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flat_node_without_translation_binds_to_identity() {
+        let flat = matrix(&[
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 0., 0., 0., 0., 0., 1.,
+        ]);
+        assert!(inverse(&flat).is_none());
+        assert_eq!(translation(&flat, -1.), IDENTITY);
+    }
+}
