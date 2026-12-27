@@ -97,27 +97,21 @@ final class TypedLetterTests: WindowStageTestCase {
         }
     }
 
-    func testLettersOfEveryAlphabetReachTheKeysOfTheWindow() {
+    private func eachReachesTheKeysOfTheWindow(_ letters: [String]) {
         onLetterSearch()
-        for letter in ["п", "é", "ł", "ش", "語"] {
+        for letter in letters {
             view.runtime.set("query", .string(""))
             leaveTheField()
             type(letter)
             XCTAssertEqual(query, letter)
         }
-        XCTAssertEqual(heard, ["п", "é", "ł", "ش", "語"])
+        XCTAssertEqual(heard, letters)
     }
 
+    func testLettersOfEveryAlphabetReachTheKeysOfTheWindow() { eachReachesTheKeysOfTheWindow(["п", "é", "ł", "ش", "語"]) }
+
     func testSignsAndDigitsOfEveryAlphabetReachTheKeysOfTheWindow() {
-        let signs = ["@", "#", ":", "?", "!", "(", "\"", "_", "+", "$", "€", "№", "«", "¿", "—", "٣", "/", "7"]
-        onLetterSearch()
-        for sign in signs {
-            view.runtime.set("query", .string(""))
-            leaveTheField()
-            type(sign)
-            XCTAssertEqual(query, sign)
-        }
-        XCTAssertEqual(heard, signs)
+        eachReachesTheKeysOfTheWindow(["@", "#", ":", "?", "!", "(", "\"", "_", "+", "$", "€", "№", "«", "¿", "—", "٣", "/", "7"])
     }
 
     func testALetterThatAKeyUsesIsNotTyped() {
