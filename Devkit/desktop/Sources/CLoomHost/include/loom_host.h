@@ -1049,7 +1049,7 @@ void loom_host_on_lift(bool (*_Nonnull lift)(void));
 uint32_t loom_host_scroll_modifiers(void);
 void loom_host_on_scroll_start(void (*_Nonnull start)(void));
 void loom_host_on_scroll_cancel(void (*_Nonnull cancel)(void));
-void loom_host_on_paste(void (*_Nonnull paste)(void));
+void loom_host_on_paste(void (*_Nonnull paste)(bool plain));
 void loom_host_paste(void);
 void loom_host_copy(const char *_Nonnull text);
 void loom_host_select(const char *_Nonnull text);
