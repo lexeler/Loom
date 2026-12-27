@@ -1,4 +1,4 @@
-#if DEBUG && (os(Linux) || os(Windows))
+#if os(Linux) || os(Windows)
 import CLoomBridge
 import LoomBridge
 #endif
@@ -19,13 +19,20 @@ import LoomSpelling
 #endif
 
 public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
-    #if DEBUG && (os(Linux) || os(Windows))
+    #if os(Linux) || os(Windows)
     public typealias DisplayPage = (handle: UInt64, children: [(String, UInt64)])
     public static var rustPage: ((Screen, CGSize, Double, Double) throws -> DisplayPage)?
+    #if DEBUG
     private static let rustDrawing = ProcessInfo.processInfo.environment["TG_RUST_UI"] == "1" &&
         !(ProcessInfo.processInfo.environment["TG_ISOLATED_PROFILE"] ?? "").isEmpty
+    #else
+    private static let rustDrawing = false
+    #endif
+    private(set) var hostedPage: RustHostedPage?
+    private var hostedRefusal: (runtime: ObjectIdentifier, reason: String)?
     private var staticPage: (CGSize, Double, UInt64, LoomBridgeObject?)?
     public private(set) var drawsRustPage = false
+    static weak var placingRustPage: Screen?
     private var fallbackReason: String?
     private static let rustWheel = ProcessInfo.processInfo.environment["TG_RUST_WHEEL"] == "1"
     private var rustPagePlace: (handle: UInt64, origin: CGPoint, size: CGSize, scale: Double)?
@@ -83,6 +90,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func fallback(_ reason: String) -> Bool {
+        if hostedPage != nil {
+            hostedPage = nil
+            runtime.restoreDeferredFlush()
+        }
         if fallbackReason != reason { loom_host_page_fallback(document.title, reason); fallbackReason = reason }
         return false
     }
@@ -90,7 +101,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func drawRustPage(_ size: CGSize, scale: Double, time: Double, canvas: Canvas) -> Bool {
         drawsRustPage = false
         rustPagePlace = nil
-        guard Self.rustDrawing else { return false }
+        guard Self.rustDrawing || RustHostedPage.isOn else { return false }
         guard !isSecret, !isShielded, !isHeldFromCapture(), !painter.leavesOutProtected,
               !document.uses(.secretField, .secretText) else { return fallback("protected surface") }
         guard canvas.t == .translation(canvas.t.tx, canvas.t.ty), canvas.alpha == 1, canvas.fade == 1,
@@ -99,6 +110,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let prepare = Self.rustPage {
             do { page = try prepare(self, size, scale, time) }
             catch { return fallback("host could not prepare page") }
+        } else if RustHostedPage.isOn {
+            if let reason = updateHostedPage(size, scale: scale, time: time) { return fallback(reason) }
+            guard let handle = hostedPage?.handle else { return fallback("hosted page lost") }
+            page = (handle, [])
         } else {
             guard !painter.isStage, state.isEmpty, updates.isEmpty, document.state.isEmpty, document.handlers.isEmpty,
                   document.sources.isEmpty, document.actions.isEmpty, document.functions.isEmpty else {
@@ -127,18 +142,56 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             rustWheelMoves = rollRustPage(page.handle, size, scale: scale).consumed
             if rustWheelMoves { loom_host_redraw() }
         }
+        Screen.placingRustPage = self
         loom_host_page_begin()
         for (slot, handle) in page.children {
             guard loom_host_page_child(slot, handle) else { return fallback("invalid hosted page") }
         }
         guard loom_host_page_place(page.handle, Float(size.width), Float(size.height), Float(scale), Float(canvas.t.tx), Float(canvas.t.ty), paintsBackground ? background.packed : 0) else {
+            if hostedPage != nil { hostedRefusal = (ObjectIdentifier(runtime), "display or native resource unavailable") }
             return fallback("display or native resource unavailable")
         }
         fallbackReason = nil
         drawsRustPage = true
-        rustPagePlace = page.children.isEmpty ? (page.handle, CGPoint(x: canvas.t.tx, y: canvas.t.ty), size, scale) : nil
+        rustPagePlace = hostedPage == nil && page.children.isEmpty ? (page.handle, CGPoint(x: canvas.t.tx, y: canvas.t.ty), size, scale) : nil
+        if let hostedPage, hostedPage.isMoving { redraw() }
         return true
     }
+
+    private func updateHostedPage(_ size: CGSize, scale: Double, time: Double) -> String? {
+        let runtime = self.runtime, identity = ObjectIdentifier(runtime)
+        if let refused = hostedRefusal, refused.runtime == identity { return refused.reason }
+        func refuse(_ reason: String) -> String {
+            hostedRefusal = (identity, reason)
+            return reason
+        }
+        if hostedPage == nil, let reason = RustHostedPage.refusal(document, runtime) { return refuse(reason) }
+        if painter.isStage { return "stage" }
+        if let parent, !parent.painter.isStage || parent.size != size { return "page that doesn't fill the window" }
+        if !nested.isEmpty { return "child page" }
+        if painter.menu != nil || painter.field != nil { return "open menu or field" }
+        clock.advance(to: time, with: clock)
+        takeUpdates()
+        if publishedSize != size {
+            publishedSize = size
+            runtime.publishViewSize(size)
+        }
+        session.engine.scale = CGFloat(scale)
+        painter.scale = CGFloat(scale)
+        let held = hostedPage ?? RustHostedPage()
+        hostedPage = held
+        let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16
+        guard held.update(runtime, palette: type.palette, type: type, trust: trust, size: size, scale: scale, flags: flags) else { return refuse(held.reason ?? "page refused") }
+        return nil
+    }
+
+    private func wakeHostedPage() {
+        guard drawsRustPage, hostedPage != nil else { return }
+        runtime.restoreDeferredFlush()
+        _ = layout(in: size)
+    }
+    #else
+    private func wakeHostedPage() {}
     #endif
     public static var rustWheelRolls = true
     public let origin: AnyObject?
@@ -1358,6 +1411,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
+        wakeHostedPage()
         let rests = !held && restsUnderPointer
         #if !LOOM_ANDROID_DEMO
         scenes?.panels?.aim(at: p)
@@ -1697,6 +1751,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32, keepingFocus: Bool? = nil) {
+        wakeHostedPage()
         cancelTextDrag()
         if button == 0 { pressedLink = nil }
         dismissTooltips()
@@ -1943,6 +1998,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public var reducesMotion: Bool { probe.map { !$0.moves } ?? (runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion) }
 
     public func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
+        wakeHostedPage()
         let actionOnPress = pressedTextAction
         if button == 0 { (pressedTextAction, heldCursor) = (nil, nil) }
         let linkOnPress = pressedLink, ended = pointerPress, dragged = ended?.isDrag == true
@@ -2513,6 +2569,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     @discardableResult
     public func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, isHeldBack: Bool = false, modifiers: UInt32 = 0) -> Bool {
+        wakeHostedPage()
         if !isHeldBack { announce(.wheel(dx: dx, dy: dy, precise: precise, momentum: false), at: p) }
         dismissTooltips()
         endGlide()
@@ -3853,6 +3910,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public func key(_ name: String, modifiers: UInt32, window: (() -> Bool)? = nil) {
+        wakeHostedPage()
         hideTooltips()
         let fieldBefore = painter.field?.element, selectedBefore = painter.field?.edit.selected
         defer { if painter.field?.element === fieldBefore { offerKeySelection(unless: selectedBefore) } }
