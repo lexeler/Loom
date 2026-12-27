@@ -47,116 +47,68 @@ final class Codegen3DSafetyTests: XCTestCase {
     }
 
     func testCodegen3DValidationDiagnostics() {
-        XCTAssertEqual(
-            compileErrorMessage("""
+        func scene(_ node: String) -> String {
+            """
             Scene3D(camera: .perspective) {
-                Mesh(.pyramid)
+                \(node)
             }
-            """),
+            """
+        }
+        XCTAssertEqual(compileErrorMessage(scene("Model()")), "Model(\"asset.usdz\") needs an asset name")
+        XCTAssertEqual(
+            compileErrorMessage(scene("Mesh(.pyramid)")),
             "Mesh shape is one of .box, .cylinder, .plane, .sphere"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Light(.spot)
-            }
-            """),
+            compileErrorMessage(scene("Light(.spot)")),
             "Light is one of .ambient, .directional, .point"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Panel3D(.layers)
-            }
-            """),
+            compileErrorMessage(scene("Panel3D(.layers)")),
             "Panel3D { … } needs its views"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Mesh(.box).body3d(.bogus)
-            }
-            """),
+            compileErrorMessage(scene("Mesh(.box).body3d(.bogus)")),
             "body3d type is one of .breakable, .chain, .character, .cloth, .custom, .dynamic, .kinematic, .rope, .sensor, .soft, .static, .vehicle, .wheel"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Mesh(.box).body3d(shape: .cone)
-            }
-            """),
+            compileErrorMessage(scene("Mesh(.box).body3d(shape: .cone)")),
             "body3d shape is one of .box, .capsule, .hull, .sphere"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Mesh(.box).joint3d("other", kind: .elastic)
-            }
-            """),
+            compileErrorMessage(scene(#"Mesh(.box).joint3d("other", kind: .elastic)"#)),
             "joint3d kind is one of .ball, .distance, .fixed, .gear, .hinge, .motor, .mouse, .prismatic, .pulley, .revolute, .rope, .slider, .spring, .weld, .wheel"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Model("a.usdz").play(loop: true)
-            }
-            """),
+            compileErrorMessage(scene(#"Model("a.usdz").play(loop: true)"#)),
             ".play(\"clip\", loop:, blend:) needs a clip name"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Model("a.usdz").play(unknownArg: 1)
-            }
-            """),
+            compileErrorMessage(scene(#"Model("a.usdz").play(unknownArg: 1)"#)),
             "unknown .play argument unknownArg (blend, clip, loop, speed, time)"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Model("a.usdz").mix("walk", 0.5, weight: 0.7)
-            }
-            """),
+            compileErrorMessage(scene(#"Model("a.usdz").mix("walk", 0.5, weight: 0.7)"#)),
             "unknown .mix argument weight (additive, clip, joint, loop, sync, weight)"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Model("a.usdz").mix(weight: 0.5)
-            }
-            """),
+            compileErrorMessage(scene(#"Model("a.usdz").mix(weight: 0.5)"#)),
             ".mix(\"clip\", weight:) needs a clip name"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Mesh(.box).attach()
-            }
-            """),
+            compileErrorMessage(scene("Mesh(.box).attach()")),
             ".attach(\"joint\"), .attach(to: \"id\") or .attach(to: \"id\", joint: \"name\") needs a joint or a node"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Mesh(.box).attach(bad: "x")
-            }
-            """),
+            compileErrorMessage(scene(#"Mesh(.box).attach(bad: "x")"#)),
             "unknown .attach argument bad (joint, to)"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Mesh(.box).body3d(.dynamic, bad: 1)
-            }
-            """),
+            compileErrorMessage(scene("Mesh(.box).body3d(.dynamic, bad: 1)")),
             "unknown body3d argument bad (\(Codegen.body3DLabels.sorted().joined(separator: ", ")))"
         )
         XCTAssertEqual(
-            compileErrorMessage("""
-            Scene3D(camera: .perspective) {
-                Mesh(.box).body3d(.bogus, bad: 1)
-            }
-            """),
+            compileErrorMessage(scene("Mesh(.box).body3d(.bogus, bad: 1)")),
             "body3d type is one of .breakable, .chain, .character, .cloth, .custom, .dynamic, .kinematic, .rope, .sensor, .soft, .static, .vehicle, .wheel"
         )
     }

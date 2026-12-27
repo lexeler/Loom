@@ -247,13 +247,24 @@ fn paint_caption(_: &Window) {
 }
 
 #[cfg(target_os = "windows")]
-fn paint_caption(window: &Window) {
+fn native(window: &Window) -> Option<winsafe::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw() else { return None };
+    super::processes::find(handle.hwnd.get() as u64)
+}
+
+#[cfg(target_os = "windows")]
+pub fn hide_shadow(window: &Window) {
+    use winsafe::{DwmAttr, co::DWMNCRENDERINGPOLICY};
+    let Some(hwnd) = native(window) else { return };
+    let _ = hwnd.DwmSetWindowAttribute(DwmAttr::NcRenderingPolicy(DWMNCRENDERINGPOLICY::DISABLED));
+}
+
+#[cfg(target_os = "windows")]
+fn paint_caption(window: &Window) {
     use winsafe::{COLORREF, DwmAttr};
     let Some(color) = new_caption() else { return };
-    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
-    let Some(hwnd) = super::processes::find(handle.hwnd.get() as u64) else { return };
+    let Some(hwnd) = native(window) else { return };
     CAPTION.set(color);
     super::window_icon::hide_in_caption(&hwnd);
     let [red, green, blue, _] = color.to_be_bytes();

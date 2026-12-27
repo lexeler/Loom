@@ -102,6 +102,7 @@ struct Held {
     image: Option<Arc<RenderImage>>,
     frames: u32,
     painted: bool,
+    is_still: bool,
 }
 
 impl Held {
@@ -125,11 +126,16 @@ impl Held {
 pub struct Enlarged {
     held: Vec<Held>,
     wanted: Option<bool>,
+    pub is_still: bool,
 }
 
 impl Enlarged {
     pub fn sweep(&mut self, retired: &mut Vec<Arc<RenderImage>>) {
         sweep_vec(&mut self.held, |held| std::mem::take(&mut held.painted), |held| retired.extend(held.image));
+    }
+
+    pub fn stay(&mut self, is_whole: bool) {
+        self.held.iter_mut().for_each(|held| held.painted |= is_whole || held.is_still);
     }
 
     pub fn find(&mut self, source: &Arc<RenderImage>, bounds: Bounds<Pixels>, image: Bounds<Pixels>, window: &Window) -> Option<(Bounds<Pixels>, Arc<RenderImage>)> {
@@ -143,7 +149,7 @@ impl Enlarged {
         }
         let spans = Span::both(bounds, image, size, scale);
         let Some(at) = self.held.iter().position(|held| Arc::ptr_eq(&held.source, source) && held.spans == spans) else {
-            let held = Held { source: Arc::clone(source), spans, image: None, frames: 1, painted: true };
+            let held = Held { source: Arc::clone(source), spans, image: None, frames: 1, painted: true, is_still: self.is_still };
             if (LEAST_PIXELS..=MOST_PIXELS).contains(&held.pixels()) {
                 self.held.push(held);
             }
@@ -151,6 +157,7 @@ impl Enlarged {
         };
         let used: usize = self.held.iter().filter(|held| held.image.is_some()).map(Held::pixels).sum();
         let held = &mut self.held[at];
+        held.is_still = self.is_still;
         if !std::mem::replace(&mut held.painted, true) {
             held.frames = held.frames % STILL_FRAMES + 1;
             if held.frames == STILL_FRAMES && held.image.is_none() && used + held.pixels() <= MOST_PIXELS {
@@ -161,6 +168,17 @@ impl Enlarged {
         let [across, down] = held.spans.each_ref().map(|span| &span.seen);
         let corner = |x: i32, y: i32| point(px(x as f32 / scale), px(y as f32 / scale));
         Some((Bounds::from_corners(corner(across.start, down.start), corner(across.end, down.end)), image))
+    }
+}
+
+#[cfg(test)]
+impl Enlarged {
+    pub fn for_every_renderer() -> Self {
+        Self { wanted: Some(true), ..Self::default() }
+    }
+
+    pub fn pictures(&mut self) -> Vec<Arc<RenderImage>> {
+        self.held.iter().filter_map(|held| held.image.clone()).collect()
     }
 }
 
@@ -308,6 +326,36 @@ mod tests {
         shown.frame(Vec::new());
         assert_eq!(pixels::sweep().len(), 1);
         assert!(pixels::with_enlarged(|enlarged| enlarged.held.is_empty()));
+        pixels::reset();
+    }
+
+    #[test]
+    fn an_enlarged_picture_stays_through_frames_that_paint_nothing() {
+        let _guard = exclusive();
+        let place = [0., 0., 200., 200.];
+        let data = Random(19).picture(10, 14);
+        let draws = || vec![draw(&data, place, place)];
+        let kept = || pixels::with_enlarged(Enlarged::pictures);
+        for in_still_part in [false, true] {
+            let mut shown = Shown::new(1., true);
+            let expected = settle(&mut shown, draws).remove(0);
+            let first = kept().remove(0);
+            for _ in 0..3 * STILL_FRAMES {
+                pixels::with_enlarged(|enlarged| enlarged.is_still = in_still_part);
+                assert!(shown.frame(draws()) == expected);
+                pixels::with_enlarged(|enlarged| enlarged.is_still = false);
+                for _ in 0..3 {
+                    assert!(pixels::sweep().is_empty());
+                    pixels::stay(!in_still_part);
+                }
+                assert!(matches!(&kept()[..], [only] if Arc::ptr_eq(only, &first)));
+            }
+            shown.frame(draws());
+            assert!(pixels::sweep().is_empty());
+            pixels::stay(false);
+            assert_eq!(pixels::sweep().len(), 1);
+            assert!(kept().is_empty());
+        }
         pixels::reset();
     }
 

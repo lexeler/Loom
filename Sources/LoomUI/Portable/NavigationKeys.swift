@@ -37,7 +37,7 @@ struct NavigationKeyRoute: Equatable {
         let result = action()
         guard result == .rejected else { return result }
         goBack()
-        return says("pop") ? .invoked : .rejected
+        return pops ? .invoked : .rejected
     }
 
     func next(_ action: () -> KeyHandlerResult) -> KeyHandlerResult { early ?? action() }

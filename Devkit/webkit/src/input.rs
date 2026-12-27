@@ -54,19 +54,21 @@ pub fn pointer(view: &WebView, value: &Value) {
         return send(view, (*event).clone(), false);
     }
     let clicks = value["clicks"].as_u64().unwrap_or(1);
-    let kinds: &[EventType] = match (kind, clicks) {
-        (2, _) => &[EventType::ButtonRelease],
-        (_, 2) => &[EventType::ButtonPress, EventType::DoubleButtonPress],
-        (_, 3) => &[EventType::ButtonPress, EventType::TripleButtonPress],
-        _ => &[EventType::ButtonPress],
+    let kind = match (kind, clicks) {
+        (2, _) => EventType::ButtonRelease,
+        (_, 2) => EventType::DoubleButtonPress,
+        (_, 3) => EventType::TripleButtonPress,
+        _ => EventType::ButtonPress,
     };
-    for kind in kinds {
-        let Ok(mut event) = Event::new(*kind).downcast::<gdk::EventButton>() else { return };
-        let raw = event.as_mut();
-        raw.window = window.to_glib_full();
-        (raw.x, raw.y, raw.x_root, raw.y_root, raw.time, raw.state, raw.button) = (x, y, x, y, now(), state.into_glib(), button);
-        send(view, (*event).clone(), false);
-    }
+    let Ok(mut event) = Event::new(kind).downcast::<gdk::EventButton>() else { return };
+    let raw = event.as_mut();
+    raw.window = window.to_glib_full();
+    (raw.x, raw.y, raw.x_root, raw.y_root, raw.time, raw.state, raw.button) = (x, y, x, y, now(), state.into_glib(), button);
+    send(view, (*event).clone(), false);
+}
+
+fn ticks(way: f64, side: i32) -> f64 {
+    way / f64::from(side).powf(2.0 / 3.0).floor().max(1.0)
 }
 
 pub fn wheel(view: &WebView, value: &Value) {
@@ -76,7 +78,7 @@ pub fn wheel(view: &WebView, value: &Value) {
     raw.window = window.to_glib_full();
     raw.direction = gdk::ScrollDirection::Smooth.into_glib();
     (raw.x, raw.y, raw.x_root, raw.y_root) = (number(value, "x"), number(value, "y"), number(value, "x"), number(value, "y"));
-    (raw.delta_x, raw.delta_y, raw.time, raw.state) = (number(value, "dx"), number(value, "dy"), now(), held(value).into_glib());
+    (raw.delta_x, raw.delta_y, raw.time, raw.state) = (ticks(number(value, "dx"), view.allocated_width()), ticks(number(value, "dy"), view.allocated_height()), now(), held(value).into_glib());
     send(view, (*event).clone(), false);
 }
 

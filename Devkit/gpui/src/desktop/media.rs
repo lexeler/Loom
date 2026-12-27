@@ -35,6 +35,7 @@ pub use hosted::{MAX_SIDE, loom_image_push, show_snapshot};
 #[cfg(target_os = "linux")]
 pub use hosted::{MAX_PAGE_SIDE, show_page};
 #[cfg(test)]
+pub use enlarged::Enlarged;
 pub use hosted::loom_image_close;
 #[cfg(any(test, feature = "desktop"))]
 pub use hosted::loom_image_create;
@@ -50,9 +51,10 @@ pub fn release_hosted(session: u64, id: u32) {
     });
 }
 
-#[cfg(test)]
 pub use still::loom_image_read;
-pub use pixels::{Cache as PixelCache, loom_pixels_paint, swap};
+pub use pixels::{Cache as PixelCache, loom_pixels_paint, paint_still, stay, swap};
+#[cfg(test)]
+pub use pixels::with_enlarged;
 use extent::Extent;
 use soft::{Soft, decoded, reduced};
 

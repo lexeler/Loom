@@ -351,7 +351,7 @@ struct FieldLayout {
 
     func rects(_ range: Range<Int>) -> [CGRect] {
         guard !range.isEmpty, !edit.text.isEmpty else { return [] }
-        return block.rects(byte(range.lowerBound), byte(range.upperBound), trailing: true) { CGPoint(x: lead($0), y: top) }
+        return block.rects(byte(range.lowerBound), byte(range.upperBound), lineBreak: { isRightToLeft($0) || lead($0) + block.widths[$0] + 4 > Double(area.maxX) ? -4 : 4 }) { CGPoint(x: lead($0), y: top) }
     }
 
     func spot(_ p: CGPoint) -> FieldSpot {

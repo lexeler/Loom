@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 pub const WORLD: &str = "loom";
-pub const SELECTED: &str = "(() => { const field = document.activeElement; if (field && typeof field.value === 'string' && 'selectionStart' in field) \
+const SELECTED: &str = "(() => { const field = document.activeElement; if (field && typeof field.value === 'string' && 'selectionStart' in field) \
     return field.type === 'password' || field.selectionStart === null ? '' : field.value.slice(field.selectionStart, field.selectionEnd); \
     return getSelection().toString(); })()";
 pub const CARET: &str = "loom-caret";

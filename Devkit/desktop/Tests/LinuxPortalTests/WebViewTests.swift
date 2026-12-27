@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import PlatformLinux
 import PlatformServices
 import XCTest
 @testable import LinuxPortal
@@ -154,6 +155,26 @@ final class WebViewTests: XCTestCase {
                 XCTAssertEqual(typing.browser.messages.last?.fields["typed"], answer)
                 XCTAssertEqual(typing.pane.log, ["[\"Insert\"] true"])
             }
+        }
+    }
+
+    private final class Clipboard: DesktopClipboardBus {
+        let formats: [String] = []
+        func observeOtherOwners(_ handler: @escaping ([String]) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+        func read(_ format: String, limit: Int) -> Data? { nil }
+        func offer(_ contents: [DesktopClipboardContent]) -> Bool { true }
+        func release() {}
+    }
+
+    func testTextCopiedInAPageIsInTheClipboardOfTheApp() throws {
+        let earlier = Platform.current
+        defer { Platform.install(earlier) }
+        Platform.install(LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: LinuxPlatform.systemIdleTime(), clipboard: Clipboard()))
+        try typing(in: "fields") { typing in
+            typing.press("o", "n", "e")
+            typing.press("a", flags: 2)
+            typing.press("c", flags: 2)
+            typing.browser.wait { Platform.current.pasteboard.string(forType: .string) == "one" }
         }
     }
 

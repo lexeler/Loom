@@ -285,7 +285,8 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     stage::begin(bounds, window.scale_factor());
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     frame::set_content_inset_bottom(f32::from(covered(window)));
-    surface::set_visible(window.is_visible());
+    let is_first = SHOWN.with_borrow(|shown| shown.as_ref().is_none_or(|shown| shown.window != window.window_handle()));
+    surface::set_visible(is_first || window.is_visible());
     place::report(window, cx);
     let drawn = surface::measure(w, h);
     if drawn {
@@ -502,6 +503,7 @@ fn restage(window: &mut Window, cx: &mut App) {
     if scene == shown.scene && !field::moved() && !access::changed() {
         SHOWN.set(Some(Shown { scene, ..shown }));
         surface::unchanged();
+        media::stay(true);
         settle(window, cx);
     } else {
         let steps = (!window.is_a11y_active()).then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);
@@ -1486,7 +1488,13 @@ pub(super) fn open_asked(cx: &mut App) {
             None => options(asked.id, asked.title, place::asked_extent(asked.id, asked.width, asked.height), near, cx),
         };
         let bounds = options.window_bounds;
+        #[cfg(target_os = "windows")]
+        let is_pop_up = options.kind == WindowKind::PopUp;
         let window = cx.open_window(options, move |window, cx| {
+            #[cfg(target_os = "windows")]
+            if is_pop_up {
+                frame::hide_shadow(window);
+            }
             let screen = cx.new(|cx| pane_view(asked.id, window, cx));
             place::opened(bounds);
             place::stand(asked.id, window);

@@ -84,6 +84,10 @@ fn clipboard() -> gtk::Clipboard {
     gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD)
 }
 
+fn owns_clipboard() -> bool {
+    gdk::selection_owner_get(&gdk::SELECTION_CLIPBOARD).is_some()
+}
+
 fn boxed() -> bool {
     let quiet = |program: &str, arguments: &[&str]| Command::new(program).args(arguments).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success());
     std::env::var_os(UNBOXED).is_none() && quiet("bwrap", &["--ro-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "true"]) && quiet("xdg-dbus-proxy", &["--version"])
@@ -317,7 +321,7 @@ impl Page {
         content.connect_script_message_received(Some(scripts::COPY), {
             let with = with.clone();
             move |_, result| {
-                let Some(text) = result.js_value().map(|value| value.to_str()) else { return };
+                let Some(text) = result.js_value().map(|value| value.to_str()).filter(|_| owns_clipboard()) else { return };
                 clipboard().clear();
                 with(&|page| page.tell("copied", json!({"text": text.as_str()})));
             }
@@ -753,15 +757,16 @@ impl Page {
             "commit" => input::commit(view, text(command, "text")),
             "choose" => self.choose(command["index"].as_u64().and_then(|index| u32::try_from(index).ok())),
             "copy" => {
-                let (page, cuts) = (Rc::downgrade(self), command["cuts"] == true);
-                view.evaluate_javascript(scripts::SELECTED, Some(scripts::WORLD), None, gio::Cancellable::NONE, move |result| {
-                    let (Some(page), Ok(value)) = (page.upgrade(), result) else { return };
-                    let selected = value.to_str();
-                    if !selected.is_empty() {
-                        page.tell("copied", json!({"text": selected.as_str()}));
-                        if cuts {
-                            page.view.execute_editing_command("Delete");
-                        }
+                let page = Rc::downgrade(self);
+                view.execute_editing_command(if command["cuts"] == true { "Cut" } else { "Copy" });
+                view.evaluate_javascript("0", Some(scripts::WORLD), None, gio::Cancellable::NONE, move |_| {
+                    if owns_clipboard() {
+                        clipboard().request_text(move |clipboard, text| {
+                            clipboard.clear();
+                            if let (Some(page), Some(text)) = (page.upgrade(), text) {
+                                page.tell("copied", json!({"text": text}));
+                            }
+                        });
                     }
                 });
             }

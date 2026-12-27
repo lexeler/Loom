@@ -58,8 +58,7 @@ public protocol LoomViewSurface: AnyObject {
     var controls: LoomSurfaceControls? { get }
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector?
     func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage?
-    func wantShake(_ id: String, silent: Bool)
-    func wantShakeWhole(_ id: String, silent: Bool)
+    func wantShake(_ id: String, whole: Bool, silent: Bool)
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func opensMenu(at point: CGPoint) -> Bool?
     func speak(_ element: Element?)
@@ -254,8 +253,7 @@ public extension LoomViewSurface {
     var controls: LoomSurfaceControls? { nil }
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector? { nil }
     func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
-    func wantShake(_ id: String, silent: Bool) {}
-    func wantShakeWhole(_ id: String, silent: Bool) {}
+    func wantShake(_ id: String, whole: Bool, silent: Bool) {}
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool { event.eventKind == .scroll && scroll(event, at: point) }
     func bindSecretField(_ name: String, _ field: LoomSecretField) {}
     func search(in element: Element) -> LoomSurfaceSearch? { nil }
@@ -1517,14 +1515,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         round(host, clips.rounded.compactMap { $0.radius(filling: frame) }.max() ?? 0)
     }
 
-    func clips(of view: LoomHostView, slid: CGPoint) -> (viewport: CGRect?, rounded: [LoomRoundedClip])? {
+    package func clips(of view: LoomHostView, slid: CGPoint, entering: (Element) -> CGPoint = { _ in .zero }) -> (viewport: CGRect?, rounded: [LoomRoundedClip])? {
         guard let element = element(mounting: view) else { return nil }
-        let isLayer = view is LoomLayerView, frame = place(of: element).offsetBy(dx: slid.x, dy: slid.y)
-        let clips = hostedClips(of: element, at: frame, roundsItself: !isLayer, inStrips: isLayer || slots?.clipsToScrollViewport(element) == true, slid: slid)
+        let isLayer = view is LoomLayerView, entrance = entering(element), frame = place(of: element).offsetBy(dx: slid.x + entrance.x, dy: slid.y + entrance.y)
+        let clips = hostedClips(of: element, at: frame, roundsItself: !isLayer, inStrips: isLayer || slots?.clipsToScrollViewport(element) == true, slid: slid, entering: entering)
         return (clips.viewport, isLayer ? clips.rounded : clips.rounded.filter { $0.radius(filling: frame) == nil })
     }
 
-    func hostedClips(of element: Element, at frame: CGRect, roundsItself: Bool, inStrips: Bool, slid: CGPoint = .zero) -> (viewport: CGRect?, rounded: [LoomRoundedClip]) {
+    func hostedClips(of element: Element, at frame: CGRect, roundsItself: Bool, inStrips: Bool, slid: CGPoint = .zero, entering: (Element) -> CGPoint = { _ in .zero }) -> (viewport: CGRect?, rounded: [LoomRoundedClip]) {
         var slid = slid, viewport: CGRect?, rounded: [LoomRoundedClip] = []
         func round(by owner: Element, _ bounds: CGRect) {
             guard let clip = roundedClip(of: owner, bounds), clip.cuts(frame) else { return }
@@ -1535,7 +1533,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             if ancestor.kind == .scroll { slid = .zero }
             let clip = HostedClipPlan.clip(of: ancestor, viewports: inStrips)
             guard ancestor.kind == .scroll || clip != nil else { continue }
-            let bounds = place(of: ancestor).offsetBy(dx: slid.x, dy: slid.y)
+            let entrance = entering(ancestor), bounds = place(of: ancestor).offsetBy(dx: slid.x + entrance.x, dy: slid.y + entrance.y)
             viewport = viewport?.intersection(bounds) ?? bounds
             if clip == .bounds { round(by: ancestor, bounds) }
         }

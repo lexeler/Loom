@@ -80,6 +80,16 @@ pub fn sweep() -> Vec<Arc<RenderImage>> {
     HELD.with_borrow_mut(Cache::sweep)
 }
 
+pub fn stay(is_whole: bool) {
+    HELD.with_borrow_mut(|held| held.enlarged.stay(is_whole));
+}
+
+pub fn paint_still(paint: impl FnOnce()) {
+    HELD.with_borrow_mut(|held| held.enlarged.is_still = true);
+    paint();
+    HELD.with_borrow_mut(|held| held.enlarged.is_still = false);
+}
+
 pub fn enlarged(draw: &Draw, window: &Window) -> Option<(Bounds<Pixels>, Arc<RenderImage>)> {
     HELD.with_borrow_mut(|held| held.enlarged.find(&draw.data, draw.bounds, draw.image, window))
 }
