@@ -52,7 +52,9 @@ pub fn release_hosted(session: u64, id: u32) {
 
 #[cfg(test)]
 pub use still::loom_image_read;
-pub use pixels::{Cache as PixelCache, loom_pixels_paint, paint_still, stay, swap, with_enlarged};
+pub use pixels::{Cache as PixelCache, loom_pixels_paint, paint_still, stay, swap};
+#[cfg(test)]
+pub use pixels::with_enlarged;
 pub use enlarged::Enlarged;
 use extent::Extent;
 use soft::{Soft, decoded, reduced};
