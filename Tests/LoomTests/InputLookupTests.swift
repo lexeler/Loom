@@ -61,7 +61,7 @@ final class InputLookupTests: XCTestCase {
 
     func testTheFirstInputIsEnabledAndCanOpen() throws {
         let root = try root("""
-        VStack { TextField("a").id("a").disabled(true); HStack { TextField("b").id("b"); TextField("c").id("c") }; TextField("d").id("d") }
+        VStack { TextField("a").id("a").disabled(true); Pager(selection: 1) { TextField("Off").id("off"); HStack { TextField("b").id("b"); TextField("c").id("c") } }; TextField("d").id("d") }
         """)
         XCTAssertEqual(LoomInputLookup.first(in: root) { $0.style.id }, "b")
         XCTAssertEqual(LoomInputLookup.first(in: root) { $0.style.id == "b" ? nil : $0.style.id }, "c")

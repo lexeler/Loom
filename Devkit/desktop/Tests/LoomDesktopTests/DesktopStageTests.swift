@@ -3769,7 +3769,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testALetterTypedAtAControlGoesToTheNextFieldThatTakesText() throws {
         let view = try fieldView("""
         VStack(spacing: 0) {
-            TextField("Name").id("field"); Button("Photo") { }.id("photo")
+            HStack { TextField("Hidden first").id("early") }.hidden(true); TextField("Name").id("field"); Button("Photo") { }.id("photo")
             TextField("Hidden").hidden(true).id("hidden"); TextField("Off").disabled(true).id("off")
             TextField("About").id("about"); Button("Done") { }.id("done")
         }
