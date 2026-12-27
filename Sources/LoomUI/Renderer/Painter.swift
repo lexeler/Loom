@@ -761,6 +761,14 @@ public final class Painter {
         if oldSide(e) != nil { frozen(canvas) } else { drawChildren(e, canvas, visible) }
     }
 
+    func entrance(of e: @autoclosure () -> Element?, at time: Double) -> (x: Double, y: Double, opacity: Double)? {
+        guard !swappingNodes.isEmpty, !reducesMotion, let e = e() else { return nil }
+        return sequence(first: e, next: \.parent).reduce(nil) { pose, e in
+            guard let next = (e.renderObject as? Look)?.children?.entrance(of: e, turn: turn, at: time) else { return pose }
+            return (next.x + (pose?.x ?? 0), next.y + (pose?.y ?? 0), next.opacity * (pose?.opacity ?? 1))
+        }
+    }
+
     private func oldSide(_ e: Element) -> Moving? { swapSide?.element === e ? swapSide?.old : nil }
 
     private func swap(_ e: Element, _ look: Look) -> (move: LoomSwapMove, progress: Double, old: LaidLook)? {

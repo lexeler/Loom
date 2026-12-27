@@ -31,10 +31,10 @@ final class NativeContainerStageTests: LayerWindowTestCase {
         LoomHostMotion.onNeedsFrame = nil
     }
 
-    private func show(_ layer: SimpleLayer, _ media: String) throws -> LoomView {
+    private func show(_ layer: SimpleLayer, _ media: String = "", page: String? = nil) throws -> LoomView {
         let container = LoomNativeContainer.wrapping(Library(layer))
         let window = LoomViewWindow(size: size)
-        let view = LoomView(document: try LoomCompiler.compile("state side = 1\nZStack(alignment: .topLeading) { Media(\"video\")\(media).offset(x: 100, y: 50) }.frame(width: 400, height: 300)"),
+        let view = LoomView(document: try LoomCompiler.compile(page ?? "state side = 1\nZStack(alignment: .topLeading) { Media(\"video\")\(media).offset(x: 100, y: 50) }.frame(width: 400, height: 300)"),
                             frame: window.root.bounds, media: { _, _ in container }, trust: .app)
         window.root.addSubview(view)
         view.updateNow()
@@ -62,6 +62,30 @@ final class NativeContainerStageTests: LayerWindowTestCase {
         let layer = SimpleLayer(frame: frame)
         layer.contents = LoomPixelImage.made(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 255, count: 16))
         return layer
+    }
+
+    func testAViewComesInTogetherWithItsPage() throws {
+        let view = try show(pictured(.zero), page: """
+        state side = 0
+        ZStack(alignment: .topLeading) {
+            if side < 0 { ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { Media("video").frame(width: 100, height: 60) }.frame(width: 104, height: 60).cornerRadius(8).clip().offset(x: 40, y: 20) }.frame(width: 400, height: 300) }
+            else { Rect().fill(.accent).frame(width: 400, height: 300) }
+        }.frame(width: 400, height: 300).contentTransition("pushFromRight")
+        """)
+        XCTAssertEqual(pictures().count, 0)
+        view.runtime.set("side", .int(-1))
+        view.updateNow()
+        let places = (0..<30).compactMap { _ -> Double? in
+            stageFrames(size, 1, step: 1.0 / 60)
+            let picture = pictures().first
+            guard let x = picture?["x"]?.asDouble else { return nil }
+            XCTAssertEqual(numbers(picture, "clipWidth") + numbers(picture?["clips"]?.asList?.first?.fields, "x", "width"), [min(100, 400 - x), x, 104])
+            return x
+        }
+        XCTAssertEqual(places.last, 40)
+        XCTAssertGreaterThan(Set(places).count, 5)
+        XCTAssertEqual(places, places.sorted(by: >))
+        XCTAssertGreaterThan(places.first ?? 0, 300)
     }
 
     func testAMirroredContainerIsDrawnTurnedOverInItsPlace() throws {

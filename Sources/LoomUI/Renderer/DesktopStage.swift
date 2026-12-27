@@ -201,7 +201,9 @@ extension Screen: LoomViewSurface {
         guard !painter.swappingNodes.isEmpty, !reducesMotion, let view = hostingView else { return }
         for left in update.formerChildren {
             guard let host = left.parent.kind.isTransparent ? left.parent.layoutParent : left.parent,
-                  let swap = (host.renderObject as? Look)?.children, !protects(around: host) else { continue }
+                  let swap = (host.renderObject as? Look)?.children else { continue }
+            swap.isDue = true
+            guard !protects(around: host) else { continue }
             func keep(_ e: Element) {
                 guard !e.style.preventsCapture, !e.style.secure else { return }
                 if e.kind == .media {
@@ -1360,6 +1362,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func arrange(in size: CGSize, scale: Double, time: Double) {
         defer { arranged = true }
+        self.time = time
         window.backingScaleFactor = CGFloat(scale)
         host = RenderWindows.current
         window.frameScreen = RenderWindows.current.frameScreen
@@ -1790,7 +1793,8 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     private func collectTurned(_ view: LoomHostView, of document: LoomView? = nil, at origin: CGPoint, scale: CGSize, clip: CGRect, rounding: Rounding = Rounding(), opacity: Double, into placed: inout [Placed]) {
-        let first = placed.count, clips = view.shownClips
+        let first = placed.count, page = (document?.surface as? Screen)?.painter, entrance = page?.entrance(of: document?.element(mounting: view), at: time)
+        let clips = entrance.flatMap { _ in document?.clips(of: view, slid: view.slid ?? .zero) { page?.entrance(of: $0.parent, at: time).map { CGPoint(x: $0.x, y: $0.y) } ?? .zero } } ?? view.shownClips
         defer {
             for clip in clips.rounded.map({ $0.placed(at: origin, scale: scale) }) {
                 for index in first ..< placed.count { placed[index].cut(by: clip) }
@@ -1801,12 +1805,14 @@ public final class DesktopStage: LoomWindowSystem {
         }
         let clip = clips.viewport.map { clip.intersection(Self.scaled($0, scale).offsetBy(dx: origin.x, dy: origin.y)) } ?? clip
         guard !clip.isNull else { return }
+        let origin = CGPoint(x: origin.x + CGFloat(entrance?.x ?? 0) * scale.width, y: origin.y + CGFloat(entrance?.y ?? 0) * scale.height), opacity = opacity * (entrance?.opacity ?? 1)
         guard let turn = view.centerTurn else { return collect(view, at: origin, scale: scale, clip: clip, rounding: rounding, opacity: opacity, into: &placed) }
         let frame = Self.scaled(view.shownFrame, scale).offsetBy(dx: origin.x, dy: origin.y), center = CGPoint(x: frame.midX, y: frame.midY)
         collect(view, at: origin, scale: scale, clip: turn.undo(clip, around: center), rounding: Rounding(rect: turn.undo(rounding.rect, around: center), radius: rounding.radius, corners: Self.corners(rounding.corners, before: turn)), opacity: opacity, into: &placed)
         for index in first ..< placed.count { placed[index].rotate(by: turn, around: center) }
     }
 
+    private var time = 0.0
     private static let keptTurns = 120
     private static let resizePause = 0.25
     private static let turningPause = 1.0
