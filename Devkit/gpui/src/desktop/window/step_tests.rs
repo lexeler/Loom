@@ -47,6 +47,7 @@ enum Part {
     GroupOpen([f32; 4]),
     GroupClose(f32),
     Wheel(f32, f32),
+    Moving(f32, f32),
 }
 
 thread_local! {
@@ -163,6 +164,7 @@ fn show(part: &Part, time: f64) {
             assert!(loom_group_end(1, opacity));
         }
         Part::Wheel(x, y) => wheel(x, y, time, EVERY, &COLORS),
+        Part::Moving(x, y) => moving(x, y, time),
     }
 }
 
@@ -1151,4 +1153,52 @@ fn a_switch_marks_both_windows_at_once_then_what_changes_and_takes_every_mark_aw
     let painted = painted_items();
     assert!(shots(&|| {}) == gone && shots(&turn(true)) == gone && painted_items() == painted, "at rest");
     assert!(shots(&turn(false)) == [&plain[0], &plain[0]].map(Vec::clone), "switched off again");
+}
+
+fn beside_a_moving_part() -> [Vec<Part>; 2] {
+    let still = (0..60).map(|at| Part::Block([(at % 10) as f32 * 11., 28. + (at / 10) as f32 * 9., 8., 7.], 2., 0x3390ec80));
+    let bare: Vec<Part> = std::iter::once(Part::Moving(10., 8.)).chain(still).collect();
+    let shown = [&bare[..], &[Part::Block([96., 70., 2., 14.], 0., 0xff0000ff)]].concat();
+    [bare, shown]
+}
+
+#[test]
+fn a_blinking_block_beside_a_moving_part_paints_only_both() {
+    let _guard = exclusive();
+    WAIT.set(Some(EVERY));
+    let blinks = beside_a_moving_part();
+    let shots = [0, 1].map(|step| blinks.each_ref().map(|parts| whole_at(parts, 1., 10. + f64::from(step) * EVERY)));
+    PARTS.set(blinks[0].clone());
+    let mut stand = Stand::new(Content::Parts, 1.);
+    let mut counts = Vec::new();
+    for (step, shots) in shots.iter().enumerate() {
+        let staged = stand.painted().0;
+        stand.pass(10. + step as f64 * EVERY);
+        assert!(stand.painted().0 == staged && stand.pixels() == shots[0], "step {step}");
+        for shown in [1, 0, 1, 0] {
+            counts.push(stand.change(&blinks[shown]));
+            assert!(stand.pixels() == shots[shown], "step {step}, block {shown}");
+        }
+    }
+    assert!(counts[1..].iter().all(|count| *count < 10), "{counts:?}");
+    WAIT.set(None);
+}
+
+#[test]
+fn a_part_that_starts_to_move_in_kept_items_is_not_kept_with_them() {
+    let _guard = exclusive();
+    let [bare, shown] = beside_a_moving_part();
+    PARTS.set(bare.clone());
+    let mut stand = Stand::new(Content::Parts, 1.);
+    let counts = [&shown, &bare].map(|parts| stand.change(parts));
+    assert!(counts[1] < 10, "{counts:?}");
+    WAIT.set(Some(EVERY));
+    stand.change(&shown);
+    let staged = stand.painted().0;
+    stand.pass(moment(1));
+    assert_eq!(stand.painted().0, staged);
+    let pixels = stand.pixels();
+    drop(stand);
+    assert!(pixels == whole_at(&shown, 1., moment(1)));
+    WAIT.set(None);
 }

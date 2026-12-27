@@ -136,6 +136,10 @@ impl Scene {
         self.frame.as_deref().map_or(0, |frame| frame.items.len() - visible_tail(&frame.items, frame.viewport, scale).len())
     }
 
+    fn moves_only_in(&self, turning: &[Range<usize>]) -> bool {
+        self.parts.iter().all(|part| turning.iter().any(|items| items.start <= part.items.start && part.items.end <= items.end))
+    }
+
     fn turning(&self) -> Vec<Range<usize>> {
         let mut turning: Vec<Range<usize>> = Vec::new();
         let mut moving: Vec<_> = self.cycles().iter().map(|cycling| cycling.item..cycling.item + 1).chain(self.parts.iter().map(|part| part.items.clone())).collect();
@@ -539,7 +543,7 @@ impl Steps {
             return None;
         }
         let diff = Diff::new(shown, scene);
-        if let Some(kept) = kept && let Some(turning) = reuse(diff, scene, kept) {
+        if let Some(kept) = kept && let Some(turning) = reuse(diff, scene, kept).filter(|turning| scene.moves_only_in(turning)) {
             return Some(Self { stills: kept.stills.clone(), turning, painted: kept.painted.take().into() });
         }
         let turning = diff_turning(diff, scene, kept)?;
