@@ -256,11 +256,11 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         if Desktop.stage?.offersKey(name, modifiers: modifiers) == true { return }
         if name == "tab", Desktop.documents?.takesTab(modifiers) == true { return }
         let isTyping = Desktop.stage?.takesTyping == true
+        if name == "space", modifiers & 30 == 0, isTyping || Desktop.screen?.editing == true { return typeText(modifiers & 32 == 0 ? 0 : Screen.repeatedText, session: 0, text: " ") }
         if !isTyping || !["a", "c", "x", "z"].contains(name), Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
         if name == "escape" {
             if let screen = Desktop.screen, screen.keepsShortcuts { return screen.key(name, modifiers: modifiers) }
-            if Desktop.screen?.cancelDrag() == true { return }
-            if Desktop.documents?.takesEscape(modifiers) == true { return }
+            if Desktop.screen?.cancelDrag() == true || Desktop.documents?.takesEscape(modifiers) == true { return }
         }
         if let stage = Desktop.stage, stage.asksFocusedViewFirst, let screen = Desktop.screen, screen === stage.screen, screen.editing, name != "escape", Screen.fieldKey(name) != nil {
             return screen.key(name, modifiers: modifiers) { stage.takesKey(name, modifiers: modifiers) }
