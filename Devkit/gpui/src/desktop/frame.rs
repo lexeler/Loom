@@ -34,6 +34,7 @@ pub struct Kept {
     shape: Option<Shape>,
     title: SharedString,
     color: u32,
+    caption: u32,
     hover: Option<Part>,
     held: Option<(Part, Point<Pixels>)>,
 }
@@ -43,6 +44,7 @@ thread_local! {
     static ASKED: Cell<bool> = const { Cell::new(false) };
     static TITLE_TEXT: RefCell<SharedString> = RefCell::default();
     static COLOR: Cell<u32> = const { Cell::new(0) };
+    static CAPTION: Cell<u32> = const { Cell::new(0) };
     static HOVER: Cell<Option<Part>> = const { Cell::new(None) };
     static HELD: Cell<Option<(Part, Point<Pixels>)>> = const { Cell::new(None) };
     static CONTENT_BOTTOM: Cell<f32> = const { Cell::new(0.) };
@@ -61,6 +63,7 @@ pub fn swap(kept: &mut Kept) {
     kept.shape = SHAPE.replace(kept.shape);
     TITLE_TEXT.with_borrow_mut(|title| std::mem::swap(title, &mut kept.title));
     kept.color = COLOR.replace(kept.color);
+    kept.caption = CAPTION.replace(kept.caption);
     kept.hover = HOVER.replace(kept.hover);
     kept.held = HELD.replace(kept.held);
 }
@@ -230,7 +233,29 @@ pub fn fill_below(content: Bounds<Pixels>, window: &mut Window, covered: Pixels)
     }
 }
 
+#[cfg(target_os = "windows")]
+fn paint_caption(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use winsafe::{COLORREF, DwmAttr};
+    let color = COLOR.get() | 0xff;
+    if !ASKED.get() || COLOR.get() & 0xff == 0 || CAPTION.get() == color {
+        return;
+    }
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    let Some(hwnd) = super::processes::find(handle.hwnd.get() as u64) else { return };
+    CAPTION.set(color);
+    super::window_icon::hide_in_caption(&hwnd);
+    let [red, green, blue, _] = color.to_be_bytes();
+    let is_dark = ink(color).1.l > 0.5;
+    let _ = hwnd.DwmSetWindowAttribute(DwmAttr::UseImmersiveDarkMode(is_dark));
+    let _ = hwnd.DwmSetWindowAttribute(DwmAttr::CaptionColor(COLORREF::from_rgb(red, green, blue)));
+    let _ = hwnd.DwmSetWindowAttribute(DwmAttr::TextColor(COLORREF::from_rgb(red, green, blue)));
+}
+
 pub fn paint(window: &mut Window, cx: &mut App) {
+    #[cfg(target_os = "windows")]
+    paint_caption(window);
     let Some(shape) = shown() else { return };
     if let Some(part) = HOVER.get() {
         window.set_window_cursor_style(if let Part::Edge(edge) = part { cursor(edge) } else { CursorStyle::Arrow });
