@@ -108,7 +108,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
     private(set) var hitTestDepthContainerID: String?
     private var hitDepthOrder = LoomHitDepthOrder()
-    private var textInteractionOccluderID: String?
     public var aboveNativesInScrolls = false {
         didSet {
             guard aboveNativesInScrolls != oldValue else { return }
@@ -849,7 +848,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         (runtime.environment as? ContextEnvironment)?.textSystem = textSystem
         hitTestDepthContainerID = runtime.document.meta["hitTestDepthContainer"]?.asString
         hitDepthOrder = LoomHitDepthOrder()
-        textInteractionOccluderID = runtime.document.meta["textInteractionOccluder"]?.asString
         adoptHostOptions(runtime.document.meta)
         layoutEngine.fractionalFrames = runtime.document.usesFractionalFrames
         renderer.fractionalFrames = layoutEngine.fractionalFrames
@@ -976,7 +974,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let initialRuntime = LoomRuntime(document: document, environment: environment, initialState: LoomAccessibilityDisplay.seeded(initialState, for: document), lazy: native?.virtualizesLists ?? true, libraries: native?.libraries ?? .standard, trust: trust, maximumElements: native?.maximumElements ?? LoomRuntimeLimits.elements, profiler: native?.profiler, imageSizes: { [weak textSystem = pipeline.textSystem] name in textSystem?.naturalImageSize(name) }, deferLazy: LoomRustPage.isOn && media == nil, openSession: LoomRustSession.start)
         storedRuntime = initialRuntime
         self.hitTestDepthContainerID = document.meta["hitTestDepthContainer"]?.asString
-        self.textInteractionOccluderID = document.meta["textInteractionOccluder"]?.asString
         self.publishedRuntime = initialRuntime
         if let environment = environment as? ContextEnvironment {
             environment.theme = tokenTheme
@@ -2907,11 +2904,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         hitDepthOrder.sorted(children)
     }
 
-    func activeTextInteractionOccluder() -> String? {
-        guard let id = textInteractionOccluderID, !id.isEmpty, trust == .app else { return nil }
-        return id
-    }
-
     private var pointerHitPoint: CGPoint?
     private var pointerHits: [(Element, CGPoint)]?
 
@@ -3268,7 +3260,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public func textLink(at point: CGPoint) -> (element: Element, target: String, frame: CGRect)? {
         prepareInput()
         guard usesNativeParagraphTextInteraction || pointerCensus.contains(.markupText),
-              let (element, _) = hitTextInteraction(at: point, matching: { $0.kind == .text && !$0.style.disabled && TextSystem.hasMarkup($0) }),
+              let (element, _) = markedText(at: point),
               let box = textBox(element), !box.links.isEmpty || !box.quotes.isEmpty else { return nil }
         let local = textPoint(element, box, root: point)
         guard let link = box.linkHit(at: local) else { return nil }
