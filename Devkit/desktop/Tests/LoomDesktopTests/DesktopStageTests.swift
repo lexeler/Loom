@@ -5610,6 +5610,16 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(stage.screen.accessNodes().map(\.label), ["Inner"])
     }
 
+    func testTheRowAKeyShowsIsToldInPlaceOfTheFieldUntilSomethingIsTyped() throws {
+        let view = try shownView("state text = \"\"\nVStack { TextField(\"Name\", text: $text).id(\"q\"); for i in range(2) key i { Text(\"Row \" + str(i)).id(\"r\" + str(i)) } }")
+        XCTAssertTrue(view.focusField(id: "q"))
+        for (key, row, told) in [("down", "r0", "Row 0"), ("down", "r1", "Row 1"), ("down", "r1", "Row 1"), ("left", nil, "Name"), ("up", "r0", "Row 0"), ("a", nil, "Name")] {
+            if key == "a" { stage.screen.type(key) } else { stage.screen.key(key, modifiers: 0) { if let row { view.revealMinimalWhenReady(id: row, edge: "top") }; return true } }
+            draw(after: 0.5)
+            XCTAssertEqual(stage.screen.accessNodes().filter(\.focused).map(\.label), [told], key)
+        }
+    }
+
     func testAMinimalRevealMeetsItsEdgeInAWindowAndTheWheelEndsTheWait() throws {
         let source = "state count = 400\nScrollView { List(spacing: 0) { for i in range(count) key i { Rect().fill(\"#3366cc\").frame(height: 50).fillWidth().id(\"r\" + str(i)) } } }.fillWidth().fillHeight()"
         let view = try shownView(source)

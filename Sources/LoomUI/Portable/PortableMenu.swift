@@ -155,7 +155,6 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
     private let overlay = Overlay(frame: .zero)
     private weak var topPanel: LoomHostView?
     private weak var hovered: LoomMenuPanel?
-    private var isLeaving = false
     private static var leaving: [LoomMenuWindow] = []
 
     package init(over parent: LoomHostWindow?, dark: Bool) {
@@ -192,7 +191,6 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
     package func dismiss(over owner: LoomHostWindow?, animated: Bool) {
         overlay.userInteractionEnabled = false
         guard animated else { return finishDismissal() }
-        isLeaving = true
         Self.leaving.append(self)
         overlay.leave(after: LoomMenuPanel.dismissDuration) { [weak self] in self?.finishDismissal() }
     }
