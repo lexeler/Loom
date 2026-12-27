@@ -269,11 +269,7 @@ final class DecodeOptimizationTests: XCTestCase {
     }
 
     func testFactsOfAnExpressionEqualASecondLookAtItsCode() throws {
-        var seed: UInt64 = 5
-        func below(_ limit: Int) -> Int {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(seed >> 33) % limit
-        }
+        var below = SeededNumbers(state: 5)
         let count = 400
         let sources: [Expr] = (0..<count).map { _ in
             Expr(code: (0..<below(9)).map { _ -> Instr in
@@ -354,11 +350,7 @@ final class DecodeOptimizationTests: XCTestCase {
     }
 
     func testCallersThatAreSkippedInALaterPassKeepTheSameFacts() throws {
-        var seed: UInt64 = 9
-        func below(_ limit: Int) -> Int {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(seed >> 33) % limit
-        }
+        var below = SeededNumbers(state: 9)
         var graphs: [[[Instr]]] = [
             (0..<40).map { [.slot(Int32($0)), .apply(Int32(($0 + 1) % 40), 0)] },
             (0..<40).map { $0 < 39 ? [.slot(Int32($0)), .apply(Int32($0 + 1), 0)] : [.slot(39)] },

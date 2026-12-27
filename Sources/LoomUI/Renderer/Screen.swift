@@ -309,6 +309,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private weak var secondaryChild: Screen?
     weak var draggedChild: Screen?
     var dropInput: ((CGPoint?, String?) -> Bool)?
+    var editorCursor: (() -> UInt32?)?
     var cancelFieldDropScroll: () -> Void = {}
     public private(set) var placement = Affine()
     var slid = CGPoint.zero
@@ -1108,6 +1109,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if runtime.openLink(link, from: e, directInput: true) { return }
         if let opened { opened(link) } else { RenderWindows.current.open(link: link) }
     }
+
+    var editorKind: UInt32? { holdsCursor ? nil : editorCursor?() }
+
+    private var holdsCursor: Bool { painter.menu != nil || heldCursor != nil || painter.bar.shown != nil || painter.textDrag?.isActive == true || underPointer.contains(where: \.holdsCursor) }
 
     private func cursor(at p: CGPoint) -> UInt32? {
         if painter.menu != nil { return 0 }

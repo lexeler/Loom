@@ -58,11 +58,7 @@ final class RegexMessageTests: XCTestCase {
     }
 
     func testTheReasonAppearsExactlyWhenTheEngineRefuses() {
-        var seed: UInt64 = 7
-        func below(_ limit: Int) -> Int {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(seed >> 33) % limit
-        }
+        var below = SeededNumbers(state: 7)
         let pieces = [
             "a", "é", "(", ")", "(?", ":", "[", "]", "[^", "{", "}", "{2}", "{1,3}", "{,", "?", "*", "+", "|", "^", "$", "\\", "\\d", "\\S", "\\p{L}", "\\P{N}", "\\b",
             "-", ",", ".", "0", "9", "\\]", "\\-", "128", "&&",

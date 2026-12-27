@@ -369,11 +369,7 @@ final class ParagraphTests: XCTestCase {
         let styles = [LoomClusterStyle(font: font), kerned, spaced, LoomClusterStyle(font: small), picture]
         let letters = ["a", "b", " ", "1", "-", "\u{301}", "\r", "\n", "\u{1F468}", "\u{200D}", "\u{1F469}", "\u{1F1FA}", "\u{1F1E6}", "\u{1100}", "\u{1161}",
                        "\u{11A8}", "\u{5D0}", "\u{5B0}", "\u{663}", "\u{65E5}", "\u{A0}", "\u{AD}"]
-        var seed: UInt64 = 7
-        func next(_ below: Int) -> Int {
-            seed = seed &* 6364136223846793005 &+ 1442695040888963407
-            return Int(seed >> 33) % below
-        }
+        var next = SeededNumbers(state: 7)
         var runs: [LoomClusterText.Run] = [], earlier: LoomClusterBreaker?
         for step in 0..<1500 {
             switch next(runs.isEmpty ? 2 : 16) {

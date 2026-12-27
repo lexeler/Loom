@@ -24,11 +24,7 @@ final class RecordMergeShapeTests: XCTestCase {
     }
 
     func testMergesThatAddFieldsMatchADictionaryMerge() {
-        var state: UInt64 = 7
-        func random(_ limit: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int(state >> 33) % limit
-        }
+        var random = SeededNumbers(state: 7)
         let names = ["", "a", "ab", "b", "id", "textColor", "textColorSelected", "\u{E9}", "e\u{301}", "z\u{301}", "\u{17A}",
                      "\u{44F}", "\u{1F600}", "\u{FB01}", "~"] + (0..<20).map { "field\($0)" }
         for _ in 0..<600 {

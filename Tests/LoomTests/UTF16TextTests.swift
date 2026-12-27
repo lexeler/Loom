@@ -27,11 +27,7 @@ final class UTF16TextTests: XCTestCase {
 
     func testRandomSlicesMatchTheStandardLibrary() {
         let edges: [UInt16] = [0, 0x41, 0x7F, 0x80, 0x7FF, 0x800, 0xD7FF, 0xD800, 0xDBFF, 0xDC00, 0xDFFF, 0xE000, 0xFFFD, 0xFFFF, 0xD83D, 0xDE00]
-        var state: UInt64 = 5
-        func next(_ limit: Int) -> Int {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int((state >> 33) % UInt64(limit))
-        }
+        var next = SeededNumbers(state: 5)
         for _ in 0..<20_000 {
             let units = (0..<next(12)).map { _ in next(4) == 0 ? UInt16(next(65_536)) : edges[next(edges.count)] }
             let start = next(units.count + 1)

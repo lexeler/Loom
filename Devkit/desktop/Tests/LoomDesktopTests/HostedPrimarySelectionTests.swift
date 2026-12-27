@@ -54,6 +54,40 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
 
     private func pasted(_ text: String, session: UInt32? = nil) { XCTAssertTrue(stage.takesText(4, session: session ?? self.session, text: text)) }
 
+    func testThePointerIsAnIBeamOverAnEditorThatIsASubviewOfAnotherView() throws {
+        let fill = try LoomCompiler.compile("Rect().fillWidth().fillHeight()")
+        let holder = LoomView(document: fill, frame: CGRect(origin: .zero, size: size), trust: .app)
+        window.root.addSubview(holder)
+        holder.addSubview(view)
+        settle()
+        let text = point(4), outside = CGPoint(x: 390, y: 290), beam = CursorName.kind("iBeam")
+        func shape(_ kind: UInt32, _ at: CGPoint, _ button: UInt32 = 0) -> UInt32 {
+            mouse(kind, Float(at.x), Float(at.y), button, 1, 0)
+            settle()
+            return stage.screen.pointerCursorKind
+        }
+        XCTAssertEqual([shape(0, text), shape(0, outside)], [beam, 0])
+        XCTAssertEqual([shape(1, text), shape(0, outside, 1), shape(2, outside)], [beam, beam, 0])
+        XCTAssertEqual([shape(1, outside), shape(0, text, 1), shape(2, text)], [0, 0, beam])
+        let host = TestRenderWindow(), shown = RenderWindows.current
+        RenderWindows.current = host
+        defer { RenderWindows.current = shown }
+        func redraws(_ at: CGPoint) -> Int {
+            host.redraws = 0
+            _ = shape(0, at)
+            return host.redraws
+        }
+        _ = shape(0, outside)
+        let editable = [redraws(text), redraws(point(5)), redraws(outside)]
+        editor.isEditable = false
+        let readOnly = [redraws(text), redraws(point(5)), redraws(outside)]
+        XCTAssertEqual(editable, [readOnly[0] + 1, readOnly[1], readOnly[2] + 1])
+        XCTAssertEqual(shape(0, text), 0)
+        window.root.addSubview(LoomView(document: fill, frame: view.frame, trust: .app))
+        settle()
+        XCTAssertEqual(stage.screen.pointerCursorKind, 0)
+    }
+
     func testAMouseSelectionInAnEditorIsOffered() {
         press(point(4))
         XCTAssertEqual(offered, [])
