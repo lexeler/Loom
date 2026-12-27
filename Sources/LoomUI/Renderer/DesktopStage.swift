@@ -1139,6 +1139,7 @@ public final class DesktopStage: LoomWindowSystem {
         screen.keyScreen = { [weak self] in self?.keyScreen }
         screen.dropInput = { [weak self] point, text in self?.dropExternalText(text, at: point) ?? false }
         screen.images.host = { [weak self] name, _ in (self?.pictures[name]?.id ?? self?.painted[name]).map { HostPicture(id: $0) } }
+        screen.editorCursor = { [weak self] in self?.editorCursor }
         window.system = self
         Self.stages.insert(self)
         _ = (Self.followsPresence, Self.followsMemory)
@@ -2094,6 +2095,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     private var offeredKey: Input?
+    private var showedEditorCursor = false
 
     private var typing: (pane: PaintedPane, text: PaneText)? {
         guard screen.painter.menu == nil, let pane = window.focusTarget as? PaintedPane, pane.window === window, let text = pane.text else { return nil }
@@ -2101,6 +2103,18 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     private var holdsText: Bool { isTyping || typing != nil || RenderWindows.current.screen?.editing == true }
+
+    private func followEditorCursor() {
+        let isOverEditor = screen.editorKind != nil
+        if isOverEditor != showedEditorCursor { RenderWindows.current.redraw() }
+        showedEditorCursor = isOverEditor
+    }
+
+    private var editorCursor: UInt32? {
+        let input = window.pressedTextInput ?? window.textInput(at: window.mouseLocationOutsideOfEventStream)
+        guard let editor = editor(input), (editor.input as? LoomTextEditor)?.isEditable == true, !LoomMenuPresenter.isShown || LoomMenuWindow.holds(editor.view) else { return nil }
+        return CursorName.kind("iBeam")
+    }
 
     private var offersText: Bool {
         guard !holdsText, !isCovered, !LoomMenuPresenter.isShown, (window.focusTarget as? LoomView)?.inputCaptureHint == nil else { return false }
@@ -2203,6 +2217,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
         if kind == 1 { LoomPresentedWindow.presenter?.becameKey(window) }
+        defer { followEditorCursor() }
         let showsMenu = screen.showsMenu
         switch kind {
         case 1 where showsMenu:

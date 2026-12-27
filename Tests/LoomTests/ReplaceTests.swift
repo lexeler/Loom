@@ -94,11 +94,7 @@ final class ReplaceTests: XCTestCase {
     func testRandomTextGivesTheAnswersOfTheStandardLibrary() throws {
         let pieces = ["a", "B", " ", ",", "\n", "\r\n", "\r", "\t", "\u{85}", "\u{A0}", "\u{2003}", "\u{3000}", "—", "•", "、", "😀", "\n\n", "п", "р", "Я", "и\u{306}", "й", "ё", "џ", "ѡ", "\u{483}", "é", "e\u{301}", "\u{301}",
                       "ß", "µ", "ÿ", "\u{600}", "ش", "\u{70F}", "각", "\u{1100}", "\u{1161}", "日", "か\u{3099}", "👍", "\u{1F3FD}", "👨\u{200D}👩\u{200D}👧", "❤\u{FE0F}", "\u{200D}", "🇺🇿", "🇺", "ⓐ", "1\u{FE0F}\u{20E3}", "ა", "𐐨"]
-        var state: UInt64 = 7
-        func next(_ bound: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(bound))
-        }
+        var next = SeededNumbers(state: 7)
         func text(_ count: Int) -> String { (0..<count).map { _ in pieces[next(pieces.count)] }.joined() }
         for _ in 0..<400 {
             let body = text(next(30)), replacement = text(next(3))

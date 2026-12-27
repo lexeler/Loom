@@ -79,11 +79,7 @@ final class PreludeFunctionTests: XCTestCase {
     }
 
     func testFuncsAreReachedAsByWalkingEveryDefinition() throws {
-        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
-        func next(_ count: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(count))
-        }
+        var next = SeededNumbers(state: 0x9E37_79B9_7F4A_7C15)
         func call() -> String { next(3) == 0 ? "k\(next(6))" : "f\(next(16))(x)" }
         var reachedSomething = 0
         for round in 0..<200 {

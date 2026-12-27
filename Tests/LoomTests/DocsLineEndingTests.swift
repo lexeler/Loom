@@ -6,11 +6,7 @@ final class DocsLineEndingTests: XCTestCase {
     private func wide(_ text: String) -> String { narrow(text).replacingOccurrences(of: "\n", with: "\r\n") }
 
     func testTheSearchIndexHasTheWeightOfEveryWordInEverySection() {
-        var state: UInt64 = 1747
-        func next(_ limit: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(limit))
-        }
+        var next = SeededNumbers(state: 1747)
         let pieces = ["animate", "animated", "Animating", "list", "lists", "TextField", "text", "on-tap", "é", "e\u{301}", "crème", "cre\u{300}me", "Жизнь", "x", "a1", "status", "cities", "\u{1F642}", "chat.open", "`Row`", "boxes", "running", "\n", "|"]
         func text(_ count: Int) -> String { (0..<next(count)).map { _ in pieces[next(pieces.count)] }.joined(separator: [" ", "", "-", ", "][next(4)]) }
         let random = (0..<300).map { _ in LoomDocSection(id: "page\(next(280))/\(text(3))", title: text(5), kind: "test", names: text(4), keywords: text(4), text: text(60)) }

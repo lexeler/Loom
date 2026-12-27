@@ -149,11 +149,7 @@ final class StringBuiltinTests: XCTestCase {
                 XCTAssertEqual(LoomText.search(text.utf8.span, part.utf8.span), expected)
             }
         }
-        var state: UInt64 = 0x5EED_CAFE_BABE_0003
-        func next(_ bound: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(bound))
-        }
+        var next = SeededNumbers(state: 0x5EED_CAFE_BABE_0003)
         let alphabet = ["a", "b"]
         for _ in 0..<200 {
             let text = (0..<(50 + next(300))).map { _ in alphabet[next(2)] }.joined()
@@ -372,11 +368,7 @@ final class StringBuiltinTests: XCTestCase {
     func testContainsFindsWholeCharactersAroundGraphemeAndSpellingEdges() {
         let pieces = ["a", "e", "s", "k", "K", " ", ";", "`", "<", "\r", "\n", "п", "р", "и", "й", "е", "ё", "Я", "é", "ß", "\u{301}", "\u{306}", "\u{308}", "\u{338}", "\u{200D}",
                       "\u{FE0F}", "\u{600}", "\u{93C}", "\u{903}", "\u{212A}", "\u{37E}", "\u{1FEF}", "\u{AD}", "\u{85}", "👍", "🏽", "🇺", "🇦", "ا", "ل", "日", "ᄀ", "ᅡ", "क", "\u{94D}", "—", "…"]
-        var state: UInt64 = 0x5EED_CAFE_BABE_0004
-        func next(_ bound: Int) -> Int {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(state >> 33) % bound
-        }
+        var next = SeededNumbers(state: 0x5EED_CAFE_BABE_0004)
         func word(_ length: Int) -> String { (0 ..< length).map { _ in pieces[next(pieces.count)] }.joined() }
         for _ in 0 ..< 60_000 {
             let text = word(next(10)), part = word(1 + next(3))
