@@ -3360,7 +3360,7 @@ impl PageLayout {
             }
             if let Some(ring) = effects.ring {
                 let color = self.theme.color(paint.foreground.or(paint.tint), "accent");
-                return ring.draw(self.identity(e), frame, color, self.movers.loops(), pen);
+                return ring.draw(self.identity(e), frame, color, self.movers.time, pen);
             }
             if let Some(toggle) = effects.toggle {
                 let place = pen.toggle_position(self.identity(e), toggle.on, self.movers.loops());
@@ -3384,7 +3384,7 @@ impl PageLayout {
         }
         if kind == Kind::Spinner {
             let spinner = pen.into.spinners.entry(self.identity(e)).or_default();
-            let moving = self.movers.loops().is_some();
+            let moving = self.movers.time.is_some();
             let now = spinner.sample(self.movers.time.unwrap_or(0.), !moving);
             let color = self.color(paint.foreground.or(paint.tint), Named::Text);
             return super::spinner::fins(super::list::inset(frame, self.insets(e)), color, now, moving, pen);
@@ -3413,10 +3413,23 @@ impl PageLayout {
             None if kind == Kind::Segments => pen.put(Step::Control { kind, frame: super::list::inset(frame, self.insets(e)) }),
             None if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
                 let own = self.layout.tree.n(e).frame;
+                if !pen.into.native_loops && self.search_is_loading(e) {
+                    self.search_spinner(e, Frame { width: own.width, height: own.height, ..frame }, ink, pen);
+                }
                 pen.put(Step::Control { kind, frame: Frame { width: own.width, height: own.height, ..frame } });
             }
             None => pen.put(Step::Control { kind, frame }),
         }
+    }
+
+    fn search_spinner(&self, e: u32, field: Frame, ink: Ink, pen: &mut Pen<'_>) {
+        let size = crate::controls::Point { x: field.width, y: field.height };
+        let place = crate::controls::search::Layout { size, ..Default::default() }.spinner();
+        let x = if self.layout.tree.n(e).has(bit::RTL) { field.width - place.x - place.width } else { place.x };
+        let frame = Frame { x: field.x + x, y: field.y + place.y, ..place };
+        let moving = self.movers.time.is_some();
+        let now = pen.into.spinners.entry(self.identity(e)).or_default().sample(self.movers.time.unwrap_or(0.), !moving);
+        super::spinner::fins(frame, self.color(ink, Named::Text), now, moving, pen);
     }
 
     fn put_letters(&self, letters: &super::ShownLetters, frame: Frame, color: Rgba, align: Align, pen: &mut Pen<'_>) {

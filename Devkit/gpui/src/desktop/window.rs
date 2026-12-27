@@ -1479,7 +1479,7 @@ pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
         let near = if cfg!(target_os = "macos") { None } else { panes::front_display(cx) };
         let options = match place::floating(asked.id, cx) {
-            Some((frame, kind)) => floating_options(asked.id, frame, kind),
+            Some((bounds, kind)) => floating_options(asked.id, bounds, kind),
             None => options(asked.id, asked.title, place::asked_extent(asked.id, asked.width, asked.height), near, cx),
         };
         let bounds = options.window_bounds;
@@ -1509,12 +1509,12 @@ fn await_later(id: u32, window: Task<gpui::Result<WindowHandle<Screen>>>, cx: &m
     .detach();
 }
 
-fn floating_options(id: u32, frame: Bounds<Pixels>, kind: WindowKind) -> WindowOptions {
-    let (frame, display_id) = place::destination(frame);
+pub(super) fn floating_options(id: u32, bounds: WindowBounds, kind: WindowKind) -> WindowOptions {
+    let (frame, display_id) = place::destination(bounds.get_bounds());
     let is_resizable = kind == WindowKind::Normal;
     WindowOptions {
         display_id,
-        window_bounds: Some(WindowBounds::Windowed(frame)),
+        window_bounds: Some(if matches!(bounds, WindowBounds::Fullscreen(_)) { WindowBounds::Fullscreen(frame) } else { WindowBounds::Windowed(frame) }),
         titlebar: None,
         focus: wm::takes_keyboard(id),
         kind,
@@ -2205,7 +2205,7 @@ mod tests {
 
     #[test]
     fn a_window_without_a_border_keeps_its_least_size() {
-        let frame = Bounds::new(gpui::point(px(40.), px(20.)), size(px(320.), px(180.)));
+        let frame = WindowBounds::Windowed(Bounds::new(gpui::point(px(40.), px(20.)), size(px(320.), px(180.))));
         let least = |kind| floating_options(96, frame, kind).window_min_size;
         assert_eq!(least(WindowKind::Normal), None);
         wm::loom_host_limit_window(96, wm::LoomHostLimits { least_width: 120., least_height: 67.5, ..Default::default() });

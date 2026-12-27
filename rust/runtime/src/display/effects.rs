@@ -56,6 +56,7 @@ pub(crate) mod key {
     pub const JOINT: u16 = 159;
     pub const PREVENTS_CAPTURE: u16 = 164;
     pub const ROLL: u16 = 173;
+    pub const LOADING: u16 = 205;
     pub const ALONG_PATH: u16 = 265;
     pub const BACKFACE: u16 = 182;
     pub const CUBE: u16 = 183;
@@ -178,6 +179,7 @@ impl Replicas {
 pub struct Effects {
     pub(super) pie: Option<Arc<super::pie::Pie>>,
     pub(crate) loading_chart: Option<bool>,
+    pub(crate) loading: bool,
     pub(super) wave: Option<Box<super::glass_wave::Wave>>,
     pub(super) voice: Option<Box<super::voice_blob::Voice>>,
     pub(super) timer: Option<Box<super::fire_timer::Timer>>,
@@ -823,6 +825,7 @@ impl Effects {
                 | key::GAME
                 | key::PHYSICS | key::BODY | key::JOINT
                 | key::PREVENTS_CAPTURE
+                | key::LOADING
                 | key::ALONG_PATH
                 | key::ROLL
                 | key::BACKFACE
@@ -849,6 +852,7 @@ impl Effects {
             key::SHADOW => or(value.finite(), 0.0) != 0.0,
             key::BLUR => or(value.finite(), 0.0) > 0.0,
             key::MASK_CONTENT | key::PREVENTS_CAPTURE => value.truthy(),
+            key::LOADING => kind == Kind::SearchField && value.truthy(),
             key::BACKFACE => !value.truthy(),
             key::CONTENT_MODE => value.text() == Some("original"),
             key::FILL_RULE => value.text() == Some("evenOdd"),
@@ -1096,6 +1100,7 @@ impl Effects {
                     found.text_roll = Some(Box::new(super::text_roll::Spec::read(&fields)?));
                 }
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
+                key::LOADING => found.loading = kind == Kind::SearchField && value.truthy(),
                 key::BACKFACE => found.one_sided = !value.truthy(),
                 key::CUBE if matches!(prop.value, Value::Record(_)) => {
                     found.cube = Some(Box::new(super::cube::Cube::read(&fields)?));

@@ -34,6 +34,34 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testAPressMovesTheLayersTheRustPageShows() throws {
+        try withRustUI {
+            let source = """
+            HStack(spacing: 20) {
+                ZStack { Rect().fill("#ff0000").frame(width: 10, height: 10) }.frame(width: 40, height: 40).glass(radius: 20, interactive: true).onTap { }.id("glass")
+                ZStack { Rect().fill("#00ff00").frame(width: 10, height: 10) }.frame(width: 40, height: 40).pressScale(0.9).onTap { }.id("scale")
+                ZStack { Rect().fill("#0000ff").frame(width: 10, height: 10) }.frame(width: 40, height: 40).pressOpacity(0.5).onTap { }.id("dim")
+            }
+            """
+            let (view, window) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 60))
+            defer { window.close() }
+            for (id, key) in [("glass", LoomGlassTouch.key), ("scale", LoomView.pressScaleKey), ("dim", "loom.pressDim")] {
+                let element = try XCTUnwrap(view.element(id: id)), frame = view.rect(of: element)
+                XCTAssertEqual(view.rustPage?.isLive, true)
+                func shown() -> [CALayer] { view.rustPage?.layers(of: [element])[ObjectIdentifier(element)] ?? [] }
+                XCTAssertFalse(shown().isEmpty, id)
+                func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+                    try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(CGPoint(x: frame.midX + 4, y: frame.midY), to: nil), modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber,
+                                                     context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                }
+                view.mouseDown(with: try mouse(.leftMouseDown))
+                XCTAssertTrue(shown().allSatisfy { $0.animation(forKey: key)?.isRemovedOnCompletion == false }, id)
+                view.mouseUp(with: try mouse(.leftMouseUp))
+                XCTAssertTrue(shown().allSatisfy { $0.animation(forKey: key)?.isRemovedOnCompletion != false }, id)
+            }
+        }
+    }
+
     func testDeferredSwiftLayoutSupportsClickAccessibilityAndText() throws {
         try withRustUI {
             let items = Value.list((0 ..< 120).map { .record(["id": .int($0), "body": .string("row \($0) " + String(repeating: "word ", count: 1 + ($0 % 5) * 6))]) })

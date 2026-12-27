@@ -169,6 +169,15 @@ extension LoomSpring {
     }()
 }
 
+extension LoomSpring {
+    func press(from: CATransform3D, to: CATransform3D) -> CAAnimation {
+        let curve = LoomCurve(kind: .spring(mass: Double(mass), stiffness: Double(stiffness), damping: Double(damping)), duration: 0, delay: 0)
+        let a = curve.animation(keyPath: "transform", from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: to))
+        a.fillMode = .both
+        return a
+    }
+}
+
 final class LoomGlassTouch {
     weak var element: Element?
     weak var view: LoomView?
@@ -204,10 +213,7 @@ final class LoomGlassTouch {
         l.removeAnimation(forKey: key)
         l.transform = target
         if LoomGlassTouchPolicy.shouldAnimatePress(hasSpring: spring != nil, transformsEqual: CATransform3DEqualToTransform(from, target)), let spring {
-            let curve = LoomCurve(kind: .spring(mass: Double(spring.mass), stiffness: Double(spring.stiffness), damping: Double(spring.damping)), duration: 0, delay: 0)
-            let a = curve.animation(keyPath: "transform", from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: target))
-            a.fillMode = .both
-            l.add(a, forKey: key)
+            l.add(spring.press(from: from, to: target), forKey: key)
         }
         LoomLayerTransaction.commit()
         if let tier = l.surface?.hostedGlass?.group {
