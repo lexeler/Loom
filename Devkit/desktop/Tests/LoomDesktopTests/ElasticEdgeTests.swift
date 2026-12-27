@@ -6,7 +6,7 @@ import XCTest
 
 final class ElasticEdgeTests: ScreenTestCase {
     private let point = CGPoint(x: 100, y: 50)
-    private var now = 0.0
+    override var stepsClock: Bool { true }
     private var usual = false
 
     override func setUp() {
@@ -16,23 +16,10 @@ final class ElasticEdgeTests: ScreenTestCase {
 
     override func tearDown() { Screen.endsScrollAtRest = usual }
 
-    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        let screen = try make(source, rightToLeft: rightToLeft)
-        now = 0
-        screen.clock.uptime = { [unowned self] in self.now }
-        frame(screen, after: 0)
-        return screen
-    }
-
-    private func frame(_ screen: Screen, after seconds: Double) {
-        now += seconds
-        screen.frame(size, scale: 1, time: now)
-    }
-
     private func pull(_ screen: Screen, _ dy: Double, dx: Double = 0, precise: Bool = true) {
-        now += 0.01
+        time += 0.01
         screen.scroll(point, dx: dx, dy: dy, precise: precise)
-        frame(screen, after: 0.01)
+        pass(screen, 0.01)
     }
 
     private func list(_ screen: Screen) throws -> Element { try XCTUnwrap(find(screen, "list")) }
@@ -50,14 +37,14 @@ final class ElasticEdgeTests: ScreenTestCase {
         XCTAssertEqual(stretch(600), 36)
         for _ in 0..<10 { pull(screen, 60) }
         XCTAssertEqual(try offset(screen), -36)
-        frame(screen, after: 1)
+        pass(screen, 1)
         XCTAssertEqual(try offset(screen), -36)
         XCTAssertTrue(screen.lift())
-        frame(screen, after: 0.1)
+        pass(screen, 0.1)
         XCTAssertLessThan(try offset(screen), -1)
         XCTAssertGreaterThan(try offset(screen), -20)
-        frame(screen, after: 1)
-        frame(screen, after: 0.1)
+        pass(screen, 1)
+        pass(screen, 0.1)
         XCTAssertEqual(try offset(screen), 0)
     }
 
@@ -71,11 +58,11 @@ final class ElasticEdgeTests: ScreenTestCase {
         }.onChange(of: y < -30) { if y < -30 { refreshed += 1 } }
         """)
         for _ in 0..<15 { pull(screen, 40) }
-        frame(screen, after: 0.1)
+        pass(screen, 0.1)
         XCTAssertLessThan(try offset(screen), -30)
         XCTAssertEqual(find(screen, "count")?.style.text, "1")
         XCTAssertTrue(screen.lift())
-        for _ in 0..<15 { frame(screen, after: 0.1) }
+        for _ in 0..<15 { pass(screen, 0.1) }
         XCTAssertEqual(try offset(screen), 0)
         XCTAssertEqual(find(screen, "count")?.style.text, "1")
     }
@@ -100,17 +87,17 @@ final class ElasticEdgeTests: ScreenTestCase {
             """)
             for _ in 0..<pulls { pull(screen, -step) }
             XCTAssertTrue(screen.lift())
-            for _ in 0..<15 { frame(screen, after: 0.1) }
+            for _ in 0..<15 { pass(screen, 0.1) }
             let end = try list(screen).maxScrollOffset
             XCTAssertEqual(try offset(screen), end, accuracy: 0.01)
             pull(screen, -30)
             XCTAssertEqual(try offset(screen), end + 30, accuracy: 0.01)
-            frame(screen, after: 0.1)
+            pass(screen, 0.1)
             XCTAssertEqual(try offset(screen), end + 30, accuracy: 0.01)
             pull(screen, -60)
             XCTAssertEqual(try offset(screen), end + 33, accuracy: 0.01)
             XCTAssertTrue(screen.lift())
-            for _ in 0..<15 { frame(screen, after: 0.1) }
+            for _ in 0..<15 { pass(screen, 0.1) }
             XCTAssertEqual(try offset(screen), end, accuracy: 0.01)
         }
     }
@@ -121,7 +108,7 @@ final class ElasticEdgeTests: ScreenTestCase {
             pull(screen, 100)
             XCTAssertEqual(try offset(screen), top ? -stretch(100) : 0, accuracy: 0.01, edges)
             XCTAssertEqual(screen.lift(), top, edges)
-            for _ in 0..<15 { frame(screen, after: 0.1) }
+            for _ in 0..<15 { pass(screen, 0.1) }
             pull(screen, -200)
             XCTAssertEqual(try offset(screen), bottom ? 200 : 100, accuracy: 0.01, edges)
         }
@@ -139,15 +126,15 @@ final class ElasticEdgeTests: ScreenTestCase {
             for _ in 0..<10 { pull(screen, 0, dx: 60) }
             XCTAssertEqual(strip.scrollOffset.x, leading ? -stretch(600) : 0, accuracy: 0.01, edges)
             XCTAssertEqual(screen.lift(), leading, edges)
-            for _ in 0..<15 { frame(screen, after: 0.1) }
+            for _ in 0..<15 { pass(screen, 0.1) }
             XCTAssertEqual(strip.scrollOffset.x, 0, edges)
             pull(screen, 0, dx: -90)
             XCTAssertFalse(screen.lift())
-            now += 0.01
+            time += 0.01
             XCTAssertFalse(screen.glide(point, dx: -30, dy: 0))
-            frame(screen, after: 0.05)
+            pass(screen, 0.05)
             XCTAssertEqual(strip.scrollOffset.x > 105, trailing, edges)
-            for _ in 0..<15 { frame(screen, after: 0.1) }
+            for _ in 0..<15 { pass(screen, 0.1) }
             XCTAssertEqual(strip.scrollOffset.x, 100, edges)
         }
     }
@@ -162,7 +149,7 @@ final class ElasticEdgeTests: ScreenTestCase {
         XCTAssertGreaterThan(strip.scrollOffset.x, 110)
         XCTAssertEqual(strip.scrollOffset.x, try offset(column), accuracy: 0.01)
         XCTAssertTrue(screen.lift())
-        for _ in 0..<15 { frame(screen, after: 0.1) }
+        for _ in 0..<15 { pass(screen, 0.1) }
         XCTAssertEqual(strip.scrollOffset.x, 100)
         for _ in 0..<10 { pull(screen, 0, dx: 60) }
         XCTAssertEqual(strip.scrollOffset.x, 0)
@@ -180,23 +167,23 @@ final class ElasticEdgeTests: ScreenTestCase {
         let screen = try open(page(300))
         pull(screen, -90)
         XCTAssertFalse(screen.lift())
-        now += 0.01
+        time += 0.01
         XCTAssertFalse(screen.glide(point, dx: 0, dy: -30))
         XCTAssertEqual(try offset(screen), 100)
-        frame(screen, after: 0.05)
+        pass(screen, 0.05)
         XCTAssertGreaterThan(try offset(screen), 105)
-        for _ in 0..<15 { frame(screen, after: 0.1) }
+        for _ in 0..<15 { pass(screen, 0.1) }
         XCTAssertEqual(try offset(screen), 100)
     }
 
     func testAnEmbeddedScreenStretchesItsOwnList() throws {
         let window = try open("Media(\"screen:child\").fillWidth().fillHeight()"), child = try open(page(1000))
         window.embedded = { _ in child }
-        frame(window, after: 0.1)
+        pass(window, 0.1)
         pull(window, 100)
         XCTAssertEqual(try offset(child), -stretch(100), accuracy: 0.01)
         XCTAssertTrue(window.lift())
-        for _ in 0..<15 { frame(window, after: 0.1) }
+        for _ in 0..<15 { pass(window, 0.1) }
         XCTAssertEqual(try offset(child), 0)
     }
 
@@ -204,7 +191,7 @@ final class ElasticEdgeTests: ScreenTestCase {
         Screen.endsScrollAtRest = true
         let screen = try open(page(1000))
         pull(screen, 100)
-        for _ in 0..<15 { frame(screen, after: 0.1) }
+        for _ in 0..<15 { pass(screen, 0.1) }
         XCTAssertEqual(try offset(screen), 0)
     }
 
@@ -213,10 +200,10 @@ final class ElasticEdgeTests: ScreenTestCase {
         let screen = try open(page(500))
         pull(screen, -400)
         XCTAssertEqual(try offset(screen), 400, accuracy: 0.01)
-        frame(screen, after: 1)
-        frame(screen, after: 0.6)
+        pass(screen, 1)
+        pass(screen, 0.6)
         XCTAssertEqual(try offset(screen), 300)
-        now += 0.0005
+        time += 0.0005
         screen.scroll(point, dx: 0, dy: 300, precise: true)
         XCTAssertEqual(try offset(screen), 0)
         pull(screen, 100)
@@ -232,7 +219,7 @@ final class ElasticEdgeTests: ScreenTestCase {
         XCTAssertEqual(try offset(screen), 400)
         screen.scroll(point, dx: 0, dy: -9, precise: true)
         XCTAssertEqual(try offset(screen), 409)
-        frame(screen, after: 0.1)
+        pass(screen, 0.1)
         XCTAssertEqual(try offset(screen), 409)
     }
 
@@ -240,12 +227,12 @@ final class ElasticEdgeTests: ScreenTestCase {
         let (still, moving) = (try open(page(1000)), try open(page(1000)))
         var furthest: [CGFloat] = []
         for (screen, velocity) in [(still, 0.0), (moving, -6000)] {
-            now = 0
+            time = 0
             for _ in 0..<10 { pull(screen, 60) }
             XCTAssertTrue(screen.lift(velocity: CGPoint(x: 0, y: velocity)))
             var least = try offset(screen)
             for _ in 0..<60 {
-                frame(screen, after: 1.0 / 60)
+                pass(screen, 1.0 / 60)
                 least = min(least, try offset(screen))
             }
             furthest.append(least)
@@ -266,15 +253,15 @@ final class ElasticEdgeTests: ScreenTestCase {
         let over = try list(screen).overscrollY
         XCTAssertGreaterThan(over, 60)
         XCTAssertTrue(screen.lift())
-        frame(screen, after: 1.0 / 60)
+        pass(screen, 1.0 / 60)
         screen.send("more")
-        frame(screen, after: 1.0 / 60)
+        pass(screen, 1.0 / 60)
         XCTAssertEqual(try list(screen).maxScrollOffset, 600)
         let next = try offset(screen)
-        frame(screen, after: 1.0 / 60)
+        pass(screen, 1.0 / 60)
         XCTAssertLessThan(try offset(screen), next)
         XCTAssertGreaterThan(try offset(screen), 600)
-        frame(screen, after: 1)
+        pass(screen, 1)
         XCTAssertEqual(try offset(screen), 600)
     }
 
@@ -291,10 +278,10 @@ final class ElasticEdgeTests: ScreenTestCase {
                 XCTAssertNotEqual(try list(screen).overscrollY, 0, anchor)
                 if lifts { XCTAssertTrue(screen.lift()) }
                 screen.send("more")
-                frame(screen, after: 0)
+                pass(screen, 0)
                 XCTAssertEqual(try offset(screen), pulled + CGFloat(kept), anchor)
                 pull(screen, dy / 60)
-                frame(screen, after: 3)
+                pass(screen, 3)
                 XCTAssertEqual(try offset(screen), pulled + CGFloat(kept - dy / 60), accuracy: 1, anchor)
             }
         }

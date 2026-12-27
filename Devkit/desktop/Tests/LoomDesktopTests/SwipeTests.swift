@@ -7,7 +7,7 @@ import XCTest
 
 final class SwipeTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 300, height: 200) }
-    private var now = 0.0
+    override var stepsClock: Bool { true }
 
     private static let options = """
     leading: [["id": "read", "title": "Read"]],
@@ -19,14 +19,6 @@ final class SwipeTests: ScreenTestCase {
     override func setUp() { Screen.reportsLift = true }
     override func tearDown() { Screen.reportsLift = reportsLift }
 
-    private func open(_ source: String, state: [String: Value] = [:], rightToLeft: Bool = false) throws -> Screen {
-        let screen = try make(source, state, rightToLeft: rightToLeft)
-        now = 0
-        screen.clock.uptime = { [unowned self] in self.now }
-        pass(screen, 0)
-        return screen
-    }
-
     private func list(_ reveal: String = SwipeTests.options, rightToLeft: Bool = false) throws -> Screen {
         try open("""
         state gone = false
@@ -37,17 +29,12 @@ final class SwipeTests: ScreenTestCase {
         """, rightToLeft: rightToLeft)
     }
 
-    private func pass(_ screen: Screen, _ seconds: Double) {
-        now += seconds
-        screen.frame(size, scale: 1, time: now)
-    }
-
     private func swipe(_ screen: Screen, _ y: CGFloat = 25, x: CGFloat = 150, by dx: Double, lift: Bool = true) {
         for _ in 0..<10 {
-            now += 0.05
+            time += 0.05
             screen.scroll(CGPoint(x: x, y: y), dx: dx / 10, dy: 0, precise: true)
         }
-        now += 0.2
+        time += 0.2
         if lift { XCTAssertTrue(screen.lift()) }
         pass(screen, 0)
     }
@@ -72,7 +59,7 @@ final class SwipeTests: ScreenTestCase {
         let screen = try list(), point = CGPoint(x: 150, y: 25)
         screen.painter.swipes.needsHorizontalStart = true
         func wheel(_ dx: Double, _ dy: Double) {
-            now += 0.02
+            time += 0.02
             screen.scroll(point, dx: dx, dy: dy, precise: true)
         }
         wheel(-12, 1)
@@ -90,7 +77,7 @@ final class SwipeTests: ScreenTestCase {
         screen.painter.swipes.close()
         pass(screen, 2)
         wheel(0, 0)
-        now += 1
+        time += 1
         swipe(screen, by: -160)
         XCTAssertLessThan(edge(screen), 299)
     }
@@ -118,7 +105,7 @@ final class SwipeTests: ScreenTestCase {
             heard.append(wheel.dx)
         }
         screen.scroll(CGPoint(x: 150, y: 25), dx: 0, dy: -10, precise: true)
-        now += 1
+        time += 1
         XCTAssertEqual(heard, [])
         swipe(screen, by: -160)
         XCTAssertEqual(heard, Array(repeating: -16, count: 10))
@@ -180,7 +167,7 @@ final class SwipeTests: ScreenTestCase {
                 .reveal(\(Self.options)) { emit("swipe", action) }
             Spacer()
         }
-        """, state: ["env.reduceMotion": .bool(true)])
+        """, ["env.reduceMotion": .bool(true)])
         let point = CGPoint(x: 270, y: 25)
         let view = try XCTUnwrap(screen.hit(point) { $0.kind == .scroll }?.element)
         XCTAssertGreaterThan(view.maxScrollOffset, 0)
@@ -203,7 +190,7 @@ final class SwipeTests: ScreenTestCase {
                 .reveal(\(Self.options)) { emit("swipe", action) }
             Spacer()
         }
-        """, state: ["env.reduceMotion": .bool(true)])
+        """, ["env.reduceMotion": .bool(true)])
         let point = CGPoint(x: 90, y: 25)
         XCTAssertNil(screen.hit(point) { $0.kind == .scroll })
         swipe(screen, by: -100)
@@ -218,7 +205,7 @@ final class SwipeTests: ScreenTestCase {
     func testReducedMotionOpensTheRowAtOnce() throws {
         let source = "VStack(spacing: 0) { Rect().frame(height: 50).fillWidth().opacity(env.reduceMotion ? 1 : 0.9).id(\"row0\").reveal(\(Self.options)) { emit(\"swipe\", action) } Spacer() }"
         for reduced in [false, true] {
-            let screen = try open(source, state: ["env.reduceMotion": .bool(reduced)])
+            let screen = try open(source, ["env.reduceMotion": .bool(reduced)])
             swipe(screen, by: -100)
             let atOnce = left(screen, 0), right = edge(screen)
             pass(screen, 3)
@@ -244,8 +231,8 @@ final class SwipeTests: ScreenTestCase {
         """.write(to: file, atomically: true, encoding: .utf8)
         let screen = try Screen(Options([file.path, "--icons", icons.path, "--size", "300x200"]))
         var drawn = CGRect.null
-        now = 0
-        screen.clock.uptime = { [unowned self] in self.now }
+        time = 0
+        screen.clock.uptime = { [unowned self] in self.time }
         screen.draw { name, canvas, rect in
             if name == "pin" { drawn = canvas.t.bounds(rect) }
             return true
@@ -323,7 +310,7 @@ final class SwipeTests: ScreenTestCase {
         pass(screen, 3)
         XCTAssertEqual(left(screen), 0)
         for _ in 0..<4 {
-            now += 0.01
+            time += 0.01
             screen.scroll(CGPoint(x: 150, y: 25), dx: 5, dy: 0, precise: true)
         }
         XCTAssertTrue(screen.lift())
@@ -368,7 +355,7 @@ final class SwipeTests: ScreenTestCase {
         let screen = try list()
         swipe(screen, by: -260, lift: false)
         screen.scroll(CGPoint(x: 150, y: 25), dx: 130, dy: 0, precise: true)
-        now += 0.1
+        time += 0.1
         XCTAssertTrue(screen.lift())
         XCTAssertEqual(events, [])
         let swipe = try XCTUnwrap(screen.painter.swipes.open)
@@ -391,7 +378,7 @@ final class SwipeTests: ScreenTestCase {
         let open = edge(screen), point = CGPoint(x: 270, y: 25)
         XCTAssertTrue((200..<290).contains(open))
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        now += 2
+        time += 2
         screen.up(point, button: 0, clicks: 1, modifiers: 0)
         pass(screen, 0)
         XCTAssertEqual(events, ["swipe 0 archive"])
@@ -404,18 +391,18 @@ final class SwipeTests: ScreenTestCase {
         let screen = try list()
         let p = CGPoint(x: 150, y: 25)
         screen.scroll(p, dx: 2, dy: -10, precise: true)
-        now += 0.02
+        time += 0.02
         screen.scroll(p, dx: 80, dy: 0, precise: true)
         XCTAssertFalse(screen.lift())
         XCTAssertEqual(scrolled(screen), 10)
         XCTAssertEqual(left(screen), 0)
-        now += 1
+        time += 1
         screen.scroll(p, dx: 40, dy: -2, precise: true)
-        now += 0.02
+        time += 0.02
         screen.scroll(p, dx: 0, dy: -50, precise: true)
         XCTAssertEqual(left(screen), 40)
         XCTAssertEqual(scrolled(screen), 10)
-        now += 5
+        time += 5
         screen.scroll(p, dx: 5, dy: -50, precise: true)
         XCTAssertEqual(left(screen), 45)
         XCTAssertTrue(screen.lift())
@@ -505,7 +492,7 @@ final class SwipeTests: ScreenTestCase {
         let screen = try list(Self.options + ", edge: 60")
         screen.scroll(CGPoint(x: 150, y: 25), dx: 60, dy: 0, precise: true)
         XCTAssertFalse(screen.lift())
-        now += 1
+        time += 1
         swipe(screen, x: 20, by: 60)
         pass(screen, 3)
         XCTAssertGreaterThan(left(screen), 40)
@@ -532,7 +519,7 @@ final class SwipeTests: ScreenTestCase {
         screen.scroll(p, dx: 0, dy: -30, precise: true)
         XCTAssertEqual(screen.scrollRouter.lockedAxis, .vertical)
 
-        now += 0.01
+        time += 0.01
         screen.cancelScroll()
         screen.scroll(p, dx: -120, dy: 0, precise: true)
         XCTAssertTrue(screen.lift())
@@ -547,7 +534,7 @@ final class SwipeTests: ScreenTestCase {
         screen.scroll(p, dx: -120, dy: 0, precise: true)
         XCTAssertTrue(events.isEmpty)
 
-        now += 0.01
+        time += 0.01
         screen.cancelScroll()
         screen.scroll(p, dx: 120, dy: 0, precise: true)
         XCTAssertTrue(screen.lift())
@@ -564,11 +551,11 @@ final class SwipeTests: ScreenTestCase {
         XCTAssertTrue(screen.lift())
         XCTAssertEqual(events, ["page 1"])
 
-        now += 0.01
+        time += 0.01
         XCTAssertFalse(screen.glide(p, dx: -120, dy: 0))
         XCTAssertEqual(events, ["page 1"])
 
-        now += 0.01
+        time += 0.01
         screen.cancelScroll()
         screen.scroll(p, dx: 120, dy: 0, precise: true)
         XCTAssertTrue(screen.lift())
@@ -586,7 +573,7 @@ final class SwipeTests: ScreenTestCase {
         _ = screen.lift()
         XCTAssertEqual(scrolled(screen), 30)
         XCTAssertEqual(events, [])
-        now += 1
+        time += 1
         swipe(screen, by: -60)
         XCTAssertEqual(events, ["page 1"])
     }
@@ -661,9 +648,9 @@ final class SwipeTests: ScreenTestCase {
             let p = CGPoint(x: 50, y: 25)
             screen.scroll(p, dx: -30, dy: 0, precise: true)
             XCTAssertFalse(screen.lift())
-            now += 1
+            time += 1
             screen.scroll(p, dx: 30, dy: 0, precise: true)
-            screen.frame(CGSize(width: width, height: 200), scale: 1, time: now)
+            screen.frame(CGSize(width: width, height: 200), scale: 1, time: time)
             XCTAssertEqual(screen.runtime.root.frame.width, width)
             screen.scroll(p, dx: 45, dy: 0, precise: true)
             XCTAssertTrue(screen.lift())

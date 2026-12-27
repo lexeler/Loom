@@ -39,7 +39,7 @@ extension Painter {
     }
 
     func glassLook(_ e: Element) -> GlassLook? {
-        GlassLook.of(e, palette, keyWindow: glass.keyWindow(), pressed: swells[ObjectIdentifier(e)]?.press.pressed == true)
+        GlassLook.of(e, palette, keyWindow: glass.looksActive, pressed: swells[ObjectIdentifier(e)]?.press.pressed == true)
     }
 
     func pressState(_ e: Element) -> MetalGlassPress.State? {
@@ -230,7 +230,7 @@ extension Painter {
         control.configure(labels: titles, size: size, selected: selected, layout: layout)
         control.origin = control.origin(in: CGRect(origin: .zero, size: e.layerFrame.size))
         let dark = GlassLook.appearance(e.style.backdrop, palette), corner = c.t.unzoomed(zoom).apply(control.origin)
-        let frame = control.frame(at: GlassClock.now(), dark: dark, key: glass.keyWindow(), origin: corner)
+        let frame = control.frame(at: GlassClock.now(), dark: dark, key: glass.looksActive, origin: corner)
         guard glass.segmented(e, frame, zoom: zoom, labels: glassLabels) else {
             segmented[id] = nil
             return false

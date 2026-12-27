@@ -37,6 +37,7 @@ final class GlassRenderer {
 
     var send: ([UInt8]) -> Bool = { loom_glass_paint($0, $0.count) }
     var keyWindow: () -> Bool = { GlassHost.capturing || RenderWindows.current.isActive }
+    var looksActive: Bool { keyWindow() || RenderWindows.isUnderViewer }
     private(set) var builds = 0
     private(set) var paints = 0
     private(set) var contentCaptures = 0
