@@ -71,14 +71,15 @@ public final class HostWebPage: LinuxWebPage {
     private var items: (back: [HostWebHistoryItem], forward: [HostWebHistoryItem]) = ([], [])
     private var answers: [Int: (Result<Any?, PlatformWebScriptError>) -> Void] = [:]
     private var lastCall = 0
-    private var place: Place?
+    private let scrolls: Bool
+    private var place: (width: Int, height: Int, scale: Double)?
     private var scale = 1.0
     private var heldButton: UInt32?
     private var fillsScreen = false
     private lazy var keys = HostPageKeys { [weak self] in self?.pane?.pageOffersKey($0, modifiers: $1) ?? false }
 
-    init(_ options: [String: Any], pane: HostWebPane?, client: LinuxWebPageClient) {
-        (self.pane, self.client) = (pane, client)
+    init(_ options: [String: Any], scrolls: Bool = true, pane: HostWebPane?, client: LinuxWebPageClient) {
+        (self.scrolls, self.pane, self.client) = (scrolls, pane, client)
         id = HostWebEngine.shared.open(self, options)
         pane?.page = self
     }
@@ -172,8 +173,9 @@ public final class HostWebPage: LinuxWebPage {
         if kind == 2 { heldButton = nil }
     }
 
-    public func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) {
-        send("wheel", ["x": Double(point.x) * scale, "y": Double(point.y) * scale, "dx": -dx * scale / Self.step, "dy": -dy * scale / Self.step, "modifiers": Int(modifiers & 15)])
+    public func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool {
+        guard scrolls || dx != 0 else { return false }
+        return send("wheel", ["x": Double(point.x) * scale, "y": Double(point.y) * scale, "dx": -dx * scale / Self.step, "dy": -dy * scale / Self.step, "modifiers": Int(modifiers & 15)])
     }
 
     public func focus(step: Int32 = 0) {
