@@ -77,6 +77,8 @@ thread_local! {
     #[cfg(target_os = "windows")]
     static PREPARED: Cell<Option<ManuallyDrop<Rc<dyn Platform>>>> = const { Cell::new(None) };
     static PASTE: Cell<Option<extern "C" fn(bool)>> = const { Cell::new(None) };
+    static PICTURE: Cell<Option<extern "C" fn(u32, u32, u32, *const u8)>> = const { Cell::new(None) };
+    static ASKED: RefCell<Asked> = RefCell::default();
     static PRESENCE: RefCell<Vec<extern "C" fn(bool, bool)>> = const { RefCell::new(Vec::new()) };
     static LOW_MEMORY: RefCell<Vec<extern "C" fn()>> = const { RefCell::new(Vec::new()) };
     static SCROLL_START: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
@@ -201,7 +203,72 @@ pub fn share(kept: &mut Kept) {
     });
 }
 
+const PICTURE_LIFE: Duration = Duration::from_millis(100);
+
+#[derive(Default)]
+struct Asked(Vec<(u32, Instant)>);
+
+impl Asked {
+    fn add(&mut self, id: u32, now: Instant) {
+        if !self.0.iter().any(|(asked, _)| *asked == id) {
+            self.0.push((id, now));
+        }
+    }
+
+    fn take(&mut self, id: u32) -> Option<Instant> {
+        Some(self.0.remove(self.0.iter().position(|(asked, _)| *asked == id)?).1)
+    }
+
+    fn expired(&mut self, now: Instant) -> Vec<u32> {
+        let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0).into_iter().partition(|(_, at)| now.duration_since(*at) >= PICTURE_LIFE);
+        self.0 = kept;
+        old.into_iter().map(|(id, _)| id).collect()
+    }
+}
+
+fn no_picture(id: u32) {
+    if let Some(done) = PICTURE.get() {
+        done(id, 0, 0, std::ptr::null());
+    }
+}
+
+pub fn picture_unasked(id: u32) {
+    if ASKED.with_borrow_mut(|asked| asked.take(id)).is_some() {
+        no_picture(id);
+    }
+}
+
+fn picture_expired() {
+    for id in ASKED.with_borrow_mut(|asked| asked.expired(Instant::now())) {
+        no_picture(id);
+    }
+}
+
+#[cfg(feature = "capture")]
+fn hand_frame(window: &Window) {
+    let id = panes::id_of(window).unwrap_or_else(panes::current);
+    let Some(asked) = ASKED.with_borrow_mut(|asked| asked.take(id)) else { return };
+    let Some(done) = PICTURE.get() else { return };
+    if asked.elapsed() >= PICTURE_LIFE {
+        return no_picture(id);
+    }
+    match window.render_to_image() {
+        Ok(image) => {
+            let size = image.size();
+            done(id, size.width.0 as u32, size.height.0 as u32, image.as_bytes().as_ptr());
+        }
+        Err(error) => {
+            eprintln!("Loom frame picture: {error:#}");
+            no_picture(id);
+        }
+    }
+}
+
+#[cfg(not(feature = "capture"))]
+fn hand_frame(_: &Window) {}
+
 fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<stage::Scene> {
+    hand_frame(window);
     media::sweep(cx, window);
     text::install(window.text_system().clone());
     glass::set_window_effects(window.supports_backdrop_effects() && glass::is_allowed());
@@ -627,6 +694,8 @@ pub fn ask(wait: f64) {
 
 pub fn settle(window: &mut Window, cx: &mut App) {
     panes::enter(window);
+    picture_expired();
+    hand_frame(window);
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     super::window_icon::show(panes::current(), window);
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
@@ -1313,6 +1382,30 @@ pub fn loom_host_attend(work: extern "C" fn()) {
     ATTEND.set(Some(work));
     #[cfg(target_os = "windows")]
     prepare(|| gpui_platform::current_platform(false));
+}
+
+#[ffi_export]
+pub fn loom_host_on_frame_picture(done: extern "C" fn(u32, u32, u32, *const u8)) {
+    PICTURE.set(Some(done));
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_host_ask_frame_picture() -> bool {
+    let id = panes::current();
+    if PICTURE.get().is_none() || !panes::is_open(id) {
+        return false;
+    }
+    ASKED.with_borrow_mut(|asked| asked.add(id, Instant::now()));
+    loom_host_wake(PICTURE_LIFE.as_secs_f64());
+    loom_host_signal();
+    true
+}
+
+#[cfg(not(feature = "capture"))]
+#[ffi_export]
+pub fn loom_host_ask_frame_picture() -> bool {
+    false
 }
 
 #[ffi_export]
@@ -2293,6 +2386,49 @@ mod tests {
         forget();
         surface::recycle();
         counts
+    }
+
+    thread_local! { static ANSWERS: RefCell<Vec<(u32, u32)>> = const { RefCell::new(Vec::new()) }; }
+
+    extern "C" fn answered(id: u32, width: u32, _: u32, _: *const u8) {
+        ANSWERS.with_borrow_mut(|answers| answers.push((id, width)));
+    }
+
+    #[test]
+    fn a_picture_asked_by_one_window_is_taken_by_that_window_only() {
+        let (mut asked, now) = (Asked::default(), Instant::now());
+        asked.add(1, now);
+        assert!(asked.take(2).is_none());
+        assert!(asked.take(1).is_some());
+        asked.add(1, now);
+        asked.add(2, now);
+        assert!(asked.take(2).is_some() && asked.take(1).is_some());
+    }
+
+    #[test]
+    fn a_picture_asked_twice_is_one_picture_and_an_old_ask_is_expired() {
+        let (mut asked, now) = (Asked::default(), Instant::now());
+        asked.add(1, now);
+        asked.add(1, now + PICTURE_LIFE);
+        asked.add(2, now + PICTURE_LIFE);
+        assert_eq!(asked.expired(now + PICTURE_LIFE), vec![1]);
+        assert!(asked.take(1).is_none() && asked.take(2).is_some());
+    }
+
+    #[test]
+    fn a_window_that_closes_or_waits_too_long_is_answered_without_a_picture_once() {
+        ANSWERS.take();
+        PICTURE.set(Some(answered));
+        ASKED.with_borrow_mut(|asked| {
+            asked.add(1, Instant::now());
+            asked.add(2, Instant::now() - PICTURE_LIFE);
+        });
+        picture_unasked(1);
+        picture_unasked(1);
+        picture_expired();
+        picture_expired();
+        assert_eq!(ANSWERS.take(), vec![(1, 0), (2, 0)]);
+        PICTURE.set(None);
     }
 
     #[test]
