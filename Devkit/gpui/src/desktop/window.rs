@@ -502,6 +502,7 @@ fn restage(window: &mut Window, cx: &mut App) {
     if scene == shown.scene && !field::moved() && !access::changed() {
         SHOWN.set(Some(Shown { scene, ..shown }));
         surface::unchanged();
+        media::stay(true);
         settle(window, cx);
     } else {
         let steps = (!window.is_a11y_active()).then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);

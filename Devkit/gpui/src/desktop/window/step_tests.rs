@@ -1,6 +1,7 @@
 use super::*;
-use crate::desktop::{media::tests::exclusive, stage::*};
+use crate::desktop::{media::{Enlarged, loom_pixels_paint, tests::exclusive, with_enlarged}, stage::*};
 use gpui::{AnyWindowHandle, RequestFrameOptions, TestAppContext, TestBackgroundExecutorExt as _};
+use gpui_renderer_cpu::CpuHeadlessRenderer;
 
 const EVERY: f64 = 0.04;
 const COLORS: [u32; 5] = [0xff3b30ff, 0x34c759cc, 0x007affff, 0xffcc0066, 0xffffff33];
@@ -48,6 +49,7 @@ enum Part {
     GroupClose(f32),
     Wheel(f32, f32),
     Moving(f32, f32),
+    Picture([f32; 4]),
 }
 
 thread_local! {
@@ -165,6 +167,10 @@ fn show(part: &Part, time: f64) {
         }
         Part::Wheel(x, y) => wheel(x, y, time, EVERY, &COLORS),
         Part::Moving(x, y) => moving(x, y, time),
+        Part::Picture([x, y, w, h]) => {
+            let pixels: Vec<u8> = (0..24_u8).flat_map(|at| [at * 9, 200 - at * 7, at * 5, 255]).collect();
+            assert!(loom_pixels_paint(pixels.as_slice().into(), 6, x, y, w, h, x, y, w, h, 0., 0., 0., 0., 1.));
+        }
     }
 }
 
@@ -313,12 +319,20 @@ struct Stand {
 
 impl Stand {
     fn new(content: Content, scale: f32) -> Self {
+        let cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+        Self::within(cx, content, scale)
+    }
+
+    fn drawn_by_the_processor(content: Content, scale: f32) -> Self {
+        Self::within(TestAppContext::builder().with_renderer_factory(|| Ok(Some(Box::new(CpuHeadlessRenderer::new())))).build(), content, scale)
+    }
+
+    fn within(cx: TestAppContext, content: Content, scale: f32) -> Self {
         forget();
         surface::recycle();
         TEST_TIME.set(Some(10.));
         CONTENT.set(content);
         install_hooks(draw, mouse, scroll, key);
-        let cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
         let window: AnyWindowHandle = cx.open_headless_window(size(px(120.), px(90.)), screen).unwrap().into();
         cx.platform().window(window).unwrap().simulate_scale_factor_change(scale);
         let mut stand = Self { cx, window };
@@ -1215,4 +1229,58 @@ fn a_part_that_starts_to_move_in_kept_items_is_not_kept_with_them() {
     drop(stand);
     assert!(pixels == whole_at(&shown, 1., moment(1)));
     WAIT.set(None);
+}
+
+fn over_a_picture(x: f32) -> Vec<Part> {
+    let blocks = (0..60).map(|at| Part::Block([(at % 10) as f32 * 11., (at / 10) as f32 * 12., 9., 9.], 2., 0x3390ec80));
+    std::iter::once(Part::Picture([0., 0., 120., 90.])).chain(blocks).chain([Part::Block([x, 76., 9., 9.], 2., 0xff3b30ff)]).collect()
+}
+
+fn with_a_large_picture(check: impl FnOnce(&mut Stand, &dyn Fn(&[u8]))) {
+    let _guard = exclusive();
+    let shots = [30., 0.].map(|x| {
+        PARTS.set(over_a_picture(x));
+        Stand::drawn_by_the_processor(Content::Parts, 2.).pixels()
+    });
+    let mut stand = Stand::drawn_by_the_processor(Content::Parts, 2.);
+    with_enlarged(|enlarged| *enlarged = Enlarged::for_every_renderer());
+    for _ in 0..8 {
+        stand.repaint();
+    }
+    let first = with_enlarged(Enlarged::pictures);
+    assert_eq!(first.len(), 1);
+    check(&mut stand, &|pixels| {
+        assert!(shots.iter().any(|shot| shot == pixels));
+        assert!(with_enlarged(Enlarged::pictures) == first);
+    });
+    for _ in 0..2 {
+        stand.change(&over_a_picture(0.)[1..]);
+    }
+    assert!(with_enlarged(Enlarged::pictures).is_empty());
+    with_enlarged(|enlarged| *enlarged = Enlarged::default());
+}
+
+#[test]
+fn an_enlarged_picture_stays_when_equal_frames_paint_nothing() {
+    with_a_large_picture(|stand, check| {
+        for _ in 0..20 {
+            assert_eq!(stand.change(&over_a_picture(0.)), 0);
+            check(&stand.pixels());
+            stand.repaint();
+            check(&stand.pixels());
+        }
+    });
+}
+
+#[test]
+fn an_enlarged_picture_stays_while_only_a_block_above_it_is_painted() {
+    with_a_large_picture(|stand, check| {
+        for step in 0..20 {
+            stand.change(&over_a_picture(if step % 2 == 0 { 30. } else { 0. }));
+            check(&stand.pixels());
+        }
+        assert!(stand.change(&over_a_picture(30.)) <= 2);
+        stand.repaint();
+        check(&stand.pixels());
+    });
 }

@@ -1,5 +1,5 @@
 use super::{Fill, Frame, Group, Item, Outline, Scene, Shape, Stage, Stop, damage, stage, visible_tail};
-use crate::desktop::{group, panes, window::staged_at};
+use crate::desktop::{group, media, panes, window::staged_at};
 use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, Hsla, IntoElement, Pixels, Render, StyleRefinement, Styled, Window, canvas, rgba};
 use safer_ffi::prelude::*;
 use std::{cell::Cell, ops::Range};
@@ -517,7 +517,7 @@ impl Render for Still {
                         range.start = skip;
                     }
                 }
-                scene.paint_items(range, window, cx);
+                media::paint_still(|| scene.paint_items(range, window, cx));
                 damage::STILL.set(true);
             },
         )
@@ -544,6 +544,7 @@ impl Steps {
         }
         let diff = Diff::new(shown, scene);
         if let Some(kept) = kept && let Some(turning) = reuse(diff, scene, kept).filter(|turning| scene.moves_only_in(turning)) {
+            media::stay(false);
             return Some(Self { stills: kept.stills.clone(), turning, painted: kept.painted.take().into() });
         }
         let turning = diff_turning(diff, scene, kept)?;
