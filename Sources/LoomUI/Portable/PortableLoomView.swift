@@ -440,7 +440,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private enum HostedLayerLookup {
         case unused
         case scanned
-        case indexed([ObjectIdentifier: Int])
+        case indexed([ObjectIdentifier: LoomMountedLayer])
     }
     private var hostedLayerLookup = HostedLayerLookup.unused
     var mountedEmoji: [ObjectIdentifier: LoomMountedEmoji] = [:]
@@ -1195,38 +1195,19 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     func childDocumentControl(of element: Element) -> LoomChildDocumentControl? { slots?.control(of: element) as? LoomChildDocumentControl }
 
     public func nativeView(for element: Element) -> LoomHostView? { slots?.host(of: element)?.hostView }
-    func element(mounting view: LoomHostView) -> Element? {
+    package func element(mounting view: LoomHostView) -> Element? {
         slots?.element(of: view) ?? (view as? LoomLayerView)?.hosted.hostedMount?.element ?? released.values.first { $0.view === view }?.element
     }
 
     public func hostsContent(of element: Element) -> Bool {
         if nativeView(for: element) != nil { return true }
-        if mountedLayers.count <= 32 {
-            return mountedLayers.contains { $0.element === element && $0.isCurrent }
+        if case .scanned = hostedLayerLookup {
+            let layers = mountedLayers.lazy.map { (ObjectIdentifier($0.element), $0) }
+            hostedLayerLookup = .indexed(Dictionary(layers, uniquingKeysWith: { $1 }))
         }
-        return indexedMountedLayer(for: element)
-    }
-
-    private func indexedMountedLayer(for element: Element) -> Bool {
-        let positions: [ObjectIdentifier: Int]
-        switch hostedLayerLookup {
-        case .unused:
-            hostedLayerLookup = .scanned
-            return hasMountedLayer(for: element)
-        case .scanned:
-            var built = [ObjectIdentifier: Int](minimumCapacity: mountedLayers.count)
-            for index in mountedLayers.indices { built[ObjectIdentifier(mountedLayers[index].element)] = index }
-            hostedLayerLookup = .indexed(built)
-            positions = built
-        case .indexed(let known):
-            positions = known
-        }
-        guard let index = positions[ObjectIdentifier(element)] else { return false }
-        return mountedLayers[index].isCurrent
-    }
-
-    private func hasMountedLayer(for element: Element) -> Bool {
-        mountedLayers.contains { $0.element === element && $0.isCurrent }
+        if case let .indexed(layers) = hostedLayerLookup { return layers[ObjectIdentifier(element)]?.isCurrent == true }
+        if mountedLayers.count > 32 { hostedLayerLookup = .scanned }
+        return mountedLayers.contains { $0.element === element && $0.isCurrent }
     }
 
     @_spi(LoomDesktop) public func inHitShape(_ element: Element, _ point: CGPoint) -> Bool {

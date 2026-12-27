@@ -1968,11 +1968,12 @@ public final class Painter {
                 c.vector(vector, inner, current: palette.ink(foreground(e), "text"), tint: palette.ink(s.tint), stroke: stroke, clipToFrame: true)
             }
         case .media:
-            if let parts = layers[ObjectIdentifier(e)]?.parts ?? dusts[Self.source(e)].map({ [$0] }) {
+            let parts = layers[ObjectIdentifier(e)]?.parts ?? dusts[Self.source(e)].map { [$0] }
+            if let parts, !parts.isEmpty {
                 func draw(_ c: Canvas) { self.draw(parts, of: e, c, at: bounds.origin, visible) }
                 return e.style.clip ? c.clipping(bounds, radii, draw) : draw(c)
             }
-            asking(e, look, shown: bounds.size) { media(e, c, inner, radii, visible) }
+            asking(e, look, shown: bounds.size) { media(e, c, inner, radii, visible, waiting: parts != nil) }
         case .divider: divider(e, c, inner, shown?.dividerInk)
         case .toggle: toggle(e, look, c, inner)
         case .segments: if !drawGlassSegments(e, c) { segments(e, c, blurred: blurred) }
@@ -2509,43 +2510,37 @@ public final class Painter {
         return true
     }
 
-    func media(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String = "fit", tint: Ink? = nil) {
-        guard let resolved = mediaPicture(name, c, rect, radii, mode: mode, tint: tint)?.name else { return }
-        draw(resolved, c, rect, radii, mode: mode, current: palette.ink(.token("text"), "text"), tint: tint)
-    }
-
-    private func mediaPicture(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?, useRegistry: Bool = false, isFilled: Bool = false) -> (name: String, id: UInt32, registered: (image: LoomLottieImage, revision: Int)?)? {
+    private func mediaPicture(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?, waiting: Bool) -> (id: UInt32, registered: (image: LoomLottieImage, revision: Int)?)? {
         if art != nil { spoil() }
         if art?(name, c, rect) == true || hosted(name, c, rect, radii, mode: mode, tint: tint) { return nil }
         let source = mediaPlayers.source(name)
-        if useRegistry, let source, source.isData, source.kind == "lottie" {
-            if let registered = images.registeredPicture(source) { return (name, registered.image.id, registered) }
+        if let source, source.isData, source.kind == "lottie" {
+            if let registered = images.registeredPicture(source) { return (registered.image.id, registered) }
         } else {
-            if let id = images.picture(name) { return (name, id, nil) }
-            if let identity = source?.identity, let id = images.picture(identity) { return (identity, id, nil) }
+            if let id = images.picture(name) { return (id, nil) }
+            if let identity = source?.identity, let id = images.picture(identity) { return (id, nil) }
         }
         if name.hasPrefix("chat-reaction-emoji:"), name.dropFirst(20).count == 1 {
             let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))
             c.text(block, x: Double(rect.midX) - Double(block.size.width) / 2, y: Double(rect.midY) - Double(block.size.height) / 2, width: Double(block.size.width), align: .start)
             return nil
         }
-        if isFilled {
-            spoil()
-            return nil
+        if !waiting {
+            Log.missing("media", name)
+            placeholder(name, c, rect, radii)
         }
         if !name.isEmpty, !rect.isEmpty, isFixture || images.host != nil { images.unboundMedia?(name) }
-        Log.missing("media", name)
-        placeholder(name, c, rect, radii)
         return nil
     }
 
-    private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii, _ visible: Area) {
+    private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii, _ visible: Area, waiting: Bool) {
         let name = Self.source(e)
         let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode
         if embed != nil { spoil() }
         if embed?(name, e, c, rect, radii, visible) == true { return }
+        if !waiting, hostsContent?(e) == true { return spoil() }
         let tint = palette.ink(e.style.tint) ?? (mediaPlayers.source(name)?.flags.contains("tint") == true ? palette.ink(e.style.foreground) : nil)
-        guard let resolved = mediaPicture(name, c, rect, radii, mode: mode, tint: tint, useRegistry: true, isFilled: hostsContent?(e) == true) else {
+        guard let resolved = mediaPicture(name, c, rect, radii, mode: mode, tint: tint, waiting: waiting) else {
             return
         }
         spoil()

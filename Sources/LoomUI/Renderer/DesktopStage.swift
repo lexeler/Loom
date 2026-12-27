@@ -987,6 +987,10 @@ public final class DesktopStage: LoomWindowSystem {
         var clips: [LoomRoundedClip] = []
         var dust: LoomDustLayer?
 
+        var isEmpty: Bool {
+            picture == nil && fill.alpha == 0 && document == nil && pane == nil && dust == nil && members.allSatisfy(\.isEmpty)
+        }
+
         var shape: LoomCornerGeometry {
             own ?? Cut(Rounding(radius: radius, corners: corners)).corners
         }
@@ -1668,7 +1672,7 @@ public final class DesktopStage: LoomWindowSystem {
                 raise(raised, lifted, clip: inner, rounding: rounding, into: &placed)
                 raisedDocument = nil
             }
-            collectTurned(child, at: whole.origin, scale: scale, clip: inner, rounding: rounding, opacity: opacity, into: &placed)
+            collectTurned(child, of: document, at: whole.origin, scale: scale, clip: inner, rounding: rounding, opacity: opacity, into: &placed)
             scrollDocuments[ObjectIdentifier(child)].map { placed.append(contentsOf: $0) }
         }
         liftedDocument.map { placed.append($0) }
@@ -1688,7 +1692,7 @@ public final class DesktopStage: LoomWindowSystem {
         placed.append(raised)
         guard raised.raises == .view, raised.presented == nil else { return }
         for (part, views) in lifted {
-            for view in views { collectTurned(view, at: raised.frame.origin, scale: raised.scale, clip: clip, rounding: rounding, opacity: raised.opacity, into: &placed) }
+            for view in views { collectTurned(view, of: raised.document, at: raised.frame.origin, scale: raised.scale, clip: clip, rounding: rounding, opacity: raised.opacity, into: &placed) }
             var over = raised
             (over.id, over.raises) = (raised.id + ".over\(UInt(bitPattern: part))", .over(part))
             placed.append(over)
@@ -1762,11 +1766,14 @@ public final class DesktopStage: LoomWindowSystem {
         }
     }
 
-    private func collectTurned(_ view: LoomHostView, at origin: CGPoint, scale: CGSize, clip: CGRect, rounding: Rounding = Rounding(), opacity: Double, into placed: inout [Placed]) {
+    private func collectTurned(_ view: LoomHostView, of document: LoomView? = nil, at origin: CGPoint, scale: CGSize, clip: CGRect, rounding: Rounding = Rounding(), opacity: Double, into placed: inout [Placed]) {
         let first = placed.count, clips = view.shownClips
         defer {
             for clip in clips.rounded.map({ $0.placed(at: origin, scale: scale) }) {
                 for index in first ..< placed.count { placed[index].cut(by: clip) }
+            }
+            if let document, placed[first...].allSatisfy(\.isEmpty), let element = document.element(mounting: view), element.kind == .media {
+                inPlace[ObjectIdentifier(document), default: []].append((element, ObjectIdentifier(view), []))
             }
         }
         let clip = clips.viewport.map { clip.intersection(Self.scaled($0, scale).offsetBy(dx: origin.x, dy: origin.y)) } ?? clip
