@@ -392,7 +392,7 @@ final class FieldTests: DesktopTextTestCase {
         let size = CGSize(width: 200, height: 120)
         let screen = try open("""
         VStack(spacing: 0) {
-            HStack(spacing: 0) { Rect().frame(width: 50, height: 40); TextField("Name").id("name").frame(width: 150, height: 40) }
+            HStack(spacing: 0) { Rect().frame(width: 50, height: 40); ViewThatFits { TextField("Wide").id("wide").frame(minWidth: 400); TextField("Name").id("name").frame(width: 150, height: 40) } }
             HStack(spacing: 0) { Rect().frame(width: 50, height: 40); TextField("Off").id("off").disabled(true).frame(width: 150, height: 40) }
             Rect().frame(width: 200, height: 40).onTap { emit("tap") }
         }

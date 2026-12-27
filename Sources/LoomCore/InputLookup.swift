@@ -1,6 +1,4 @@
 public enum LoomInputLookup {
-    private static let reach = 2
-
     public static func isInput(_ e: Element) -> Bool { e.kind == .textField || e.kind.isFieldInput }
 
     public static func element(id: String, in root: Element) -> Element? {
@@ -36,15 +34,15 @@ public enum LoomInputLookup {
     }
 
     public static func near<Target>(_ e: Element, open: (Element) -> Target?) -> Target? {
-        if let field = typed(in: e, depth: reach), let target = open(field) { return target }
-        guard let parent = e.parent, let field = typed(in: parent, depth: reach) else { return nil }
+        if let field = typed(in: e), let target = open(field) { return target }
+        guard let parent = e.parent, let field = typed(in: parent) else { return nil }
         return open(field)
     }
 
-    private static func typed(in e: Element, depth: Int) -> Element? {
-        if isInput(e), e.kind != .timePicker, e.kind != .codeField { return e }
+    private static func typed(in e: Element, depth: Int = 2) -> Element? {
+        if isInput(e), e.kind != .timePicker, e.kind != .codeField { return LoomFocusTraversal.isSelected(e) ? e : nil }
         guard depth > 0 else { return nil }
-        for child in e.children {
+        for child in e.children where !child.style.hidden {
             if let field = typed(in: child, depth: depth - 1) { return field }
         }
         return nil
