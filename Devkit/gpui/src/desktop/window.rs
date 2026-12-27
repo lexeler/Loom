@@ -1369,7 +1369,13 @@ pub(super) fn open_asked(cx: &mut App) {
             None => options(asked.id, asked.title, place::asked_extent(asked.id, asked.width, asked.height), near, cx),
         };
         let bounds = options.window_bounds;
+        #[cfg(target_os = "windows")]
+        let is_pop_up = options.kind == WindowKind::PopUp;
         let window = cx.open_window(options, move |window, cx| {
+            #[cfg(target_os = "windows")]
+            if is_pop_up {
+                frame::hide_shadow(window);
+            }
             let screen = cx.new(|cx| pane_view(asked.id, window, cx));
             place::opened(bounds);
             place::stand(asked.id, window);
