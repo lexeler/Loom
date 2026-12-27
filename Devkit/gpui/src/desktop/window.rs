@@ -780,7 +780,7 @@ fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
 
 fn typed(event: &KeyDownEvent) -> Option<&str> {
     let held = event.keystroke.modifiers;
-    let text = event.keystroke.key_char.as_deref().filter(|_| !held.platform && !held.function && !field::active())?;
+    let text = event.keystroke.key_char.as_deref().filter(|_| !held.platform && !held.function && !field::takes_text())?;
     let types = if event.prefer_character_input {
         alt_gr(held) && text.chars().all(|c| c.is_lowercase() || c.is_uppercase())
     } else {
@@ -849,7 +849,7 @@ impl Render for Screen {
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
                 } else if let Some(text) = typed(event) {
                     held_keys::press(event, text);
-                    field::type_without_field(text, event.is_held);
+                    field::type_before_paint(text, event.is_held);
                 } else {
                     return;
                 }
@@ -3187,7 +3187,10 @@ mod tests {
         let mut press = |key: &str, text: Option<&str>, modifiers: Modifiers| {
             let keystroke = Keystroke { modifiers, key: key.into(), key_char: text.map(Into::into) };
             let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: text.is_some() && modifiers.alt };
-            cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx)).unwrap();
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx)
+            }).unwrap();
             TYPED.take()
         };
         assert_eq!(press("/", Some("/"), Modifiers::default()), [(0, 0)]);
