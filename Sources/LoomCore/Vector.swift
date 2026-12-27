@@ -205,49 +205,6 @@ extension Writer: VectorByteSink {
     }
 }
 
-private struct VectorDigestHasher: VectorByteSink {
-    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-
-    @inline(__always)
-    mutating func u8(_ v: UInt8) {
-        hash = (hash ^ UInt64(v)) &* 0x0000_0100_0000_01b3
-    }
-
-    @inline(__always)
-    mutating func uint(_ v: Int) {
-        var x = UInt64(max(0, v))
-        while x >= 0x80 {
-            hash = (hash ^ UInt64((x & 0x7f) | 0x80)) &* 0x0000_0100_0000_01b3
-            x >>= 7
-        }
-        hash = (hash ^ x) &* 0x0000_0100_0000_01b3
-    }
-
-    @inline(__always)
-    mutating func float(_ f: Float) {
-        let bits = f.bitPattern
-        hash = (hash ^ UInt64(bits & 0xff)) &* 0x0000_0100_0000_01b3
-        hash = (hash ^ UInt64((bits >> 8) & 0xff)) &* 0x0000_0100_0000_01b3
-        hash = (hash ^ UInt64((bits >> 16) & 0xff)) &* 0x0000_0100_0000_01b3
-        hash = (hash ^ UInt64(bits >> 24)) &* 0x0000_0100_0000_01b3
-    }
-
-    @inline(__always)
-    mutating func u32(_ v: UInt32) {
-        hash = (hash ^ UInt64(v >> 24)) &* 0x0000_0100_0000_01b3
-        hash = (hash ^ UInt64((v >> 16) & 0xff)) &* 0x0000_0100_0000_01b3
-        hash = (hash ^ UInt64((v >> 8) & 0xff)) &* 0x0000_0100_0000_01b3
-        hash = (hash ^ UInt64(v & 0xff)) &* 0x0000_0100_0000_01b3
-    }
-
-    @inline(__always)
-    mutating func appendBytes(_ list: [UInt8]) {
-        for b in list {
-            hash = (hash ^ UInt64(b)) &* 0x0000_0100_0000_01b3
-        }
-    }
-}
-
 public final class LoomVector: Hashable {
     public let content: VectorContent
     public let digest: UInt64
@@ -255,9 +212,8 @@ public final class LoomVector: Hashable {
 
     public init(_ content: VectorContent) {
         self.content = content
-        var hasher = VectorDigestHasher()
-        LoomVector.encodeContent(content, &hasher)
-        self.digest = hasher.hash
+        let bytes = LoomVector.encodedBytes(content)
+        self.digest = Reader.hash(bytes, from: 0, to: bytes.count)
     }
 
     init(_ content: VectorContent, digest: UInt64) {
@@ -270,28 +226,26 @@ public final class LoomVector: Hashable {
     public static func == (a: LoomVector, b: LoomVector) -> Bool { a === b || (a.digest == b.digest && a.content == b.content) }
     public func hash(into h: inout Hasher) { h.combine(digest) }
 
-    static func fnv(_ bytes: ArraySlice<UInt8>) -> UInt64 {
-        var h: UInt64 = 0xcbf2_9ce4_8422_2325
-        for b in bytes {
-            h ^= UInt64(b)
-            h = h &* 0x0000_0100_0000_01b3
-        }
-        return h
-    }
+    public func encoded() -> [UInt8] { LoomVector.encodedBytes(content) }
 
-    public func encoded() -> [UInt8] {
+    private static func encodedBytes(_ content: VectorContent) -> [UInt8] {
         var w = Writer()
-        LoomVector.encode(content, &w)
+        encode(content, &w)
         return w.bytes
     }
 
     public static func decode(_ bytes: [UInt8], limits: VectorLimits = .app) throws -> LoomVector {
+        let (vector, end) = try decode(bytes, from: 0, limits: limits)
+        guard end == bytes.count else { throw DecodeError(message: "trailing bytes", offset: end) }
+        return vector
+    }
+
+    public static func decode(_ bytes: [UInt8], from start: Int, limits: VectorLimits = .app, checked: Bool = true) throws -> (vector: LoomVector, end: Int) {
         var dl = DecodeLimits()
-        dl.vectors = limits
+        (dl.vectors, dl.checksVectors) = (limits, checked)
         var r = Reader(bytes, limits: dl)
-        let v = try decode(&r)
-        guard r.pos == bytes.count else { throw r.fail("trailing bytes") }
-        return v
+        r.pos = start
+        return (try decode(&r), r.pos)
     }
 
     static func encode(_ c: VectorContent, _ w: inout Writer) {
@@ -433,8 +387,8 @@ public final class LoomVector: Hashable {
         c.clipNodes = try decodeNodes(&r, limits: limits)
         c.nodes = try decodeNodes(&r, limits: limits)
         VectorEffect.unpack(&c)
-        if let problem = c.validate(limits) { throw r.fail("vector: \(problem)") }
-        return LoomVector(c, digest: fnv(r.bytes[start..<r.pos]))
+        if r.limits.checksVectors, let problem = c.validate(limits) { throw r.fail("vector: \(problem)") }
+        return LoomVector(c, digest: Reader.hash(r.bytes, from: start, to: r.pos))
     }
 
     static func decodeNodes(_ r: inout Reader, limits: VectorLimits) throws -> [VectorNode] {
@@ -522,29 +476,12 @@ extension Reader {
     mutating func floats(max: Int) throws -> [Float] {
         let n = try uint(max: max)
         guard n <= (bytes.count - pos) / 4 else { throw fail("floats past end") }
-        if n >= 64, #available(macOS 10.14.4, *) {
-            let end = pos + n * 4
-            let out = Self.decodeFloats(bytes[pos..<end], count: n)
-            pos = end
-            return out
+        defer { pos += n * 4 }
+        return bytes.withUnsafeBytes { raw in
+            [Float](unsafeUninitializedCapacity: n) { out, count in
+                UnsafeMutableRawBufferPointer(out).copyMemory(from: UnsafeRawBufferPointer(rebasing: raw[pos ..< pos + n * 4]))
+                count = n
+            }
         }
-        var out = [Float](repeating: 0, count: n)
-        for i in 0..<n { out[i] = try float() }
-        return out
-    }
-
-    @available(macOS 10.14.4, *)
-    @inline(never)
-    private static func decodeFloats(_ bytes: ArraySlice<UInt8>, count: Int) -> [Float] {
-        let input = bytes.span
-        var result = [Float](repeating: 0, count: count)
-        var offset = 0
-        for i in 0..<count {
-            let bits = UInt32(input[offset]) | UInt32(input[offset + 1]) << 8 |
-                UInt32(input[offset + 2]) << 16 | UInt32(input[offset + 3]) << 24
-            result[i] = Float(bitPattern: bits)
-            offset += 4
-        }
-        return result
     }
 }

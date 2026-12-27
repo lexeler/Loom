@@ -13,5 +13,6 @@ module CLoomBridge {
     header "loom_vectors.h"
     header "loom_text_tools.h"
     header "loom_wire_bytes.h"
+    header "loom_svg.h"
     export *
 }

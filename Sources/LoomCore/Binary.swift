@@ -21,6 +21,7 @@ public struct DecodeLimits {
     public var maxDepth = 64
     public var maxShapes = 16_384
     public var vectors = VectorLimits.app
+    public var checksVectors = true
     public init() {}
 
     public static let bundled: DecodeLimits = {

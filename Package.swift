@@ -71,7 +71,7 @@ let package = Package(
         .target(name: "LoomAsepriteImport", dependencies: ["LoomWireBytes", "LoomGame"]),
         .testTarget(name: "LoomAsepriteImportTests", dependencies: ["LoomAsepriteImport", "LoomGame", "LoomCore", "LoomCompiler"]),
         .target(name: "LoomCore", dependencies: ["LoomBridge", "LoomCoreAnimation", "LoomGeometry", "LoomSIMD", "LoomGame", "LoomWireBytes"]),
-        .target(name: "LoomCompiler", dependencies: ["LoomGeometry", "LoomCore", "LoomGame", "LoomTiledImport", "LoomAsepriteImport"], resources: [.copy("Docs")], swiftSettings: onAndroid ? [.define("LOOM_WITHOUT_METAL")] : []),
+        .target(name: "LoomCompiler", dependencies: ["LoomGeometry", "LoomCore", "LoomGame", "LoomTiledImport", "LoomAsepriteImport", "LoomBridge"], resources: [.copy("Docs")], swiftSettings: onAndroid ? [.define("LOOM_WITHOUT_METAL")] : []),
         .executableTarget(name: "loom-plans", dependencies: ["LoomCompiler", "LoomCore"]),
         .plugin(name: "LoomPlans", capability: .buildTool(), dependencies: ["loom-plans"]),
         .target(name: "LoomLayoutPlans", dependencies: ["LoomCore"], exclude: ["Plans"], plugins: [.plugin(name: "LoomPlans")]),

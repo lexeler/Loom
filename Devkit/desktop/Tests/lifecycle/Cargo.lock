@@ -3158,6 +3158,7 @@ dependencies = [
  "loom-render",
  "loom-runtime",
  "loom-spelling",
+ "loom-svg",
  "loom-text-tools",
  "loom-vectors",
  "loom-wire-bytes",
@@ -3326,6 +3327,10 @@ version = "0.1.0"
 
 [[package]]
 name = "loom-strings"
+version = "0.1.0"
+
+[[package]]
+name = "loom-svg"
 version = "0.1.0"
 
 [[package]]

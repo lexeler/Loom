@@ -340,10 +340,6 @@ final class RuntimeParserTests: XCTestCase {
 
     func testStepsOfTheLastFigureOfADrawingCount() {
         let attributes = (0..<200).map { "a\($0)=''" }.joined(separator: " ")
-        var builder = SVGBuilder(limits: .of(.app))
-        XCTAssertNoThrow(try builder.checkSteps())
-        builder.steps = CompileWork.limit + 1
-        XCTAssertThrowsError(try builder.checkSteps())
         XCTAssertNoThrow(try LoomSVG.compile("<svg viewBox='0 0 9 9'><g \(attributes)/></svg>"))
     }
 

@@ -4,7 +4,7 @@ use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, charts, find, free,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    pixels, radial, read, regex, spelling, text_tools, wire_bytes,
+    pixels, radial, read, regex, spelling, svg, text_tools, wire_bytes,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -2378,4 +2378,18 @@ extern "C" fn loom_picture_layer_group(id: u64, operation: u32, opacity: f32) ->
 #[unsafe(no_mangle)]
 extern "C" fn loom_picture_layer_bitmap(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::picture_layer::bitmap(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_svg_compile(
+    source: *const u8,
+    length: usize,
+    limits: *const u64,
+    count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(source, length, |source| {
+            lend(limits, count, |limits| svg::compile(source, limits))
+        })
+    })
 }
