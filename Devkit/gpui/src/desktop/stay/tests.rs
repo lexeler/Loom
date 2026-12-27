@@ -10,6 +10,7 @@ impl Drop for Kept {
         WANTED.set(false);
         QUITS.set(false);
         HIDES.set(false);
+        HELD.set(false);
         ASKED.set(false);
         WAITS.set(None);
         STARTS_HIDDEN.set(false);
@@ -169,6 +170,44 @@ fn another_window_closes_and_the_main_one_stays_hidden() {
         assert!(closes(cx, other));
         assert!(is_hidden());
     });
+}
+
+#[test]
+fn without_an_icon_the_main_window_hides_while_another_window_is_open_and_the_program_ends_with_that_window() {
+    for (floats, icon_comes, icon_goes) in [(true, false, false), (false, false, false), (false, true, false), (false, true, true)] {
+        open(|cx, main| {
+            let id = if floats { 2 } else { 1 };
+            icon_shown(false);
+            if floats {
+                place::loom_host_float_window(id);
+            }
+            loom_host_open_window(id, c"Other".into(), 200., 100.);
+            cx.update(window::open_asked);
+            cx.run_until_parked();
+            let other = panes::handle(id).unwrap();
+            assert_eq!(closes(cx, main), floats);
+            if floats {
+                return assert!(!is_hidden());
+            }
+            for icon in [false, icon_comes, icon_comes && !icon_goes] {
+                icon_shown(icon);
+                ask(cx, other);
+            }
+            cx.executor().advance_clock(PATIENCE);
+            cx.run_until_parked();
+            assert_eq!(is_hidden(), !icon_goes);
+            window::loom_host_activate_main();
+            ask(cx, other);
+            assert!(!is_hidden());
+            assert!(!closes(cx, main));
+            assert!(closes(cx, other));
+            cx.update_window(other, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            cx.update(settle);
+            assert_eq!((is_hidden(), QUITS.get()), (true, !icon_comes || icon_goes));
+            ask(cx, main);
+        });
+    }
 }
 
 #[test]
