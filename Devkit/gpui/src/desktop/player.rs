@@ -25,6 +25,7 @@ const PREVIOUS: u32 = 5;
 const SEEK: u32 = 6;
 const SET_POSITION: u32 = 7;
 const LOST: u32 = 8;
+const RAISE: u32 = 9;
 
 type Event = extern "C" fn(u32, i64, char_p::Raw);
 type Position = extern "C" fn() -> i64;
@@ -86,6 +87,7 @@ struct Player {
 }
 
 static PLAYER_STATE: Mutex<Option<Player>> = Mutex::new(None);
+static ENTRY: Mutex<String> = Mutex::new(String::new());
 
 fn lock() -> MutexGuard<'static, Option<Player>> {
     PLAYER_STATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -212,7 +214,10 @@ impl Content {
     }
 }
 
-struct App;
+struct App {
+    entry: String,
+    event: Event,
+}
 
 #[interface(name = "org.mpris.MediaPlayer2")]
 impl App {
@@ -223,7 +228,7 @@ impl App {
 
     #[zbus(property)]
     fn can_raise(&self) -> bool {
-        false
+        true
     }
 
     #[zbus(property)]
@@ -237,6 +242,11 @@ impl App {
     }
 
     #[zbus(property)]
+    fn desktop_entry(&self) -> &str {
+        &self.entry
+    }
+
+    #[zbus(property)]
     fn supported_uri_schemes(&self) -> Vec<String> {
         Vec::new()
     }
@@ -246,7 +256,9 @@ impl App {
         Vec::new()
     }
 
-    fn raise(&self) {}
+    fn raise(&self) {
+        emit(self.event, RAISE, 0, "");
+    }
 
     fn quit(&self) {}
 }
@@ -392,7 +404,8 @@ fn connect(connection: Connection, position: Position, event: Event) -> zbus::Re
 }
 
 fn export(connection: &Connection, controls: Controls) -> zbus::Result<()> {
-    connection.object_server().at(PATH, App)?;
+    let entry = ENTRY.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    connection.object_server().at(PATH, App { entry, event: controls.event })?;
     connection.object_server().at(PATH, controls)?;
     Ok(())
 }
@@ -401,6 +414,10 @@ fn withdraw(connection: &Connection) -> zbus::Result<()> {
     connection.object_server().remove::<Controls, _>(PATH)?;
     connection.object_server().remove::<App, _>(PATH)?;
     Ok(())
+}
+
+pub fn identify(id: &str) {
+    *ENTRY.lock().unwrap_or_else(PoisonError::into_inner) = id.to_owned();
 }
 
 fn name() -> String {
@@ -483,11 +500,18 @@ pub fn loom_player_withdraw() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     static EVENTS: Mutex<Vec<(u32, i64)>> = Mutex::new(Vec::new());
+    static RAISED: AtomicU32 = AtomicU32::new(0);
 
     extern "C" fn record(kind: u32, value: i64, _track: char_p::Raw) {
         EVENTS.lock().unwrap().push((kind, value));
+    }
+
+    extern "C" fn raised(kind: u32, _value: i64, _track: char_p::Raw) {
+        assert_eq!(kind, RAISE);
+        RAISED.fetch_add(1, Ordering::SeqCst);
     }
 
     extern "C" fn position() -> i64 {
@@ -567,6 +591,20 @@ mod tests {
         controls.set_position(ObjectPath::try_from("/a").unwrap(), 7);
         assert!(controls.open_uri("file:///a").is_err());
         assert_eq!(*EVENTS.lock().unwrap(), [(PLAY_PAUSE, 0), (SEEK, -5), (SET_POSITION, 7)]);
+    }
+
+    #[test]
+    fn the_player_names_the_app_and_opens_it() {
+        let (_daemon, address) = bus::testing::daemon();
+        let (app, desktop) = (bus::testing::client(&address), bus::testing::client(&address));
+        identify("telegram");
+        export(&app, Controls { event: raised, position }).unwrap();
+        app.request_name(NAME).unwrap();
+        let property = |name| bus::property(&desktop, NAME, PATH, "org.mpris.MediaPlayer2", name).unwrap();
+        assert_eq!(String::try_from(property("DesktopEntry")).unwrap(), "telegram");
+        assert!(bool::try_from(property("CanRaise")).unwrap());
+        desktop.call_method(Some(NAME), PATH, Some("org.mpris.MediaPlayer2"), "Raise", &()).unwrap();
+        assert_eq!(RAISED.load(Ordering::SeqCst), 1);
     }
 
     #[test]
