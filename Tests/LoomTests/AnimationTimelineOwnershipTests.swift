@@ -85,4 +85,20 @@ final class AnimationTimelineOwnershipTests: XCTestCase {
         timeline.advance(to: 2)
         XCTAssertEqual(order, [0, 1, 2])
     }
+
+    func testATimelineMadeOnAnotherThreadRunsWhereItIsFirstUsed() {
+        var made: LoomAnimationTimeline?
+        let ready = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            made = LoomAnimationTimeline()
+            _ = made?.makeLayer()
+            ready.signal()
+        }
+        ready.wait()
+        guard let timeline = made else { return XCTFail("no timeline") }
+        let layer = timeline.makeLayer()
+        timeline.commit(at: 0) { $0.set(layer, .positionX, to: 10, timing: linear) }
+        timeline.advance(to: 0.5)
+        XCTAssertEqual(layer.presentation.positionX, 5)
+    }
 }

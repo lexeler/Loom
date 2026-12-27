@@ -56,7 +56,7 @@ public final class LoomAnimationTimeline {
     }
 
     private let render: ([LoomAnimationUpdate]) -> Void
-    private let handle = loom_clock_timeline_new()
+    private var handle: UInt64 = 0
     private var held: [LoomAnimationLayer?] = []
     private var running = 0
     private var tokens: [UInt64: (layer: LoomAnimationLayer?, done: ((Bool) -> Void)?)] = [:]
@@ -164,6 +164,7 @@ public final class LoomAnimationTimeline {
     }
 
     private func step(_ input: [UInt64], changes: Int) -> (id: UInt64, completions: [(token: UInt64, finished: Bool)]) {
+        if handle == 0 { handle = loom_clock_timeline_new() }
         if !released.isEmpty { giveBackDroppedPlaces() }
         let capacity = 5 + 4 * running + 6 * changes
         if reply.count < capacity { reply = [UInt64](repeating: 0, count: capacity) }
