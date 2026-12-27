@@ -2179,6 +2179,10 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func takesText(_ kind: UInt32, session asked: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) -> Bool {
+        if kind == 0 || kind == Screen.repeatedText, range == nil, !inputMethodComposes, let view = window.focusedTextInput, view !== editedView {
+            followText()
+            if publishText(on: screen) { return takesText(kind, session: session, text: text) }
+        }
         if isOffered(asked) {
             guard !text.isEmpty, [0, 1, Screen.repeatedText].contains(kind) else { return true }
             takeOffer()
@@ -2191,9 +2195,8 @@ public final class DesktopStage: LoomWindowSystem {
             let name = text.lowercased()
             if !holdsText, takesKey(name, modifiers: (name == text ? 0 : 1) | (kind == 0 ? 0 : 32)) { return true }
             if let editing { return edit(editing.input, kind, range: nil, text: text, selected: nil) }
-            guard let typing else { return false }
-            typing.pane.edit(.insert(text))
-            return true
+            typing?.pane.edit(.insert(text))
+            return typing != nil
         }
         guard asked != 0, asked == session, let (pane, shown) = typing else { return false }
         switch kind {
