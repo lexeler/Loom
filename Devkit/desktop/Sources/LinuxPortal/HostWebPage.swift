@@ -54,7 +54,6 @@ private final class HostWebHistoryItem: PlatformWebHistoryItem {
 }
 
 public final class HostWebPage: LinuxWebPage {
-    private static let step = 40.0
     private static let steps: [String: LinuxWebStage] = ["started": .started, "redirected": .redirected, "committed": .committed, "finished": .finished]
 
     public private(set) var picture: UInt32?
@@ -171,7 +170,7 @@ public final class HostWebPage: LinuxWebPage {
 
     public func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool {
         guard scrolls || dx != 0 else { return false }
-        return send("wheel", ["x": Double(point.x) * scale, "y": Double(point.y) * scale, "dx": -dx * scale / Self.step, "dy": -dy * scale / Self.step, "modifiers": Int(modifiers & 15)])
+        return send("wheel", ["x": Double(point.x) * scale, "y": Double(point.y) * scale, "dx": -dx * scale, "dy": -dy * scale, "modifiers": Int(modifiers & 15)])
     }
 
     public func focus(step: Int32 = 0) {

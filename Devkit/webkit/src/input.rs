@@ -69,6 +69,10 @@ pub fn pointer(view: &WebView, value: &Value) {
     }
 }
 
+fn ticks(way: f64, side: i32) -> f64 {
+    way / f64::from(side).powf(2.0 / 3.0).floor().max(1.0)
+}
+
 pub fn wheel(view: &WebView, value: &Value) {
     let Some(window) = WidgetExt::window(view) else { return };
     let Ok(mut event) = Event::new(EventType::Scroll).downcast::<gdk::EventScroll>() else { return };
@@ -76,7 +80,7 @@ pub fn wheel(view: &WebView, value: &Value) {
     raw.window = window.to_glib_full();
     raw.direction = gdk::ScrollDirection::Smooth.into_glib();
     (raw.x, raw.y, raw.x_root, raw.y_root) = (number(value, "x"), number(value, "y"), number(value, "x"), number(value, "y"));
-    (raw.delta_x, raw.delta_y, raw.time, raw.state) = (number(value, "dx"), number(value, "dy"), now(), held(value).into_glib());
+    (raw.delta_x, raw.delta_y, raw.time, raw.state) = (ticks(number(value, "dx"), view.allocated_width()), ticks(number(value, "dy"), view.allocated_height()), now(), held(value).into_glib());
     send(view, (*event).clone(), false);
 }
 

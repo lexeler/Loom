@@ -220,9 +220,13 @@ fn a_page_is_drawn_and_takes_clicks_the_wheel_and_text() {
     engine.wait(|event| event["body"]["typed"] == "hж!");
     engine.send(json!({"do": "key", "key": "backspace", "down": true}));
     engine.wait(|event| event["body"]["typed"] == "hж");
-    engine.send(json!({"do": "wheel", "x": 180, "y": 80, "dx": 0, "dy": 2}));
-    let moved = engine.call("while (!window.scrollY) await new Promise(requestAnimationFrame); return true", json!({}), false);
-    assert_eq!(moved["value"], true);
+    for (height, scale) in [(160, 1), (800, 1), (900, 2)] {
+        engine.send(json!({"do": "size", "width": 200 * scale, "height": height, "scale": scale}));
+        engine.call("scrollTo(0, 0); while (innerHeight !== size || scrollY) await new Promise(requestAnimationFrame)", json!({"size": height / scale}), false);
+        engine.send(json!({"do": "wheel", "x": 180, "y": 80, "dx": 0, "dy": 120 * scale}));
+        let moved = engine.call("let last = -1, still = 0; while (!scrollY || still < 10) { await new Promise(requestAnimationFrame); still = last === scrollY ? still + 1 : 0; last = scrollY } return Math.round(last)", json!({}), false);
+        assert_eq!(moved["value"], 120, "{height}");
+    }
 }
 
 #[test]
