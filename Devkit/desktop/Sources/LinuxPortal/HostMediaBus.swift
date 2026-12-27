@@ -114,6 +114,7 @@ public final class HostMediaBus: MprisBus {
     }
 
     func receive(_ kind: UInt32, value: Int64, track: String) {
+        guard kind != 9 else { return HostMainQueue.async { Platform.current.application.activate(ignoringOtherApps: true) } }
         let event: MprisEvent = switch kind {
         case 0: .play
         case 1: .pause
@@ -127,9 +128,7 @@ public final class HostMediaBus: MprisBus {
         }
         if event == .busLost {
             Self.calls.async {
-                Self.lock.withLock {
-                    if Self.connected === self { Self.connected = nil }
-                }
+                Self.lock.withLock { if Self.connected === self { Self.connected = nil } }
                 self.withdrawOnQueue()
             }
         }

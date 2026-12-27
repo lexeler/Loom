@@ -936,7 +936,7 @@ python3 -B Tests/search/check.py swift test --filter SearchTests
 
 ## Linux media controls
 
-LoomDesktop also shows the current track to the desktop and receives media keys over MPRIS. The Rust host owns the bus name `org.mpris.MediaPlayer2.telegram.instance<pid>` while something is playing or paused, and `MprisMediaControls` decides which commands reach the player.
+LoomDesktop also shows the current track to the desktop and receives media keys over MPRIS. The Rust host owns the bus name `org.mpris.MediaPlayer2.telegram.instance<pid>` while something is playing or paused, and `MprisMediaControls` decides which commands reach the player. `DesktopEntry` names the desktop file of the app, so the media card has its name and icon, and `Raise` opens its window.
 
 While something plays, the host also asks the Inhibit portal to keep the computer from going to sleep by itself. The screen may still turn off.
 

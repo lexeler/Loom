@@ -1374,6 +1374,8 @@ fn attend() {
 
 #[ffi_export]
 pub fn loom_host_identify(id: char_p::Ref<'_>) {
+    #[cfg(target_os = "linux")]
+    super::player::identify(id.to_str());
     IDENTITY.set(Some(id.to_str().to_owned()));
 }
 
