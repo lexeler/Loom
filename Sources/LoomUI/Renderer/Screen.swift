@@ -1520,6 +1520,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         for child in nested.values where child.cancelTextDrag() { cancelled = true }
         guard let drag = painter.textDrag else { return cancelled }
         painter.textDrag = nil
+        #if LOOM_PORTABLE
+        _ = routeTextDrag(at: nil)
+        #endif
         drag.end()
         guard drag.isActive else { return cancelled }
         loom_host_redraw()
@@ -1535,15 +1538,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    func aimFieldDrop(at p: CGPoint, keeping old: Field?, scrolls: Bool, rescan: @escaping () -> Void) -> (target: (field: Field, spot: FieldSpot), cancelScroll: () -> Void)? {
-        guard let (e, local) = fieldDrop(at: p) else { return nil }
+    func aimFieldDrop(_ hit: (Element, CGPoint), keeping old: Field?, scrolls: Bool, rescan: @escaping () -> Void) -> (target: (field: Field, spot: FieldSpot), cancelScroll: () -> Void) {
+        let (e, local) = hit
         let focused = painter.field.flatMap { $0.element === e ? $0 : nil }
         let kept = old.flatMap { $0.element === e && $0.edit.text == painter.texts.text(e) ? $0 : nil }
         let field = focused ?? kept ?? Field(e, texts: painter.texts, session: 0, since: clock.now)
         let shown = focused == nil && e.kind == .searchField ? nil : field
         let layout = FieldLayout(e, type, field: shown, texts: painter.texts)
-        let cancel = scrolls && shown != nil && scroll(field, e, layout, by: TextDrag.pull(local, in: layout.area)) ? clock.schedule(0.05, rescan) : {}
-        return ((field, FieldLayout(e, type, field: shown, texts: painter.texts).spot(local)), cancel)
+        guard scrolls, shown != nil, scroll(field, e, layout, by: TextDrag.pull(local, in: layout.area)) else {
+            return ((field, layout.spot(local)), {})
+        }
+        let moved = FieldLayout(e, type, field: shown, texts: painter.texts)
+        return ((field, moved.spot(local)), clock.schedule(0.05, rescan))
     }
 
     func dropText(_ raw: String, into target: (field: Field, spot: FieldSpot), moving: Range<Int>? = nil) -> Bool {
@@ -1565,11 +1571,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func aim(_ drag: TextDrag, at p: CGPoint, modifiers: UInt32, scrolls: Bool = true) {
         let old = drag.target?.field
         drag.leave(at: p, modifiers: Self.flags(modifiers))
-        guard let found = aimFieldDrop(at: p, keeping: old, scrolls: scrolls, rescan: { [weak self, weak drag] in
+        #if LOOM_PORTABLE
+        if let accepted = routeTextDrag(at: p) {
+            drag.takesHostedTarget = accepted
+            return
+        }
+        #endif
+        guard let hit = fieldDrop(at: p) else { return }
+        let found = aimFieldDrop(hit, keeping: old, scrolls: scrolls) { [weak self, weak drag] in
             guard let self, let drag, self.painter.textDrag === drag else { return }
             self.aim(drag, at: p, modifiers: modifiers)
             loom_host_redraw()
-        }) else { return }
+        }
         drag.cancelScroll = found.cancelScroll
         drag.aim(at: found.target.spot, in: found.target.field)
     }
@@ -1577,8 +1590,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func drop(_ drag: TextDrag, at p: CGPoint, modifiers: UInt32) {
         aim(drag, at: p, modifiers: modifiers, scrolls: false)
         cancelTextDrag()
-        guard let target = drag.target, drag.isCurrent(with: painter.field) else { return }
-        _ = dropText(drag.text, into: target, moving: drag.moved(in: target.field))
+        guard drag.isCurrent(with: painter.field) else { return }
+        #if LOOM_PORTABLE
+        if drag.takesHostedTarget {
+            _ = routeTextDrag(at: p, text: drag.text)
+            return
+        }
+        #endif
+        if let target = drag.target { _ = dropText(drag.text, into: target, moving: drag.moved(in: target.field)) }
     }
 
     private func click(_ drag: TextDrag) {

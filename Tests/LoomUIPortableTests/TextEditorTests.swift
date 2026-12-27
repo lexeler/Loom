@@ -10,26 +10,20 @@ final class TextEditorTests: XCTestCase {
         editor.send("moveLeft:")
         editor.type("x")
         XCTAssertEqual(editor.string, "abxc")
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "abc")
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "")
+        editor.send("undo:", expecting: .string("abc"))
+        editor.send("undo:", expecting: .string(""))
         XCTAssertFalse(editor.send("undo:"))
-        editor.send("redo:", "redo:")
-        XCTAssertEqual(editor.string, "abxc")
+        editor.send("redo:", "redo:", expecting: .string("abxc"))
         XCTAssertFalse(editor.send("redo:"))
     }
 
     func testDeletionsJoinAndAnEditAfterUndoDropsTheRedoSteps() {
         let editor = GridEditor("one two")
-        editor.send("deleteBackward:", "deleteBackward:", "deleteBackward:")
-        XCTAssertEqual(editor.string, "one ")
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "one two")
+        editor.send("deleteBackward:", "deleteBackward:", "deleteBackward:", expecting: .string("one "))
+        editor.send("undo:", expecting: .string("one two"))
         editor.type("!")
         XCTAssertEqual(editor.allowsAction("redo:"), false)
-        editor.send("deleteWordBackward:", "deleteWordBackward:")
-        XCTAssertEqual(editor.string, "")
+        editor.send("deleteWordBackward:", "deleteWordBackward:", expecting: .string(""))
     }
 
     func testBackspaceErasesOneSignOfASyllableAndDeleteAllOfThem() {
@@ -60,117 +54,86 @@ final class TextEditorTests: XCTestCase {
         editor.onHistoryApplied = { applied += 1 }
         XCTAssertFalse(editor.send("undo:"))
         allows = true
-        XCTAssertTrue(editor.send("undo:"))
-        XCTAssertEqual(editor.string, "")
+        XCTAssertTrue(editor.send("undo:", expecting: .string("")))
         XCTAssertEqual(applied, 1)
     }
 
     func testMovementFollowsCharactersWordsAndParagraphs() {
         let editor = GridEditor("ab \u{1F44D}\u{1F3FD} cd\nef", columns: 20)
         editor.select(NSRange(0))
-        editor.send("moveRight:", "moveRight:", "moveRight:", "moveRight:")
-        XCTAssertEqual(editor.selection, NSRange(7))
-        editor.send("moveWordRightAndModifySelection:")
-        XCTAssertEqual(editor.selection, NSRange(7, 3))
-        editor.send("moveLeft:")
-        XCTAssertEqual(editor.selection, NSRange(7))
-        editor.send("moveToEndOfParagraph:")
-        XCTAssertEqual(editor.selection, NSRange(10))
-        editor.send("moveParagraphForwardAndModifySelection:")
-        XCTAssertEqual(editor.selection, NSRange(10, 3))
-        editor.send("moveToBeginningOfDocumentAndModifySelection:")
-        XCTAssertEqual(editor.selection, NSRange(0, 10))
+        editor.send("moveRight:", "moveRight:", "moveRight:", "moveRight:", expecting: .selection(NSRange(7)))
+        editor.send("moveWordRightAndModifySelection:", expecting: .selection(NSRange(7, 3)))
+        editor.send("moveLeft:", expecting: .selection(NSRange(7)))
+        editor.send("moveToEndOfParagraph:", expecting: .selection(NSRange(10)))
+        editor.send("moveParagraphForwardAndModifySelection:", expecting: .selection(NSRange(10, 3)))
+        editor.send("moveToBeginningOfDocumentAndModifySelection:", expecting: .selection(NSRange(0, 10)))
     }
 
     func testVerticalMovementKeepsTheColumn() {
         let editor = GridEditor("abcdef\nab\nabcdef")
         editor.select(NSRange(4))
-        editor.send("moveDown:")
-        XCTAssertEqual(editor.selection, NSRange(9))
-        editor.send("moveDown:")
-        XCTAssertEqual(editor.selection, NSRange(14))
-        editor.send("moveUp:", "moveUp:")
-        XCTAssertEqual(editor.selection, NSRange(4))
-        editor.send("moveUp:")
-        XCTAssertEqual(editor.selection, NSRange(0))
+        editor.send("moveDown:", expecting: .selection(NSRange(9)))
+        editor.send("moveDown:", expecting: .selection(NSRange(14)))
+        editor.send("moveUp:", "moveUp:", expecting: .selection(NSRange(4)))
+        editor.send("moveUp:", expecting: .selection(NSRange(0)))
     }
 
     func testPageMovementKeepsOneLineInViewAndRemembersTheColumnPastAShortLine() {
         let editor = GridEditor("abcd\n1234\nx\n1234\nabcd\n1234")
         editor.size.height = 65
         editor.select(NSRange(3))
-        editor.send("pageDown:")
-        XCTAssertEqual(editor.selection, NSRange(11))
-        editor.send("pageDown:")
-        XCTAssertEqual(editor.selection, NSRange(20))
-        editor.send("pageUpAndModifySelection:")
-        XCTAssertEqual(editor.selection, NSRange(11, 9))
-        editor.send("pageUpAndModifySelection:")
-        XCTAssertEqual(editor.selection, NSRange(3, 17))
-        editor.send("pageDownAndModifySelection:", "pageDownAndModifySelection:")
-        XCTAssertEqual(editor.selection, NSRange(20))
-        editor.send("moveToEndOfDocument:")
-        XCTAssertEqual(editor.selection, NSRange(26))
-        editor.send("moveToBeginningOfDocument:")
-        XCTAssertEqual(editor.selection, NSRange(0))
+        editor.send("pageDown:", expecting: .selection(NSRange(11)))
+        editor.send("pageDown:", expecting: .selection(NSRange(20)))
+        editor.send("pageUpAndModifySelection:", expecting: .selection(NSRange(11, 9)))
+        editor.send("pageUpAndModifySelection:", expecting: .selection(NSRange(3, 17)))
+        editor.send("pageDownAndModifySelection:", "pageDownAndModifySelection:", expecting: .selection(NSRange(20)))
+        editor.send("moveToEndOfDocument:", expecting: .selection(NSRange(26)))
+        editor.send("moveToBeginningOfDocument:", expecting: .selection(NSRange(0)))
     }
 
     func testPagingWithoutShiftStartsAtTheNearEdgeOfASelection() {
         let editor = GridEditor(String(repeating: "abc\n", count: 12))
         editor.select(NSRange(21))
-        editor.send("pageDownAndModifySelection:", "pageUp:")
-        XCTAssertEqual(editor.selection, NSRange(5))
+        editor.send("pageDownAndModifySelection:", "pageUp:", expecting: .selection(NSRange(5)))
         editor.select(NSRange(21))
-        editor.send("pageUpAndModifySelection:", "pageDown:")
-        XCTAssertEqual(editor.selection, NSRange(37))
+        editor.send("pageUpAndModifySelection:", "pageDown:", expecting: .selection(NSRange(37)))
     }
 
     func testPageMovementCountsWrappedLinesAndCanReachATrailingEmptyLine() {
         let editor = GridEditor("abcdefghijklmnopqr\n", columns: 3)
         editor.size.height = 80
         editor.select(NSRange(2))
-        editor.send("pageDown:")
-        XCTAssertEqual(editor.selection, NSRange(11))
-        editor.send("pageDown:")
-        XCTAssertEqual(editor.selection, NSRange(19))
-        editor.send("pageUp:")
-        XCTAssertEqual(editor.selection, NSRange(11))
+        editor.send("pageDown:", expecting: .selection(NSRange(11)))
+        editor.send("pageDown:", expecting: .selection(NSRange(19)))
+        editor.send("pageUp:", expecting: .selection(NSRange(11)))
         editor.size.height = 9
-        editor.send("pageUp:")
-        XCTAssertEqual(editor.selection, NSRange(8))
+        editor.send("pageUp:", expecting: .selection(NSRange(8)))
         editor.size.height = 200
-        editor.send("pageUp:")
-        XCTAssertEqual(editor.selection, NSRange(2))
-        editor.send("pageUp:")
-        XCTAssertEqual(editor.selection, NSRange(0))
+        editor.send("pageUp:", expecting: .selection(NSRange(2)))
+        editor.send("pageUp:", expecting: .selection(NSRange(0)))
     }
 
     func testPageSelectionReturnsToTheSameSideOfAWrap() {
         let editor = GridEditor("abcdefghijklmnopqrst", columns: 4)
         editor.size.height = 60
         editor.select(NSRange(1))
-        editor.send("moveToEndOfLine:", "pageDownAndModifySelection:")
-        XCTAssertEqual(editor.selection, NSRange(4, 8))
+        editor.send("moveToEndOfLine:", "pageDownAndModifySelection:", expecting: .selection(NSRange(4, 8)))
         XCTAssertEqual(editor.caretRect(at: 12).minY, 40)
-        editor.send("pageUpAndModifySelection:")
-        XCTAssertEqual(editor.selection, NSRange(4))
+        editor.send("pageUpAndModifySelection:", expecting: .selection(NSRange(4)))
         XCTAssertTrue(editor.caretIsUpstream)
     }
 
     func testTheEndOfAWrappedLineIsUpstream() {
         let editor = GridEditor("abcdefgh", columns: 4)
         editor.select(NSRange(1))
-        editor.send("moveToEndOfLine:")
-        XCTAssertEqual(editor.selection, NSRange(4))
+        editor.send("moveToEndOfLine:", expecting: .selection(NSRange(4)))
         XCTAssertTrue(editor.caretIsUpstream)
         XCTAssertEqual(editor.caretRect(at: 4), CGRect(x: 39, y: 0, width: 1, height: 20))
-        editor.send("moveToBeginningOfLine:")
-        XCTAssertEqual(editor.selection, NSRange(0))
+        editor.send("moveToBeginningOfLine:", expecting: .selection(NSRange(0)))
         editor.select(NSRange(4))
         XCTAssertEqual(editor.caretRect(at: 4), CGRect(x: 0, y: 20, width: 1, height: 20))
         editor.pointer(.primaryDown, 200, 10)
-        editor.pointer(.primaryUp, 200, 10)
-        XCTAssertEqual(editor.selection, NSRange(4))
+        editor.pointer(.primaryUp, 200, 10, expecting: .selection(NSRange(4)))
         XCTAssertTrue(editor.caretIsUpstream)
     }
 
@@ -178,17 +141,12 @@ final class TextEditorTests: XCTestCase {
         let editor = GridEditor("one two\nsix", columns: 20)
         editor.pointer(.primaryDown, 11, 5)
         editor.pointer(.primaryDragged, 59, 5)
-        editor.pointer(.primaryUp, 59, 5)
-        XCTAssertEqual(editor.selection, NSRange(1, 5))
-        editor.pointer(.primaryDown, 5, 25, modifiers: .shift)
-        XCTAssertEqual(editor.selection, NSRange(1, 7))
-        editor.pointer(.primaryDown, 58, 5, clicks: 2)
-        XCTAssertEqual(editor.selection, NSRange(4, 3))
-        editor.pointer(.primaryDragged, 11, 5, clicks: 2)
-        XCTAssertEqual(editor.selection, NSRange(0, 7))
+        editor.pointer(.primaryUp, 59, 5, expecting: .selection(NSRange(1, 5)))
+        editor.pointer(.primaryDown, 5, 25, modifiers: .shift, expecting: .selection(NSRange(1, 7)))
+        editor.pointer(.primaryDown, 58, 5, clicks: 2, expecting: .selection(NSRange(4, 3)))
+        editor.pointer(.primaryDragged, 11, 5, clicks: 2, expecting: .selection(NSRange(0, 7)))
         editor.pointer(.primaryUp, 11, 5)
-        editor.pointer(.primaryDown, 11, 5, clicks: 3)
-        XCTAssertEqual(editor.selection, NSRange(0, 8))
+        editor.pointer(.primaryDown, 11, 5, clicks: 3, expecting: .selection(NSRange(0, 8)))
     }
 
     func testAPressInTheSelectionDragsItAfterThreePoints() {
@@ -204,8 +162,7 @@ final class TextEditorTests: XCTestCase {
         XCTAssertTrue(editor.drop(.move, at: CGPoint(x: 1, y: 10), fromSelf: true))
         XCTAssertEqual(editor.string, "two one three")
         XCTAssertEqual(editor.selection, NSRange(0, 4))
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "one two three")
+        editor.send("undo:", expecting: .string("one two three"))
     }
 
     func testAReplacedSelectionCannotBeDroppedButAnOutsideCopyStillWorks() {
@@ -227,10 +184,8 @@ final class TextEditorTests: XCTestCase {
     func testAReleasedPressInTheSelectionPlacesTheCaret() {
         let editor = GridEditor("one two", columns: 20)
         editor.select(NSRange(0, 7))
-        editor.pointer(.primaryDown, 31, 10)
-        XCTAssertEqual(editor.selection, NSRange(0, 7))
-        editor.pointer(.primaryUp, 31, 10)
-        XCTAssertEqual(editor.selection, NSRange(3))
+        editor.pointer(.primaryDown, 31, 10, expecting: .selection(NSRange(0, 7)))
+        editor.pointer(.primaryUp, 31, 10, expecting: .selection(NSRange(3)))
     }
 
     func testACompositionIsUnderlinedAndCommitsAsOneStep() {
@@ -246,11 +201,9 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "ab\u{4EEE}\u{540D}")
         XCTAssertEqual(editor.markedRange, .none)
         XCTAssertTrue(editor.grid.underlines.isEmpty)
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "ab")
+        editor.send("undo:", expecting: .string("ab"))
         XCTAssertEqual(editor.selection, NSRange(2))
-        editor.send("redo:")
-        XCTAssertEqual(editor.string, "ab\u{4EEE}\u{540D}")
+        editor.send("redo:", expecting: .string("ab\u{4EEE}\u{540D}"))
     }
 
     func testAnEmptyMarkCancelsAndARefusedCommitRestoresTheText() {
@@ -276,8 +229,7 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.markedRange, NSRange(9, 2))
         editor.unmark()
         XCTAssertEqual(editor.string, "the draftab")
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "the draft")
+        editor.send("undo:", expecting: .string("the draft"))
         XCTAssertFalse(editor.send("undo:"))
         editor.mark("ab", selecting: NSRange(2), replacing: .none)
         editor.grid.replace(NSRange(0, 11), with: NSAttributedString(string: "new"))
@@ -344,14 +296,11 @@ final class TextEditorTests: XCTestCase {
     func testReplacingDashesInTheTextIsOneStep() {
         let editor = GridEditor("a--b--c")
         editor.dashes = [NSRange(1, 2), NSRange(4, 2)]
-        editor.send("replaceDashesInSelection:")
-        XCTAssertEqual(editor.string, "a\u{2014}b\u{2014}c")
+        editor.send("replaceDashesInSelection:", expecting: .string("a\u{2014}b\u{2014}c"))
         XCTAssertEqual(editor.selection, NSRange(5))
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "a--b--c")
+        editor.send("undo:", expecting: .string("a--b--c"))
         editor.select(NSRange(0, 1))
-        editor.send("uppercaseWord:")
-        XCTAssertEqual(editor.string, "A--b--c")
+        editor.send("uppercaseWord:", expecting: .string("A--b--c"))
     }
 
     func testCopyingPutsTheTextOfAttachmentsOnTheClipboard() {
@@ -367,8 +316,7 @@ final class TextEditorTests: XCTestCase {
         editor.send("selectAll:", "cut:")
         XCTAssertEqual(editor.clipboard?.string, "a(face)b")
         XCTAssertEqual(editor.string, "")
-        editor.send("paste:")
-        XCTAssertEqual(editor.string, "a(face)b")
+        editor.send("paste:", expecting: .string("a(face)b"))
         editor.isEditable = false
         XCTAssertEqual(editor.allowsAction("paste:"), false)
         XCTAssertFalse(editor.send("paste:"))

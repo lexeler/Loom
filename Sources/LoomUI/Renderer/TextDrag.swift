@@ -16,6 +16,7 @@ final class TextDrag {
     private(set) var pointer: CGPoint
     private var offer = LoomTextDropOffer()
     private var isOverItself = false
+    var takesHostedTarget = false
     private(set) var target: (field: Field, spot: FieldSpot)?
     var cancelScroll: () -> Void = {}
 
@@ -27,12 +28,13 @@ final class TextDrag {
     }
 
     var cursor: UInt32 {
+        if takesHostedTarget { return UInt32(LOOM_CURSOR_DRAG_COPY) }
         guard let target else { return UInt32(isOverItself ? LOOM_CURSOR_ARROW : LOOM_CURSOR_NOT_ALLOWED) }
         return UInt32(moved(in: target.field) == nil ? LOOM_CURSOR_DRAG_COPY : LOOM_CURSOR_ARROW)
     }
 
     func isCurrent(with focused: Field?) -> Bool {
-        source === focused && source.edit == edit
+        source === focused && source.edit == edit && source.ownsInput && source.element.map(Field.secret) == false
     }
 
     func lift(at p: CGPoint) -> Bool {
@@ -50,6 +52,7 @@ final class TextDrag {
 
     func leave(at p: CGPoint, modifiers: LoomModifierFlags) {
         cancelScroll()
+        takesHostedTarget = false
         (pointer, offer, isOverItself, target) = (p, LoomTextDropOffer(local: modifiers), false, nil)
     }
 

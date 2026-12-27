@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class TextQueriesTests: ScreenTestCase {
+final class TextQueriesTests: DesktopTextTestCase {
     private struct Grid: TextLines {
         var ranges: [Range<Int>]
         var trailing = 0
@@ -76,8 +76,7 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testAPrefixOrMiddleCutKeepsTheSuffixAndItsOriginalIndices() throws {
-        prepareDesktopText()
-        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)))
+        let queries = TextQueries(try typesetter())
         let source = "a🙂bcdefghijklmnopqrstuvxyz"
         for mode in ["start", "middle"] {
             let list = queries.clusters([.string(source), ["size": 16, "truncation": .string(mode)], 91, 1])
@@ -91,8 +90,7 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testAColorEmojiNamesItsFontAndLettersKeepTheirs() throws {
-        prepareDesktopText()
-        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)))
+        let queries = TextQueries(try typesetter())
         let list = queries.clusters(["a🐱🐶b", 50]), fonts = column(list, "font").compactMap(\.asString)
         XCTAssertEqual(column(list, "text"), ["a", "🐱", "🐶", "b"])
         XCTAssertEqual(fonts.map { $0.contains("ColorEmoji") }, [false, true, true, false])
@@ -128,8 +126,7 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testTheEllipsisOnAHebrewLineComesFirstVisually() throws {
-        prepareDesktopText()
-        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)))
+        let queries = TextQueries(try typesetter())
         let clusters = queries.clusters(["שלום לכולם וברוכים הבאים", 16, 74, 1])
         let xs = column(clusters, "x").compactMap(\.asDouble)
         XCTAssertGreaterThan(xs.count, 1)
@@ -139,8 +136,7 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testTheScaledMaskIgnoresKerning() throws {
-        prepareDesktopText()
-        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)))
+        let queries = TextQueries(try typesetter())
         let font: Value = ["size": 16, "kern": 3]
         XCTAssertNotEqual(queries.ink(["abc", font]), queries.ink(["abc", 16]))
         XCTAssertEqual(queries.ink(["abc", font, 2]), queries.ink(["abc", 16, 2]))
@@ -157,8 +153,7 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testAFrameHasTheDirectionOfItsFirstRunAndTheLastAllowedLineOfAnyRun() throws {
-        prepareDesktopText()
-        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)))
+        let queries = TextQueries(try typesetter())
         func directions(_ text: String, _ limit: Value = .null, width: Value = 400) -> [Value] { column(queries.frames([.string(text), 13, width, limit]), "rtl") }
         let mixed = "Hello \u{0645}\u{0631}\u{062D}\u{0628}\u{0627}", arabic = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}"
         XCTAssertEqual(directions(mixed), [false])
@@ -186,16 +181,14 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testLinesKeepHardBreaksWithAMiddleTruncationFont() throws {
-        prepareDesktopText()
-        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
+        let type = try typesetter()
         let lines = TextQueries(type).lines(["first\nsecond", ["size": 13, "truncation": "middle"], 400])
         XCTAssertEqual(column(lines, "text"), ["first\n", "second"])
         XCTAssertEqual(column(lines, "index"), [0, 6])
     }
 
     func testFontAndInkScaleWithTheSize() throws {
-        prepareDesktopText()
-        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)))
+        let queries = TextQueries(try typesetter())
         let font = try XCTUnwrap(queries.font([20]).fields)
         let cap = try XCTUnwrap(font["capHeight"]?.asDouble)
         let x = try XCTUnwrap(font["xHeight"]?.asDouble)
@@ -227,7 +220,6 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testTextSizeKeepsTheFractionalWidthThatTextMeasureRoundsUp() throws {
-        prepareDesktopText()
         let size = CGSize(width: 300, height: 100)
         let screen = try open("""
         import text
@@ -257,7 +249,6 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testTheFirstSpanSetsTheLineHeightOfMeasuredSpans() throws {
-        prepareDesktopText()
         let mixed = "[[\"text\": \"\", \"size\": 40], [\"text\": \"ab \", \"size\": 24, \"weight\": \"medium\"], [\"text\": \"cd\", \"size\": 14]]"
         let document = try LoomCompiler.compile("""
         import text
@@ -307,7 +298,6 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testADocumentWithoutAScreenMeasuresItsTextToo() throws {
-        prepareDesktopText()
         let source = """
         import text
         state size = [0, 0, 0]
@@ -332,7 +322,6 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testATextWithoutAScreenHasTheFontThatItsEnvironmentGivesToAStyle() throws {
-        prepareDesktopText()
         let source = """
         import text
         state answers = []
@@ -364,7 +353,6 @@ final class TextQueriesTests: ScreenTestCase {
     #endif
 
     func testTheDrawingSizeIncludesTrailingSpaces() throws {
-        prepareDesktopText()
         let document = try LoomCompiler.compile("""
         import text
         func edge(value, font) = max(map(text.clusters(value, font), c => c.x + c.width))
@@ -396,7 +384,6 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testOnlyTheFontOfASpanCountsWhenItIsMeasured() throws {
-        prepareDesktopText()
         let kinds = [
             "quote": "\"quote\": [\"id\": \"q\", \"code\": true, \"header\": \"Swift\"]", "code": "\"code\": true", "italic": "\"italic\": true",
             "image": "\"image\": \"star\"", "emoji": "\"emoji\": \"1\"", "background": "\"background\": \"accent\", \"backgroundPadding\": 12",
@@ -432,8 +419,7 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testTheDesignOfAMeasuredSpanIsItsOwn() throws {
-        prepareDesktopText()
-        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)), queries = TextQueries(type)
+        let type = try typesetter(), queries = TextQueries(type)
         for design in ["rounded", "serif", "monospaced"] {
             var spec = FontSpec(size: 17)
             spec.design = FontSpec.designCode(.string(design))
@@ -447,8 +433,7 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testMarkdownOfTheFontLeavesMeasuredSpansAsTheyAre() throws {
-        prepareDesktopText()
-        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))), font: Value = ["size": 13, "markdown": "bold"]
+        let queries = TextQueries(try typesetter()), font: Value = ["size": 13, "markdown": "bold"]
         XCTAssertEqual(queries.laid([["**a** b"], font], width: .null)?.text, "**a** b")
         XCTAssertEqual(queries.laid(["**a** b", font], width: .null)?.text, "a b")
     }
@@ -461,7 +446,6 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testTheResultsMatchTheTextThatIsDrawn() throws {
-        prepareDesktopText()
         let words = "Hello wonderful w\u{f6}rld of letters", spans = "[[\"text\": \"Hello wonder\"], [\"text\": \"ful w\u{f6}rld\", \"size\": 17, \"weight\": \"bold\"], [\"text\": \" of letters\"]]"
         let list: Value = [["text": "Hello wonder"], ["text": "ful w\u{f6}rld", "size": 17, "weight": "bold"], ["text": " of letters"]]
         for (source, shown) in [(Value.string(words), "Text(\"\(words)\")"), (list, "Text(spans: \(spans))")] {
@@ -500,7 +484,6 @@ final class TextQueriesTests: ScreenTestCase {
     }
 
     func testTheLastClusterFitsAnAddressAndItsTrailingSpace() throws {
-        prepareDesktopText()
         let source = """
         import text
         state address = "· EQAB 0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567 89XY "

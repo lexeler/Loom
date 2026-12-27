@@ -7,10 +7,11 @@ import LoomUI
 import XCTest
 
 final class NativeControlStageTests: OpenStageTestCase {
-    private final class Input: LoomNativeTextInput, LoomHostProvider, LoomFocusProvider {
+    final class Input: LoomNativeTextInput, LoomHostProvider, LoomFocusProvider {
         let field = LoomHostView(frame: .zero)
         var nativeHost: LoomHost { field }
-        var focusTarget: LoomFocusTarget? { field }
+        weak var focusTarget: LoomFocusTarget?
+        init() { focusTarget = field }
         var onSubmit: ((String) -> Void)?
         var shakes = 0
         func update(_ element: Element, theme: LoomTheme, animated: Bool) { field.backgroundColor = theme.isDark ? .white : .black }
@@ -29,7 +30,6 @@ final class NativeControlStageTests: OpenStageTestCase {
 
     override func setUp() {
         super.setUp()
-        prepareDesktopText()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
     }
 

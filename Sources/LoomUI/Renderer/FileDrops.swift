@@ -60,9 +60,10 @@ extension Screen {
         return found
     }
 
-    private func acceptsFieldText(at p: CGPoint, contents: LoomDropContents) -> Bool {
-        guard Self.isPlainText(contents), isReached?(p) != false, let (e, _) = fieldDrop(at: p) else { return false }
-        return !LoomDropTargets.accepts(e, kinds: contents.kinds)
+    private func externalField(at p: CGPoint, contents: LoomDropContents) -> (Element, CGPoint)? {
+        guard Self.isPlainText(contents), isReached?(p) != false, let hit = fieldDrop(at: p),
+              !LoomDropTargets.accepts(hit.0, kinds: contents.kinds) else { return nil }
+        return hit
     }
 
     private func takesDrop(_ e: Element) -> Bool {
@@ -74,26 +75,33 @@ extension Screen {
         return (e, local)
     }
 
-    private func aimExternalField(at p: CGPoint?, scrolls: Bool = true) -> Bool {
-        let old = painter.fieldDrop?.field
-        clearExternalFieldDrop()
-        guard let p, let found = aimFieldDrop(at: p, keeping: old, scrolls: scrolls, rescan: { [weak self] in
-            guard let self, self.painter.fieldDrop != nil else { return }
-            _ = self.aimExternalField(at: p)
-            loom_host_redraw()
-        }) else { return false }
-        (painter.fieldDrop, cancelFieldDropScroll) = found
-        return true
-    }
-
-    private func clearExternalFieldDrop() {
+    func clearExternalFieldDrop() {
         cancelFieldDropScroll()
         cancelFieldDropScroll = {}
         painter.fieldDrop = nil
     }
 
+    func shieldsTextDrop(at p: CGPoint) -> Bool {
+        let contents = LoomDropContents(kinds: DropKinds.text)
+        return shieldsDrops(at: p, contents: contents) || raisedShield(at: p, contents: contents) != nil
+    }
+
+    func transferFieldText(at p: CGPoint, contents: LoomDropContents, inserting: Bool) -> Bool {
+        let old = painter.fieldDrop?.field
+        clearExternalFieldDrop()
+        guard let hit = externalField(at: p, contents: contents) else { return false }
+        let found = aimFieldDrop(hit, keeping: old, scrolls: !inserting) { [weak self] in
+            guard let self, self.painter.fieldDrop != nil else { return }
+            _ = self.transferFieldText(at: p, contents: contents, inserting: false)
+            loom_host_redraw()
+        }
+        if inserting { return dropText(contents.text, into: found.target) }
+        (painter.fieldDrop, cancelFieldDropScroll) = found
+        return true
+    }
+
     private func takesDrops(at p: CGPoint, contents: LoomDropContents) -> Bool {
-        acceptsFieldText(at: p, contents: contents) ||
+        externalField(at: p, contents: contents) != nil ||
             (passesThroughNonInteractive ? hit(p, { LoomDropTargets.accepts($0, kinds: contents.kinds) }) != nil : runtime.dropTargets) ||
             dropChild(at: p, contents: contents) != nil
     }
@@ -146,7 +154,7 @@ extension Screen {
             under.drops.contents = contents
             under.dragFiles(to: under.local(p))
         }
-        let takesField = !takesEditor && under == nil && !shielded && (p.map { acceptsFieldText(at: $0, contents: contents) && aimExternalField(at: $0) } ?? false)
+        let takesField = !takesEditor && under == nil && !shielded && (p.map { transferFieldText(at: $0, contents: contents, inserting: false) } ?? false)
         if !takesField { clearExternalFieldDrop() }
         if let p, !takesEditor, !takesField {
             _ = drops.hover(in: runtime, over: { hit(p, drops.accepts)?.element }, relayout: layoutChanges)
@@ -165,9 +173,8 @@ extension Screen {
             dropped = true
         } else if let under = draggedChild {
             dropped = under.dropFiles(at: under.local(p))
-        } else if !shielded, acceptsFieldText(at: p, contents: contents), aimExternalField(at: p, scrolls: false), let target = painter.fieldDrop {
-            clearExternalFieldDrop()
-            dropped = dropText(contents.text, into: target)
+        } else if !shielded {
+            dropped = transferFieldText(at: p, contents: contents, inserting: true)
         }
         if !dropped { dropped = drops.drop(on: hit(p, drops.lands)?.element, in: runtime) }
         dragFiles(to: nil)

@@ -18,8 +18,11 @@ final class TextDragTests: DesktopTextTestCase {
         """, held: true)
     }
 
-    private func note(_ options: String = "", text: String = "one two three", selecting range: Range<Int> = 0..<4) throws -> (Screen, Field) {
-        let screen = try open("TextField(\"Note\", text: $note)\(options).id(\"note\").fillWidth()", note: text)
+    private func note(_ options: String = "", text: String = "one two three", selecting range: Range<Int> = 0..<4,
+                      other: String? = nil) throws -> (Screen, Field) {
+        var body = "TextField(\"Note\", text: $note)\(options).id(\"note\").fillWidth()"
+        if let other { body += "\nTextField(\"Other\", text: $other)\(other).id(\"other\").fillWidth()" }
+        let screen = try open(body, note: text)
         XCTAssertTrue(screen.focus(on: "note"))
         let field = try XCTUnwrap(screen.painter.field)
         field.edit.select(range)
@@ -189,15 +192,14 @@ final class TextDragTests: DesktopTextTestCase {
         XCTAssertEqual(window.offers.count, 4)
     }
 
-    func testAnotherFieldGetsACopyAndTheFocus() throws {
-        let screen = try open("""
-        TextField("Note", text: $note).id("note").fillWidth()
-        TextField("Other", text: $other).lineLimit(3).id("other").fillWidth()
-        """)
-        XCTAssertTrue(screen.focus(on: "note"))
-        try XCTUnwrap(screen.painter.field).edit.select(4..<8)
-        screen.frame(size, scale: 1, time: 0)
+    private func dropInOther(_ options: String) throws -> (Screen, Field) {
+        let (screen, field) = try note(selecting: 4..<8, other: options)
         drag(screen, try place(screen, "note", 5), to: try place(screen, "other", 4))
+        return (screen, field)
+    }
+
+    func testAnotherFieldGetsACopyAndTheFocus() throws {
+        let (screen, _) = try dropInOther(".lineLimit(3)")
         XCTAssertEqual(try text(screen, "note"), "one two three")
         XCTAssertEqual(try text(screen, "other"), "abc two def")
         let field = try XCTUnwrap(screen.painter.field)
@@ -208,14 +210,7 @@ final class TextDragTests: DesktopTextTestCase {
     }
 
     func testADropIntoAFieldWithLittleRoomTakesWhatFits() throws {
-        let screen = try open("""
-        TextField("Note", text: $note).id("note").fillWidth()
-        TextField("Other", text: $other).limit(9).id("other").fillWidth()
-        """)
-        XCTAssertTrue(screen.focus(on: "note"))
-        try XCTUnwrap(screen.painter.field).edit.select(4..<8)
-        screen.frame(size, scale: 1, time: 0)
-        drag(screen, try place(screen, "note", 5), to: try place(screen, "other", 4))
+        let (screen, _) = try dropInOther(".limit(9)")
         XCTAssertEqual(try text(screen, "note"), "one two three")
         XCTAssertEqual(try text(screen, "other"), "abc twdef")
         XCTAssertEqual(try XCTUnwrap(screen.painter.field).edit.selected, "tw")
@@ -223,15 +218,7 @@ final class TextDragTests: DesktopTextTestCase {
 
     func testSecureAndDisabledFieldsNeitherGiveNorTake() throws {
         for options in [".secure()", ".disabled(true)", ".limit(7)", ".allow(\"[a-c]\")"] {
-            let screen = try open("""
-            TextField("Note", text: $note).id("note").fillWidth()
-            TextField("Other", text: $other)\(options).id("other").fillWidth()
-            """)
-            XCTAssertTrue(screen.focus(on: "note"))
-            let field = try XCTUnwrap(screen.painter.field)
-            field.edit.select(4..<8)
-            screen.frame(size, scale: 1, time: 0)
-            drag(screen, try place(screen, "note", 5), to: try place(screen, "other", 4))
+            let (screen, field) = try dropInOther(options)
             XCTAssertEqual(try text(screen, "other"), "abc def", options)
             XCTAssertTrue(screen.painter.field === field, options)
             XCTAssertEqual(field.edit.selection, 4..<8, options)
