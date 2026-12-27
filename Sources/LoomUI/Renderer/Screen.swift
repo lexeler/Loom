@@ -774,7 +774,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.screen.painter.finishRaised() }
         for child in nested.values {
-            child.painter.finishRaised()
+            if !raises(child) { child.painter.finishRaised() }
             if child.awaitsPictures { child.finishPictures() }
         }
         forgetDrawnSecrets()

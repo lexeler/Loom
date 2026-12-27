@@ -4,6 +4,7 @@ import LoomCore
 
 enum RaisedPlane: Hashable {
     case view
+    case over(ObjectIdentifier)
     case scroll(ObjectIdentifier)
 }
 

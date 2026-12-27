@@ -7,7 +7,6 @@ extension LoomTiming {
     static let easeOut = LoomTiming.named("easeOut")
     static let easeInOut = LoomTiming.named("easeInOut")
     static let easeOutCirc = LoomTiming.bezier(0, 0.55, 0.45, 1)
-    static let easeInCirc = LoomTiming.bezier(0.55, 0, 1, 0.45)
 }
 
 public struct LoomDrawerMotionPlan: Equatable, Sendable {
@@ -50,10 +49,6 @@ public struct LoomDrawerMotionPlan: Equatable, Sendable {
 
     func curves(entering: Bool) -> (slide: LoomTiming, scrim: LoomTiming) {
         entering ? (enter, scrimEnter) : (exit, scrimExit)
-    }
-
-    public func effectiveDuration(reducesMotion: Bool) -> TimeInterval {
-        reducesMotion ? 0 : duration
     }
 
     public enum KeyDisposition: Equatable, Sendable {
