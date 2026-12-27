@@ -5,7 +5,7 @@ use super::processes;
 use super::place;
 use gpui::{App, Window};
 #[cfg(target_os = "linux")]
-use gpui::{Bounds, Pixels};
+use gpui::{Bounds, DevicePixels, Pixels};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use safer_ffi::prelude::*;
 use std::{
@@ -202,13 +202,18 @@ fn hide(window: &Window) -> Option<Way> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn restored(frame: Bounds<Pixels>, window: &Window, cx: &App) -> Bounds<DevicePixels> {
+    place::on_screen(frame, cx).to_device_pixels(window.scale_factor() / window.content_scale())
+}
+
 fn show(window: &Window, cx: &App, asked: bool) {
     #[cfg(not(target_os = "linux"))]
     let _ = cx;
     let Some(way) = HIDDEN.take() else { return if asked { activate(window) } };
     let comes = match &way {
         #[cfg(target_os = "linux")]
-        Way::X11(withdrawn) => withdrawn.map(place::on_screen(withdrawn.frame, cx).to_device_pixels(window.scale_factor())),
+        Way::X11(withdrawn) => withdrawn.map(restored(withdrawn.frame, window, cx)),
         #[cfg(target_os = "linux")]
         Way::Minimized => {
             window.activate_window();

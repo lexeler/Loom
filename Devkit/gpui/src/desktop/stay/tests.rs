@@ -379,6 +379,24 @@ fn a_window_whose_screen_went_comes_back_on_another() {
     });
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_scaled_window_comes_back_at_the_same_size_on_x11() {
+    for (display_scale, content_scale) in [(1., 1.5), (2., 1.5), (1., 0.8)] {
+        open(|cx, main| {
+            cx.platform().window(main).unwrap().simulate_scale_factor_change(display_scale);
+            let (saved, back) = cx
+                .update_window(main, |_, window, cx| {
+                    window.set_content_scale(content_scale, cx);
+                    let saved = frame(window);
+                    (saved, restored(saved, window, cx))
+                })
+                .unwrap();
+            assert_eq!(back, saved.to_device_pixels(display_scale), "display={display_scale} content={content_scale}");
+        });
+    }
+}
+
 #[test]
 fn a_program_that_quits_does_not_show_its_window_again() {
     open(|cx, main| {
