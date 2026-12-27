@@ -1,5 +1,6 @@
 module CLoomBridge {
     header "loom_bridge.h"
+    header "loom_glass.h"
     header "loom_physics.h"
     header "loom_picture.h"
     header "loom_spelling.h"

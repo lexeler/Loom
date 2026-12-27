@@ -37,6 +37,7 @@ version = "0.1.0"
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
+ "loom-glass",
  "loom-physics-ffi",
  "loom-render",
  "loom-runtime",
