@@ -822,21 +822,30 @@ final class DesktopStageTests: LayerWindowTestCase {
         func modalFirstResponder() -> LoomFocusTarget? { document }
     }
 
-    private static let chrome = """
-    state requested = nil
-    state bw = 0
-    state bh = 0
-    state moves = nil
-    on present(steps, layer) { moves = ["done": "chrome", "chrome": ["duration": 0.2, "opacity": [0, 1]]] }
-    on dismiss(kind, layer) { moves = ["done": "chrome", "chrome": ["duration": 0.2, "opacity": [1, 0]]] }
-    ZStack {
-        Rect().fill("#00000050").fillWidth().fillHeight().onTap { emit("background", x, y) }.id("dim")
-        ZStack(alignment: .topLeading) {
-            Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
-            Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
-        }.id("modal.container")
-    }.frame(width: bw, height: bh)
-    """
+    private static let chrome = modalChrome(
+        present: "[\"done\": \"chrome\", \"chrome\": [\"duration\": 0.2, \"opacity\": [0, 1]]]", dismiss: "[\"done\": \"chrome\", \"chrome\": [\"duration\": 0.2, \"opacity\": [1, 0]]]",
+        back: "Rect().fill(\"#00000050\").fillWidth().fillHeight().onTap { emit(\"background\", x, y) }.id(\"dim\")")
+    private static let growing = modalChrome(front: "Rect().fill(\"#ffff00\").frame(width: requested[0], height: 30).aboveNatives().id(\"header\")")
+
+    private static func modalChrome(present: String = "nil", dismiss: String = "nil", back: String = "", front: String = "") -> String {
+        """
+        state requested = nil
+        state bw = 0
+        state bh = 0
+        state moves = nil
+        state morphing = false
+        on present(steps, layer) { moves = \(present) }
+        on dismiss(kind, layer) { moves = \(dismiss) }
+        ZStack {
+            \(back)
+            ZStack(alignment: .topLeading) {
+                Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
+                Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
+                \(front)
+            }.id("modal.container")
+        }.frame(width: bw, height: bh)
+        """
+    }
 
     func testAModalCoversThePageTakesClicksAndClosesWithEscape() throws {
         let root = try startList()
@@ -898,23 +907,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(modal.size, window.root.bounds.size)
         modal.dismiss(.noneDelayed(duration: 0))
     }
-
-    private static let growing = """
-    state requested = nil
-    state bw = 0
-    state bh = 0
-    state moves = nil
-    state morphing = false
-    on present(steps, layer) { moves = nil }
-    on dismiss(kind, layer) { moves = nil }
-    ZStack {
-        ZStack(alignment: .topLeading) {
-            Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
-            Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
-            Rect().fill("#ffff00").frame(width: requested[0], height: 30).aboveNatives().id("header")
-        }.id("modal.container")
-    }.frame(width: bw, height: bh)
-    """
 
     private func grow(protected: Bool = false) throws -> (modal: LoomDocumentModal, control: LoomView, pixel: (CGFloat, CGFloat) throws -> [UInt8]) {
         func solid(_ color: String, _ frame: CGRect) throws -> LoomView {
@@ -4538,6 +4530,22 @@ final class DesktopStageTests: LayerWindowTestCase {
         typeText(0, session: typed.session, text: "你")
         XCTAssertEqual(typed.editor.string, "ab你")
         withExtendedLifetime(hold) { next.end(opened: false) }
+    }
+
+    func testLettersTypedBeforeTheNextFrameGoWhereTheFocusWent() throws {
+        let editor = try typedEditor().editor, page = try XCTUnwrap(window.focusTarget)
+        defer { editor.detach() }
+        let view = LoomView(document: try LoomCompiler.compile("state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
+        window.root.addSubview(view)
+        settle()
+        XCTAssertTrue(view.focusField(id: "field"))
+        settle()
+        let session = Screen.nextSession() - 1
+        typeText(0, session: session, text: "a")
+        window.makeFirstResponder(page)
+        typeText(0, session: session, text: "b")
+        typeText(0, session: Screen.nextSession() - 1, text: "c")
+        XCTAssertEqual([view.runtime.value(of: "name")?.asString, editor.string], ["a", "bc"])
     }
 
     func testACompositionThatTheProgramEndsStartsANewInputSession() throws {
