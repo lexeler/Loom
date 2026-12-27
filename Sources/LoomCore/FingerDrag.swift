@@ -81,6 +81,7 @@ public struct LoomFingerDrag {
     public var isClaimed: Bool { claim != nil }
 
     public mutating func follow(_ event: Event, at point: CGPoint, reach: (CGPoint) -> LoomFingerReach) -> [Step] {
+        if event == .held, claim?.isPressed == true, claim?.slop == 0 { return [] }
         if event == .down || event == .held {
             let reach = reach(point), isPressed = event == .down
             let claims = isPressed ? reach == .pressesAtOnce || reach == .dragsAtOnce : reach == .dragsAfterHold
