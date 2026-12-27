@@ -924,6 +924,14 @@ final class FieldTests: DesktopTextTestCase {
         XCTAssertEqual(screen.editAfter("right", modifiers: 18, in: field).caret, 0)
     }
 
+    func testWordDeletionStopsAtTheLineBreak() throws {
+        for (key, caret, mac) in [("backspace", 5, "two"), ("delete", 3, "one")] {
+            let (screen, field) = try directionScreen("one\r\ntwo", "TextField", ".lineLimit(4)")
+            field.edit.place(caret)
+            XCTAssertEqual(screen.editAfter(key, modifiers: 18, in: field).text, LoomSystem.current == .mac ? mac : "onetwo")
+        }
+    }
+
     func testAWordGoesWithTheSpaceBehindItOnWindowsOnly() throws {
         let windows = LoomSystem.current == .windows, (screen, field) = try noteScreen("one two three", kind: "SearchField")
         field.edit.place(0)

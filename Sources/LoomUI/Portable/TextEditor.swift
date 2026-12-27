@@ -357,7 +357,11 @@ public class LoomTextEditor: NSObject {
         case "deleteForward:", "deleteWordBackward:", "deleteWordForward:", "deleteToBeginningOfLine:", "deleteToEndOfLine:",
              "deleteToBeginningOfParagraph:", "deleteToEndOfParagraph:":
             let movement = movement(for: name.replacingOccurrences(of: "delete", with: "move"))
-            delete { _ in movement?.target(self) }
+            delete { caret in
+                guard let edge = movement?.target(self), edge != caret else { return nil }
+                guard name.hasPrefix("deleteWord"), self.lines is TextEditorTypesetterLayout else { return edge }
+                return LoomFieldCaret.wordDeletionEdge(in: self.characters, from: caret, to: edge)
+            }
         default:
             return performTextAction(name) ?? performHostAction(name, sender: sender)
         }

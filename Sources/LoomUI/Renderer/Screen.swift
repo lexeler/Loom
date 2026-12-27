@@ -3096,18 +3096,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         field.edit = edit
         save(field)
         refresh(field)
-        tellHost(field)
     }
 
-    private func tellHost(_ field: Field) {
-        if painter.field === field, field.editor.batchDepth == 0 { onFieldSync?(field, false) }
-    }
-
-    private func refresh(_ field: Field) {
+    private func refresh(_ field: Field, notify: Bool = true) {
         field.since = clock.now
         reveal(field)
         publish()
         loom_host_redraw()
+        if notify, painter.field === field, field.editor.batchDepth == 0 { onFieldSync?(field, false) }
     }
 
     private func save(_ field: Field) {
@@ -3164,7 +3160,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard !e.style.disabled, let cell = painter.digits(e).entry.firstEmpty, focus(e, selectAll: false), let field = painter.field, field.element === e else { return }
         change(e, field) { $0.focused = cell }
         refresh(field)
-        tellHost(field)
         painter.shakes.begin(e, cell: cell, at: clock.now)
     }
 
@@ -3222,7 +3217,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let field = painter.field, let e = field.element, FieldTexts.key(e) == key else { return }
         _ = field.sync()
         if let caret { field.edit.place(min(max(0, caret), field.edit.length)) }
-        refresh(field)
+        refresh(field, notify: false)
     }
 
     func submit(_ key: String) {
@@ -3284,7 +3279,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         field.edit.place(token == nil ? field.edit.length : 0)
         field.token = token
         refresh(field)
-        tellHost(field)
     }
 
     private func clearQueries() -> Bool {
@@ -3306,7 +3300,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard let active else { continue }
             active.token = nil
             refresh(active)
-            tellHost(active)
         }
         return changed
     }
@@ -3320,7 +3313,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             save(field)
         }
         refresh(field)
-        tellHost(field)
         return true
     }
 
@@ -3600,7 +3592,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         settle(field)
         change(e, field) { $0.focused = cell }
         refresh(field)
-        tellHost(field)
     }
 
     private func report(_ e: Element, _ field: Field, kind: String) {
@@ -3617,7 +3608,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         report(e, field, kind: "paste")
         submit(e, field.edit.text)
         refresh(field)
-        tellHost(field)
     }
 
     private func typeCode(_ text: String, into field: Field, element e: Element) {
@@ -3639,7 +3629,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
         }
         refresh(field)
-        tellHost(field)
     }
 
     private func takesCodeKeys(_ e: Element, _ field: Field) -> Bool { e.kind == .codeField && field.edit.marked == nil }
@@ -3668,7 +3657,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         case .digit, .ignore, .pass: return
         }
         refresh(field)
-        tellHost(field)
     }
 
     public static var beep: () -> Void = {}
@@ -3799,7 +3787,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let field = painter.field, field.element.map(Field.opens) == true, fieldIsVisible(field.element) else { return false }
         if changed, field.sync() {
             refresh(field)
-            tellHost(field)
         }
         return painter.field === original
     }
@@ -3900,13 +3887,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !word, !command, !extending || name == "backspace" || name == "enter", stepTokens(field, e, name) { if name == "enter", e.style.onTap == nil { returned?() }; return }
         let edit = field.edit, selection = edit.selection
         let layout = FieldLayout(e, type, field: field, texts: painter.texts)
-        func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? field.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
-        func right() -> Int { far ? layout.edge(edit.caret, end: true).offset : word ? field.word(from: edit.caret, forward: true) : edit.after(edit.caret) }
+        func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? field.word(from: edit.caret, forward: false, deleting: name == "backspace") : edit.before(edit.caret) }
+        func right() -> Int { far ? layout.edge(edit.caret, end: true).offset : word ? field.word(from: edit.caret, forward: true, deleting: name == "delete") : edit.after(edit.caret) }
         func move(_ offset: Int) { edited(field) { $0.place(offset, extending: extending) } }
         func move(to spot: FieldSpot) {
             field.place(spot, extending: extending)
             refresh(field)
-            tellHost(field)
         }
         func step(_ lines: Int) {
             move(to: layout.step(extending ? edit.caret : lines < 0 ? selection.lowerBound : selection.upperBound, lines: lines))
@@ -4104,7 +4090,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard let field = painter.field, field.element === e else { return }
             field.place(field.whole(anchor))
             field.place(field.whole(caret), extending: true)
-            refresh(field)
+            refresh(field, notify: false)
             onFieldSync?(field, true)
         case .named:
             guard let command = node.actions.selection(at: value, matching: .init(for: e, moves: rowMoves(e), charts: chartSteps(e))) else { return }
