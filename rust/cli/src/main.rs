@@ -48,12 +48,14 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     if args == ["tool"] {
         loom_compiler::command::run(Vec::new())
+    } else if loom_tools::fuzz::handles(&args) {
+        loom_tools::fuzz::run(&args)
     } else if uses_runtime(&args) {
         runtime(&args)
     } else if loom_tools::handles(&args) {
         loom_tools::run(&args)
     } else {
-        loom_compiler::command::run(args)
+        loom_compiler::command::run_checked(args, loom_tools::driver::validate_bundled)
     }
 }
 
@@ -70,6 +72,14 @@ mod tests {
             assert!(uses_runtime(&[command.into()]));
         }
         assert!(uses_runtime(&["page.loom".into(), "--drive".into()]));
+        let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
+        for ported in ["fuzz --targets json", "fuzz --targets vm,regex,date --seed 7", "fuzz-run json 7 0 10"] {
+            assert!(loom_tools::fuzz::handles(&words(ported)), "{ported}");
+        }
+        for left in ["fuzz", "fuzz --targets json,gltf", "fuzz --targets nope", "fuzz-run", "fuzz-run gltf 7 0 10", "fuzz-run nope 7 0 10"] {
+            assert!(!loom_tools::fuzz::handles(&words(left)), "{left}");
+            assert!(uses_runtime(&words(left)), "{left}");
+        }
         for command in [
             "check",
             "fmt",

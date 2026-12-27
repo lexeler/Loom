@@ -955,7 +955,7 @@ struct RareLayout: StylePart {
         return true
     }
     package var isDirectText: Bool {
-        guard isPlainLeaf else { return false }
+        guard isPlainLeaf, rare?.v.layoutDirection != Style.rightToLeftDirection else { return false }
         guard let t = rare?.v.text else { return true }
         return t.v.counter.isEmpty && t.v.roll == .null && t.v.alongPath == .null && t.v.glyphRange == .null
     }

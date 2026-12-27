@@ -1,0 +1,24 @@
+state page = 0
+state section = 0
+state hidden = false
+state kept = true
+on turn() { page = 1 }
+on leave() { section = 1 }
+on hide() { hidden = !hidden }
+on remove() { kept = false }
+ScrollView {
+    VStack(spacing: 0) {
+        Pager(selection: $section) {
+            VStack {
+                if kept {
+                    Pager(selection: $page) {
+                        Rect().frame(width: 100, height: 40)
+                        Rect().frame(width: 100, height: 40)
+                    }.frame(width: 100, height: 40).hidden(hidden)
+                }
+            }.frame(width: 100, height: 40)
+            Rect().frame(width: 100, height: 40)
+        }.frame(width: 100, height: 40)
+        Rect().frame(width: 100, height: 600)
+    }
+}.frame(width: 100, height: 100)

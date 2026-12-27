@@ -1,11 +1,9 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
 struct TextLineGeometry<Line: LoomLineGeometry> {
-    let lines: [Line]
-    let origins: [CGPoint]
-    let lineHeight: CGFloat
-    let string: NSString
+    let lines: [Line], origins: [CGPoint], lineHeight: CGFloat, string: NSString
     var skipsTokens = false
 
     func frame(ofLine i: Int) -> CGRect {
@@ -16,8 +14,7 @@ struct TextLineGeometry<Line: LoomLineGeometry> {
         guard !lines.isEmpty else { return -1 }
         if location.y == .greatestFiniteMagnitude { return lines.count - 1 }
         if location.y == 0 { return 0 }
-        var closest = 0
-        var closestDistance = CGFloat.greatestFiniteMagnitude
+        var closest = 0, closestDistance = CGFloat.greatestFiniteMagnitude
         for i in lines.indices {
             let band = CGRect(origin: origins[i], size: CGSize(width: 0, height: lineHeight))
             let p = CGPoint(x: location.x, y: location.y + 5 + band.height / 2)
@@ -43,8 +40,7 @@ struct TextLineGeometry<Line: LoomLineGeometry> {
     func character(at point: CGPoint, constrainsLeadingEdge: ((Int) -> Bool)? = nil, underPoint: Bool = false, allowsEnd: Bool = false) -> Int {
         let i = line(near: point)
         guard i != -1 else { return -1 }
-        let line = lines[i]
-        let x = point.x - origins[i].x
+        let line = lines[i], x = point.x - origins[i].x
         guard line.metrics.width > x, !isBeforeLeadingEdge(point, line: i, constrainsLeadingEdge) else { return -1 }
         let index = underPoint ? character(under: x, in: line) : line.character(at: CGPoint(x: x, y: 0))
         return index == string.length && !allowsEnd ? index - 1 : index
@@ -54,8 +50,7 @@ struct TextLineGeometry<Line: LoomLineGeometry> {
         let index = line.character(at: CGPoint(x: x, y: 0))
         guard index > 0, index <= string.length else { return index }
         let previous = string.rangeOfComposedCharacterSequence(at: index - 1).location
-        let start = line.caret(at: previous).primary
-        let end = line.caret(at: index).secondary
+        let start = line.caret(at: previous).primary, end = line.caret(at: index).secondary
         return x >= min(start, end) && x < max(start, end) ? previous : index
     }
 
@@ -68,13 +63,28 @@ struct TextLineGeometry<Line: LoomLineGeometry> {
             let words = [anchor, cursor].map { end -> NSRange in
                 let range = lines[end.line].characterRange
                 let index = character(under: end.point.x - (dragX?(end.line) ?? origins[end.line].x), in: lines[end.line])
+                if loomRustControls { return word(loom_selection_word(index, range.location, NSMaxRange(range), string.length)) }
                 return word(min(max(range.location, min(index, NSMaxRange(range) - 1)), string.length - 1))
+            }
+            if loomRustControls {
+                let r = loom_selection_union(words[0].location, NSMaxRange(words[0]), words[1].location, NSMaxRange(words[1]))
+                return NSRange(location: r.start, length: r.end - r.start)
             }
             return NSUnionRange(words[0], words[1])
         }
+        if loomRustControls {
+            func hit(_ i: Int, _ point: CGPoint) -> Int { lines[i].character(at: CGPoint(x: point.x - (dragX?(i) ?? origins[i].x), y: point.y)) }
+            let a = hit(anchor.line, start), b = hit(cursor.line, current)
+            var part = LoomShownRange(start: NSNotFound, end: NSNotFound)
+            for i in min(anchor.line, cursor.line)...max(anchor.line, cursor.line) {
+                let range = lines[i].characterRange
+                part = loom_selection_piece(part, i, range.location, NSMaxRange(range), anchor.line, a, cursor.line, b)
+                guard part.start >= 0 else { return selected }
+            }
+            return NSRange(location: part.start, length: part.end - part.start)
+        }
         let reversed = cursor.line < anchor.line
-        let first = reversed ? cursor : anchor
-        let last = reversed ? anchor : cursor
+        let first = reversed ? cursor : anchor, last = reversed ? anchor : cursor
         for i in stride(from: anchor.line, through: cursor.line, by: reversed ? -1 : 1) {
             let line = lines[i]
             let range = line.characterRange

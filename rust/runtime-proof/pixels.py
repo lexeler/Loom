@@ -266,6 +266,32 @@ def page(row, swift, rust, timeout, corpus, store=None, libraries=None):
         else:
             record(None)
 
+    def project_events(folder, environment, hosts):
+        hosts.touch()
+        events = Path(folder) / "steps.gz"
+        with capture([swift, "project", bundle, hosts], timeout, environment) as stream:
+            with gzip.open(events, "wb", compresslevel=1) as output:
+                shutil.copyfileobj(stream, output)
+        return events
+
+    def compare_drawing(scale, sizes, environment, hosts, drawn):
+        start = len(sizes)
+        result = compare_hosts(scale, sizes, environment, hosts, source, drawn)
+        if not drawn and "unrecorded host call " in result.get("error", ""):
+            del sizes[start:]
+            with tempfile.TemporaryDirectory() as folder:
+                captured = Path(folder) / "hosts"
+                drawing_replies(scale, environment, captured, "pixels")
+                retried = compare_drawing(scale, sizes, environment, captured, True)
+                return dict(retried, drawingError=result["error"])
+        if "unsupported event move with coordinates" not in result.get("error", ""):
+            return result
+        del sizes[start:]
+        with tempfile.TemporaryDirectory() as folder:
+            events = project_events(folder, environment, Path(folder) / "projection-hosts")
+            retried = compare_hosts(scale, sizes, environment, hosts, events, drawn)
+            return dict(retried, eventError=result["error"])
+
     def replay(scale, sizes, environment):
         if catalog := environment.get("LOOM_PROOF_PICTURE_CATALOG"):
             folder = catalog_for(Path(catalog), bundle, scale)
@@ -288,7 +314,7 @@ def page(row, swift, rust, timeout, corpus, store=None, libraries=None):
                 with tempfile.TemporaryDirectory() as folder:
                     hosts = Path(folder) / "hosts"
                     drawing_replies(scale, environment, hosts, mode)
-                    return compare_hosts(scale, sizes, environment, hosts, source, not view_size)
+                    return compare_drawing(scale, sizes, environment, hosts, not view_size)
             except (OSError, EOFError, ValueError) as exc:
                 return dict(status="unavailable", error=f"{mode}: {exc}")
         if original["status"] != "unavailable":
@@ -304,16 +330,12 @@ def page(row, swift, rust, timeout, corpus, store=None, libraries=None):
         try:
             with tempfile.TemporaryDirectory() as folder:
                 hosts = Path(folder) / "hosts"
-                events = source
                 if stale_move:
-                    hosts.touch()
-                    events = Path(folder) / "steps.gz"
-                    with capture([swift, mode, bundle, hosts], timeout, environment) as stream:
-                        with gzip.open(events, "wb", compresslevel=1) as output:
-                            shutil.copyfileobj(stream, output)
+                    events = project_events(folder, environment, hosts)
+                    result = compare_hosts(scale, sizes, environment, hosts, events)
                 else:
                     drawing_replies(scale, environment, hosts, mode)
-                result = compare_hosts(scale, sizes, environment, hosts, events, drawing and not stale_move)
+                    result = compare_drawing(scale, sizes, environment, hosts, drawing)
                 return dict(result, projectionError=original["error"])
         except (OSError, EOFError, ValueError) as exc:
             return dict(status="unavailable", error=f"{original['error']}, {mode}: {exc}")

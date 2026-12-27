@@ -187,6 +187,15 @@ fn horizontal(delta: Point) -> bool {
 }
 
 impl StripWheel {
+    pub fn needs_target(&self, phase: EventPhase, momentum: EventPhase) -> bool {
+        !self.latched || (phase.0 == 0 && momentum.0 == 0) || Self::starts(phase)
+    }
+    pub fn starts(phase: EventPhase) -> bool {
+        phase.0 & (EventPhase::BEGAN.0 | EventPhase::MAY_BEGIN.0) != 0
+    }
+    pub fn has_target(&self) -> bool {
+        self.target.is_some()
+    }
     pub fn buffered(&self) -> &[u64] {
         &self.buffered
     }
@@ -225,7 +234,7 @@ impl StripWheel {
         read: impl Fn(InstanceId) -> Option<Strip>,
     ) -> Option<InstanceId> {
         let phase = e.phase.0;
-        if phase & (EventPhase::BEGAN.0 | EventPhase::MAY_BEGIN.0) != 0 {
+        if Self::starts(e.phase) {
             let continues =
                 self.undecided && phase & EventPhase::BEGAN.0 != 0 && !self.buffered.is_empty();
             self.latched = true;

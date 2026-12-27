@@ -1,0 +1,9 @@
+state log = []
+state open = false
+ZStack(alignment: .topLeading) { VStack(alignment: .leading, spacing: 0) {
+    if open { Rect().frame(width: 100, height: 100).onDropHover { log = log + [hovering ? "banner in" : "banner out"] } }
+    Rect().frame(width: 100, height: 100).onDropHover {
+        log = log + [hovering ? "card in" : "card out"]
+        if hovering { open = true }
+    }
+} }.frame(width: 400, height: 300)

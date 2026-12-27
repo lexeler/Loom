@@ -1,0 +1,13 @@
+state items = []
+ScrollView {
+    VStack(spacing: 0) {
+        Rect().fill("#cc3366").frame(height: 30).fillWidth()
+        List(spacing: SPACING) {
+            for item in items key item.id {
+                if item.h > 0 {
+                    Rect().fill(item.c).frame(height: item.h).fillWidth()
+                }
+            }
+        }
+    }
+}

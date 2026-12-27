@@ -42,7 +42,7 @@ impl Budget {
             )
         };
         let bytes = files::bytes(file, 4096, false).map_err(|_| malformed())?;
-        let Some(Value::Record(raw)) = json::read(&bytes, 4096, 8, false) else {
+        let Some(Value::Record(raw)) = json::read(&bytes, 512, 8, true) else {
             return Err(malformed());
         };
         for (_, value) in raw.iter() {

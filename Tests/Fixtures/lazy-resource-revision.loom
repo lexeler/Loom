@@ -1,0 +1,12 @@
+import lease
+state rows = []
+ScrollView {
+    List(spacing: 0) {
+        for row in rows key row.k {
+            ZStack {
+                Text(spans: lease.spans(row.k, row.rev)).frame(height: row.h).fillWidth().id("m" + row.k)
+            }.frame(height: row.h).fillWidth().background(.accent)
+             .transition("|shrink/0.3").id("exit" + row.k)
+        }
+    }
+}.fillHeight()

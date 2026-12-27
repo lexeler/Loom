@@ -1,0 +1,6 @@
+state skip = false
+state log = []
+ViewThatFits {
+    Text("first").hidden(skip).onAppear { log = log + ["first in"] }.onDisappear { log = log + ["first out"] }
+    Text("second").onAppear { log = log + ["second in"] }
+}

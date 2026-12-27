@@ -159,14 +159,6 @@ final class LazyRowResourceTests: XCTestCase {
         """
     }
 
-    private func bound() throws -> (Probe, LoomView, Element) {
-        let probe = Probe()
-        let view = try makeView(probe)
-        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        XCTAssertTrue(probe.bind(view, list: list))
-        return (probe, view, list)
-    }
-
     private func makeView(_ probe: Probe, source: String? = nil, trust: LoomTrust = .app) throws -> LoomView {
         let context = probe.context()
         let document = try LoomCompiler.compile(source ?? self.source(), libraries: context.libraries, trust: .app)
@@ -205,8 +197,26 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertTrue(predicate())
     }
 
+    private func boundView(_ probe: Probe = Probe(), source: String? = nil) throws -> (Probe, LoomView, Element) {
+        let view = try makeView(probe, source: source)
+        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        XCTAssertTrue(probe.bind(view, list: list))
+        return (probe, view, list)
+    }
+
+    func testRecyclingDoesNotReadTheNextRowBeforePrepare() throws {
+        let (probe, view, list) = try boundView()
+        view.runtime.set("rows", rows(100))
+        view.updateNow()
+        let old = try XCTUnwrap(list.lazyRows?[0] ?? nil)
+        view.runtime.unrealize(list, row: 0)
+        XCTAssertTrue(view.runtime.realize(list, row: 99) === old)
+        XCTAssertNotNil(probe.lifetime("r99"))
+        XCTAssertTrue(probe.misses.isEmpty)
+    }
+
     func testFirstFrameAndMassivePublicRevealUseOnlyRealizedLeases() throws {
-        let (probe, view, list) = try bound()
+        let (probe, view, list) = try boundView()
         view.hostedViewsFollowScroll = true
         let hint = view.runtime.rowHeightHint
         var hintedUnseen = false
@@ -258,7 +268,7 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     func testMovesCoalescedReinsertAndBackedRefreshPreservePhysicalLifetime() throws {
-        let (probe, view, list) = try bound()
+        let (probe, view, list) = try boundView()
         view.runtime.set("rows", rows(12))
         view.updateNow()
         let lifetime = try XCTUnwrap(probe.lifetime("r0"))
@@ -288,7 +298,7 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     func testSameNodeKeyEditsReplaceOnlyTheAffectedBoundPhysicalRow() throws {
-        let (probe, view, list) = try bound()
+        let (probe, view, list) = try boundView()
         view.runtime.set("rows", rows(30))
         view.updateNow()
         let originalRow = try XCTUnwrap(list.lazyRows?[0])
@@ -320,13 +330,10 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     func testPrepareCannotReenterRowRealizationOrReplaceTheRuntime() throws {
-        let probe = Probe()
-        let view = try makeView(probe)
+        let (probe, view, list) = try boundView()
         let runtime = view.runtime
-        let list = try XCTUnwrap(runtime.lazyForEaches.first)
         let context = probe.context()
         let document = try LoomCompiler.compile("Text(\"replacement\")", libraries: context.libraries, trust: .app)
-        XCTAssertTrue(probe.bind(view, list: list))
         probe.onPrepare = { [weak view] lifetime in
             guard lifetime.key == .string("r0"), let view else { return }
             XCTAssertNil(view.runtime.realize(list, row: 0))
@@ -349,7 +356,7 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     func testSameTurnUnrealizeAndRealizeRetireOnlyTheOldLifetimeAfterPaint() throws {
-        let (probe, view, list) = try bound()
+        let (probe, view, list) = try boundView()
         view.runtime.set("rows", rows(12))
         view.updateNow()
         let first = try XCTUnwrap(probe.lifetime("r0"))
@@ -392,20 +399,7 @@ final class LazyRowResourceTests: XCTestCase {
 
     func testStagedRevisionAndSameTurnDeleteKeepFrozenTextAndRejectBackgroundHostReads() throws {
         let probe = Probe()
-        let view = try makeView(probe, source: """
-        import lease
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.k {
-                    ZStack {
-                        Text(spans: lease.spans(row.k, row.rev)).frame(height: row.h).fillWidth().id("m" + row.k)
-                    }.frame(height: row.h).fillWidth().background(.accent)
-                     .transition("|shrink/0.3").id("exit" + row.k)
-                }
-            }
-        }.fillHeight()
-        """)
+        let view = try makeView(probe, source: Self.fixture("lazy-resource-revision"))
         let window = makeWindow(view)
         defer { window.close() }
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
@@ -496,7 +490,7 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     func testBudgetedIdleRealizationProvidesTheLeaseForLaterPaint() throws {
-        let (probe, view, list) = try bound()
+        let (probe, view, _) = try boundView()
         view.lazyMargin = 3
         view.lazyRefill = 3
         view.prefetchBudget = 2
@@ -515,7 +509,7 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     func testIdleEvictionThatSkipsProjectionStillEndsTheNeverDrawnLease() throws {
-        let (probe, view, list) = try bound()
+        let (probe, view, list) = try boundView()
         view.lazyMargin = 0
         view.lazyRefill = 0
         view.lazyKeep = 1
@@ -544,24 +538,15 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     func testBindingIsIsolatedToTheTrustedLazyInstanceAndEndsWithItsConditionalAncestor() throws {
-        let probe = Probe()
-        let child = """
-        VStack {
-            for child in ["inner"] key child {
-                Text(child + row.k).id("child" + row.k)
-            }
-        }
-        """
+        let child = try Self.fixture("lazy-resource-nested-row")
         let extra = """
         for ordinary in rows key ordinary.k {
             Text(ordinary.k).id("ordinary" + ordinary.k).frame(height: ordinary.h)
         }
         """
-        let view = try makeView(probe, source: source(extra: extra, child: child))
-        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let (probe, view, list) = try boundView(source: source(extra: extra, child: child))
         let other = try XCTUnwrap(view.runtime.lazyForEaches.last)
         XCTAssertFalse(list === other)
-        XCTAssertTrue(probe.bind(view, list: list))
         XCTAssertFalse(probe.bind(view, list: list))
         view.runtime.set("rows", rows(1))
         view.updateNow()
@@ -621,7 +606,7 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     func testConsumedFlushKeepsScopedRemovalCustodyThroughReentrantRetirement() throws {
-        let (probe, view, list) = try bound()
+        let (probe, view, _) = try boundView()
         view.runtime.set("rows", rows(2))
         view.updateNow()
         let first = try XCTUnwrap(view.element(id: "mr0"))
@@ -677,7 +662,6 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     func testConsumedFlushDetachesTransparentChildOfLiveLeasedRow() throws {
-        let probe = Probe()
         let child = """
         if showChild {
             let childSpans = lease.spans(row.k, row.rev)
@@ -689,10 +673,8 @@ final class LazyRowResourceTests: XCTestCase {
             Text("Ordinary").frame(height: 18).fillWidth().id("ordinary")
         }
         """
-        let view = try makeView(probe, source: "state showChild = true\n" + source(extra: extra, child: child))
+        let (probe, view, list) = try boundView(source: "state showChild = true\n" + source(extra: extra, child: child))
         let runtime = view.runtime
-        let list = try XCTUnwrap(runtime.lazyForEaches.first)
-        XCTAssertTrue(probe.bind(view, list: list))
         runtime.set("rows", rows(1))
         view.updateNow()
         let row = try XCTUnwrap(list.lazyRows?[0])
@@ -744,7 +726,7 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     func testRetirementDefersReplacementUntilBothOldRowsEnd() throws {
-        let (probe, view, list) = try bound()
+        let (probe, view, list) = try boundView()
         let oldRuntime = view.runtime
         oldRuntime.set("rows", rows(2))
         view.updateNow()
@@ -798,7 +780,7 @@ final class LazyRowResourceTests: XCTestCase {
 
     func testScrollDoesNotNotifyObserversOfRuntimeReplacedDuringRetirement() throws {
         for consumeFlush in [false, true] {
-            let (probe, view, list) = try bound()
+            let (probe, view, list) = try boundView()
             let oldRuntime = view.runtime
             oldRuntime.set("rows", rows(1))
             view.updateNow()
@@ -831,11 +813,8 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     func testDocumentReplacementDetachesPendingRowsAndBindsBeforeActivatingSources() throws {
-        let probe = Probe()
-        let view = try makeView(probe, source: source(withSource: true))
+        let (probe, view, list) = try boundView(source: source(withSource: true))
         let retiredRuntime = view.runtime
-        let list = try XCTUnwrap(retiredRuntime.lazyForEaches.first)
-        XCTAssertTrue(probe.bind(view, list: list))
         view.startSources()
         probe.heightForKey = { (Int($0.dropFirst()) ?? 0).isMultiple(of: 2) ? 40 : 86 }
         view.runtime.set("rows", rows(600) { $0.isMultiple(of: 2) ? 40 : 86 })
@@ -904,10 +883,8 @@ final class LazyRowResourceTests: XCTestCase {
         let probe = Probe()
         weak var weakView: LoomView?
         let publisher = try autoreleasepool {
-            let view = try makeView(probe)
+            let (_, view, list) = try boundView(probe)
             weakView = view
-            let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
-            XCTAssertTrue(probe.bind(view, list: list))
             view.runtime.set("rows", rows(2))
             view.updateNow()
             let departing = try XCTUnwrap(view.element(id: "mr0"))
@@ -940,11 +917,9 @@ final class LazyRowResourceTests: XCTestCase {
         weak var weakView: LoomView?
         weak var weakRuntime: LoomRuntime?
         try autoreleasepool {
-            let view = try makeView(probe)
+            let (_, view, list) = try boundView(probe)
             weakView = view
             weakRuntime = view.runtime
-            let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
-            XCTAssertTrue(probe.bind(view, list: list))
             view.runtime.set("rows", rows(200))
             view.updateNow()
             let departing = try XCTUnwrap(view.element(id: "mr0"))

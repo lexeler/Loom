@@ -73,6 +73,10 @@ impl Simulation {
         let values = call.values();
         let s = self.config.scale;
         match name {
+            "p2d.time" => {
+                call.answer(Input::Double((self.clock.time() * 10_000.).round() / 10_000.))?;
+                Ok(true)
+            }
             "p2d.body" => {
                 let Some(id) = text(values, args, 0) else {
                     call.answer(Input::Null)?;
@@ -107,7 +111,6 @@ impl Simulation {
             }
             "p2d.pointQuery" => {
                 let (Some(x), Some(y)) = (num(values, args, 0), num(values, args, 1)) else {
-                    call.answer(Input::Null)?;
                     return Ok(false);
                 };
                 if let Some(id) = self.hit_soft(x, y) {
@@ -323,11 +326,39 @@ impl Simulation {
                 return;
             }
         }
-        let target = || text(values, args, 0).and_then(|id| self.body_named(id));
+        let target = text(values, args, 0).and_then(|id| self.body_named(id));
+        if matches!(name, "p2d.push" | "p2d.velocity")
+            && let Some(b) = target
+            && matches!(self.drives.get(&b), Some(super::movement::Drive::Glide { .. }))
+        {
+            self.drives.remove(&b);
+        }
         match name {
+            "p2d.jump" | "p2d.toss" => {
+                if let Some(body) = target {
+                    let power = num(values, args, 1).unwrap_or(520.).clamp(0., 5000.);
+                    let spin = num(values, args, 2).unwrap_or(540.).clamp(0., 7200.);
+                    self.fling(body, name == "p2d.toss", power, spin);
+                }
+            }
+            "p2d.shake" => self.shake(num(values, args, 0).unwrap_or(600.)),
+            "p2d.glide" => {
+                if let (Some(b), Some(x), Some(y), Some(seconds)) = (
+                    target, finite(values, args, 1, 100_000.), finite(values, args, 2, 100_000.), num(values, args, 3),
+                ) {
+                    self.glide(b, x, y, seconds);
+                }
+            }
+            "p2d.steer" => {
+                if let (Some(b), Some(x)) = (target, finite(values, args, 1, 100_000.)) {
+                    let speed = num(values, args, 3).unwrap_or(0.).clamp(0., 2000.);
+                    let acceleration = num(values, args, 4).unwrap_or(speed * 4.).clamp(1., 20_000.);
+                    self.steer(b, x, num(values, args, 2), speed, acceleration);
+                }
+            }
             "p2d.force" => {
                 if let (Some(b), Some(fx), Some(fy)) =
-                    (target(), num(values, args, 1), num(values, args, 2))
+                    (target, num(values, args, 1), num(values, args, 2))
                 {
                     let at = num(values, args, 3)
                         .zip(num(values, args, 4))
@@ -336,13 +367,13 @@ impl Simulation {
                 }
             }
             "p2d.torque" => {
-                if let (Some(b), Some(t)) = (target(), num(values, args, 1)) {
+                if let (Some(b), Some(t)) = (target, num(values, args, 1)) {
                     self.world.apply_torque(b, t / (s * s));
                 }
             }
             "p2d.push" => {
                 if let (Some(b), Some(dx), Some(dy)) =
-                    (target(), num(values, args, 1), num(values, args, 2))
+                    (target, num(values, args, 1), num(values, args, 2))
                 {
                     let v = self.world.linear_velocity(b) + V2::new(dx, dy) / s;
                     self.world.set_linear_velocity(b, v);
@@ -350,20 +381,20 @@ impl Simulation {
             }
             "p2d.velocity" => {
                 if let (Some(b), Some(vx), Some(vy)) =
-                    (target(), num(values, args, 1), num(values, args, 2))
+                    (target, num(values, args, 1), num(values, args, 2))
                 {
                     self.world.set_linear_velocity(b, V2::new(vx, vy) / s);
                 }
             }
             "p2d.spin" => {
-                if let (Some(b), Some(w)) = (target(), num(values, args, 1)) {
+                if let (Some(b), Some(w)) = (target, num(values, args, 1)) {
                     let next = self.world.angular_velocity(b) + w * PI / 180.;
                     self.world.set_angular_velocity(b, next);
                 }
             }
             "p2d.place" => {
                 if let (Some(b), Some(x), Some(y)) =
-                    (target(), num(values, args, 1), num(values, args, 2))
+                    (target, num(values, args, 1), num(values, args, 2))
                 {
                     let angle = num(values, args, 3).map(|deg| deg * PI / 180.);
                     self.world
@@ -380,7 +411,7 @@ impl Simulation {
                 }
             }
             "p2d.motor" => {
-                if let (Some(b), Some(speed)) = (target(), num(values, args, 1)) {
+                if let (Some(b), Some(speed)) = (target, num(values, args, 1)) {
                     self.set_motor(b, speed.clamp(-7200., 7200.));
                 }
             }
@@ -482,6 +513,13 @@ impl Simulations {
             }
             return;
         }
+        if matches!(name, "p2d.burst" | "p2d.confetti") {
+            let burst = name == "p2d.burst";
+            let requested = text(values, args, if burst { 5 } else { 1 }).and_then(crate::layout::page::label);
+            let world = ids.iter().find(|&id| requested.is_some() && self.worlds.get(id).is_some_and(|s| s.confetti.label == requested)).unwrap_or(&ids[0]);
+            if let Some(sim) = self.worlds.get_mut(world) { sim.confetti.emit(burst, args, values); }
+            return;
+        }
         let target = text(values, args, 0);
         let chosen = target
             .and_then(|label| {
@@ -527,6 +565,7 @@ mod tests {
     fn box_body(kind: BodyType) -> Body {
         Body {
             kind,
+            drag: false,
             platformer: None,
             shape: None,
             radius: None,
@@ -678,6 +717,10 @@ mod tests {
             Some("wall")
         );
 
+        assert_eq!(
+            query(&mut sims, &constants, &mut arena, "p2d.pointQuery", &[Input::Null, Input::Null]),
+            Some(Value::Null)
+        );
         let pt = query(
             &mut sims,
             &constants,

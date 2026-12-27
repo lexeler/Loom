@@ -1,0 +1,11 @@
+state taps = 0
+state word = ""
+VStack(alignment: .leading, spacing: 0) {
+    for isShut in [false, true] {
+        HStack(spacing: 0) {
+            TextField("", text: $word).disabled(isShut).frame(width: 40, height: 20)
+            Spacer()
+        }.frame(width: 100, height: 40).background("#ff0000").onTap { taps += 1 }
+    }
+    HStack { Spacer() }.frame(width: 100, height: 40).opacity(0.5)
+}

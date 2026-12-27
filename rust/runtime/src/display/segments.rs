@@ -210,11 +210,12 @@ impl SegmentTitles {
         }
     }
 
+    pub fn picked(&self) -> Option<usize> {
+        SegmentSelection::index(self.value, self.labels.len(), self.overlapping)
+    }
+
     pub fn selected(&self, layout: &Layout) -> Option<Frame> {
-        let position = self.position.or_else(|| {
-            SegmentSelection::index(self.value, self.labels.len(), self.overlapping)
-                .map(|i| i as f64)
-        })?;
+        let position = self.position.or_else(|| self.picked().map(|i| i as f64))?;
         layout.pill(0., position)
     }
 
@@ -242,9 +243,19 @@ impl SegmentTitles {
 
 impl PageLayout {
     pub fn segment_titles(&self, element: u32) -> Option<(&SegmentTitles, bool)> {
-        let titles = self.effects.get(&element)?.segments.as_deref()?;
+        let titles = self.effects.get(&element)?.segments()?;
         let node = self.layout.tree.nodes.get(element as usize)?;
         Some((titles, node.has(bit::RTL)))
+    }
+
+    pub(crate) fn has_segment(&self, element: u32, index: usize) -> bool {
+        self.segment_titles(element).is_some_and(|(titles, _)| index < titles.labels.len())
+    }
+
+    pub(crate) fn segment_layout(&self, element: u32) -> Option<Layout> {
+        let (titles, rtl) = self.segment_titles(element)?;
+        let widths = self.segment_widths.get(&element).filter(|widths| widths.len() == titles.labels.len())?;
+        Some(titles.layout(self.layout.n(element).frame, rtl, widths))
     }
 }
 
@@ -426,9 +437,7 @@ impl super::Scene {
     pub fn moved_selection(&self, page: &PageLayout, element: u32) -> Option<f64> {
         let (titles, _) = page.segment_titles(element)?;
         let position = self.strips.get(&page.identity(element))?.position?;
-        let count = titles.labels.len();
-        let index = SegmentSelection::index(titles.value, count, titles.overlapping);
-        (titles.position.is_none() && index.map(|i| i as f64) != Some(position)).then_some(position)
+        (titles.position.is_none() && titles.picked().map(|i| i as f64) != Some(position)).then_some(position)
     }
 
     pub fn segment_offset(&self, page: &PageLayout, element: u32) -> f64 {

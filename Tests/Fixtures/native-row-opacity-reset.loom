@@ -1,0 +1,9 @@
+state dim = false
+state rows = [1, 2]
+ScrollView {
+    List(spacing: 0) {
+        for r in rows key r {
+            VStack(spacing: 0) { Media("row:\(r)").frame(height: 50).fillWidth().id("m\(r)") }.fillWidth().opacity(dim ? 0.5 : 1).id("row\(r)")
+        }
+    }
+}

@@ -31,7 +31,7 @@ pub struct LoomBackdrop {
 #[derive(Clone, PartialEq)]
 pub struct Backdrop {
     pub bounds: Bounds<Pixels>,
-    radii: Corners<Pixels>,
+    pub(in crate::desktop) radii: Corners<Pixels>,
     look: LoomBackdrop,
     levels: [f32; LEVELS],
 }

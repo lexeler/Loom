@@ -258,28 +258,64 @@ pub(super) fn control(session: &mut Session<'_>, op: &str, input: Input<'_>) -> 
 }
 
 fn scrollable(page: &PageLayout, e: u32, size: Size, x: f64, y: f64, optional: bool) -> Option<u32> {
+    scroll_target(page, e, [0.0, 0.0, size.width, size.height], x, y, optional)
+}
+
+fn scroll_target(page: &PageLayout, e: u32, area: [f64; 4], x: f64, y: f64, optional: bool) -> Option<u32> {
     let tree = &page.layout;
     let node = tree.n(e);
-    if tree.style(e).has(flag::HIDDEN) {
+    let paint = page.paint(e);
+    if tree.style(e).has(flag::HIDDEN) || optional && paint.opacity <= 0.0 {
         return None;
     }
     let (x, y) = (x + node.frame.x, y + node.frame.y);
-    let visible = x < size.width
-        && y < size.height
-        && x + node.frame.width > 0.0
-        && y + node.frame.height > 0.0;
+    let [left, top, right, bottom] = area;
+    let shown = [
+        left.max(x),
+        top.max(y),
+        right.min(x + node.frame.width),
+        bottom.min(y + node.frame.height),
+    ];
+    let visible = shown[0] < shown[2] && shown[1] < shown[3];
+    let scrolls = matches!(node.kind, Element::Scroll | Element::HScroll);
     let distance = match node.kind {
         Element::Scroll => tree.max_offset(e),
         Element::HScroll => tree.content(e).width - node.frame.width,
         _ => 0.0,
     };
-    if matches!(node.kind, Element::Scroll | Element::HScroll) && (!optional || (visible && distance > 0.0)) {
+    if scrolls && (!optional || (visible && distance > 0.0)) {
         return Some(e);
     }
+    let area = if scrolls || paint.clips { shown } else { area };
     let offset = tree.offset(e);
     tree.children(e)
         .iter()
-        .find_map(|&child| scrollable(page, child, size, x - offset.x, y - offset.y, optional))
+        .find_map(|&child| scroll_target(page, child, area, x - offset.x, y - offset.y, optional))
+}
+
+fn hover(frame: &[u8], page: &mut PageLayout) -> Result<()> {
+    let mut reader = Reader {
+        bytes: frame,
+        nodes: vec![],
+    };
+    let op = reader.parse(0)?;
+    if reader.text(op)? != "hover" {
+        return Ok(());
+    }
+    let arg = reader.parse(0)?;
+    let Item::List(args) = &reader.nodes[arg].item else {
+        return Err("invalid hover".into());
+    };
+    let [x, y] = args[..] else {
+        return Err("invalid hover".into());
+    };
+    let number = |at: usize| match reader.nodes[at].item {
+        Item::Scalar(Input::Int(v)) => Ok(v as f64),
+        Item::Scalar(Input::Double(v)) => Ok(v),
+        _ => Err("invalid hover".to_string()),
+    };
+    page.point_at(Some([number(x)?, number(y)?]));
+    Ok(())
 }
 
 fn scroll(frame: &[u8], page: &mut PageLayout, session: &Session<'_>, size: Size) -> Result<()> {
@@ -323,8 +359,18 @@ fn scroll(frame: &[u8], page: &mut PageLayout, session: &Session<'_>, size: Size
             point.y
         };
     }
-    page.follow_scroll(e, distance);
+    move_scroll(page, e, distance);
     Ok(())
+}
+
+fn move_scroll(page: &mut PageLayout, e: u32, distance: f64) {
+    if !page.layout.is_pager(e) {
+        page.follow_scroll(e, distance);
+        return;
+    }
+    let furthest = (page.layout.content(e).width - page.layout.n(e).frame.width).max(0.0);
+    let offset = &mut page.layout.own_scroll(e).offset;
+    offset.x = (offset.x + distance).clamp(0.0, furthest);
 }
 
 fn row(path: &str, key: &str, value: String) -> [String; 3] {
@@ -708,21 +754,32 @@ fn same_input(a: Input<'_>, b: Input<'_>) -> bool {
     }
 }
 
+fn repeated_sources<'a>(calls: impl Iterator<Item = &'a usize> + Clone, items: &[Input<'_>], count: usize) -> bool {
+    let mut pairs = calls.clone().zip(calls.skip(count));
+    (0..count).all(|_| matches!(pairs.next(), Some((&a, &b)) if same_input(items[a], items[b])))
+}
+
 fn replay_calls<'a>(calls: &'a [usize], items: &[Input<'_>], sources: usize) -> impl Iterator<Item = &'a usize> {
     let source = |id: &&usize| matches!(items[**id], Input::List([_, Input::Text("source"), ..]));
+    let theme = |id: &&usize| matches!(items[**id],
+        Input::List([Input::Text("theme.scale" | "theme.components"), Input::Text("source"), _, _, _]));
+    let appended = calls.iter().filter(theme);
+    let total = if sources == 0 { 0 } else { appended.clone().count() };
+    let themes = total / 2;
     let opening = calls.iter()
         .take_while(|id| source(id) || matches!(items[**id], Input::List([_, Input::Text("pure"), ..])))
-        .filter(source);
-    let mut pairs = opening.clone().zip(opening.skip(sources));
-    let repeated = (0..sources).all(|_| {
-        matches!(pairs.next(), Some((&a, &b)) if same_input(items[a], items[b]))
-    });
-    let mut skip = if repeated { sources } else { 0 };
+        .filter(|id| source(id) && !theme(id));
+    let repeated = total == 2 * themes && themes <= sources
+        && repeated_sources(appended, items, themes)
+        && repeated_sources(opening, items, sources - themes);
+    let mut skip = if repeated { sources - themes } else { 0 };
+    let mut skip_theme = if repeated { themes } else { 0 };
     calls.iter().filter(move |id| {
-        if skip == 0 || !source(id) {
+        let remaining = if theme(id) { &mut skip_theme } else { &mut skip };
+        if *remaining == 0 || !source(id) {
             return true;
         }
-        skip -= 1;
+        *remaining -= 1;
         false
     })
 }
@@ -793,8 +850,9 @@ impl Report {
             if *n <= 0 || *n as usize > expected - self.index {
                 return Err("invalid script length".into());
             }
-            let window = |points: f64| if capture.is_some() { (points * scale).round() / scale } else { points };
-            let size = Size {
+            let pixel_grid = capture.is_some();
+            let window = |points: f64| if pixel_grid { (points * scale).round() / scale } else { points };
+            let mut size = Size {
                 width: window(*w),
                 height: window(*h),
             };
@@ -864,6 +922,7 @@ impl Report {
                     });
                 }
             }
+            answers.entry(("time.media", "pure")).or_insert((Kind::Pure, Vec::new()));
             let bindings: Vec<_> = answers
                 .iter()
                 .map(|(&(name, _), (kind, replies))| Binding {
@@ -884,7 +943,7 @@ impl Report {
             page.wave_seed = capture.is_some().then_some(1);
             page.layout.scale = if capture.is_some() { scale } else { 2.0 };
             page.layout.right_to_left = *rtl;
-            page.row_keep = Some(4.0);
+            page.row_keep = capture.is_none().then_some(4.0);
             page.builds_rows_later = capture.is_some();
             page.theme = Theme::standard(*dark);
             page.without_tokens = capture.is_none();
@@ -897,6 +956,7 @@ impl Report {
             }
             let mut environment = Some(env);
             let mut display = Display::default();
+            let active = capture.is_some() && std::env::var("LOOM_PROOF_ACTIVE").as_deref() == Ok("1");
             let mut slides = loom_runtime::layout::slides::Slides::default();
             let mut outline = keyboard_outline::KeyboardOutline::default();
             for at in 0..*n {
@@ -947,12 +1007,13 @@ impl Report {
                                 }
                             }
                             "scroll" | "scrollIfPresent" => scroll(&command, &mut page, s, size)?,
+                            "hover" => hover(&command, &mut page)?,
                             "observe"
                                 if capture.is_some()
                                     && step_name(&text).as_deref() == Some("scrollIfPresent") =>
                             {
                                 if let Some(e) = scrollable(&page, page.root(), size, 0.0, 0.0, true) {
-                                    page.follow_scroll(e, 240.0);
+                                    move_scroll(&mut page, e, 240.0);
                                 }
                             }
                             _ => {}
@@ -970,7 +1031,13 @@ impl Report {
                         &asked,
                         consumed,
                         capture.is_some(),
-                        |s| {
+                        |s, viewport| {
+                            let resized = viewport.is_some_and(|(w, h)| {
+                                let next = Size { width: window(w), height: window(h) };
+                                let changed = next != size;
+                                size = next;
+                                changed
+                            });
                             host.collect(s, &reader)?;
                             if at == 0 && *rtl {
                                 let doc = s.document();
@@ -990,7 +1057,7 @@ impl Report {
                             page.build_more_rows();
                             for pass in 0..16 {
                                 let prior = s.effects().len();
-                                if capture.is_some() {
+                                if capture.is_some() || resized {
                                     s.show(&mut page, measure, size)
                                 } else {
                                     s.arrange(&mut page, measure, size)
@@ -1027,15 +1094,18 @@ impl Report {
                         return Err(state.err().unwrap_or_else(|| "missing open".into()));
                     }
                     self.record(0, state.err());
-                    let s = session.as_ref().ok_or("missing session")?;
+                    let s = session.as_mut().ok_or("missing session")?;
                     if let Some(capture) = capture {
                         let stage = loom_runtime::display::Stage {
-                            active: false,
+                            active,
                             ..loom_runtime::display::Stage::at(host.now / 1000.0)
                         };
                         let grid = loom_runtime::display::Grid { factor: 1., backing: scale };
                         outline.update(&mut page, s)?;
-                        if slides.display(&mut page, stage, size, grid, &mut display) {
+                        if active { display.request_animation_frame(); }
+                        if slides.display_rows(&mut page, s, measure, stage, size, grid, &mut display)
+                            .map_err(|e| format!("sliding rows: {e:?}"))?
+                        {
                             display.append_field_labels(&page, s).map_err(|e| format!("field labels: {e:?}"))?;
                         }
                         let seconds = display.drawing().and_then(|scene| scene.physics_ticks(stage.time)).map(|ticks| ticks.time).unwrap_or(f64::NAN);
@@ -1247,6 +1317,26 @@ mod tests {
         let packet = b"57\t-\tstep\tsc2Nyb2xsSWZQcmVzZW50\n57\t@0\tkind\tsroot\n";
         assert_eq!(step_name(packet).as_deref(), Some("scrollIfPresent"));
         assert_eq!(step_name(b"57\t@0\tkind\tsroot\n"), None);
+    }
+
+    #[test]
+    fn drawing_rebind_includes_theme_replies_appended_after_mock_calls() {
+        use Input::{Bool, Int, List, Null, Text};
+        let calls = [
+            List(&[Text("items"), Text("source"), List(&[Bool(false)]), Bool(true), Int(3), Null]),
+            List(&[Text("items"), Text("source"), List(&[Bool(true)]), Bool(true), Int(4), Null]),
+            List(&[Text("go"), Text("action"), List(&[]), Bool(false), Null, Null]),
+            List(&[Text("theme.scale"), Text("source"), List(&[]), Bool(true), Int(2)]),
+            List(&[Text("theme.scale"), Text("source"), List(&[]), Bool(true), Int(1)]),
+            List(&[Text("theme.components"), Text("source"), List(&[Int(1)]), Bool(true), Int(8)]),
+        ];
+        let replay = |ids: &[usize], count| replay_calls(ids, &calls, count).copied().collect::<Vec<_>>();
+        assert_eq!(replay(&[0, 0, 2, 1, 3, 3], 2), [0, 2, 1, 3]);
+        assert_eq!(replay(&[0, 0, 2, 1, 3, 5, 3, 5], 3), [0, 2, 1, 3, 5]);
+        for order in [[0, 0, 2, 1, 3, 4], [0, 1, 2, 1, 3, 3], [0, 2, 0, 1, 3, 3]] {
+            assert_eq!(replay(&order, 2), order);
+        }
+        assert_eq!(replay(&[0, 0, 2, 1, 3], 2), [0, 0, 2, 1, 3]);
     }
 
     #[test]

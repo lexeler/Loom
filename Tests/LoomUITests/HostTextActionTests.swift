@@ -54,11 +54,6 @@ final class HostTextActionTests: OneWindowTestCase {
         return CGPoint(x: frame.minX + local.midX, y: frame.minY + local.midY)
     }
 
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                           windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
-
     func testARangeActionTapsWithItsIdPayloadAndRect() throws {
         let (view, element) = try makeView()
         let p = try point(view, element, action: 0)

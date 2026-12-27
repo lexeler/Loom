@@ -93,7 +93,7 @@ impl View {
             ..self.options.clone()
         };
         camera.configure(Some(options), self.world, size, 0, true, position);
-        let view = camera.show(1., size, position, grid.backing)?;
+        let view = camera.show(1., size, position, grid.density())?;
         let [x, y] = view.content_origin();
         let zoom = f64::from(view.zoom);
         Some(

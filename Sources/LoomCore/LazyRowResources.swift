@@ -20,11 +20,17 @@ final class LazyRowResources {
         let retire: (LoomLazyRowLifetime) -> Void
     }
 
-    struct Lease {
+    final class Lease {
         let lifetime: LoomLazyRowLifetime
+        let list: ObjectIdentifier
         let retire: (LoomLazyRowLifetime) -> Void
+        var owners = 1
 
-        func end() { retire(lifetime) }
+        init(_ list: ObjectIdentifier, key: Value, binding: Binding) {
+            self.list = list; lifetime = LoomLazyRowLifetime(key: key); retire = binding.retire
+        }
+
+        func end() { owners -= 1; if owners == 0 { retire(lifetime) } }
     }
 
     struct Removal {
@@ -33,7 +39,18 @@ final class LazyRowResources {
     }
 
     var bindings: [ObjectIdentifier: Binding] = [:]
-    var live: [ObjectIdentifier: Lease] = [:]
+    var live: [ObjectIdentifier: Lease] = [:], pageRows: [UInt64: Lease] = [:]
+
+    func prepare<Peer: Sequence>(_ binding: Binding, list: ObjectIdentifier, key: Value, item: Value, peers: Peer, store: (Lease) -> Void) where Peer.Element == Lease {
+        if let lease = peers.first(where: { $0.owners == 1 && $0.list == list && $0.lifetime.key == key }) {
+            lease.owners += 1; store(lease); return
+        }
+        let lease = Lease(list, key: key, binding: binding)
+        store(lease)
+        preparing = true
+        binding.prepare(lease.lifetime, item)
+        preparing = false
+    }
     var removals: [ObjectIdentifier: Removal] = [:]
     var ending: [Lease] = []
     var recycled: [Lease] = []
@@ -43,7 +60,7 @@ final class LazyRowResources {
     var awaitsRetirement: Bool { !removals.isEmpty || !recycled.isEmpty }
 
     var isActive: Bool {
-        !bindings.isEmpty || !live.isEmpty || awaitsRetirement || retiringBatches > 0
+        !bindings.isEmpty || !live.isEmpty || !pageRows.isEmpty || awaitsRetirement || retiringBatches > 0
     }
 
     func recycle(_ row: Element) {

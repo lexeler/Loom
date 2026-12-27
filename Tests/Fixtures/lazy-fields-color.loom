@@ -1,0 +1,5 @@
+state a = "150"
+state bad = false
+VStack {
+    TextField("amount", text: $a).id("a").color(bad ? "red" : "text").frame(height: 16)
+}

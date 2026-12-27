@@ -136,7 +136,7 @@ impl Simulation {
             world: RefCell::new(&mut self.world),
         };
         for controller in self.controllers.iter_mut() {
-            controller.step(self.clock.dt() as f32, Default::default(), &mut space);
+            controller.step(self.clock.dt() as f32, self.held, &mut space);
         }
     }
 }
@@ -190,6 +190,7 @@ mod tests {
         };
         let body = Body {
             kind: BodyType::Kinematic,
+            drag: false,
             platformer: Some(Spec {
                 keys: true,
                 values: [None; OPTIONS.len()],

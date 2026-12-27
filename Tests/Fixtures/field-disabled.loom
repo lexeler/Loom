@@ -1,0 +1,3 @@
+state locked = true
+state name = ""
+VStack { TextField("Name", text: $name).disabled(locked).id("name") }

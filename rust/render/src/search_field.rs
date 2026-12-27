@@ -12,6 +12,7 @@ use loom_runtime::{
         Point,
         search::{Layout, Search},
     },
+    identity::InstanceId,
     layout::{
         style::flag,
         tree::{Kind, bit},
@@ -20,6 +21,7 @@ use loom_runtime::{
 };
 
 pub struct SearchField {
+    identity: InstanceId,
     frame: Frame,
     rtl: bool,
     model: Search,
@@ -56,6 +58,7 @@ impl SearchField {
             1.,
         );
         Ok(Some(Self {
+            identity: request.identity,
             frame: Frame {
                 width: node.frame.width,
                 height: node.frame.height,
@@ -102,9 +105,18 @@ impl SearchField {
         }
     }
 
+    pub fn magnifier(images: &[Picture], icons: &[IconMark]) -> Option<usize> {
+        let drawn = icons.iter().position(|mark| mark.icon == SearchIcon::Magnifier);
+        drawn.map(|at| images.len() + at).or(images.len().checked_sub(1))
+    }
+
+    pub fn query_area(&self, output: &crate::page_text::TextOutput<'_>) -> Frame {
+        Self::clip(self.frame, self.rtl, self.model.loading, output.written_pictures(), output.written_icons())
+    }
+
     pub fn icon(
         request: &TextRequest<'_>,
-        name: &'static str,
+        name: impl Into<std::borrow::Cow<'static, str>>,
         side: f64,
         tint: Option<u32>,
         gray: u32,
@@ -168,29 +180,28 @@ impl SearchField {
             left: self.model.shows_text(),
             ..Default::default()
         };
-        let mut draw = |asset, icon: SearchIcon, color, mut frame: Frame| {
+        let placed = |mut frame: Frame| {
             if self.rtl {
                 frame.x = self.frame.width - frame.x - frame.width;
             }
             frame.x += self.frame.x;
             frame.y += self.frame.y;
-            icon.place(asset, frame, color, output)
+            frame
         };
         if self.model.clear() {
-            draw(clear, SearchIcon::Clear, self.gray, layout.clear(scale))?;
+            SearchIcon::Clear.place(clear, placed(layout.clear(scale)), self.gray, output)?;
         }
         let holder = layout.holder();
         let icon = layout.icon();
-        draw(
-            search,
-            SearchIcon::Magnifier,
-            self.tint.unwrap_or(self.gray),
-            Frame {
-                x: holder.x + icon.x,
-                y: holder.y + icon.y,
-                ..icon
-            },
-        )?;
+        let mut place = Frame {
+            x: holder.x + icon.x,
+            y: holder.y + icon.y,
+            ..icon
+        };
+        let side = if self.rtl { self.frame.width - place.x - place.width } else { place.x };
+        let shift = output.slide_search(self.identity, side, self.model.focused);
+        place.x += if self.rtl { -shift } else { shift };
+        SearchIcon::Magnifier.place(search, placed(place), self.tint.unwrap_or(self.gray), output)?;
         let x = if !self.model.text {
             let left = holder.x + layout.placeholder().x + 2.;
             if self.rtl {
@@ -199,10 +210,11 @@ impl SearchField {
                 left
             }
         } else {
+            output.shift_query(shift);
             layout.label_area(false, self.rtl).0.x
         };
         Ok([
-            self.frame.x + x,
+            self.frame.x + x + shift,
             self.frame.y + (self.frame.height - size[1]) / 2.,
         ])
     }
@@ -234,6 +246,13 @@ mod tests {
             grows: 0.,
         };
         let icons = [picture(13.), picture(12.)];
+        let mark = |icon| IconMark { icon, frame: bounds, color: 0 };
+        let (clear, magnifier) = (mark(SearchIcon::Clear), mark(SearchIcon::Magnifier));
+        assert_eq!(SearchField::magnifier(&icons, &[]), Some(1));
+        assert_eq!(SearchField::magnifier(&icons[..1], &[clear]), Some(0));
+        assert_eq!(SearchField::magnifier(&icons[..1], &[magnifier]), Some(1));
+        assert_eq!(SearchField::magnifier(&[], &[clear, magnifier]), Some(1));
+        assert_eq!(SearchField::magnifier(&[], &[]), None);
         assert_eq!(SearchField::clip(bounds, false, false, &icons[..1], &[]), bounds);
         let loading = SearchField::clip(bounds, false, true, &icons[..1], &[]);
         assert_eq!(loading, Frame { x: 68., width: 113., ..bounds });

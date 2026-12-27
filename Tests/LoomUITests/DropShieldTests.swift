@@ -13,7 +13,7 @@ private final class DroppableField: LoomNativeControl {
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
-private final class ShieldDraggingInfo: NSObject, NSDraggingInfo {
+final class ShieldDraggingInfo: NSObject, NSDraggingInfo {
     let draggingPasteboard: NSPasteboard
     var draggingLocation: NSPoint
     weak var window: NSWindow?
@@ -54,21 +54,9 @@ final class DropShieldTests: LoomUITestCase {
         return view
     }
 
-    private func scene(raised: Bool) -> String {
-        """
-        state shielded = true
-        state count = -1
-        state dropped = []
-        ZStack(alignment: .topLeading) {
-            Media("field").frame(width: 200, height: 60).margin(leading: 20, top: 120).id("field")
-            if shielded {
-                ZStack {
-                    Rect().frame(width: 100, height: 40).onDrop { dropped = files }.id("card")
-                }.padding(top: 10).frame(width: 260, height: 190).margin(leading: 10, top: 0).hitThrough()\(raised ? ".aboveNatives()" : "")
-                    .dropKinds("files").onDropHover { count = hovering ? files.count : -1 }.id("zone")
-            }
-        }.frame(width: 300, height: 200)
-        """
+    private func scene(raised: Bool) throws -> String {
+        let source = try Self.fixture("drop-shield")
+        return raised ? source : source.replacingOccurrences(of: ".aboveNatives()", with: "")
     }
 
     private func drag(_ view: LoomView, _ point: CGPoint) -> ShieldDraggingInfo {

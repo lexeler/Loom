@@ -193,6 +193,23 @@ pub(crate) struct Arena {
 }
 
 impl Arena {
+    pub(crate) fn has_lazy_rows(&self) -> bool {
+        self.app && !self.chunks.is_empty()
+    }
+
+    pub(crate) fn with_row_items(items: Vec<Value>) -> Self {
+        Self { items, ..Self::default() }
+    }
+
+    pub(crate) fn release_row_items(&mut self) -> Vec<Value> {
+        lazy::release_chunk_buffers(&mut self.chunks);
+        if self.items.capacity() * size_of::<Value>() > 256 * 1024 {
+            return Vec::new();
+        }
+        self.items.clear();
+        std::mem::take(&mut self.items)
+    }
+
     pub(crate) fn limit(&self) -> usize {
         if self.app {
             APP_ARENA_BYTES
@@ -928,7 +945,7 @@ impl Arena {
                 shape
             };
             self.charge(arena_charge)?;
-            let count = data.offsets.len();
+            let count = data.snapshot.as_ref().map_or(data.offsets.len(), |s| s.count);
             let backing = std::sync::Arc::new(LazyBacking {
                 data,
                 shape,
@@ -944,7 +961,7 @@ impl Arena {
                     .push(LazyChunk::new(backing.clone(), first_row, row_count));
             }
             let list_start = self.items.len();
-            room(&mut self.items, count);
+            room(&mut self.items, count + (count / 8).min(256));
             for (i, &(_, row_count)) in chunks.iter().enumerate() {
                 let chunk_idx = first_chunk + i;
                 for r in 0..row_count as usize {
@@ -1379,7 +1396,7 @@ impl Values<'_> {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct ArenaMark {
     ends: usize,
     items: usize,
@@ -1635,7 +1652,8 @@ impl Arena {
         let (chunk_idx, local) = lazy_parts(rec_id);
         let state = {
             let chunk = self.chunks.get(chunk_idx).ok_or(Error::InvalidReference)?;
-            if let Some(data) = chunk.materialized() {
+            if chunk.backing.data.snapshot.is_some() || chunk.materialized().is_some() {
+                let data = chunk.data(chunk_idx);
                 let &(keys_range, vals_range) =
                     data.records.get(local).ok_or(Error::InvalidReference)?;
                 Ok((keys_range, vals_range))
@@ -1939,6 +1957,12 @@ impl Arena {
             self.held = Some(self.mark());
         }
         holds
+    }
+
+    pub(crate) fn rewind_to(&mut self, mark: ArenaMark) {
+        if self.mark() != mark {
+            self.rewind(mark);
+        }
     }
 
     pub(crate) fn rewind(&mut self, mut m: ArenaMark) {

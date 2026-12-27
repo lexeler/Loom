@@ -9,7 +9,7 @@ use loom_render::{
 pub struct Measured<'a> {
     block: &'a ShapedText,
     pub(in crate::desktop) size: Size,
-    reach: f64,
+    pub(in crate::desktop) reach: f64,
     flow: TextFlow<'a>,
     ascent: f64,
     descent: f64,
@@ -33,8 +33,12 @@ impl ShapedText {
             return Err(Error::Geometry);
         }
         let [ascent, descent] = self.measure_lines(storage)?;
-        let reach = storage.iter().fold(0_f64, |w, line| w.max(line.width));
-        let flow = TextFlow::measure(storage, grid, max_width, indent, indent_first);
+        let lines: &[MeasuredLine] = storage;
+        let flow = TextFlow::measure(lines, grid, max_width, indent, indent_first);
+        let reach = flow
+            .place(TextAlignment::Start, false)
+            .zip(lines)
+            .fold(0_f64, |reach, (place, line)| reach.max(place.x + line.width));
         let (width, height) = flow.size();
         if !width.is_finite() || !height.is_finite() {
             return Err(Error::Geometry);
@@ -229,4 +233,24 @@ fn layout_and_paint_share_lines_bands_and_block_identity() {
         Err(Error::Geometry)
     ));
     assert_eq!(lines.len(), before);
+}
+
+#[cfg(all(test, feature = "capture"))]
+#[test]
+fn a_shaped_text_is_as_tall_as_its_face() {
+    use super::{Face, Row, Span, text};
+    text::tests::install_bundled();
+    let bytes = TableRange { start: 0, count: 2 };
+    for family in [".SystemUIFont", "Inter"] {
+        for size in [9., 14., 15., 23.5] {
+            let face = Face { family, size, weight: 400., flags: 0, color: u32::MAX };
+            let span = Span { bytes, face, gap: 0., kern: 0., attachment: None };
+            let block = ShapedText::prepare("Ag", face, &[span], &[Row { bytes, cut: None }]).unwrap();
+            let metrics = face.metrics().unwrap();
+            let height = [metrics.ascent, metrics.descent];
+            let id = block.handle();
+            assert_eq!([text::loom_text_ascent(id), text::loom_text_descent(id)], height, "{family} {size}");
+            assert_eq!(block.measure_lines(&mut Vec::new()).unwrap(), height.map(f64::from));
+        }
+    }
 }

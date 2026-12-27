@@ -1892,6 +1892,7 @@ dependencies = [
  "loom-shader-program",
  "loom-signatures",
  "loom-spelling",
+ "loom-strings",
  "loom-svg",
  "loom-terrain-particles",
  "loom-text-tools",

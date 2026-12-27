@@ -1,0 +1,21 @@
+state shown = ""
+state names = ["a", "b"]
+state tint = ""
+component Row(name) {
+    HStack {
+        Text(name)
+        if shown == "cursor" { Rect().frame(width: 10, height: 10).cursor("pointingHand") }
+        if shown == "hover" { Rect().frame(width: 10, height: 10).hoverColor(tint) }
+    }
+}
+VStack(spacing: 0) {
+    Text("plain")
+    for n in names key n { Row(name: n) }
+    VStack(spacing: 0) {
+        if shown == "markdown" { Text("**bold**").markdown() }
+        if shown == "spans" { Text(spans: [["text": "span"]]) }
+        if shown == "selectable" { Text("pick").selectable() }
+        if shown == "action" { Text("act").onTextAction { shown = "" } }
+        if shown == "slider" { StepSlider(value: 0, steps: ["a", "b"]) }
+    }
+}

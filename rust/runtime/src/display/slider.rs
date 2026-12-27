@@ -120,7 +120,7 @@ impl Slider {
         }
         let bounds = super::list::inset(frame, padding);
         if let Form::Vertical { width, off } = self.form {
-            let [track, fill, knob] = vertical(bounds, width, self.fraction, grid.backing);
+            let [track, fill, knob] = vertical(bounds, width, self.fraction, grid.density());
             put(pen, track, theme.color(paint.background, "track"));
             put(pen, fill, theme.color(paint.tint, "accent"));
             pen.put(Step::Shadow {
@@ -160,7 +160,7 @@ impl Slider {
             radii: [radius; 4],
             smooth: false,
         };
-        let scale = grid.backing.max(1.);
+        let scale = grid.density().max(1.);
         let snap = |x: f64| (x * scale).floor() / scale;
         let filled = self.fraction * w;
         let (track, fill, knob, tick) = match self.form {

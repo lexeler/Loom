@@ -114,7 +114,7 @@ fn words_and_long_clusters_cross_run_boundaries() -> Result<(), &'static str> {
         let offsets = field.offsets(index);
         words.extend(run.words.iter().map(|&at| offsets[usize::from(at)]));
     }
-    assert_eq!(words, [2, 8, 14, 22, 26, 29]);
+    assert_eq!(words, [2, 8, 14, 19, 22, 26, 29]);
     let long = FieldTextRuns::new(&"a".repeat(300), &[0], |_, _| false);
     assert_eq!(long.run(0).ok_or("run")?.characters.len(), 255);
     assert!(long.run(1).ok_or("run")?.joins_previous);

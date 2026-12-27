@@ -161,14 +161,8 @@ final class ScrollGestureTests: LoomUITestCase {
         XCTAssertFalse(view.runtime.scrollHandlers)
         XCTAssertFalse(scroll(view, CGPoint(x: 100, y: 100), .began))
         XCTAssertFalse(view.gestures.scroll.isResolved)
-        func event(_ dy: Int32, phase: Int64) throws -> NSEvent {
-            let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0))
-            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-            return try XCTUnwrap(NSEvent(cgEvent: cg))
-        }
-        view.scrollWheel(with: try event(0, phase: 1), at: CGPoint(x: 100, y: 100))
-        view.scrollWheel(with: try event(-40, phase: 2), at: CGPoint(x: 100, y: 100))
+        view.scrollWheel(with: try gesture(0, phase: 1), at: CGPoint(x: 100, y: 100))
+        view.scrollWheel(with: try gesture(-40), at: CGPoint(x: 100, y: 100))
         view.layerScrollMotion.flush()
         XCTAssertNotEqual(view.firstScroll()?.scrollOffset.y ?? 0, 0)
     }
@@ -232,9 +226,7 @@ final class ScrollGestureTests: LoomUITestCase {
 
     func testARealWheelEventReachesTheHandlerThroughTheView() throws {
         let view = try handlerView()
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -12, wheel2: 0, wheel3: 0))
-        let event = try XCTUnwrap(NSEvent(cgEvent: cg))
-        view.scrollWheel(with: event, at: inside)
+        view.scrollWheel(with: wheel(dy: -12), at: inside)
         XCTAssertEqual(text(view, "phases"), ",")
         XCTAssertNotEqual(number(view, "total"), 0)
     }

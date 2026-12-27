@@ -10,6 +10,7 @@ protocol LoomDropReceiver: AnyObject {
     var dropSession: LoomDropSession? { get set }
     var hasDropInput: Bool { get }
 
+    func pageDrop(_ contents: LoomDropContents, phase: String, drag: Drag?) -> Bool?
     func dropContents(_ drag: Drag) -> LoomDropContents
     func dropElement(under drag: Drag, where accepts: (Element) -> Bool) -> Element?
     func hostDropOperation(_ drag: Drag) -> Operation?
@@ -22,6 +23,8 @@ protocol LoomDropReceiver: AnyObject {
 }
 
 extension LoomDropReceiver {
+    func pageDrop(_ contents: LoomDropContents, phase: String, drag: Drag?) -> Bool? { nil }
+
     func dropEntered(_ drag: Drag) -> Operation {
         if let operation = hostDropOperation(drag) ?? inputDropOperation(drag) { return operation }
         endDropSession()
@@ -51,19 +54,20 @@ extension LoomDropReceiver {
             return handled
         }
         guard let session = dropSession else { return false }
-        let taken = session.drop(on: dropElement(under: drag, where: session.lands), in: runtime)
+        let taken = pageDrop(session.contents, phase: "land", drag: drag) ?? session.drop(on: dropElement(under: drag, where: session.lands), in: runtime)
         endDropSession()
         return taken
     }
 
     private func hoverDrop(_ drag: Drag) -> Operation {
         guard let session = dropSession else { return [] }
-        return session.hover(in: runtime, over: { dropElement(under: drag, where: session.accepts) }, relayout: relayoutDrop) ? Self.dropCopy : []
+        let taken = pageDrop(session.contents, phase: "over", drag: drag) ?? session.hover(in: runtime, over: { dropElement(under: drag, where: session.accepts) }, relayout: relayoutDrop)
+        return taken ? Self.dropCopy : []
     }
 
     private func endDropSession() {
         guard let session = dropSession else { return }
         dropSession = nil
-        if session.move(over: nil, in: runtime) { relayoutDrop() }
+        if pageDrop(session.contents, phase: "leave", drag: nil) == nil, session.move(over: nil, in: runtime) { relayoutDrop() }
     }
 }

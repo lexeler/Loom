@@ -35,3 +35,21 @@ fn a_clipped_card_with_a_colored_shadow_keeps_its_round_corners() {
     assert!(cards.iter().all(|card| card.flags & 32 == 0));
     assert_eq!(cards.iter().map(|card| card.args[0]).collect::<Vec<_>>(), [2., 0.]);
 }
+
+#[test]
+fn patterned_cards_keep_opacity_on_each_picture() {
+    let page = crate::page::motion_tests::test_page(r#"
+        state shown = false
+        ZStack {
+            for spot in [1,2,3] key spot {
+                if shown { Image("spot").tint(.accent).frame(width: 16, height: 16).opacity(spot / 4) }
+            }
+        }.frame(width: 180, height: 60).clip()
+    "#);
+    crate::page::motion_tests::show_with_image(page, "spot", loom_runtime::layout::box_model::Size { width: 16., height: 16. });
+    let tree = crate::with_page_snapshot(page, |s| Presenter::default().collect(s, 2., &mut None)).flatten().unwrap();
+    assert!(crate::free(page));
+    assert!(tree.nodes.iter().all(|(_, node)| node.style.kind != 5));
+    let pictures = tree.nodes.iter().map(|(_, node)| &node.style).filter(|s| s.kind == 10 && s.flags & 64 != 0);
+    assert_eq!(pictures.map(|s| s.args[0]).collect::<Vec<_>>(), [0.25, 0.5, 0.75]);
+}

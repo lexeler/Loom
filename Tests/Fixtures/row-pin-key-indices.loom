@@ -1,0 +1,10 @@
+state rows = map(range(400), i => ["key": i, "title": "\(i)"])
+state salt = 0
+ScrollView {
+    List(spacing: 0) {
+        for row in rows key (row.key ?? row % 4294967296) { Text(row.title).frame(height: 50) }.rowHeight(50)
+    }
+    List(spacing: 0) {
+        for row in rows key row.key + salt { Text(row.title).frame(height: 50) }.rowHeight(50)
+    }
+}.fillWidth().fillHeight()

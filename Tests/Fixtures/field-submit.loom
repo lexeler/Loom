@@ -1,0 +1,3 @@
+state draft = "start"
+state changes = 0
+TextField("Title", text: $draft).onChange { changes += 1 }.onTap { draft = "next" }.id("title")

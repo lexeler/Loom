@@ -1,0 +1,16 @@
+state angle = 0
+state wide = 1
+state size = 1
+state corner = 0
+state back = 1
+on turn(to) { angle = to }
+on widen(to) { wide = to }
+on grow(to) { size = to }
+on pin(to) { corner = to }
+on hide(to) { back = 1 - to }
+ZStack {
+    Rectangle().frame(width: 60, height: 40).background(.red)
+        .scale(size).anchor(corner == 1 ? .topLeading : .center).backface(back == 1)
+        .transform(wide == 1 ? null : [wide, 0, 0, 1, 0, 0]).rotation3D(angle, axis: "y", perspective: 200)
+        .animation(["duration": 0.4, "curve": "linear"])
+}

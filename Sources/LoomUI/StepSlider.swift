@@ -150,11 +150,15 @@ final class StepSliderLayer: LoomLayer {
         let pictures = labels.pictures.map { images?($0) }
         let sizes = pictures.map { $0.map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) } }
         let placed = labels.frames(in: g, titles: shown.map(\.size), pictures: sizes)
-        for (layer, frame) in zip(titleLayers, placed.titles) { layer.frame = frame }
+        for (layer, frame) in zip(titleLayers, placed.titles) {
+            layer.frame = frame
+            layer.isHidden = frame.width == 0
+        }
         for (i, layer) in imageLayers.enumerated() {
             layer.contents = pictures[i]
             layer.contentsScale = scale
             layer.frame = placed.pictures[i]
+            layer.isHidden = placed.pictures[i].width == 0
         }
     }
 

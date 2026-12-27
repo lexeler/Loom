@@ -1,138 +1,13 @@
-use std::{array, iter, mem, ops::Range};
 use tiny_skia::{IntRect, Mask, Path, PathBuilder, Pixmap, Transform};
 
+#[path = "../../../../../../rust/pixels/src/bilinear.rs"]
+mod bilinear;
+#[cfg(test)]
+use {bilinear::{Colors, LANES, LEVEL, blend_opaque}, std::array};
+
 const ARC_INSET: f32 = 0.3;
-const LANES: usize = 8;
 const LEAST_PIXELS: u32 = 256;
 const MOST_SIDE: u32 = 8191;
-const WHOLE_FLOATS: f32 = 12_582_912.;
-const LEVEL: f32 = 1. / 255.;
-
-type Lane = [f32; LANES];
-type Colors = [Lane; 4];
-
-struct Axis {
-    cells: Vec<[usize; 2]>,
-    weights: Vec<[f32; 2]>,
-}
-
-impl Axis {
-    fn new(range: Range<u32>, scale: f32, start: f32, count: u32) -> Self {
-        let last = (count as f32).next_down();
-        let (cells, weights) = range.map(|at| {
-            let at = (at as f32 + 0.5) * scale + start;
-            let first = at - 0.5;
-            let far = (at + 0.5) - (at + 0.5).floor();
-            ([first, first + 1.].map(|cell| cell.max(0.).min(last) as usize), [1. - far, far])
-        }).unzip();
-        Self { cells, weights }
-    }
-}
-
-struct Line {
-    row: Option<usize>,
-    opaque: bool,
-    colors: Vec<[Colors; 2]>,
-}
-
-impl Line {
-    fn read(&mut self, picture: &Pixmap, row: usize, cells: &[[usize; 2]]) {
-        if self.row.replace(row) == Some(row) {
-            return;
-        }
-        let width = picture.width() as usize;
-        let pixels = &picture.data().as_chunks::<4>().0[row * width..][..width];
-        let mut alpha = 255;
-        self.colors.clear();
-        self.colors.extend(cells.chunks(LANES).map(|cells| {
-            let mut sides = [[0; LANES]; 2];
-            for (lane, cells) in cells.iter().enumerate() {
-                for (side, cell) in sides.iter_mut().zip(cells) {
-                    let pixel = pixels[*cell];
-                    alpha &= pixel[3];
-                    side[lane] = u32::from_le_bytes(pixel);
-                }
-            }
-            array::from_fn(|side| array::from_fn(|channel| color(&sides[side], channel)))
-        }));
-        self.opaque = alpha == 255;
-    }
-}
-
-#[inline(always)]
-fn color(pixels: &[u32; LANES], channel: usize) -> Lane {
-    array::from_fn(|i| (pixels[i] >> (channel * 8) & 255) as f32 * LEVEL)
-}
-
-#[inline(always)]
-fn weights(across: &[Lane; 2], [d0, d1]: [f32; 2]) -> [Lane; 4] {
-    [
-        array::from_fn(|i| across[0][i] * d0),
-        array::from_fn(|i| across[1][i] * d0),
-        array::from_fn(|i| across[0][i] * d1),
-        array::from_fn(|i| across[1][i] * d1),
-    ]
-}
-
-#[inline(always)]
-fn blend_opaque(
-    pixels: &mut [[u8; 4]; LANES],
-    [above, below]: [&[Colors; 2]; 2],
-    across: &[Lane; 2],
-    down: [f32; 2],
-) {
-    let [w00, w10, w01, w11] = weights(across, down);
-    if (0..LANES).fold(false, |leaves, i| leaves | (w00[i] + w10[i] + w01[i] + w11[i] != 1.)) {
-        return blend(pixels, [above, below], across, down, 1., None);
-    }
-    let mut mixed = [0xff00_0000; LANES];
-    for channel in 0..3 {
-        for i in 0..LANES {
-            let over = w00[i] * above[0][channel][i]
-                + w10[i] * above[1][channel][i]
-                + w01[i] * below[0][channel][i]
-                + w11[i] * below[1][channel][i];
-            let color = over.max(0.).min(1.);
-            mixed[i] |= ((color * 255. + WHOLE_FLOATS).to_bits() & 255) << (channel * 8);
-        }
-    }
-    *pixels = array::from_fn(|i| mixed[i].to_le_bytes());
-}
-
-#[inline(always)]
-fn blend(
-    pixels: &mut [[u8; 4]; LANES],
-    [above, below]: [&[Colors; 2]; 2],
-    across: &[Lane; 2],
-    down: [f32; 2],
-    opacity: f32,
-    cover: Option<&Lane>,
-) {
-    let under = array::from_fn(|i| u32::from_le_bytes(pixels[i]));
-    let (mut mixed, mut clear) = ([0; LANES], [0.; LANES]);
-    let [w00, w10, w01, w11] = weights(across, down);
-    for channel in [3, 0, 1, 2] {
-        let mut over: Lane = array::from_fn(|i| {
-            (w00[i] * above[0][channel][i]
-                + w10[i] * above[1][channel][i]
-                + w01[i] * below[0][channel][i]
-                + w11[i] * below[1][channel][i])
-                * opacity
-        });
-        if let Some(cover) = cover {
-            over = array::from_fn(|i| over[i] * cover[i]);
-        }
-        if channel == 3 {
-            clear = array::from_fn(|i| 1. - over[i]);
-        }
-        let under = color(&under, channel);
-        for i in 0..LANES {
-            let color = (under[i] * clear[i] + over[i]).max(0.).min(1.);
-            mixed[i] |= ((color * 255. + WHOLE_FLOATS).to_bits() & 255) << (channel * 8);
-        }
-    }
-    *pixels = array::from_fn(|i| mixed[i].to_le_bytes());
-}
 
 fn inner(map: &Pixmap, path: &Path, view: [f32; 2], radii: [f32; 4]) -> Option<IntRect> {
     let bounds = path.bounds();
@@ -163,59 +38,18 @@ pub(super) fn stretch(map: &mut Pixmap, picture: &Pixmap, place: Transform, opac
 }
 
 fn fill(map: &mut Pixmap, picture: &Pixmap, from: Transform, opacity: f32, mask: Option<&Mask>, area: IntRect) {
-    let (columns, rows) = (area.left() as u32..area.right() as u32, area.top() as u32..area.bottom() as u32);
-    let across = Axis::new(columns.clone(), from.sx, from.tx, picture.width());
-    let down = Axis::new(rows.clone(), from.sy, from.ty, picture.height());
-    let weights: Vec<[Lane; 2]> = across.weights.chunks(LANES).map(|weights| {
-        array::from_fn(|side| array::from_fn(|i| weights.get(i).map_or(0., |weights| weights[side])))
-    }).collect();
+    let (w, h) = (picture.width() as usize, picture.height() as usize);
+    let columns = area.left() as i64..area.right() as i64;
+    let rows = area.top() as i64..area.bottom() as i64;
+    let plan = bilinear::Bilinear::new(columns.clone(), rows.clone(), [w, h], [from.sx, from.sy], [from.tx, from.ty]);
+    let data = picture.data().as_chunks::<4>().0;
+    let source = |y: usize| &data[y * w..][..w];
     let (width, columns) = (map.width() as usize, columns.start as usize..columns.end as usize);
     let targets = map.data_mut().as_chunks_mut::<4>().0.chunks_exact_mut(width);
-    let mut lines = [(); 2].map(|()| Line { row: None, opaque: false, colors: Vec::new() });
-    for ((y, target), (cells, down)) in targets.enumerate().skip(rows.start as usize).zip(iter::zip(&down.cells, &down.weights)) {
-        let [above, below] = &mut lines;
-        if below.row == Some(cells[0]) {
-            mem::swap(above, below);
-        }
-        above.read(picture, cells[0], &across.cells);
-        let same_row = cells[0] == cells[1];
-        if !same_row {
-            below.read(picture, cells[1], &across.cells);
-        }
-        let covers = mask.map(|mask| &mask.data()[y * width..][columns.clone()]).filter(|covers| covers.iter().any(|cover| *cover < 255));
-        let opaque_row = opacity == 1. && covers.is_none() && above.opaque && (same_row || below.opaque);
-        let (full, rest) = target[columns.clone()].as_chunks_mut::<LANES>();
-        if opaque_row {
-            for (i, chunk) in full.iter_mut().enumerate() {
-                let below = if same_row { &above.colors[i] } else { &below.colors[i] };
-                blend_opaque(chunk, [&above.colors[i], below], &weights[i], *down);
-            }
-        } else {
-            for (i, chunk) in full.iter_mut().enumerate() {
-                let below = if same_row { &above.colors[i] } else { &below.colors[i] };
-                let cover: Option<Lane> = covers.map(|covers| {
-                    let covers = &covers[i * LANES..];
-                    array::from_fn(|i| f32::from(covers[i]) / 255.)
-                });
-                blend(chunk, [&above.colors[i], below], &weights[i], *down, opacity, cover.as_ref());
-            }
-        }
-        if !rest.is_empty() {
-            let i = full.len();
-            let below = if same_row { &above.colors[i] } else { &below.colors[i] };
-            let cover: Option<Lane> = covers.map(|covers| {
-                let covers = &covers[i * LANES..];
-                array::from_fn(|i| covers.get(i).map_or(0., |cover| f32::from(*cover) / 255.))
-            });
-            let mut whole = [[0; 4]; LANES];
-            whole[..rest.len()].copy_from_slice(rest);
-            if opaque_row {
-                blend_opaque(&mut whole, [&above.colors[i], below], &weights[i], *down);
-            } else {
-                blend(&mut whole, [&above.colors[i], below], &weights[i], *down, opacity, cover.as_ref());
-            }
-            rest.copy_from_slice(&whole[..rest.len()]);
-        }
+    let mut lines = bilinear::Lines::default();
+    for (row, target) in rows.clone().zip(targets.skip(rows.start as usize)) {
+        let covers = mask.map(|mask| &mask.data()[row as usize * width..][columns.clone()]);
+        plan.paint(&mut lines, row, source, &mut target[columns.clone()], opacity, covers);
     }
 }
 

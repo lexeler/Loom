@@ -1,0 +1,2 @@
+state change = false
+Text("Flight").keyframes(opacity: [1, change ? 0.2 : 0], duration: 0.3).id("flight")

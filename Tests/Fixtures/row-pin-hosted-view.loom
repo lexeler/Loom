@@ -1,0 +1,6 @@
+ZStack(alignment: .topLeading) {
+    for photo in range(2) key photo {
+        ZStack(alignment: .topLeading) { Media("live:\(photo)").frame(width: 36, height: 36).id("m\(photo)") }
+            .frame(width: 200, height: 36).rowPin(from: photo * 3 + 5, to: photo * 3 + 7, line: 10, edge: .bottom).id("p\(photo)")
+    }
+}.fillWidth().fillHeight()

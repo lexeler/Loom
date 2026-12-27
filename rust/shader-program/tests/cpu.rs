@@ -418,3 +418,182 @@ fn a_value_read_after_an_interpreted_operation_is_not_lost_to_a_merged_copy() {
     m.set_lanes(Input::Position, &[[1., 2., 3., 4.], [0.; 4]]);
     assert_eq!(m.run(15), [[0.; 4], [-1., -2., -3., -4.], [0.; 4], [0.; 4]]);
 }
+
+#[test]
+fn points_of_a_partial_group_get_the_same_color_as_alone() {
+    use Binary::*;
+    let less = |a, b| op(Less, a, b);
+    let programs = [
+        program(
+            vec![Type::FLOAT, Type::FLOAT, Type::INT],
+            vec![
+                Stmt::Assign(0, vec![], Expr::Intrinsic(Intrinsic::Sin, vec![Expr::Input(Input::Time)])),
+                Stmt::Assign(1, vec![], op(Multiply, x(), Expr::Local(0))),
+                Stmt::Loop {
+                    slot: 2,
+                    start: 0,
+                    count: 12,
+                    step: 1,
+                    body: vec![
+                        Stmt::Branch(less(Expr::Float(9.), Expr::Local(1)), vec![Stmt::Exit], vec![]),
+                        Stmt::Branch(less(x(), Expr::Float(0.)), vec![Stmt::Skip], vec![]),
+                        Stmt::Assign(1, vec![], op(Add, op(Multiply, Expr::Local(1), Expr::Float(1.5)), x())),
+                    ],
+                },
+                color(Expr::Local(1)),
+            ],
+        ),
+        program(
+            vec![Type::FLOAT],
+            vec![
+                Stmt::Branch(
+                    less(x(), Expr::Float(1.)),
+                    vec![Stmt::Assign(0, vec![], Expr::Intrinsic(Intrinsic::Exp, vec![x()]))],
+                    vec![
+                        Stmt::Branch(less(Expr::Float(5.), x()), vec![color(Expr::Input(Input::Time))], vec![]),
+                        Stmt::Assign(0, vec![], op(Divide, x(), Expr::Input(Input::Time))),
+                    ],
+                ),
+                color(op(Subtract, Expr::Local(0), Expr::Input(Input::Time))),
+            ],
+        ),
+    ];
+    for (which, p) in programs.iter().enumerate() {
+        let mut group = Machine::<4>::new(p).unwrap();
+        let mut alone: [_; 4] = std::array::from_fn(|_| Machine::<1>::new(p).unwrap());
+        for round in 0..400u32 {
+            let mask = round.wrapping_mul(7) % 16;
+            if round % 5 == 0 {
+                let time = round as f32 * 0.37 - 20.;
+                group.set(Input::Time, &[time]);
+                alone.iter_mut().for_each(|m| m.set(Input::Time, &[time]));
+            }
+            let places = std::array::from_fn(|i| (round * 13 + i as u32 * 29) as f32 % 17. * 0.75 - 4.);
+            group.set_lanes(Input::Position, &[places, [0.; 4]]);
+            let colors = group.run(mask);
+            for (i, one) in alone.iter_mut().enumerate().filter(|(i, _)| mask & (1 << i) != 0) {
+                one.set_lanes(Input::Position, &[[places[i]], [0.]]);
+                let expected = one.run(1);
+                for (channel, [value]) in colors.iter().zip(expected) {
+                    assert_eq!(channel[i].to_bits(), value.to_bits(), "program {which}, round {round}, point {i}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_local_read_before_it_is_written_keeps_what_a_partial_group_left() {
+    let cond = op(Binary::Less, x(), Expr::Float(1.));
+    let sine = Stmt::Assign(0, vec![], Expr::Intrinsic(Intrinsic::Sin, vec![x()]));
+    let body = vec![Stmt::Branch(cond, vec![sine], vec![]), color(Expr::Local(0))];
+    let mut m = Machine::<4>::new(&program(vec![Type::FLOAT], body)).unwrap();
+    for (places, mask) in [([0., 0.25, 0.5, 0.75], 15), ([0.5, 3., 0.5, 4.], 5)] {
+        m.set_lanes(Input::Position, &[places, [0.; 4]]);
+        m.run(mask);
+    }
+    m.set_lanes(Input::Position, &[[9.; 4], [0.; 4]]);
+    let v = m.run(10)[0];
+    assert_eq!([v[1], v[3]], [0., 0.]);
+}
+
+#[test]
+fn a_uniform_choice_reads_a_dynamic_argument_after_a_constant_one() {
+    let fixed = |k| Expr::Argument(Box::new(Expr::Int(k)));
+    let first = |e| Expr::Swizzle(Box::new(e), vec![0]);
+    let dynamic = Expr::Argument(Box::new(Expr::Convert(Scalar::Int, Box::new(Expr::Input(Input::Time)))));
+    let cond = op(Binary::Greater, first(fixed(1)), Expr::Float(0.));
+    let choice = Expr::Select(Box::new(cond), Box::new(dynamic), Box::new(fixed(2)));
+    let p = program(vec![], vec![Stmt::Result(Some(choice))]);
+    let mut m = Machine::<4>::new(&p).unwrap();
+    for i in 0..8 {
+        m.set_argument(i, [i as f32 + 10.; 4])
+    }
+    for (time, choice, value) in [(3., 1., 13.), (5., 1., 15.), (5., -1., 12.)] {
+        m.set(Input::Time, &[time]);
+        m.set_argument(1, [choice; 4]);
+        for mask in [15, 5] {
+            let out = m.run(mask);
+            for lane in (0..4).filter(|lane| mask & (1 << lane) != 0) {
+                assert_eq!(out.map(|v| v[lane]), [value; 4]);
+            }
+        }
+    }
+}
+
+fn lit_picture(level: Option<Box<Expr>>) -> Program {
+    let bent = Expr::Intrinsic(Intrinsic::Sin, vec![x()]);
+    let uv = Expr::Construct(Type::FLOAT2, vec![op(Binary::Multiply, bent, Expr::Float(3.)), Expr::Input(Input::Time)]);
+    let first = Expr::Sample(Image::Input0, Box::new(uv.clone()), level);
+    let second = Expr::Sample(Image::Input1, Box::new(uv), Some(Box::new(x())));
+    let bright = op(Binary::Greater, x(), Expr::Float(2.));
+    program(
+        vec![Type::FLOAT4],
+        vec![
+            Stmt::Assign(0, vec![], first),
+            Stmt::Branch(
+                bright,
+                vec![Stmt::Assign(0, vec![], op(Binary::Add, Expr::Local(0), second))],
+                vec![Stmt::Assign(0, vec![], op(Binary::Multiply, Expr::Local(0), x()))],
+            ),
+            Stmt::Result(Some(Expr::Local(0))),
+        ],
+    )
+}
+
+#[test]
+fn a_partial_group_reads_a_picture_only_at_its_own_points() {
+    let p = lit_picture(None);
+    let mut wide = Machine::<4>::without_steps(&p).unwrap();
+    let mut one = Machine::<1>::new(&p).unwrap();
+    wide.set(Input::Time, &[0.25]);
+    one.set(Input::Time, &[0.25]);
+    for at in [[0., 1., 2., 3.], [5., -1., 4., 0.5], [f32::NAN, 3., f32::INFINITY, 1.]] {
+        for mask in [15, 1, 2, 5, 7, 8, 11, 14, 15] {
+            let picture = |image: Image, uv: [f32; 2]| [uv[0] + image as u32 as f32, uv[1], uv[0] * uv[1], 1.];
+            let mut reads = vec![];
+            wide.set_lanes(Input::Position, &[at, [0.; 4]]);
+            let v = wide.run_with(mask, &mut |image, uv, _| {
+                reads.push((image as u32, uv.map(f32::to_bits)));
+                picture(image, uv)
+            });
+            let mut expected = vec![];
+            for i in (0..4).filter(|i| mask & (1 << i) != 0) {
+                one.set(Input::Position, &[at[i], 0.]);
+                let c = one.run_with(1, &mut |image, uv, _| {
+                    expected.push((image as u32, uv.map(f32::to_bits)));
+                    picture(image, uv)
+                });
+                assert_eq!(v.map(|v| v[i].to_bits()), c.map(|v| v[0].to_bits()), "{at:?} {mask} {i}");
+            }
+            reads.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(reads, expected);
+        }
+    }
+}
+
+#[test]
+fn steps_between_the_points_of_a_partial_group_stay_as_they_are() {
+    let mut m = Machine::<4>::new(&lit_picture(None)).unwrap();
+    m.set_lanes(Input::Position, &[[0.5, 1., 1.5, 2.], [0.; 4]]);
+    let mut found = vec![];
+    m.run_with(1, &mut |_, _, detail| {
+        found.push(detail);
+        [0.; 4]
+    });
+    let near = 0.5f32.sin() * 3.;
+    assert_eq!(found, [Detail::Step { across: [0. - near, 0.], down: [0. - near, 0.] }]);
+}
+
+#[test]
+fn four_values_fill_a_group_of_any_width() {
+    let sum = op(Binary::Add, x(), Expr::Input(Input::Time));
+    let p = program(vec![], vec![color(sum)]);
+    let mut m = Machine::<8>::new(&p).unwrap();
+    m.set_fours(Input::Position, &[[1., 2., 3., 4.], [9.; 4], [7.; 4]]);
+    for time in [0.5, 2.] {
+        m.set_fours(Input::Time, &[[time; 4]]);
+        assert_eq!(m.run(255)[0], [1., 2., 3., 4., 1., 2., 3., 4.].map(|v| v + time));
+    }
+}

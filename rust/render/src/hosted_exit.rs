@@ -8,7 +8,9 @@ use std::collections::HashSet;
 
 const MAX_EXITS: usize = 512;
 
+#[derive(Clone)]
 pub struct MediaFrame {
+    pub element: u64,
     pub source: String,
     pub mode: String,
     pub current: u32,
@@ -25,6 +27,8 @@ pub struct Exits {
     session: Option<(u64, u64)>,
     time: f64,
     previous: Vec<(Departure, MediaFrame)>,
+    grouped: Vec<(u64, MediaFrame)>,
+    sampled: usize,
     active: Vec<(HostedExit<MediaFrame>, Option<u64>)>,
 }
 
@@ -42,9 +46,15 @@ impl Exits {
         if self.session != Some(surface) || now < self.time {
             self.previous.clear();
             self.active.clear();
+            self.grouped.clear();
             self.session = Some(surface);
         }
         self.time = now;
+        if !self.grouped.is_empty() {
+            let drawing = snapshot.display.drawing();
+            self.grouped.retain(|(owner, _)| drawing.is_some_and(|scene| scene.exits.samples.iter().any(|s| s.id == *owner)));
+        }
+        self.sampled = self.grouped.len();
         if self.previous.is_empty() && self.active.is_empty() {
             return Ok(());
         }
@@ -85,6 +95,20 @@ impl Exits {
             self.previous.push((departure, frame));
         }
         Ok(())
+    }
+
+    pub fn remember_group(&mut self, owner: u64, frame: &MediaFrame) {
+        if self.grouped.len() < MAX_EXITS && frame.source.len() <= 4096 && frame.mode.len() <= 128 {
+            self.grouped.push((owner, frame.clone()));
+        }
+    }
+
+    pub fn grouped(&self) -> &[(u64, MediaFrame)] {
+        &self.grouped[..self.sampled]
+    }
+
+    pub fn playing(&mut self) -> impl Iterator<Item = &mut MediaFrame> {
+        self.grouped[..self.sampled].iter_mut().map(|(_, frame)| frame)
     }
 
     pub fn sample<E>(

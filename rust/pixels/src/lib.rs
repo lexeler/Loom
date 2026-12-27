@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod bilinear;
 mod blocks;
 mod blur;
 mod box_blur;

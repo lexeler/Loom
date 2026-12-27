@@ -64,7 +64,8 @@ pub(crate) struct LazyWireShape {
 }
 
 pub(crate) struct CompactData {
-    pub(crate) blocks: Box<[Box<[u8]>]>,
+    pub(crate) snapshot: Option<Box<crate::session::Snapshot>>,
+    pub(crate) blocks: Box<[Vec<u8>]>,
     pub(crate) offsets: Box<[u32]>,
     pub(crate) wire_shapes: Box<[LazyWireShape]>,
     pub(crate) total_bytes: usize,
@@ -73,6 +74,7 @@ pub(crate) struct CompactData {
 impl CompactData {
     pub(crate) fn empty() -> Self {
         Self {
+            snapshot: None,
             blocks: Box::new([]),
             offsets: Box::new([]),
             wire_shapes: Box::new([]),
@@ -90,6 +92,7 @@ pub(crate) struct LazyBacking {
     pub(crate) sorted_input: bool,
 }
 
+#[derive(Default)]
 pub(crate) struct ChunkData {
     pub(crate) text: String,
     pub(crate) ends: Vec<u32>,
@@ -98,11 +101,39 @@ pub(crate) struct ChunkData {
     pub(crate) records: Vec<(TableRange, TableRange)>,
 }
 
+thread_local! {
+    static CHUNK_BUFFERS: std::cell::RefCell<[Option<ChunkData>; 2]> = const { std::cell::RefCell::new([None, None]) };
+}
+
+pub(super) fn release_chunk_buffers(chunks: &mut [LazyChunk]) {
+    let _ = CHUNK_BUFFERS.try_with(|pool| {
+        let mut pool = pool.borrow_mut();
+        let mut blocks = chunks.iter_mut().filter_map(|chunk| chunk.data.take());
+        for slot in pool.iter_mut() {
+            let Some(mut block) = blocks.next() else { break };
+            let bytes = block.items.capacity() * size_of::<Value>()
+                + block.records.capacity() * size_of::<(TableRange, TableRange)>()
+                + block.ends.capacity() * size_of::<u32>();
+            if bytes <= 96 * 1024 {
+                block.items.clear();
+                block.records.clear();
+                block.ends.clear();
+                *slot = Some(ChunkData {
+                    items: block.items,
+                    records: block.records,
+                    ends: block.ends,
+                    ..ChunkData::default()
+                });
+            }
+        }
+    });
+}
+
 pub(crate) struct LazyChunk {
     pub(crate) backing: Arc<LazyBacking>,
     pub(crate) first_row: u32,
     pub(crate) row_count: u16,
-    pub(crate) data: OnceLock<ChunkData>,
+    pub(crate) data: OnceLock<Box<ChunkData>>,
 }
 
 impl LazyChunk {
@@ -117,12 +148,12 @@ impl LazyChunk {
 
     #[inline]
     pub(crate) fn materialized(&self) -> Option<&ChunkData> {
-        self.data.get()
+        self.data.get().map(Box::as_ref)
     }
 
     #[inline]
     pub(crate) fn data(&self, chunk_idx: usize) -> &ChunkData {
-        self.data.get_or_init(|| decode_chunk(self, chunk_idx))
+        self.data.get_or_init(|| Box::new(decode_chunk(self, chunk_idx)))
     }
 
     pub(crate) fn string(&self, chunk_idx: usize, local: usize) -> Result<&str> {
@@ -293,7 +324,7 @@ fn match_hundredth(bits: u64) -> Option<u8> {
 }
 
 pub(crate) struct CompactPacker {
-    blocks: Vec<Box<[u8]>>,
+    blocks: Vec<Vec<u8>>,
     offsets: Vec<u32>,
     buf: Vec<u8>,
     in_block: usize,
@@ -302,10 +333,14 @@ pub(crate) struct CompactPacker {
 
 impl CompactPacker {
     pub(crate) fn new(expected_rows: usize) -> Self {
+        Self::with_capacity(expected_rows, 64 << 10)
+    }
+
+    pub(crate) fn with_capacity(expected_rows: usize, bytes: usize) -> Self {
         Self {
             blocks: Vec::with_capacity(expected_rows.div_ceil(BLOCK_ROWS)),
             offsets: Vec::with_capacity(expected_rows),
-            buf: Vec::with_capacity(64 << 10),
+            buf: Vec::with_capacity(bytes.min(64 << 10)),
             in_block: 0,
             total_bytes: 0,
         }
@@ -524,9 +559,13 @@ impl CompactPacker {
     pub(crate) fn finish(mut self, wire_shapes: Box<[LazyWireShape]>) -> Arc<CompactData> {
         if self.in_block > 0 {
             self.total_bytes += self.buf.len();
-            self.blocks.push(self.buf.as_slice().into());
+            if self.buf.capacity() > self.buf.len() + 4096 {
+                self.buf.shrink_to_fit();
+            }
+            self.blocks.push(self.buf);
         }
         Arc::new(CompactData {
+            snapshot: None,
             blocks: self.blocks.into_boxed_slice(),
             offsets: self.offsets.into_boxed_slice(),
             wire_shapes,
@@ -578,6 +617,10 @@ pub(crate) fn peek_two_slices<'a>(
     pos_a: Option<usize>,
     pos_b: Option<usize>,
 ) -> Option<(Option<&'a [u8]>, Option<&'a [u8]>)> {
+    if let Some(snapshot) = &backing.data.snapshot {
+        let get = |pos: Option<usize>| pos.and_then(|p| snapshot.field(row_index, p));
+        return Some((get(pos_a), get(pos_b)));
+    }
     let mut cur = backing.row_slice(row_index)?;
     let shapes = &backing.data.wire_shapes;
     match (pos_a, pos_b) {
@@ -1218,17 +1261,39 @@ impl<'a> ChunkDecoder<'a> {
 fn decode_chunk(chunk: &LazyChunk, chunk_idx: usize) -> ChunkData {
     let backing = &chunk.backing;
     let first = chunk.first_row as usize;
+    let local;
+    let local_snapshot = backing.data.snapshot.is_some();
+    let (backing, first, amounts) = if let Some(snapshot) = &backing.data.snapshot {
+        let Some((data, amounts)) = snapshot.block(first, chunk.row_count as usize) else {
+            return ChunkData::default();
+        };
+        local = LazyBacking { data, ..**backing };
+        if !snapshot.matches(&local, first, chunk.row_count as usize) {
+            return ChunkData::default();
+        }
+        (&local, 0, amounts)
+    } else {
+        (backing.as_ref(), first, crate::session::Amounts::default())
+    };
     let count = chunk.row_count as usize;
     let field_count = backing.field_count as usize;
     let base = LAZY_BASE | ((chunk_idx as u32) << LOCAL_BITS);
     let wire_shapes = &backing.data.wire_shapes;
+    let buffers = if local_snapshot {
+        CHUNK_BUFFERS.try_with(|pool| pool.borrow_mut().iter_mut().find_map(Option::take)).ok().flatten()
+    } else { None };
+    let ChunkData { mut items, mut records, mut ends, .. } = buffers.unwrap_or_default();
+    records.reserve_exact(amounts.records.max(count));
+    ends.reserve_exact(amounts.texts);
+    items.reserve_exact(amounts.values.max(count * field_count));
+    records.resize(count, (TableRange::default(), TableRange::default()));
     let mut decoder = ChunkDecoder {
         base,
-        text: String::new(),
-        ends: Vec::new(),
-        items: Vec::with_capacity(count * field_count),
+        text: String::with_capacity(amounts.bytes),
+        ends,
+        items,
         keys: Vec::new(),
-        records: vec![(TableRange::default(), TableRange::default()); count],
+        records,
         empty_string: None,
         shapes: Vec::new(),
         wire_shapes,

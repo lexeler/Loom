@@ -28,6 +28,7 @@ struct MorphFast {
     kind: u8,
     alignment: u8,
     natural: bool,
+    indents_from_right: bool,
     dims: [u64; 20],
 }
 
@@ -40,6 +41,7 @@ impl MorphFast {
             kind: key.kind,
             alignment: key.alignment as u8,
             natural: key.natural,
+            indents_from_right: key.indents_from_right,
             dims: [
                 layer_frame.x.to_bits(),
                 layer_frame.y.to_bits(),
@@ -331,7 +333,7 @@ impl Labels {
         let can_reuse = output.written_backgrounds().is_empty()
             && output.written_spoilers().is_empty()
             && output.written_pictures().is_empty()
-            && output.current_quote().is_none();
+            && output.written_quotes().is_empty();
         let fast = can_reuse
             .then(|| self.env.zip(fast_key).map(|(env, fk)| MorphFast::of(env, frame, fk)))
             .flatten();

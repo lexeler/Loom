@@ -5,9 +5,9 @@
 | In the editor | Where the answer comes from |
 |---|---|
 | Errors and warnings while typing | The compiler, with the same messages as `loomc check` for screens and modules |
-| Completion, argument help, documentation of a name | `LoomCompletion`, which the Loom editor uses too |
-| Go to definition, find references | `LoomDocumentNames`: names in the document, its modules and the host prelude |
-| Outline, formatting | `LoomDocumentNames`, `LoomFormatter` |
+| Completion, argument help, documentation of a name | `rust/tools/src/lsp/completion.rs`, a port of `LoomCompletion`, which the Loom editor uses |
+| Go to definition, find references | `lsp/names.rs`: names in the document, its modules and the host prelude |
+| Outline, formatting | `lsp/names.rs`, `formatter.rs` |
 
 ```sh
 swift build -c release --product loomc
@@ -106,9 +106,11 @@ zed::register_extension!(Loom);
 
 ## How the server works
 
-The server is a target of its own, `LoomLanguageServer`, that only the command line programs link. `loomc` and `LoomCommandLine` add the `lsp` command.
+The server is written in Rust: `rust/tools/src/lsp`, with the compiler from `rust/compiler`. `loomc lsp` hands it the arguments and the host profile through `loom_language_server_run` in `rust/bridge`. The target `LoomLanguageServer`, which only the command line programs link, makes that call and still holds the Swift server: `LOOM_SWIFT_LSP=1 loomc lsp` starts it. Both give the same answers, and `rust/tools/proof/lsp_documents.py <one server> <other server> <folder>...` compares them on real documents.
 
-`LoomDocumentNames` finds where a name is declared. The Mac editor's `sourceLocation` does this inside one document that parses, and `loomc graph` finds uses by name only. An editor also needs imported modules, the scope of a name, and text that is broken because someone is typing.
+The Rust library contains the server only with the feature `language-server` of `loom-bridge`, which `Scripts/build-rust.sh` and `Scripts/build-rust.ps1` turn on. A program with Rust of its own names the feature in its `rust/app/Cargo.toml`; without it, its `loomc` keeps the Swift server.
+
+`Names` in `lsp/names.rs` (`LoomDocumentNames` in Swift) finds where a name is declared. The Mac editor's `sourceLocation` does this inside one document that parses, and `loomc graph` finds uses by name only. An editor also needs imported modules, the scope of a name, and text that is broken because someone is typing.
 
 - One thread reads messages, one answers them in order. Errors are looked for only while no message waits, so completion waits for one running check at most. A request that is cancelled while it waits is answered with "Cancelled".
 - Edits arrive as ranges or as the whole text. Positions count UTF-16 units, as the protocol says.

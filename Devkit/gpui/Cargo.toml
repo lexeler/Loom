@@ -10,10 +10,16 @@ desktop = ["dep:loom-render", "dep:alsa", "dep:ashpd", "dep:clipboard-win", "dep
 pipewire-camera = ["desktop", "dep:pipewire"]
 demo = []
 capture = ["desktop", "dep:image", "gpui/test-support", "gpui_platform/headless-renderer", "gpui_platform/test-support"]
+desktop-tools = ["desktop", "dep:loom-tools"]
+
+[[bin]]
+name = "loom-tools"
+required-features = ["desktop-tools"]
 
 [dependencies]
 loom-bridge = { path = "../../rust/bridge", optional = true }
 loom-render = { path = "../../rust/render", optional = true }
+loom-tools = { path = "../../rust/tools", optional = true }
 futures = { version = "0.3", optional = true }
 gpui = { git = "https://github.com/TelegramMessenger/gpui", rev = "b30565e7db95ca31d2d253271d4e4f2016c04a1b", default-features = false }
 gpui_platform = { git = "https://github.com/TelegramMessenger/gpui", rev = "b30565e7db95ca31d2d253271d4e4f2016c04a1b", default-features = false, features = ["font-kit", "wayland", "x11"], optional = true }
@@ -32,6 +38,7 @@ raw-window-handle = { version = "0.6", optional = true }
 resvg = { version = "0.51", default-features = false, optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+png = { version = "0.18", optional = true }
 ttf-parser = { version = "0.25", default-features = false, features = ["std"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -40,7 +47,6 @@ ashpd = { version = "0.14", default-features = false, features = ["async-io", "r
 linuxvideo = { version = "0.3.5", optional = true }
 loom_wayland_window = { path = "wayland_window", optional = true }
 pipewire = { version = "0.10.1", features = ["v1_0_0"], optional = true }
-png = { version = "0.18", optional = true }
 pulseaudio = { version = "0.3.2", default-features = false, optional = true }
 rustix = { version = "1", features = ["event", "fs"], optional = true }
 serde = { version = "1", optional = true }
@@ -78,6 +84,7 @@ naga = { version = "31.0.1", features = ["wgsl-in"] }
 crate-type = ["staticlib", "rlib"]
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_renderer_wgpu = { git = "https://github.com/TelegramMessenger/gpui", rev = "b30565e7db95ca31d2d253271d4e4f2016c04a1b" }
 x11rb = { version = "0.13", features = ["xtest"] }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]

@@ -207,6 +207,7 @@ impl Turn<'_, '_> {
             };
             self.state.usage.replace(values, slot, value)?;
         }
+        self.journal(Moment::State { slot, value, previous: old });
         self.state.list_nodes.remove(&slot);
         self.state.written.push(slot);
         self.state.slots[slot.0 as usize] = value;

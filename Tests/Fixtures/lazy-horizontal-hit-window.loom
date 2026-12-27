@@ -1,0 +1,8 @@
+state n = 300
+ScrollView(.horizontal) {
+    List(.horizontal, spacing: 4) {
+        for i in range(n) {
+            VStack { Rect().frame(width: 18 + (i % 4) * 11, height: 30).fill(.orange); Text("\(i)") }.onTap { n = n }
+        }
+    }.padding(h: 9)
+}

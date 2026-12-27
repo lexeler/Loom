@@ -1,9 +1,9 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
 final class LoomRenderedTextState {
-    var registry = FindRegistry<LoomRenderedTextEntry>()
-    var highlights = LoomFindHighlightStore()
+    var registry = FindRegistry<LoomRenderedTextEntry>(), highlights = LoomFindHighlightStore()
     var generation: UUID { registry.generation }
     var entries: [LoomRenderedTextEntry] { registry.entries }
     var hasOldHighlights: Bool { highlights.hasOldHighlights }
@@ -15,30 +15,22 @@ extension LoomView {
     public func renderedTextSnapshot(maximumGlyphs: Int = 262_144) -> LoomRenderedTextSnapshot {
         precondition(Thread.isMainThread)
         let state = renderedTextState ?? LoomRenderedTextState()
-        renderedTextState = state
-        state.invalidate()
-        state.clearHighlights()
-        var budget = min(max(0, maximumGlyphs), 1_048_576)
+        renderedTextState = state; state.invalidate(); state.clearHighlights()
+        var budget = loomRustControls ? loom_find_budget(maximumGlyphs) : min(max(0, maximumGlyphs), 1_048_576)
         guard !hasPendingUpdate else { return LoomRenderedTextSnapshot(generation: state.generation, segments: [], omissions: [.pendingUpdate]) }
         return collectLiveText(state: state, budget: &budget)
     }
 
     public func isCurrent(_ snapshot: LoomRenderedTextSnapshot) -> Bool {
         precondition(Thread.isMainThread)
-        return !hasPendingUpdate && renderedTextState?.generation == snapshot.generation
+        return loomRustControls ? loom_find_current(hasPendingUpdate, renderedTextState?.generation == snapshot.generation) : !hasPendingUpdate && renderedTextState?.generation == snapshot.generation
     }
 
-    public func clearFindHighlights() {
-        precondition(Thread.isMainThread)
-        renderedTextState?.clearHighlights()
-    }
+    public func clearFindHighlights() { precondition(Thread.isMainThread); renderedTextState?.clearHighlights() }
 
     public func renderedRowsDidChange() { invalidateRenderedText() }
 
-    public func spoilersDidChange() {
-        textVisibilityGeneration &+= 1
-        invalidateRenderedText()
-    }
+    public func spoilersDidChange() { textVisibilityGeneration &+= 1; invalidateRenderedText() }
 
     public func rects(for match: LoomRenderedTextMatch) -> [CGRect] {
         precondition(Thread.isMainThread)
@@ -51,8 +43,7 @@ extension LoomView {
         precondition(Thread.isMainThread)
         guard let entry = findEntry(match) else { return false }
         let shown = reveal(entry.rects(of: match), of: entry.element, scale: findRevealScale) { findScrollConverter(for: entry, in: $0) }
-        didRevealFindMatch()
-        return shown
+        didRevealFindMatch(); return shown
     }
 
     @discardableResult
@@ -92,10 +83,11 @@ extension LoomView {
     ) -> LoomRenderedTextSnapshot {
         var segments: [LoomRenderedTextSegment] = [], omissions: Set<LoomRenderedTextSnapshot.Omission> = []
         func visit(_ element: Element, _ context: Context) {
-            guard budget >= 0, !element.style.hidden, opacity(element) > 0 else { return }
-            if element.isLazy, element.children.count < element.rowCount { omissions.insert(.unrealizedContent) }
+            let policy = loomRustControls ? loom_find_visit(budget, element.style.hidden, opacity(element), element.isLazy, element.children.count, element.rowCount, element.kind == .text) : nil
+            guard policy?.visit ?? (budget >= 0 && !element.style.hidden && opacity(element) > 0) else { return }
+            if policy?.missing ?? (element.isLazy && element.children.count < element.rowCount) { omissions.insert(.unrealizedContent) }
             let next = step(element, context)
-            if element.kind == .text, let found = read(element, next, &budget, &omissions) {
+            if policy?.read ?? (element.kind == .text), let found = read(element, next, &budget, &omissions) {
                 segments += state.registry.add(found.glyphs, of: found.string, entry: found.makeEntry)
             }
             for child in element.children where element.hostsChosenAlternative(child) { visit(child, next) }
@@ -120,8 +112,7 @@ extension LoomView {
         guard state.registry.startNotifying(true) else { return }
         DispatchQueue.main.async { [weak self, weak state] in
             guard let self, let state, self.renderedTextState === state else { return }
-            state.registry.notified()
-            self.onRenderedTextInvalidated?()
+            state.registry.notified(); self.onRenderedTextInvalidated?()
             if state.hasOldHighlights { state.clearHighlights() }
         }
     }
@@ -135,7 +126,7 @@ extension LoomView {
                 let geometry = LoomRevealGeometry(viewport: scroll.frame.height, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, contentHeight: scroll.contentSize.height, scale: scale)
                 if let y = reveal.offset(in: geometry, convert: convert) { self.scroll(scroll, toOffset: y, animated: false) }
             } else {
-                self.scroll(scroll, byX: reveal.distance(from: scroll.scrollOffset.x, viewport: scroll.frame.width, content: scroll.contentSize.width, convert: convert))
+                self.scroll(scroll, byX: reveal.distance(from: loomRustControls ? scroll.scrollPosition : scroll.scrollOffset.x, viewport: scroll.frame.width, content: scroll.contentSize.width, convert: convert))
             }
         }
         return true

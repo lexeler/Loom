@@ -50,8 +50,7 @@ final class MagnifyTests: XCTestCase {
         defer { window.close() }
         view.add(magnify: 2, for: NSPoint(x: 120, y: 80))
         let start = content.frame.origin
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 5000, wheel3: 0))
-        view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: cg)))
+        view.scrollWheel(with: wheel(dx: 5000))
         XCTAssertEqual(content.frame.origin.x, 0)
         XCTAssertEqual(content.frame.origin.y, start.y)
     }
@@ -158,9 +157,7 @@ final class MagnifyTests: XCTestCase {
         XCTAssertEqual(content.frame, NSRect(x: 120, y: 70, width: 160, height: 100))
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ view: NSView, _ point: NSPoint) throws -> NSEvent {
-        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-    }
+    private func mouse(_ type: NSEvent.EventType, _ view: NSView, _ point: NSPoint) throws -> NSEvent { event(view, type, point, at: 0) }
 
     func testADragThatStartsOnTheLeftOrBottomEdgePans() throws {
         let (view, content, window) = make()

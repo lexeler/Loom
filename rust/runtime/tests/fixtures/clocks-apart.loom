@@ -1,0 +1,27 @@
+state moves = true
+state clocked = false
+state pace = 1.0
+state rolls = false
+state travels = false
+state waits = false
+state lurks = false
+ZStack(alignment: .topLeading) {
+    if moves { Rect().frame(width: 20, height: 20).background("#ff0000").keyframes(opacity: [1, 0.2], duration: 1, repeat: true, curve: "linear").transition("fade").id("faded") }
+    if moves { Rect().frame(width: 20, height: 20).background("#0000ff").keyframes(x: [0, 100], duration: 1, repeat: true, curve: "linear").transition("fade").id("moved") }
+    if waits { Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 1, repeat: true, delay: 5, curve: "linear") }
+    if lurks { Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 1, repeat: true, curve: "linear").opacity(0) }
+    ZStack {
+        if rolls { Text("1234").roll(at: 1, duration: 5) }
+        if travels { Text("round").frame(width: 90, height: 40).alongPath(radius: 12, speed: 20) }
+    }.speed(pace)
+    if clocked { Rect().frame(width: 10, height: 10).background("#00ff00").speed(1).id("other") }
+}
+on rest() { clocked = false }
+on still() { moves = false }
+on leave() { withAnimation(0.4) { moves = false } }
+on clock() { clocked = true }
+on run(n) { pace = n / 100.0 }
+on roll() { rolls = true }
+on travel() { travels = true }
+on wait() { waits = true }
+on lurk() { lurks = true }

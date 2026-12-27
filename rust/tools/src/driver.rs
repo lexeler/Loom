@@ -6,6 +6,13 @@ use std::{
     process::ExitCode,
 };
 
+pub fn validate_bundled(bytes: &[u8]) -> Result<(), String> {
+    use loom_runtime::{binary::DecodeProfile, document::decode};
+    decode(bytes, DecodeProfile::Bundled)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 pub fn handles(args: &[String]) -> bool {
     args.get(1).is_some_and(|s| s == "--drive")
         || matches!(
@@ -18,11 +25,18 @@ pub fn handles(args: &[String]) -> bool {
                     | "contract-test"
                     | "ast"
                     | "diff"
+                    | "shot"
                     | "graph"
                     | "new"
                     | "drive"
+                    | "inspect"
+                    | "bench"
+                    | "budget"
+                    | "run"
+                    | "profile"
                     | "survey"
                     | "test"
+                    | "task"
                     | "skin-check"
                     | "mcp"
                     | "lsp"
@@ -34,6 +48,13 @@ pub fn handles(args: &[String]) -> bool {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
+    run_with_shot(args, crate::runner::shot::command)
+}
+
+pub fn run_with_shot(
+    args: &[String],
+    shot: impl FnOnce(&[String]) -> Result<String, String>,
+) -> ExitCode {
     if args.first().is_some_and(|s| s == "drive") && args.iter().any(|a| a == "--mcp") {
         let result = (|| {
             let options = crate::arguments::Arguments::parse(
@@ -94,8 +115,13 @@ pub fn run(args: &[String]) -> ExitCode {
         };
     }
     match args {
-        [cmd, args @ ..] if cmd == "tool" || cmd == "tools" => {
-            match crate::agent::command(cmd, args) {
+        [cmd, args @ ..] if matches!(cmd.as_str(), "tool" | "tools" | "task") => {
+            let result = if cmd == "task" {
+                crate::agent::task::command(args)
+            } else {
+                crate::agent::command(cmd, args)
+            };
+            match result {
                 Ok((text, ok)) => {
                     println!("{text}");
                     if ok {
@@ -104,6 +130,7 @@ pub fn run(args: &[String]) -> ExitCode {
                         ExitCode::FAILURE
                     }
                 }
+                Err(e) if cmd == "task" => command_result(args, Err(e)),
                 Err(e) => command_result(&[], Err(e)),
             }
         }
@@ -125,8 +152,12 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             Err(e) => command_result(args, Err(e)),
         },
-        [cmd, args @ ..] if cmd == "contract-test" => {
-            match crate::runner::contracts::command(args) {
+        [cmd, args @ ..] if cmd == "contract-test" || cmd == "budget" => {
+            let command = match cmd.as_str() {
+                "budget" => crate::runner::budget::command,
+                _ => crate::runner::contracts::command,
+            };
+            match command(args) {
                 Ok((text, passed)) => {
                     println!("{text}");
                     if passed {
@@ -140,9 +171,24 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         [cmd, args @ ..] if cmd == "ast" => command_result(args, crate::runner::ast::command(args)),
         [cmd, args @ ..] if cmd == "diff" => command_result(args, crate::elements::command(args)),
+        [cmd, args @ ..] if cmd == "shot" => command_result(args, shot(args)),
         [cmd, args @ ..] if cmd == "graph" => {
             command_result(args, crate::runner::graph::command(args))
         }
+        [cmd, args @ ..] if cmd == "run" => command_result(args, crate::runner::run::command(args)),
+        [cmd, args @ ..] if cmd == "bench" => {
+            command_result(args, crate::runner::bench::command(args))
+        }
+        [cmd, args @ ..] if cmd == "profile" => {
+            command_result(args, crate::runner::profile::command(args))
+        }
+        [cmd, args @ ..] if cmd == "inspect" => match crate::runner::drive::inspect(args) {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(2)
+            }
+        },
         [cmd, args @ ..] if cmd == "new" => command_result(args, crate::scaffold::command(args)),
         [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {
             crate::runner::drive::command(args)
@@ -242,31 +288,7 @@ pub fn run(args: &[String]) -> ExitCode {
             }
         }
         [cmd, args @ ..] if cmd == "lsp" => {
-            use crate::{
-                arguments::{Arguments, OPTIONS},
-                lsp::server::Server,
-            };
-            let configured = (|| {
-                let parsed = Arguments::parse("lsp", args, OPTIONS, &["--stdio"])?;
-                parsed.require("lsp", 0..=0)?;
-                parsed.environment()
-            })();
-            let mut server = Server::default();
-            match configured {
-                Err(e) => {
-                    eprintln!("{e}");
-                    return ExitCode::from(2);
-                }
-                Ok(config) => {
-                    server.environment = config.env;
-                    if let Some((Some(path), source)) = config.prelude {
-                        server.bind_prelude(source, &path)
-                    }
-                }
-            }
-            ExitCode::from(
-                crate::lsp::stream::serve(io::stdin(), io::stdout().lock(), server).unwrap_or(1),
-            )
+            ExitCode::from(crate::lsp::launch::Launch::new(args).run())
         }
 
         [cmd, args @ ..] if cmd == "check" => check_command::run(args),

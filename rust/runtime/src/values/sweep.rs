@@ -45,10 +45,12 @@ pub(crate) struct Sweep<'a> {
     chunk_lists: HashMap<(u32, u32), u32>,
     chunk_shapes: HashMap<(usize, u32, u32), u32>,
     seen_chunks: Vec<bool>,
+    list_slack: Option<u32>,
 }
 
 impl Arena {
     pub(crate) fn sweep(&mut self, mark: ArenaMark) -> Sweep<'_> {
+        let list_slack = self.list_slack.map(|(start, _)| start);
         let text = self.ends[..mark.ends].last().copied().unwrap_or(0) as usize;
         let chunks = self.chunks.split_off(mark.chunks);
         let young = Young {
@@ -72,6 +74,7 @@ impl Arena {
             chunk_lists: HashMap::new(),
             chunk_shapes: HashMap::new(),
             seen_chunks: Vec::new(),
+            list_slack,
             arena: self,
             mark,
             young,
@@ -207,6 +210,7 @@ impl Arena {
             chunk_lists: HashMap::new(),
             chunk_shapes: HashMap::new(),
             seen_chunks,
+            list_slack: old.list_slack.map(|(start, _)| start),
             arena: self,
             mark,
             young,
@@ -245,7 +249,9 @@ impl Drop for Sweep<'_> {
                     .saturating_add(chunk.backing.data.total_bytes)
                     .saturating_add(chunk.backing.data.offsets.len() * size_of::<u32>());
             }
-            if let Some(data) = chunk.materialized() {
+            if chunk.backing.data.snapshot.is_none()
+                && let Some(data) = chunk.materialized()
+            {
                 chunk_bytes = chunk_bytes
                     .saturating_add(data.text.len())
                     .saturating_add(data.ends.len() * size_of::<u32>())
@@ -303,9 +309,13 @@ impl Sweep<'_> {
     }
 
     fn items(&mut self, range: TableRange) -> TableRange {
+        self.items_with_slack(range, 0)
+    }
+
+    fn items_with_slack(&mut self, range: TableRange, slack: usize) -> TableRange {
         let from = range.start as usize - self.mark.items;
         let start = self.arena.items.len();
-        let end = start + range.count as usize;
+        let end = start + range.count as usize + slack;
         self.arena.items.resize(end, Value::Null);
         for at in 0..range.count as usize {
             let value = self.value(self.young.items[from + at]);
@@ -470,7 +480,18 @@ impl Sweep<'_> {
         }
         let known = self.lists.get(&(first, range.count)).copied();
         let start = known.unwrap_or_else(|| {
-            let start = self.items(TableRange { start: first, ..range }).start;
+            let slack = if self.list_slack == Some(range.start) {
+                let want = if range.count >= 64 { 128 } else { 16 };
+                want.min(super::COLLECTION_LIMIT.saturating_sub(range.count as usize))
+            } else {
+                0
+            };
+            let start = self
+                .items_with_slack(TableRange { start: first, ..range }, slack)
+                .start;
+            if slack > 0 {
+                self.arena.list_slack = Some((DYNAMIC | start, range.count + slack as u32));
+            }
             self.lists.insert((first, range.count), start);
             start
         });

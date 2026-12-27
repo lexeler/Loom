@@ -26,7 +26,7 @@ final class LoomRaisedAnchor {
 final class LoomScrollRaisedLayer: CALayer {}
 
 extension LoomView: LoomRaisedOwner {
-    package func takesRaisedPress(at point: CGPoint, in content: CALayer) -> Bool { renderer.raisedHit(point, in: content) }
+    package func takesRaisedPress(at point: CGPoint, in content: CALayer) -> Bool { rustPage?.hitsForeground(point) ?? renderer.raisedHit(point, in: content) }
     package func takesRaisedPress(at point: CGPoint, over scroll: Element) -> Bool { renderer.scrollRaisedHit(point, scroll: scroll) }
 }
 
@@ -338,7 +338,7 @@ extension LoomView {
     @discardableResult
     private func prunePlane(below: Bool, delay: Double, tries: Int = LoomRaisedPrune.tries) -> Bool {
         guard let view = below ? belowView : raisedView else { return false }
-        let used = below ? !renderer.lowered.isEmpty : !renderer.raised.isEmpty
+        let used = below ? !renderer.lowered.isEmpty : !renderer.raised.isEmpty || rustPage?.hasUpperPlane == true
         switch LoomRaisedPrune(used: used, empty: view.subviews.isEmpty && view.content.sublayers?.isEmpty != false, delay: delay, tries: tries) {
         case .keep:
             return false

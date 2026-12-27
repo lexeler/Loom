@@ -83,7 +83,7 @@ extension LoomView: ScreenTextHost {
     func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { (surface as? Screen).flatMap { openTextMenu($0.text(element, at: local), anywhere: anywhere) } }
 }
 
-@_spi(LoomDesktop) extension Screen: LoomRegionSnapshot {
+extension Screen {
     public func snapshot(scale: CGFloat, pixels: CGRect) -> LoomPixelImage? {
         guard Int32(exactly: pixels.minX) != nil, Int32(exactly: pixels.minY) != nil,
               UInt32(exactly: pixels.width) != nil, UInt32(exactly: pixels.height) != nil, !pixels.isEmpty else { return nil }
@@ -1119,6 +1119,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var panes: [PlacedPane] = []
     private var menuPresses: Set<UInt32> = []
     private var untouchedSelection: String?
+    private var pointerBesideMenu: CGPoint?
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
     private weak var dropEditor: LoomTypesetEditor?
@@ -1321,7 +1322,12 @@ public final class DesktopStage: LoomWindowSystem {
         CGRect(x: 0, y: bar, width: size.width, height: max(size.height - bar, 0))
     }
 
-    static var frameInset: (String, UInt32) -> Float = { loom_host_frame_inset($0, $1) }
+    static var frameInset: (String, UInt32) -> Float = { title, color in
+        #if os(Android)
+        loom_android_chrome(color)
+        #endif
+        return loom_host_frame_inset(title, color)
+    }
 
     private var bar: CGFloat {
         guard RenderWindows.current.stage === self, (window as? LoomPresentedWindow)?.canBecomeKey != false else { return 0 }
@@ -1379,6 +1385,10 @@ public final class DesktopStage: LoomWindowSystem {
         followText()
         LoomView.updateWaiting()
         follow(active: Screen.isWindowActive())
+        if let p = pointerBesideMenu, !LoomMenuPresenter.isShown {
+            pointerBesideMenu = nil
+            screen.hoverAfterScroll(p)
+        }
         var placed: [Placed] = []
         screen.isShielded = isExcluded
         inPlace = [:]
@@ -2099,6 +2109,7 @@ public final class DesktopStage: LoomWindowSystem {
             hoveredPane = nil
             return false
         }
+        pointerBesideMenu = nil
         if kind == 1, Self.announcePress(button, at: p, in: window) { return true }
         if hoveredPane !== hit { screen.exit() }
         hoveredPane = hit
@@ -2144,6 +2155,8 @@ public final class DesktopStage: LoomWindowSystem {
         if let field = (target as? LoomViewInput)?.element { return !Field.secret(field) }
         return ((target as? LoomView)?.documentTextInput as? LoomTextEditor)?.isEditable == true
     }
+
+    public var mayMoveText: Bool { !inputMethodComposes && typing?.text.isSecret != true && editing?.view.isInSecureTextField != true }
 
     public func isOffered(_ asked: UInt32) -> Bool { isOffered && asked == session }
 
@@ -2268,7 +2281,9 @@ public final class DesktopStage: LoomWindowSystem {
             if kind == 1, selectedText() != untouchedSelection { untouchedSelection = nil }
             if kind == 2, button == 0 { offerSelection(in: pressed, unless: untouchedSelection) }
         }
-        return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3 && !showsMenu
+        let isBesideMenu = LoomMenuPresenter.isShown, isTaken = window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers))
+        if isBesideMenu || !isTaken { pointerBesideMenu = isTaken && kind < 3 ? p : nil }
+        return isTaken && kind < 3 && !showsMenu
     }
 
     private func selectedText(in editor: Editor? = nil) -> String? {

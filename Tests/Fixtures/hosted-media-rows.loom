@@ -1,0 +1,13 @@
+state tall = false
+ScrollView {
+    List(spacing: 0) {
+        for r in [1, 2, 3] key r {
+            HStack(spacing: 8, alignment: .center) {
+                Text("Row \(r)").font(size: 13)
+                Media("emoji:\(r)").frame(width: 20, height: 20).id("emoji_\(r)")
+                Media("badge:\(r)").frame(width: 16, height: 16).id("badge_\(r)")
+            }.padding(h: 12, v: 8).frame(height: r == 1 && tall ? 140 : 44).fillWidth().background("#f0f0f0")
+                .animation(spring: 0.4, bounce: 0.25).id("row_\(r)")
+        }
+    }
+}.fillWidth().fillHeight()

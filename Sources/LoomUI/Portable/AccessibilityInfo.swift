@@ -2,11 +2,7 @@ import Foundation
 import LoomCore
 
 struct LoomAccessibilityInfo: Equatable {
-    var role: LoomAccessibilityRole
-    var label: String
-    var value: LoomAccessibilityValue?
-    var help: String?
-    var enabled: Bool
+    var role: LoomAccessibilityRole, label: String, value: LoomAccessibilityValue? = nil, help: String? = nil, enabled: Bool
 }
 
 enum LoomShownControl {
@@ -73,9 +69,7 @@ private struct LoomAccessibilityHostReader<Host: LoomAccessibilityHost>: LoomAcc
 }
 
 extension LoomAccessibilityHost {
-    func accessibilityPressAction(for element: Element) -> Int32? {
-        element.accessibilityPressAction(trust: trust)
-    }
+    func accessibilityPressAction(for element: Element) -> Int32? { element.accessibilityPressAction(trust: trust) }
 
     private var reader: LoomAccessibilityHostReader<Self> { LoomAccessibilityHostReader(host: self) }
 
@@ -83,17 +77,11 @@ extension LoomAccessibilityHost {
 
     func text(of e: Element, parsed: NSString? = nil) -> String { reader.text(of: e, parsed: parsed) }
 
-    func accessibilityTextLinks(_ e: Element) -> LoomAccessibilityText? {
-        e.kind == .text ? styledText(e) : nil
-    }
+    func accessibilityTextLinks(_ e: Element) -> LoomAccessibilityText? { e.kind == .text ? styledText(e) : nil }
 
-    func singleLink(_ e: Element) -> String? {
-        e.singleLink(in: accessibilityTextLinks(e))
-    }
+    func singleLink(_ e: Element) -> String? { e.singleLink(in: accessibilityTextLinks(e)) }
 
-    func label(for e: Element) -> String {
-        accessibilityInfo(for: e, prefix: "").label
-    }
+    func label(for e: Element) -> String { accessibilityInfo(for: e, prefix: "").label }
 
     func accessibilityInfo(for e: Element, prefix: String) -> LoomAccessibilityInfo {
         var parsedText: NSString?

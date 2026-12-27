@@ -1,8 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::{BinaryOp, UnaryOp, Value};
+use crate::{BinaryOp, Builtin, EachOp, TypeCompletion, UnaryOp, Value};
 
-use super::exprs::substitute;
 use super::pixels::{is_length, is_px, is_whole, part, px};
 use super::{Codegen, Result, Scope, error};
 use crate::contract::{Call, merged};
@@ -14,11 +13,11 @@ fn named(name: &str) -> LoomType {
 }
 
 fn optional(t: LoomType) -> LoomType {
-    LoomType::Optional(Box::new(t))
+    LoomType::Optional(t.into())
 }
 
 fn list(t: LoomType) -> LoomType {
-    LoomType::List(Box::new(t))
+    LoomType::List(t.into())
 }
 
 impl Codegen<'_> {
@@ -159,15 +158,17 @@ impl Codegen<'_> {
                 self.validate_type(ty, Some(*loc), &none)?;
             }
         }
-        for function in &self.file.functions {
-            let Some(types) = self.file.function_types.get(&function.name) else { continue };
-            for name in &function.params {
+        let actions = self.file.action_functions.values().map(|f| (&f.name, &f.params, f.loc));
+        let functions = self.file.functions.iter().map(|f| (&f.name, &f.params, f.loc));
+        for (function, parameters, loc) in actions.chain(functions) {
+            let Some(types) = self.file.function_types.get(function) else { continue };
+            for name in parameters {
                 if let Some(ty) = types.parameters.get(name) {
-                    self.validate_type(ty, Some(function.loc), &types.generics)?;
+                    self.validate_type(ty, Some(loc), &types.generics)?;
                 }
             }
             if let Some(result) = &types.result {
-                self.validate_type(result, Some(function.loc), &types.generics)?;
+                self.validate_type(result, Some(loc), &types.generics)?;
             }
         }
         let inherited = self.prelude.typed_components().filter(|c| !self.file.components.contains_key(&c.name));
@@ -227,7 +228,7 @@ impl Codegen<'_> {
             return Ok(());
         }
         if !self.charge(1) {
-            return Err(error("the document takes more than 10000000 steps to compile", loc));
+            return Err(error("the document takes more than 10000000 steps to compile", self.work_location.or(loc)));
         }
         if depth >= 128 {
             return Err(error("typed expression is too deeply nested", loc));
@@ -285,7 +286,7 @@ impl Codegen<'_> {
                         self.charge(fields.len());
                         fields.values().all(|field| elements.iter().any(|ty| self.compatible(field, ty)))
                     } else {
-                        elements.iter().any(|ty| self.compatible(base, &LoomType::Dictionary(key.clone(), Box::new((*ty).clone()))))
+                        elements.iter().any(|ty| self.compatible(base, &LoomType::Dictionary(key.clone(), (*ty).clone().into())))
                             || *base == LoomType::Null || matches!(base, LoomType::Named(n) if matches!(n.as_str(),"record" | "value" | "any"))
                     };
                     if !matches { return Err(error(format!("expected {expected}, got {base}"), loc)); }
@@ -326,13 +327,19 @@ impl Codegen<'_> {
                 }
                 (TypeShape::Enumeration(cases), Ast::EnumCase(case)) => {
                     let name = &case.name;
+                    if name == TypeCompletion::MARKER && let LoomType::Named(ty) = expected
+                        && let Some(decl) = self.file.types.get(ty)
+                    {
+                        let fields = decl.bare_cases().map(|c| (c.clone(), ty.clone())).collect();
+                        return Err(TypeCompletion::report(fields, true));
+                    }
                     if !cases.contains(name) {
                         return Err(error(format!("unknown case {name} on {expected}"), loc));
                     }
                     if let LoomType::Named(ty) = expected
                         && self.file.types.get(ty).is_some_and(|t| t.payloads.contains_key(name))
                     {
-                        return Err(error(format!("{ty}.{name} requires a payload"), loc));
+                        return Err(error(format!("{expected}.{name} requires a payload"), loc));
                     }
                     return Ok(());
                 }
@@ -341,19 +348,32 @@ impl Codegen<'_> {
         }
         let actual = self.type_of(e, scope, 0);
         if !self.passes(&actual, expected) {
-            return Err(error(format!("expected {expected}, got {actual}"), loc));
+            return Err(error(format!("expected {expected}, got {}", actual.beside(expected)), loc));
         }
         Ok(())
     }
 
-    fn canonical(&self, ty: &LoomType) -> LoomType {
+    pub(super) fn canonical(&self, ty: &LoomType) -> LoomType {
+        self.canonical_in(ty, 0)
+    }
+
+    pub(super) fn linked_type(&self, declared: &Option<LoomType>, scope: &Scope) -> Option<LoomType> {
+        if scope.module() == 0 {
+            declared.clone()
+        } else {
+            declared.as_ref().map(|ty| self.canonical_in(ty, scope.module()))
+        }
+    }
+
+    fn canonical_in(&self, ty: &LoomType, module: i32) -> LoomType {
         let Some(modules) = &self.modules else { return ty.clone() };
+        if !self.charge(1) { return ty.clone() }
         match ty {
-            LoomType::Named(name) => LoomType::Named(modules.type_symbol(name, 0)),
-            LoomType::List(a) => list(self.canonical(a)),
-            LoomType::Optional(a) => optional(self.canonical(a)),
+            LoomType::Named(name) => LoomType::Named(modules.type_symbol(name, module)),
+            LoomType::List(a) => list(self.canonical_in(a, module)),
+            LoomType::Optional(a) => optional(self.canonical_in(a, module)),
             LoomType::Dictionary(k, v) => {
-                LoomType::Dictionary(Box::new(self.canonical(k)), Box::new(self.canonical(v)))
+                LoomType::Dictionary(self.canonical_in(k, module).into(), self.canonical_in(v, module).into())
             }
             LoomType::Null | LoomType::Unknown => ty.clone(),
         }
@@ -417,7 +437,7 @@ impl Codegen<'_> {
             (LoomType::List(a), LoomType::List(b)) => self.common_type(a,b).map(list),
             (LoomType::Optional(a), LoomType::Optional(b)) => self.common_type(a,b).map(optional),
             (LoomType::Dictionary(ak,av), LoomType::Dictionary(bk,bv)) => Some(LoomType::Dictionary(
-                Box::new(self.common_type(ak,bk)?), Box::new(self.common_type(av,bv)?))),
+                self.common_type(ak,bk)?.into(), self.common_type(av,bv)?.into())),
             _ if self.compatible(a,b) => Some(b.clone()),
             _ if self.compatible(b,a) => Some(a.clone()),
             _ => None,
@@ -441,9 +461,31 @@ impl Codegen<'_> {
     }
 
     pub(super) fn type_of(&self, e: &Ast, scope: &Scope, depth: usize) -> LoomType {
-        if !self.charge(1) || depth >= 64 {
+        if depth >= 64 || !self.charge(0) {
             return LoomType::Unknown;
         }
+        let ty = self.inferred_type(e, scope, depth);
+        if self.count_type(&ty, 0) { ty } else { LoomType::Unknown }
+    }
+
+    pub(super) fn substitute(
+        &self, ty: &LoomType, generics: &BTreeSet<String>, bindings: &HashMap<String, LoomType>,
+    ) -> LoomType {
+        if !self.charge(1) { return LoomType::Unknown }
+        match ty {
+            LoomType::Named(name) if generics.contains(name) => bindings.get(name)
+                .filter(|ty| self.count_type(ty, 0)).cloned().unwrap_or(LoomType::Unknown),
+            LoomType::List(m) => list(self.substitute(m, generics, bindings)),
+            LoomType::Optional(m) => optional(self.substitute(m, generics, bindings)),
+            LoomType::Dictionary(k, m) => LoomType::Dictionary(
+                self.substitute(k, generics, bindings).into(),
+                self.substitute(m, generics, bindings).into(),
+            ),
+            _ => ty.clone(),
+        }
+    }
+
+    fn inferred_type(&self, e: &Ast, scope: &Scope, depth: usize) -> LoomType {
         let infer = |x: &Ast| self.type_of(x, scope, depth + 1);
         match e {
             Ast::Ident(name, _) | Ast::Binding(name, _) => {
@@ -504,7 +546,17 @@ impl Codegen<'_> {
                 if let Some(member) = self.record_member_type(field, &ty) {
                     return member;
                 }
-                if ty == list(LoomType::Unknown) || ty == named("string") || ty.iterated().is_some() {
+                if let LoomType::Dictionary(_, value) = ty.unwrapped() {
+                    if !matches!(field.as_str(), "count" | "isEmpty" | "first" | "last") {
+                        return LoomType::Unknown;
+                    }
+                    return if matches!(ty, LoomType::Optional(_)) && **value == *value.unwrapped() {
+                        optional((**value).clone())
+                    } else {
+                        (**value).clone()
+                    };
+                }
+                if ty == named("string") || ty.iterated().is_some() {
                     match field.as_str() {
                         "count" => return named("int"),
                         "isEmpty" => return named("bool"),
@@ -605,7 +657,7 @@ impl Codegen<'_> {
                 _ => {}
             }
         }
-        if let Some((enumeration, member)) = self.enum_constructor(name, scope) {
+        if let Some((enumeration, member, _)) = self.enum_constructor(name, arguments, scope) {
             if member == "from" {
                 return optional(named(&enumeration));
             }
@@ -624,7 +676,7 @@ impl Codegen<'_> {
                 let bindings = self
                     .generic_bindings(types, &function.params, arguments, scope, None, depth + 1)
                     .unwrap_or_default();
-                return substitute(ty, &types.generics, &bindings);
+                return self.substitute(ty, &types.generics, &bindings);
             }
         }
         let user = self.pure_declaration(&symbol).is_some();
@@ -775,7 +827,15 @@ impl Codegen<'_> {
         self.is_enumeration(&qualified).then_some(qualified)
     }
 
-    pub(super) fn enum_constructor(&self, name: &str, scope: &Scope) -> Option<(String, String)> {
+    pub(super) fn enum_constructor<'a>(
+        &self, name: &str, args: &'a [Ast], scope: &Scope,
+    ) -> Option<(String, String, &'a [Ast])> {
+        if args.len() == 2 && (Builtin::named(name).is_some() || EachOp::named(name).is_some())
+            && let Some(enumeration) = self.enum_reference(&args[0], scope)
+        {
+            return Some((enumeration, name.to_owned(), &args[1..]));
+        }
+        if !name.contains('.') { return None }
         let parts: Vec<&str> = name.split('.').filter(|p| !p.is_empty()).collect();
         if parts.len() != 2 && parts.len() != 3 {
             return None;
@@ -787,7 +847,7 @@ impl Codegen<'_> {
         } else {
             Ast::Field(Box::new(Ast::Ident(parts[0].into(), loc)), parts[1].into(), None)
         };
-        Some((self.enum_reference(&e, scope)?, member))
+        Some((self.enum_reference(&e, scope)?, member, args))
     }
 
     pub(super) fn check_member(
@@ -800,19 +860,28 @@ impl Codegen<'_> {
         if let Some(name) = self.enum_reference(base, scope)
             && let Some(TypeShape::Enumeration(cases)) = self.file.types.get(&name).map(|t| &t.shape)
         {
+            if field == TypeCompletion::MARKER {
+                let mut fields: Vec<_> = cases.iter().map(|c| (c.clone(), name.clone())).collect();
+                fields.push(("allCases".into(), format!("[{name}]")));
+                return Err(TypeCompletion::report(fields, true));
+            }
             if !cases.contains(field) {
-                return Err(error(format!("unknown case {field} on {name}"), loc));
+                return Err(error(format!("unknown case {field} on {}", crate::syntax::display_name(&name)), loc));
             }
             if self.file.types.get(&name).is_some_and(|t| t.payloads.contains_key(field)) {
-                return Err(error(format!("{name}.{field} requires a payload"), loc));
+                return Err(error(format!("{}.{field} requires a payload", crate::syntax::display_name(&name)), loc));
             }
             return Ok(Some(field.to_owned()));
         }
         let ty = self.type_of(base, scope, 0);
-        if let Some(TypeShape::Record(fields)) = self.declaration(&ty)
-            && !fields.contains_key(field)
-        {
-            return Err(error(format!("unknown field {field} on {ty}"), loc));
+        if let Some(TypeShape::Record(fields)) = self.declaration(&ty) {
+            if field == TypeCompletion::MARKER {
+                let members = fields.into_iter().map(|(key, ty)| (key, ty.to_string())).collect();
+                return Err(TypeCompletion::report(members, false));
+            }
+            if !fields.contains_key(field) {
+                return Err(error(format!("unknown field {field} on {ty}"), loc));
+            }
         }
         Ok(None)
     }

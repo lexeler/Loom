@@ -286,6 +286,10 @@ impl Storage {
     }
 }
 
+fn system_line(size: f32) -> Option<[f32; 2]> {
+    (!cfg!(target_os = "macos")).then(|| [1950., 494.].map(|units| (f64::from(size) * units / 2048.) as f32))
+}
+
 pub struct Block {
     lines: Vec<Rc<Line>>,
     source: Storage,
@@ -1988,6 +1992,12 @@ impl Block {
         self.drawing(line).map(|(line, segments, _)| (line, segments)).filter(|(_, segments)| segments.iter().any(|s| s.layout.is_some()))
     }
 
+    fn line_height(&self) -> [f32; 2] {
+        let base = self.source.as_ref().map(|source| &source.base);
+        let system = base.filter(|base| base.font.family == ".SystemUIFont").and_then(|base| system_line(base.size));
+        system.unwrap_or([self.ascent, self.descent])
+    }
+
     pub fn area(&self, line: usize, x: f32, baseline: f32, scale: f32) -> Option<Bounds<Pixels>> {
         let (line, _) = self.drawn_line(line)?;
         let (top, bottom) = (line.reach_top.min(-self.ascent * 1.5), line.reach_bottom.max(self.descent * 1.5));
@@ -2778,12 +2788,12 @@ fn read_line<T: Default>(id: u32, line: u32, f: impl FnOnce(&Line) -> T) -> T {
 
 #[ffi_export]
 pub fn loom_text_ascent(id: u32) -> f32 {
-    read(id, |b| b.ascent)
+    read(id, |b| b.line_height()[0])
 }
 
 #[ffi_export]
 pub fn loom_text_descent(id: u32) -> f32 {
-    read(id, |b| b.descent)
+    read(id, |b| b.line_height()[1])
 }
 
 #[ffi_export]
@@ -4150,8 +4160,18 @@ pub mod tests {
         bundled_on(gpui_platform::current_text_system())
     }
 
+    #[cfg(target_os = "linux")]
+    fn without_system_fonts() -> Arc<dyn PlatformTextSystem> {
+        Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("IBM Plex Sans"))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn without_system_fonts() -> Arc<dyn PlatformTextSystem> {
+        gpui_platform::current_text_system()
+    }
+
     pub fn install_bundled() {
-        let platform = gpui_platform::current_text_system();
+        let platform = without_system_fonts();
         STATE.with_borrow_mut(|s| s.platform = Some(platform.clone()));
         install(bundled_on(platform));
     }

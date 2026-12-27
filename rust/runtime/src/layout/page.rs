@@ -5,7 +5,7 @@ use super::geometry::{Report, Target};
 use super::legend::Legend;
 use super::shapes;
 use super::rows::NONE_ROW;
-use super::style::{Input, LayoutStyle, flag};
+use super::style::{Align, Input, LayoutStyle, flag};
 use super::templates::NodeTemplates;
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
@@ -14,9 +14,11 @@ use crate::display::{
     Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
     MotionLimits, Movers, Paint, Pose, Reach, Theme,
 };
+use crate::controls::Point;
 use crate::identity::InstanceId;
-use crate::model::Value;
-use crate::session::{Edit, EvaluatedProperty, Instance, Kept, RowFacts, RowInputs, Session};
+use crate::access::TextLink;
+use crate::model::{Frame, Value};
+use crate::session::{Edit, EvaluatedProperty, HostRows, Instance, Kept, RowFacts, RowInputs, Session};
 use std::collections::hash_map::Entry;
 use crate::values::{Error, Result, Values};
 use std::hash::{Hash, Hasher};
@@ -40,6 +42,7 @@ const SERIES: u16 = 207;
 const CHART_OPTIONS: u16 = 211;
 pub(super) const GLASS_WAVE: u16 = 279;
 const SPANS: u16 = 125;
+const MARKDOWN: u16 = 67;
 const MAX_SPANS: usize = 512;
 const PAINT_ONLY: [u64; 5] = [
     0x6dcffc39c0fe0000,
@@ -134,6 +137,8 @@ pub(super) mod side {
     pub(super) const STEP_SCALE: u16 = 1 << 8;
     pub(super) const LEGEND: u16 = 1 << 9;
     pub(super) const REFRESHED: u16 = 1 << 10;
+    pub(super) const CHART: u16 = 1 << 11;
+    pub(super) const HIDDEN_WORDS: u16 = 1 << 12;
 }
 
 #[derive(Clone, Copy)]
@@ -156,6 +161,52 @@ pub struct TextItem<'a> {
     pub instance: u32,
 }
 
+pub struct TextSpot {
+    pub layout: [u64; 3],
+    pub press_index: Option<usize>,
+    pub instance: u32,
+    pub text: String,
+    pub spans: Value,
+    pub inner: Frame,
+    pub align: Align,
+    pub natural: bool,
+    pub indents_from_right: bool,
+    pub point: Point,
+}
+
+impl TextSpot {
+    pub fn link_range(&self, values: Values<'_>, at: usize) -> Option<Range<usize>> {
+        use crate::builtins::spans::ranges::{Attribute, regions};
+        match self.spans {
+            Value::List(items) => {
+                let mut start = 0;
+                for &item in values.list(items).ok()?.iter().take(MAX_SPANS) {
+                    let text = if matches!(item, Value::Record(_)) { values.lookup(item, "text").ok()? } else { item };
+                    let end = start + values.text(text).ok()?.len();
+                    if at < end {
+                        return (values.lookup(item, "link").ok()? != Value::Null).then_some(start..end);
+                    }
+                    start = end;
+                }
+                None
+            }
+            Value::Spans(id) => {
+                let offset = self.text.get(..at)?.encode_utf16().count() as u32;
+                let link = regions(values, id, Attribute::Link).ok()?.into_iter().find(|r| r.units.contains(&offset))?;
+                let byte = |units| {
+                    let mut count = 0;
+                    self.text.chars().take_while(|c| {
+                        count += c.len_utf16() as u32;
+                        count <= units
+                    }).map(char::len_utf8).sum()
+                };
+                Some(byte(link.units.start)..byte(link.units.end))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct TextPrep {
     pub instance: u32,
@@ -168,6 +219,7 @@ pub trait TextHost {
     fn media_time(&mut self) -> Option<f64> { None }
     fn segment_width(&mut self, _label: &str, _size: f32) -> Option<f64> { None }
     fn marker_width(&mut self, _size: f32) -> Option<f64> { None }
+    fn weighted_width(&mut self, _label: &str, _size: f32, _weight: &str) -> Option<f64> { None }
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer;
     fn styled_text(&mut self, item: TextItem<'_>, width: f64, _: Values<'_>, _: &[EvaluatedProperty]) -> TextAnswer {
         self.text(item, width)
@@ -200,8 +252,17 @@ pub trait TextHost {
     fn first_baseline(&mut self, _: InstanceId) -> Option<f64> {
         None
     }
+    fn text_link(&mut self, _: TextSpot, _: &Session<'_>) -> Option<String> {
+        None
+    }
+    fn link_frames(&mut self, _: TextSpot, links: &[TextLink], _: &Session<'_>) -> Vec<Option<Frame>> {
+        vec![None; links.len()]
+    }
     fn field_prompt(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
         None
+    }
+    fn text_baseline(&mut self, session: &Session<'_>, instance: u32) -> Option<f64> {
+        self.first_baseline(session.instances().get(instance as usize)?.identity)
     }
     fn field_baseline(&mut self, _: &Session<'_>, _instance: u32, _height: f64) -> Option<f64> {
         None
@@ -226,6 +287,8 @@ pub struct ImageItem<'a> {
 pub struct PageLayout {
     pub layout: Layout,
     pub row_keep: Option<f64>,
+    pub reduces_transparency: bool,
+    pub nearest_rows_only: bool,
     pub(super) overscan: Option<super::overscan::Overscan>,
     pub builds_rows_later: bool,
     pub(super) openings: Vec<super::opening::Opening>,
@@ -234,12 +297,15 @@ pub struct PageLayout {
     pub(crate) wallpaper: (HostWallpaper, i64),
     pub(crate) native_loops: bool,
     pub(super) host_insets: Option<[f64; 2]>,
+    host_rows: Vec<HostRows>,
     pub(super) inset_scroll: u32,
     pub(crate) spaces: GradientSpaces,
     pub(crate) outline: Option<super::focus_outline::FocusOutline>,
     pub(super) open_searches: Vec<InstanceId>,
+    pub(crate) search_turns: Vec<(InstanceId, f64)>,
+    pub(super) outlined: (f64, u64, u64),
     worn: u64,
-    pub(super) passes: u64,
+    pub(crate) passes: u64,
     pub(super) rested: Option<Rest>,
     pub(super) laid: Option<LayoutKey>,
     pub(super) scratch: ScrollScratch,
@@ -258,9 +324,11 @@ pub struct PageLayout {
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
     pub(crate) tilts: crate::display::pointer_tilt::Tilts,
+    pub(crate) answers: crate::display::Answers,
     pub(crate) cubes: crate::display::Cubes,
     pub(crate) tabs: crate::display::Tabs,
     pub(crate) step_scales: crate::display::StepScales,
+    pub(crate) charts: crate::controls::charts::Charts,
     pub(crate) counters: crate::display::Counters,
     pub(crate) image_fades: crate::display::ImageFades,
     pub(crate) text_morphs: crate::display::TextMorphs,
@@ -268,15 +336,20 @@ pub struct PageLayout {
     pub(crate) text_rolls: crate::display::TextRolls,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
+    pub(crate) partings: crate::display::Partings,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
     pub(crate) animates: bool,
     pub(crate) load_more: super::load_more::LoadMore,
     pub(crate) sprite_notes: Vec<crate::display::SpriteNote>,
+    pub(crate) page_offset: Option<f64>,
     pub(crate) game_queries: Option<crate::host::GameLink>,
     pub(crate) physics_heard: crate::display::PhysicsHeard,
     pub(crate) physics_trust: crate::model::Trust,
     pub(crate) limits: MotionLimits,
+    pub(super) pointed: super::Pointed,
+    pub(super) is_pointed: bool,
+    pub(super) state_images: Map<u32, u16>,
     pub(crate) poses: Map<u32, Pose>,
     pub(crate) pictures: usize,
     pub(super) root: u32,
@@ -294,6 +367,7 @@ pub struct PageLayout {
     pub(super) lists: Vec<u32>,
     pub(super) margins: Margins,
     keys: Map<u32, (u64, Vec<u64>)>,
+    row_buffers: Option<RowLayoutBuffers>,
     pub(super) targets: Vec<Target>,
     pub(super) facts: Map<InstanceId, Learned>,
     inputs: Map<u32, RowInputs>,
@@ -311,12 +385,72 @@ pub struct PageLayout {
 
 static PAGES: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Default)]
+struct RowLayoutBuffers {
+    bound: Vec<Bound>,
+    paints: Vec<Paint>,
+    nodes: Vec<super::tree::Node>,
+    elements: Vec<u32>,
+    heights: Vec<f64>,
+    offsets: Vec<f64>,
+    keys: Vec<u64>,
+    facts: Vec<u64>,
+}
+
+thread_local! {
+    static ROW_LAYOUT: std::cell::Cell<Option<RowLayoutBuffers>> = const { std::cell::Cell::new(None) };
+}
+
+impl PageLayout {
+    pub(crate) fn reuse_row_buffers(&mut self) {
+        if let Ok(Some(mut buffers)) = ROW_LAYOUT.try_with(std::cell::Cell::take) {
+            self.layout.tree.nodes = std::mem::take(&mut buffers.nodes);
+            self.bound = std::mem::take(&mut buffers.bound);
+            self.paints = std::mem::take(&mut buffers.paints);
+            self.row_buffers = Some(buffers);
+        }
+    }
+
+    pub(crate) fn release_row_buffers(&mut self) {
+        let tree = &mut self.layout.tree;
+        let Some(rows) = tree.largest_rows() else { return };
+        let Some((_, keys)) = self.keys.values_mut().max_by_key(|(_, keys)| keys.capacity()) else { return };
+        fn cleared<T>(source: &mut Vec<T>) -> Vec<T> {
+            source.clear();
+            std::mem::take(source)
+        }
+        let mut buffers = RowLayoutBuffers {
+            elements: cleared(&mut rows.elements),
+            heights: cleared(&mut rows.heights),
+            offsets: cleared(&mut rows.offsets),
+            keys: cleared(keys),
+            ..Default::default()
+        };
+        if let Some(learned) = self.facts.values_mut().max_by_key(|v| v.facts.keys.capacity()) {
+            buffers.facts = cleared(&mut learned.facts.keys);
+        }
+        buffers.nodes = cleared(&mut tree.nodes);
+        buffers.paints = cleared(&mut self.paints);
+        buffers.bound = cleared(&mut self.bound);
+        let bytes = buffers.nodes.capacity() * size_of::<super::tree::Node>()
+            + buffers.bound.capacity() * size_of::<Bound>()
+            + buffers.paints.capacity() * size_of::<Paint>()
+            + buffers.elements.capacity() * size_of::<u32>()
+            + (buffers.offsets.capacity() + buffers.heights.capacity() + buffers.keys.capacity() + buffers.facts.capacity()) * 8;
+        if bytes <= 512 * 1024 {
+            let _ = ROW_LAYOUT.try_with(|slot| slot.set(Some(buffers)));
+        }
+    }
+}
+
 impl Default for PageLayout {
     fn default() -> Self {
         Self {
             layout: Layout::default(),
             row_keep: None,
+            reduces_transparency: false,
             overscan: None,
+            nearest_rows_only: false,
             builds_rows_later: false,
             openings: Vec::new(),
             theme: Theme::standard(false),
@@ -324,10 +458,13 @@ impl Default for PageLayout {
             wallpaper: Default::default(),
             native_loops: false,
             host_insets: None,
+            host_rows: Vec::new(),
             inset_scroll: NIL,
             spaces: Default::default(),
             outline: None,
             open_searches: Vec::new(),
+            search_turns: Vec::new(),
+            outlined: (0., 0, 0),
             worn: 0,
             passes: 0,
             rested: None,
@@ -346,9 +483,11 @@ impl Default for PageLayout {
             row_flights: Vec::new(),
             matching: Default::default(),
             tilts: Default::default(),
+            answers: Default::default(),
             cubes: Default::default(),
             tabs: Default::default(),
             step_scales: Default::default(),
+            charts: Default::default(),
             counters: Default::default(),
             image_fades: Default::default(),
             text_morphs: Default::default(),
@@ -356,14 +495,19 @@ impl Default for PageLayout {
             text_rolls: Default::default(),
             watched: Default::default(),
             entrances: Default::default(),
+            partings: Default::default(),
             pinned: Vec::new(),
             structural_animation: 0.0,
             animates: false,
             load_more: Default::default(),
             sprite_notes: Vec::new(),
+            page_offset: None,
             game_queries: None,
             physics_heard: Default::default(),
             physics_trust: crate::model::Trust::Untrusted,
+            pointed: Default::default(),
+            is_pointed: false,
+            state_images: Default::default(),
             limits: MotionLimits::TRUSTED,
             turn: 0,
             scene_turn: 0,
@@ -384,6 +528,7 @@ impl Default for PageLayout {
             lists: Vec::new(),
             margins: Margins::default(),
             keys: Map::default(),
+            row_buffers: None,
             targets: Vec::new(),
             facts: Map::default(),
             inputs: Map::default(),
@@ -419,7 +564,7 @@ pub(super) struct Described {
     pub(super) target: u32,
 }
 
-pub(super) fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
+pub(crate) fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
     let mut found = [0.0; 2];
     if let Value::Record(id) = value {
         let (keys, fields) = values.record(id)?;
@@ -461,7 +606,7 @@ pub(super) fn describe(
     let mut tilt = None;
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
-    let mut has_effects = matches!(kind, Kind::PieChart | Kind::ColorPicker | Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::FireTimer | Kind::VoiceBlob | Kind::GlassWave | Kind::Segments);
+    let mut has_effects = matches!(kind, Kind::PieChart | Kind::ColorPicker | Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::FireTimer | Kind::VoiceBlob | Kind::GlassWave | Kind::Segments | Kind::CodeField);
     let mut font = WordHasher::default();
     let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
     for prop in props.iter().filter(|p| p.action.is_none()) {
@@ -564,7 +709,7 @@ pub(super) fn describe(
     } else {
         None
     };
-    if tilt.is_some() { effects.get_or_insert_default().tilt = tilt.map(std::sync::Arc::new); }
+    if tilt.is_some() { effects.get_or_insert_default().extra_mut().tilt = tilt.map(std::sync::Arc::new); }
     if loading_chart.is_some() {
         effects.get_or_insert_default().loading_chart = loading_chart;
     }
@@ -722,6 +867,25 @@ fn plain_text_into(values: Values<'_>, value: Value, out: &mut String) -> Result
     Ok(())
 }
 
+fn hides_words(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<bool> {
+    fn hides(values: Values<'_>, spans: Value) -> Result<bool> {
+        Ok(crate::builtins::spans::rich::flags(values, spans)?[1])
+    }
+    if let Some(spans) = last(props, &[SPANS])
+        && hides(values, spans)?
+    {
+        return Ok(true);
+    }
+    let Some(style) = last(props, &[MARKDOWN]) else {
+        return Ok(false);
+    };
+    let (text, spans) = content(values, Kind::Text, props)?;
+    if !text.contains("||") {
+        return Ok(false);
+    }
+    values.with_markdown_runs(style, text, spans, |_, spans, values| hides(values, spans))?
+}
+
 fn last(props: &[EvaluatedProperty], keys: &[u16]) -> Option<Value> {
     props
         .iter()
@@ -812,6 +976,44 @@ impl PageLayout {
         content_into(session.values(), kind, props.ok_or(Error::InvalidReference)?, text)
     }
 
+    pub(crate) fn dusts_words(&self, e: u32) -> bool {
+        !self.native_loops && self.bound[e as usize].side & side::HIDDEN_WORDS != 0
+    }
+
+    pub fn indents_from_right(&self, e: u32) -> bool {
+        self.layout.tree.n(e).has(bit::RTL) && !self.paint(e).natural
+    }
+
+    pub fn text_spot(&self, session: &Session<'_>, instance: u32, point: Point) -> Result<Option<TextSpot>> {
+        let item = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
+        let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+        if Kind::from_code(item.kind) != Some(Kind::Text)
+            || crate::controls::field_capture::uses_host_text(item.kind, props, session.values())?
+        {
+            return Ok(None);
+        }
+        let e = self.element(instance as usize).ok_or(Error::InvalidReference)?;
+        let (text, spans) = content(session.values(), Kind::Text, props)?;
+        let (frame, padding) = (self.layout.tree.n(e).frame, self.insets(e));
+        Ok(Some(TextSpot {
+            layout: self.shape(),
+            press_index: None,
+            instance,
+            text,
+            spans,
+            inner: Frame {
+                x: padding.leading,
+                y: padding.top,
+                width: (frame.width - padding.horizontal()).max(0.),
+                height: (frame.height - padding.vertical()).max(0.),
+            },
+            align: self.text_align(e),
+            natural: self.paint(e).natural,
+            indents_from_right: self.indents_from_right(e),
+            point,
+        }))
+    }
+
     pub fn text_size<H: TextHost>(
         &self,
         session: &Session<'_>,
@@ -869,7 +1071,20 @@ impl PageLayout {
         moved
     }
 
-    fn first_scroll(&self, e: u32) -> Option<u32> {
+    pub(super) fn host_rows(&self, list: u32) -> Option<&HostRows> {
+        self.host_rows.iter().find(|rows| rows.node == self.node(list))
+    }
+
+    pub(crate) fn set_host_rows(&mut self, rows: Vec<HostRows>) -> bool {
+        let changed = self.host_rows != rows;
+        if changed {
+            self.host_rows = rows;
+            self.rested = None;
+        }
+        changed
+    }
+
+    pub(crate) fn first_scroll(&self, e: u32) -> Option<u32> {
         let tree = &self.layout.tree;
         match tree.n(e).kind {
             Kind::Scroll => Some(e),
@@ -925,7 +1140,7 @@ impl PageLayout {
         }
     }
 
-    pub(crate) fn point_at(&mut self, point: Option<[f64; 2]>) -> bool {
+    pub fn point_at(&mut self, point: Option<[f64; 2]>) -> bool {
         let changed = self.tilts.point_at(point);
         self.worn += u64::from(changed);
         changed
@@ -1045,7 +1260,7 @@ impl PageLayout {
         self.bound[element as usize].identity
     }
 
-    pub(super) fn live(&self, id: InstanceId) -> Option<u32> {
+    pub(crate) fn live(&self, id: InstanceId) -> Option<u32> {
         if self.by_identity_synced {
             return self.by_identity.get(&id).copied();
         }
@@ -1195,7 +1410,12 @@ impl PageLayout {
                 None => {
                     self.versions += 1;
                     self.relearned = true;
-                    Learned { facts: session.row_facts(id)?, edit, in_place: false, revision, version: self.versions }
+                    let mut facts = RowFacts::default();
+                    if let Some(buffers) = &mut self.row_buffers {
+                        facts.keys = std::mem::take(&mut buffers.facts);
+                    }
+                    session.follow_facts(id, &mut facts, None)?;
+                    Learned { facts, edit, in_place: false, revision, version: self.versions }
                 }
             };
             if let Some(edit) = edit
@@ -1265,6 +1485,9 @@ impl PageLayout {
         if self.revision == 0 {
             self.blend_paths = Some(std::sync::Arc::clone(&facts.blend_paths));
             self.margins = Margins::read(session)?;
+            if self.nearest_rows_only {
+                self.margins.keep_nearest();
+            }
             self.layout.fractional_frames = self.margins.fractional;
             if let Some(duration) = self.margins.structural {
                 self.structural_animation = duration;
@@ -1408,8 +1631,18 @@ impl PageLayout {
 
     pub(super) fn adopt_children(&mut self, e: u32) {
         if self.layout.tree.children(e) != self.children.as_slice() {
+            self.part_children(e);
             self.layout.tree.set_children(e, &self.children);
             self.layout.tree.mark(e, true, ParentChange::None);
+        }
+    }
+
+    pub(super) fn part_children(&mut self, e: u32) {
+        if self.removed.is_empty() || !self.partings.is_watched() || !self.has_exit_styles() {
+            return;
+        }
+        if self.layout.tree.children(e).iter().any(|&child| self.bound[child as usize].instance == u32::MAX) {
+            self.keep_former_children(e);
         }
     }
 
@@ -1420,6 +1653,11 @@ impl PageLayout {
         let has_effects = !self.effects.is_empty();
         let has_row_flights = !self.row_flights.is_empty();
         let has_segment_widths = !self.segment_widths.is_empty();
+        if self.partings.is_watched() && self.has_exit_styles() {
+            for at in 0..self.removed.len() {
+                self.note_way_out(self.removed[at]);
+            }
+        }
         for &e in &self.removed {
             let side = self.bound[e as usize].side;
             if side != 0 {
@@ -1437,6 +1675,9 @@ impl PageLayout {
                 }
                 if side & side::STEP_SCALE != 0 {
                     self.step_scales.forget(e);
+                }
+                if side & side::CHART != 0 {
+                    self.charts.forget(e);
                 }
                 if side & side::IMAGE_FADE != 0 {
                     self.image_fades.forget(e);
@@ -1464,6 +1705,7 @@ impl PageLayout {
             }
             self.movers.forget(e);
             self.tilts.forget(e);
+            self.answers.forget(e);
             self.cubes.forget(e);
             if has_row_flights {
                 self.row_flights.retain(|row| row.element() != e);
@@ -1523,7 +1765,7 @@ impl PageLayout {
         }
     }
 
-    fn refresh(&mut self, session: &Session<'_>, index: usize) -> Result<()> {
+    pub(super) fn refresh(&mut self, session: &Session<'_>, index: usize) -> Result<()> {
         let e = self.elements[index];
         let instance = &session.instances()[index];
         let props = instance
@@ -1614,9 +1856,12 @@ impl PageLayout {
         e: u32,
         kind: Kind,
         props: &[EvaluatedProperty],
-        next: super::templates::FastDescribed,
+        mut next: super::templates::FastDescribed,
         owned_style: bool,
     ) -> Result<()> {
+        if self.is_pointed {
+            self.wear_state(session, instance, e, kind, props, &mut next.paint)?;
+        }
         self.bound[e as usize].dynamic_layer = next.dynamic_layer;
         let mut side = self.bound[e as usize].side;
         let transition = next.transition.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
@@ -1639,8 +1884,15 @@ impl PageLayout {
         } else if side & side::ENTRANCE != 0 {
             self.entrances.style(e, "");
         }
+        if kind == Kind::Text && hides_words(session.values(), props)? != (side & side::HIDDEN_WORDS != 0) {
+            side ^= side::HIDDEN_WORDS;
+        }
+        if matches!(kind, Kind::Chart | Kind::ChartPreview | Kind::ChartLegend) {
+            self.charts.update(e, kind, session.values(), props);
+            side |= side::CHART;
+        }
         if kind == Kind::Chart {
-            self.step_scales.update(e, session.values(), props);
+            self.step_scales.update(e, session.values(), props, &self.charts);
             side |= side::STEP_SCALE;
         }
         if kind == Kind::Image {
@@ -1659,8 +1911,8 @@ impl PageLayout {
             }
         }
         if kind == Kind::Text {
-            self.text_paths.update(e, next.effects.as_ref().and_then(|fx| fx.text_path.as_deref()));
-            self.text_rolls.update(e, next.effects.as_ref().and_then(|fx| fx.text_roll.as_deref()));
+            self.text_paths.update(e, next.effects.as_ref().and_then(|fx| fx.text_path()));
+            self.text_rolls.update(e, next.effects.as_ref().and_then(|fx| fx.text_roll()));
             if next.has_text_morph
                 && matches!(last(props, &[149]), Some(Value::String(key)) if session.values().string(key)? == "textMorph")
             {
@@ -1745,8 +1997,8 @@ impl PageLayout {
             side |= side::POSE;
             self.poses.insert(e, next_pose)
         };
-        self.bound[e as usize].side = side;
-        let mut spreads = old != (!pose_still).then_some(next_pose);
+        let turned = std::mem::replace(&mut self.bound[e as usize].side, side) ^ side;
+        let mut spreads = turned & side::HIDDEN_WORDS != 0 || old != (!pose_still).then_some(next_pose);
         spreads |= match next.effects {
             Some(effects)
                 if self
@@ -1754,11 +2006,17 @@ impl PageLayout {
                     .get(&e)
                     .is_none_or(|old| !std::sync::Arc::ptr_eq(old, &effects) && **old != *effects) =>
             {
+                self.follow_clock(e, effects.time_offset);
+                self.movers.is_timed |= effects.timing().is_some();
                 self.effects.insert(e, effects);
                 true
             }
             Some(_) => false,
-            None => !self.effects.is_empty() && self.effects.remove(&e).is_some(),
+            None if self.effects.is_empty() => false,
+            None => {
+                self.follow_clock(e, 0.0);
+                self.effects.remove(&e).is_some()
+            }
         };
         let tree = &mut self.layout.tree;
         tree.m(e).name = next.name;
@@ -1852,16 +2110,24 @@ impl PageLayout {
         let hint = |at: usize| {
             facts.and_then(|f| f.heights.get(at)).map_or(0.0, |&h| super::rows::stored(h))
         };
-        if !tree.is_lazy(e) {
-            let rows = tree.make_lazy(e);
-            rows.elements = vec![NIL; count];
-            rows.heights = (0..count).map(hint).collect();
-            tree.mark(e, true, ParentChange::None);
-        }
         let keys = facts.map_or(&[][..], |f| &f.keys);
         self.bound[e as usize].side |= side::KEYS;
         let (laid, known) = self.keys.entry(e).or_default();
-        if tree.rows(e).count() != count || *laid != version {
+        let fresh = !tree.is_lazy(e);
+        let changed = fresh || tree.rows(e).count() != count || *laid != version;
+        if fresh {
+            if *laid != version { tree.forget_laid(e); }
+            let rows = tree.make_lazy(e);
+            if count >= 256 && let Some(buffers) = self.row_buffers.take() {
+                rows.elements = buffers.elements;
+                rows.heights = buffers.heights;
+                rows.offsets = buffers.offsets;
+                *known = buffers.keys;
+            }
+            rows.elements.resize(count, NIL);
+            rows.heights.extend((0..count).map(hint));
+            tree.mark(e, true, ParentChange::None);
+        } else if changed {
             tree.forget_laid(e);
             tree.mark(e, true, ParentChange::None);
             if tree.host(e).is_some_and(|list| tree.style(list).has(flag::GRID)) {
@@ -1871,10 +2137,14 @@ impl PageLayout {
             let edit = learned.and_then(|learned| learned.edit);
             let in_place = learned.is_some_and(|learned| learned.in_place);
             tree.rows_mut(e).follow(known, keys, count, edit, in_place, hint);
+        } else {
+            tree.rows_mut(e).elements.fill(NIL);
+        }
+        let tree = &mut self.layout.tree;
+        if changed {
             known.clear();
             known.extend_from_slice(keys);
         }
-        let tree = &mut self.layout.tree;
         *laid = version;
         let headers = facts.map_or(&[][..], |f| &f.sections);
         if tree.rows(e).headers != headers {
@@ -1886,9 +2156,6 @@ impl PageLayout {
                 tree.invalidate(row);
             }
             tree.mark(e, true, ParentChange::None);
-        }
-        for element in tree.rows_mut(e).elements.iter_mut() {
-            *element = NIL;
         }
         for at in 0..tree.children(e).len() {
             let row = tree.children(e)[at];
@@ -2162,6 +2429,10 @@ impl PageLayout {
         match measure.failure {
             Some(error) => Err(error),
             None => {
+                if !self.charts.is_empty() {
+                    let bound = &self.bound;
+                    self.charts.measure(&self.layout, session, |e| bound[e as usize].instance, host);
+                }
                 if self.is_calm() {
                     self.laid = Some(self.layout_key(viewport));
                 }
@@ -2289,7 +2560,7 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
     }
 
     fn first_baseline(&mut self, _: &Tree, e: u32) -> Option<f64> {
-        self.host.first_baseline(self.identity(e)?)
+        self.host.text_baseline(self.session, self.bound[e as usize].instance)
     }
 
     fn field_baseline(&mut self, _: &Tree, e: u32, height: f64) -> Option<f64> {

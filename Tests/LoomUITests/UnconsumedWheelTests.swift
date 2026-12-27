@@ -22,11 +22,6 @@ final class UnconsumedWheelTests: VisibleWindowTestCase {
         return (view, host)
     }
 
-    private func wheel(dy: Int32) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0)!
-        return NSEvent(cgEvent: cg)!
-    }
-
     private let inside = CGPoint(x: 100, y: 100)
 
     private let plain = "Text(\"still\").fillWidth().fillHeight()"
@@ -36,7 +31,7 @@ final class UnconsumedWheelTests: VisibleWindowTestCase {
         let (view, host) = try make(plain)
         var heard: [NSEvent] = []
         view.onUnconsumedScrollWheel = { heard.append($0); return true }
-        let event = wheel(dy: -1)
+        let event = wheel(dy: -1, lines: true)
         view.scrollWheel(with: event, at: inside)
         XCTAssertEqual(heard.count, 1)
         XCTAssertTrue(heard.first === event)
@@ -47,11 +42,11 @@ final class UnconsumedWheelTests: VisibleWindowTestCase {
         let (view, host) = try make(plain)
         var heard = 0
         view.onUnconsumedScrollWheel = { _ in heard += 1; return false }
-        view.scrollWheel(with: wheel(dy: -1), at: inside)
+        view.scrollWheel(with: wheel(dy: -1, lines: true), at: inside)
         XCTAssertEqual(heard, 1)
         XCTAssertEqual(host.wheels, 1)
         view.onUnconsumedScrollWheel = nil
-        view.scrollWheel(with: wheel(dy: -1), at: inside)
+        view.scrollWheel(with: wheel(dy: -1, lines: true), at: inside)
         XCTAssertEqual(host.wheels, 2)
     }
 
@@ -59,7 +54,7 @@ final class UnconsumedWheelTests: VisibleWindowTestCase {
         let (view, host) = try make(scrolling)
         var heard = 0
         view.onUnconsumedScrollWheel = { _ in heard += 1; return true }
-        view.scrollWheel(with: wheel(dy: -1), at: inside)
+        view.scrollWheel(with: wheel(dy: -1, lines: true), at: inside)
         XCTAssertEqual(heard, 0)
         XCTAssertEqual(host.wheels, 0)
     }
@@ -69,7 +64,7 @@ final class UnconsumedWheelTests: VisibleWindowTestCase {
         var order: [String] = []
         view.onHostScrollWheel = { _ in order.append("host"); return false }
         view.onUnconsumedScrollWheel = { _ in order.append("fallback"); return true }
-        view.scrollWheel(with: wheel(dy: -1))
+        view.scrollWheel(with: wheel(dy: -1, lines: true))
         XCTAssertEqual(order, ["host", "fallback"])
     }
 }

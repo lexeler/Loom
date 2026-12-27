@@ -1,0 +1,9 @@
+[
+{"calls":[],"name":"open","places":{"first":[[0,0],[240,300]]},"state":[]},
+{"calls":[],"name":"1 move","places":{"first":[[0,0],[240,300]]},"state":[]},
+{"calls":[],"name":"2 down","places":{"first":[[0,0],[240,24]],"second":[[0,24],[240,276]]},"state":[]},
+{"calls":[],"name":"3 up","places":{"first":[[0,0],[240,24]],"second":[[0,24],[240,276]]},"state":[]},
+{"calls":[],"name":"4 down","places":{"first":[[0,0],[240,300]]},"state":[]},
+{"calls":[],"name":"5 up","places":{"first":[[0,0],[240,300]]},"state":[]},
+{"calls":[],"name":"rest","places":{"first":[[0,0],[240,300]]},"state":[]}
+]

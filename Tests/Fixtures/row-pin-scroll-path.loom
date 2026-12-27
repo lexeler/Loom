@@ -1,0 +1,10 @@
+state y = 0
+state follows = 0
+ZStack(alignment: .topLeading) {
+    ScrollView(offset: $y) {
+        List(spacing: 0) { for row in range(200) key row { Rect().frame(height: 50).fillWidth() }.rowHeight(50) }
+    }.fillWidth().fillHeight()
+    Rect().frame(width: 40, height: 20).anchor(.topLeading).scale(1 - clamp(y / 1000, 0, 1) * 0.5)
+        .offset(x: 10, y: max(8, 1008 - y))__path__.id("title")
+    __extra__
+}.fillWidth().fillHeight()

@@ -1,0 +1,804 @@
+//! `loom-tools inspect <screen>`: the dev inspector of the Rust engine. It keeps one
+//! screen open, as `drive` does, and answers the commands of the inspector protocol on a
+//! socket. What a window is on the Mac is the open screen here, a modal is a screen that
+//! was opened with `"presentation": "modal"`, and the navigation is the stack of screens
+//! that `open` has pushed.
+//!
+//! Time is the fixture clock of `drive`: `wait` and `fling` advance it by the time they
+//! would take, they don't sleep.
+
+use super::{Environment, Row, Screen, open, rows};
+use crate::{
+    Record, Value,
+    arguments::{Arguments, OPTIONS},
+    files,
+    inspector::{Command, Error, Incoming, Server},
+};
+use loom_compiler::{NodeKind, PropKey};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+/// The id of the one window of a Rust inspector.
+const WINDOW: i64 = 1;
+const MAX_DEPTH: usize = 16;
+const DISABLED_RECORDING: &str = "Enable local recording on an unlocked screen";
+
+struct Entry {
+    name: String,
+    modal: bool,
+}
+
+#[derive(PartialEq)]
+enum Exit {
+    Back,
+    Stop,
+}
+
+pub struct Host<'a> {
+    server: &'a Server,
+    stop: &'a AtomicBool,
+    env: &'a Environment,
+    root: Option<&'a Path>,
+    setup: Record,
+    stack: Vec<Entry>,
+}
+
+fn frame(x: f64, y: f64, width: f64, height: f64) -> Value {
+    let clamp = |v: f64| {
+        if v.is_finite() {
+            (v.clamp(-1_000_000., 1_000_000.) * 10.).round() / 10.
+        } else {
+            0.
+        }
+    };
+    Value::list([x, y, width, height].map(|v| Value::Double(clamp(v))).to_vec())
+}
+
+fn payload<const N: usize>(fields: [(&str, Value); N]) -> Record {
+    let mut record = Record::empty();
+    for (key, value) in fields {
+        record.set(key, value)
+    }
+    record
+}
+
+fn failed(message: String) -> Error {
+    Error::new("failed", message)
+}
+
+impl<'a> Host<'a> {
+    pub fn new(
+        server: &'a Server,
+        stop: &'a AtomicBool,
+        env: &'a Environment,
+        root: Option<&'a Path>,
+        setup: Record,
+    ) -> Self {
+        Self {
+            server,
+            stop,
+            env,
+            root,
+            setup,
+            stack: Vec::new(),
+        }
+    }
+
+    /// Opens `file` and answers requests until the server stops.
+    pub fn run(&mut self, file: &Path, name: &str, case: &str) -> Result<(), String> {
+        self.level(file, name, case, false, &mut None).map(|_| ())
+    }
+
+    fn level(
+        &mut self,
+        file: &Path,
+        name: &str,
+        case: &str,
+        modal: bool,
+        pending: &mut Option<Incoming>,
+    ) -> Result<Exit, String> {
+        let env = self.env;
+        let setup = self.setup.clone();
+        open(file, env, case, setup, |screen, _| {
+            self.stack.push(Entry {
+                name: name.into(),
+                modal,
+            });
+            if let Some(incoming) = pending.take() {
+                incoming.succeed(Record::empty())
+            }
+            let exit = self.serve(screen);
+            self.stack.pop();
+            exit
+        })
+    }
+
+    fn serve(&mut self, screen: &mut Screen<'_>) -> Result<Exit, String> {
+        loop {
+            let Some(incoming) = self.server.next(self.stop) else {
+                return Ok(Exit::Stop);
+            };
+            if let Some(exit) = self.handle(screen, incoming)? {
+                return Ok(exit);
+            }
+        }
+    }
+
+    fn handle(
+        &mut self,
+        screen: &mut Screen<'_>,
+        incoming: Incoming,
+    ) -> Result<Option<Exit>, String> {
+        let request = &incoming.request;
+        let result = match request.command {
+            Command::Ping => Ok(payload([
+                ("pid", Value::Int(std::process::id() as i64)),
+                ("input", Value::Bool(self.server.input_allowed)),
+            ])),
+            Command::Windows => Ok(payload([("windows", Value::list(vec![self.window(screen)]))])),
+            Command::Screens => Ok(self.screens(screen)),
+            Command::Back => self.target(request).map(|_| Record::empty()),
+            Command::Close => self.target(request).and_then(|_| {
+                if self.stack.last().is_some_and(|e| e.modal) {
+                    Ok(Record::empty())
+                } else {
+                    Err(Error::not_found("A modal"))
+                }
+            }),
+            Command::Wait => self.wait(screen, request),
+            Command::Click => self.click(screen, request),
+            Command::Key => self.key(screen, request),
+            Command::Type => self.type_text(screen, request),
+            Command::Scroll => self.scroll(screen, request),
+            Command::Fling => self.fling(screen, request),
+            Command::Step => self.step(request),
+            Command::Open => return self.open(incoming),
+            Command::RecordStart
+            | Command::RecordStop
+            | Command::Replay
+            | Command::Tree
+            | Command::Shot
+            | Command::Mock
+            | Command::Stubs => Err(Error::new(
+                "unsupported",
+                format!(
+                    "\"{}\" is not served by the Rust inspector yet.",
+                    request.command.name()
+                ),
+            )),
+        };
+        let command = request.command;
+        match result {
+            Err(error) => {
+                incoming.fail(&error);
+                Ok(None)
+            }
+            Ok(body) => {
+                incoming.succeed(body);
+                Ok((command == Command::Back && self.stack.len() > 1
+                    || command == Command::Close)
+                    .then_some(Exit::Back))
+            }
+        }
+    }
+
+    fn open(&mut self, incoming: Incoming) -> Result<Option<Exit>, String> {
+        let request = &incoming.request;
+        let Some(route) = request.string("route") else {
+            incoming.fail(&Error::bad_argument("route"));
+            return Ok(None);
+        };
+        let name = route.strip_prefix("screen:").unwrap_or(&route).to_string();
+        let modal = match request.string("presentation").as_deref() {
+            None | Some("page") => false,
+            Some("modal") => true,
+            Some(_) => {
+                incoming.fail(&Error::bad_argument("presentation"));
+                return Ok(None);
+            }
+        };
+        let case = request.string("case").unwrap_or_else(|| "default".into());
+        let Some(file) = files::screen(self.root, &name) else {
+            incoming.fail(&Error::not_found(&format!("Screen {name}")));
+            return Ok(None);
+        };
+        if self.stack.len() >= MAX_DEPTH {
+            incoming.fail(&Error::new(
+                "too_deep",
+                format!("{MAX_DEPTH} screens are open already."),
+            ));
+            return Ok(None);
+        }
+        let mut pending = Some(incoming);
+        let result = self.level(&file, &name, &case, modal, &mut pending);
+        match (result, pending.take()) {
+            (Ok(Exit::Stop), _) => Ok(Some(Exit::Stop)),
+            (Ok(Exit::Back), _) => Ok(None),
+            (Err(message), Some(incoming)) => {
+                incoming.fail(&failed(message));
+                Ok(None)
+            }
+            (Err(message), None) => Err(message),
+        }
+    }
+
+    fn window(&self, screen: &Screen<'_>) -> Value {
+        let size = screen.viewport.size;
+        let area = frame(0., 0., size.width, size.height);
+        let title = self.stack.last().map(|e| e.name.as_str()).unwrap_or("");
+        Value::Record(payload([
+            ("id", Value::Int(WINDOW)),
+            ("title", Value::string(title)),
+            ("class", Value::string("LoomScreen")),
+            ("frame", area.clone()),
+            ("content", area),
+            ("key", Value::Bool(true)),
+            ("main", Value::Bool(true)),
+            ("scale", Value::Double(1.)),
+        ]))
+    }
+
+    fn screens(&self, screen: &Screen<'_>) -> Record {
+        let size = screen.viewport.size;
+        let area = frame(0., 0., size.width, size.height);
+        let pages = self.stack.iter().filter(|e| !e.modal).count();
+        let top = self.stack.iter().rev().find(|e| !e.modal);
+        let mut shown = self.stack.iter().filter(|e| e.modal).collect::<Vec<_>>();
+        shown.extend(top);
+        payload([
+            (
+                "navigation",
+                Value::Record(payload([
+                    ("depth", Value::Int(pages as i64)),
+                    ("top", Value::string("LoomScreen")),
+                ])),
+            ),
+            (
+                "loom",
+                Value::list(
+                    shown
+                        .iter()
+                        .map(|e| {
+                            Value::Record(payload([
+                                ("screen", Value::string(&e.name)),
+                                (
+                                    "skin",
+                                    Value::Record(payload([("status", Value::string("inactive"))])),
+                                ),
+                                ("window", Value::Int(WINDOW)),
+                                ("frame", area.clone()),
+                            ]))
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "modals",
+                Value::list(
+                    self.stack
+                        .iter()
+                        .filter(|e| e.modal)
+                        .map(|_| {
+                            Value::Record(payload([
+                                ("class", Value::string("LoomModal")),
+                                ("window", Value::Int(WINDOW)),
+                            ]))
+                        })
+                        .collect(),
+                ),
+            ),
+            ("hiddenChatOnScreen", Value::Bool(false)),
+        ])
+    }
+
+    /// The window a request names, or the only one there is.
+    fn target(&self, request: &crate::inspector::Request) -> Result<(), Error> {
+        match request.int("window") {
+            Some(id) if id != WINDOW => Err(Error::not_found(&format!("Window {id}"))),
+            _ => Ok(()),
+        }
+    }
+
+    /// Steps through the frames of a recording. Nothing is recorded yet (`record_start` is
+    /// another part), and Swift refuses in the same way before it looks at the arguments.
+    fn step(&self, _: &crate::inspector::Request) -> Result<Record, Error> {
+        Err(Error::new("disabled", DISABLED_RECORDING))
+    }
+
+    fn wait(
+        &self,
+        screen: &mut Screen<'_>,
+        request: &crate::inspector::Request,
+    ) -> Result<Record, Error> {
+        let id = request.string("id");
+        let text = request.string("text");
+        if id.is_none() && text.is_none() {
+            return Err(Error::bad_argument("id or text"));
+        }
+        self.target(request)?;
+        let timeout = request.double("timeout").unwrap_or(5.).clamp(0., 30.);
+        let polls = (timeout * 10.).ceil() as usize;
+        for poll in 0..=polls {
+            if found(screen, id.as_deref(), text.as_deref()) {
+                return Ok(payload([("found", Value::Bool(true))]));
+            }
+            if poll < polls {
+                screen.advance(100.).map_err(failed)?;
+            }
+        }
+        Err(Error::new(
+            "timeout",
+            "Nothing matched before the timeout.",
+        ))
+    }
+
+    /// The place a request points at, in window points: an element by `id`, or `point`.
+    fn place(
+        &self,
+        screen: &Screen<'_>,
+        request: &crate::inspector::Request,
+    ) -> Result<(f64, f64), Error> {
+        if let Some(id) = request.string("id") {
+            let i = element(screen, &id).ok_or_else(|| Error::not_found(&format!("Element {id}")))?;
+            let (f, _) = screen.viewport.bounds(i);
+            return Ok((f.x + f.width / 2., f.y + f.height / 2.));
+        }
+        if let Some(axid) = request.string("axid") {
+            return Err(Error::not_found(&format!("View {axid}")));
+        }
+        request
+            .point("point")
+            .ok_or_else(|| Error::bad_argument("id, axid or point"))
+    }
+
+    fn click(
+        &self,
+        screen: &mut Screen<'_>,
+        request: &crate::inspector::Request,
+    ) -> Result<Record, Error> {
+        self.target(request)?;
+        let (x, y) = self.place(screen, request)?;
+        let menu = request.string("button").as_deref() == Some("right");
+        let count = request.int("count").unwrap_or(1).clamp(1, 3);
+        for _ in 0..count {
+            press(screen, x, y, menu)?;
+        }
+        Ok(Record::empty())
+    }
+
+    fn key(
+        &self,
+        screen: &mut Screen<'_>,
+        request: &crate::inspector::Request,
+    ) -> Result<Record, Error> {
+        self.target(request)?;
+        let name = request
+            .string("key")
+            .ok_or_else(|| Error::bad_argument("key"))?;
+        let chord = chord(&name).ok_or_else(|| Error::bad_argument("key"))?;
+        // A key without a meaning for the page is posted all the same, and nothing happens.
+        let _ = screen.key(&chord);
+        Ok(Record::empty())
+    }
+
+    fn type_text(
+        &self,
+        screen: &mut Screen<'_>,
+        request: &crate::inspector::Request,
+    ) -> Result<Record, Error> {
+        self.target(request)?;
+        let text = request
+            .string("text")
+            .ok_or_else(|| Error::bad_argument("text"))?;
+        if let Some(i) = screen.focused()
+            && [NodeKind::TextField as u8, NodeKind::SearchField as u8]
+                .contains(&screen.runtime.instances()[i].kind)
+        {
+            let id = string(screen, i, PropKey::Id);
+            screen
+                .drive("type", Some(i), vec![Value::string(&id), Value::string(&text)])
+                .map_err(failed)?;
+        }
+        Ok(Record::empty())
+    }
+
+    fn scroll(
+        &self,
+        screen: &mut Screen<'_>,
+        request: &crate::inspector::Request,
+    ) -> Result<Record, Error> {
+        self.target(request)?;
+        let (x, y) = self.place(screen, request)?;
+        let dy = request.double("dy").unwrap_or(0.);
+        let dx = request.double("dx").unwrap_or(0.);
+        if let Some(i) = scroller(screen, x, y) {
+            wheel(screen, i, dx, dy).map_err(failed)?;
+        }
+        Ok(Record::empty())
+    }
+
+    fn fling(
+        &self,
+        screen: &mut Screen<'_>,
+        request: &crate::inspector::Request,
+    ) -> Result<Record, Error> {
+        self.target(request)?;
+        let (x, y) = if request.string("id").is_some()
+            || request.string("axid").is_some()
+            || request.point("point").is_some()
+        {
+            self.place(screen, request)?
+        } else {
+            (screen.viewport.size.width / 2., screen.viewport.size.height / 2.)
+        };
+        let direction = request.string("direction").unwrap_or_else(|| "up".into());
+        if direction != "up" && direction != "down" {
+            return Err(Error::bad_argument("direction"));
+        }
+        let clamped = |key: &str, fallback: f64, low: f64, high: f64| {
+            request.double(key).unwrap_or(fallback).clamp(low, high)
+        };
+        let shape = Shape {
+            velocity: clamped("velocity", 8000., 100., 60000.)
+                * if direction == "up" { 1. } else { -1. },
+            finger: clamped("finger", 80., 16., 1000.) / 1000.,
+            hz: clamped("hz", 120., 30., 240.),
+            decay_per_ms: clamped("decay", 0.9967, 0.98, 0.9999),
+            stop_velocity: clamped("stop", 30., 1., 2000.),
+        };
+        let settle = clamped("settle", 700., 0., 5000.) / 1000.;
+        let delay = clamped("delay", 0., 0., 10000.);
+        let sample = request.bool("sample");
+        let target = scroller(screen, x, y);
+        if delay > 0. {
+            screen.advance(delay).map_err(failed)?;
+        }
+        let steps = shape.steps();
+        let mut log = Vec::new();
+        let mut samples = Vec::new();
+        let mut distance = 0i64;
+        let mut before = 0.;
+        for (n, step) in steps.iter().enumerate() {
+            if n > 0 {
+                screen
+                    .advance((step.time - steps[n - 1].time) * 1000.)
+                    .map_err(failed)?;
+            }
+            if let Some(i) = target
+                && step.dy != 0
+            {
+                wheel(screen, i, 0., f64::from(step.dy)).map_err(failed)?;
+            }
+            distance += i64::from(step.dy);
+            let time = (step.time * 10000.).round() / 10000.;
+            log.push(Value::list(vec![
+                Value::Double(time),
+                Value::Double(time),
+                Value::Int(i64::from(step.dy)),
+                Value::Int(step.phase),
+                Value::Int(step.momentum),
+            ]));
+            if sample && let Some(i) = target {
+                let offset = screen.viewport.position(i);
+                samples.push(Value::list(vec![
+                    Value::Double(time),
+                    Value::Double((offset * 10.).round() / 10.),
+                    Value::Double(((offset - before) * 10.).round() / 10.),
+                ]));
+                before = offset;
+            }
+        }
+        let end = steps.last().map_or(0., |s| s.time);
+        if sample {
+            screen.advance(settle * 1000.).map_err(failed)?;
+        }
+        let mut delivered = payload([
+            ("window", Value::Int(WINDOW)),
+            ("location", Value::list(vec![Value::Double(x), Value::Double(y)])),
+        ]);
+        if steps.iter().any(|s| s.momentum != 0) {
+            delivered.set("momentumView", Value::string(if target.is_some() { "scroll" } else { "" }))
+        }
+        let mut body = payload([
+            ("interrupted", Value::Bool(false)),
+            ("events", Value::Int(log.len() as i64)),
+            ("distance", Value::Int(distance)),
+            ("start", Value::Double(0.)),
+            ("end", Value::Double((end * 10000.).round() / 10000.)),
+            ("maxLateMs", Value::Double(0.)),
+            ("delivered", Value::Record(delivered)),
+            ("log", Value::list(log)),
+        ]);
+        if sample {
+            let view = target.map_or_else(
+                || frame(0., 0., 0., 0.),
+                |i| {
+                    let (f, _) = screen.viewport.bounds(i);
+                    frame(f.x, f.y, f.width, f.height)
+                },
+            );
+            body.set("viewport", view);
+            body.set("samples", Value::list(samples));
+        }
+        Ok(body)
+    }
+}
+
+fn string(screen: &Screen<'_>, i: usize, key: PropKey) -> String {
+    screen.property(i, key).map(|v| v.text()).unwrap_or_default()
+}
+
+/// An element by its `id`, as long as a person could see it.
+fn element(screen: &Screen<'_>, id: &str) -> Option<usize> {
+    let i = screen.index(id)?;
+    let (_, visible) = screen.viewport.bounds(i);
+    (visible && !screen.ancestors(i).any(|j| screen.hidden(j))).then_some(i)
+}
+
+fn secure(screen: &Screen<'_>, row: &Row) -> bool {
+    row.fields.as_record().is_some_and(|r| {
+        r.get("secure").is_some_and(Value::is_truthy)
+    }) || screen.flag(row.index, PropKey::Secure)
+}
+
+fn found(screen: &Screen<'_>, id: Option<&str>, text: Option<&str>) -> bool {
+    if let Some(id) = id
+        && element(screen, id).is_none()
+    {
+        return false;
+    }
+    let Some(text) = text else { return true };
+    rows(screen).iter().any(|row| {
+        let visible = row.fields.as_record().is_some_and(|r| {
+            r.get("visible").is_some_and(Value::is_truthy)
+        });
+        visible && !secure(screen, row) && screen.text(row.index).contains(text)
+    })
+}
+
+/// The scroll view under a point, the innermost one.
+fn scroller(screen: &Screen<'_>, x: f64, y: f64) -> Option<usize> {
+    (0..screen.runtime.instances().len()).rev().find(|&i| {
+        if !screen.viewport.scrollable(i) || screen.ancestors(i).any(|j| screen.hidden(j)) {
+            return false;
+        }
+        let (f, visible) = screen.viewport.bounds(i);
+        visible && x >= f.x && y >= f.y && x < f.x + f.width && y < f.y + f.height
+    })
+}
+
+/// A wheel turn of `dy` points, positive when the content moves down and shows what is above.
+fn wheel(screen: &mut Screen<'_>, i: usize, dx: f64, dy: f64) -> Result<(), String> {
+    let horizontal = screen.runtime.instances()[i].kind == NodeKind::Hscroll as u8;
+    let by = -(if horizontal { dx } else { dy });
+    if by != 0. && screen.viewport.scroll(i, by) {
+        screen.layout()?;
+        screen.advance(0.)?;
+    }
+    Ok(())
+}
+
+/// A click at a point goes to the innermost view at that point that answers a tap.
+fn press(screen: &mut Screen<'_>, x: f64, y: f64, menu: bool) -> Result<(), Error> {
+    let count = screen.runtime.instances().len();
+    let hit = (0..count).rev().find(|&i| {
+        let (f, visible) = screen.viewport.bounds(i);
+        visible
+            && !screen.hidden(i)
+            && x >= f.x
+            && y >= f.y
+            && x < f.x + f.width
+            && y < f.y + f.height
+    });
+    let Some(hit) = hit else { return Ok(()) };
+    let candidates = screen.ancestors(hit).collect::<Vec<_>>();
+    let mut last = None;
+    for i in candidates {
+        let kind = screen.runtime.instances()[i].kind;
+        if !menu
+            && [NodeKind::TextField as u8, NodeKind::SearchField as u8].contains(&kind)
+            && !screen.flag(i, PropKey::Disabled)
+        {
+            return screen.focus(i).map_err(failed);
+        }
+        let (f, _) = screen.viewport.bounds(i);
+        let id = string(screen, i, PropKey::Id);
+        let local = loom_runtime::controls::Point {
+            x: x - f.x,
+            y: y - f.y,
+        };
+        match screen.pointer(i, &id, Some(local), menu) {
+            Ok(()) => return Ok(()),
+            Err(message) => last = Some(message),
+        }
+    }
+    match last {
+        Some(message) if menu => Err(failed(message)),
+        _ => Ok(()),
+    }
+}
+
+/// The names of the keys that Swift posts, and what the engine calls them.
+fn chord(name: &str) -> Option<String> {
+    let parts = name.split('+').collect::<Vec<_>>();
+    let key = parts.last().copied().filter(|k| !k.is_empty())?;
+    let lower = key.to_lowercase();
+    let known = [
+        "tab", "space", "return", "enter", "escape", "esc", "delete", "backspace",
+        "forwarddelete", "left", "right", "down", "up", "home", "end", "pageup", "pagedown",
+    ];
+    let key = if known.contains(&lower.as_str()) {
+        match lower.as_str() {
+            "esc" => "escape".to_string(),
+            "backspace" => "delete".to_string(),
+            other => other.to_string(),
+        }
+    } else if key.chars().count() == 1 {
+        lower
+    } else {
+        return None;
+    };
+    let mut chord = Vec::new();
+    for part in parts[..parts.len() - 1]
+        .join("+")
+        .to_lowercase()
+        .split(['+', ','])
+    {
+        chord.push(match part {
+            "cmd" | "command" => "cmd",
+            "shift" => "shift",
+            "ctrl" | "control" => "ctrl",
+            "opt" | "option" | "alt" => "option",
+            _ => continue,
+        });
+    }
+    chord.push(&key);
+    Some(chord.join("+"))
+}
+
+struct Shape {
+    velocity: f64,
+    finger: f64,
+    hz: f64,
+    decay_per_ms: f64,
+    stop_velocity: f64,
+}
+
+struct Step {
+    time: f64,
+    dy: i32,
+    phase: i64,
+    momentum: i64,
+}
+
+impl Shape {
+    /// The wheel events of a trackpad fling: a finger that speeds up, and a glide that
+    /// decays. The same numbers as `DevInspectorFling.steps` in Swift.
+    fn steps(&self) -> Vec<Step> {
+        let dt = 1. / self.hz;
+        let sign = if self.velocity >= 0. { 1. } else { -1. };
+        let speed = self.velocity.abs();
+        let mut steps = vec![Step {
+            time: 0.,
+            dy: 0,
+            phase: 128,
+            momentum: 0,
+        }];
+        let count = ((self.finger * self.hz).round() as usize).max(3);
+        let (mut travelled, mut emitted) = (0., 0.);
+        for i in 1..=count {
+            travelled += speed * (0.35 + 0.65 * i as f64 / count as f64) * dt;
+            let dy = (travelled - emitted).round();
+            emitted += dy;
+            steps.push(Step {
+                time: i as f64 * dt,
+                dy: (sign * dy) as i32,
+                phase: if i == 1 { 1 } else { 2 },
+                momentum: 0,
+            });
+        }
+        let ended = (count + 1) as f64 * dt;
+        steps.push(Step {
+            time: ended,
+            dy: 0,
+            phase: 4,
+            momentum: 0,
+        });
+        let k = -self.decay_per_ms.ln() * 1000.;
+        let mut j = 0usize;
+        let mut glided = 0.;
+        while j < 20000 {
+            j += 1;
+            let s = j as f64 * dt;
+            if speed * (-k * s).exp() < self.stop_velocity {
+                break;
+            }
+            let dy = (speed / k * (1. - (-k * s).exp()) - glided).round();
+            glided += dy;
+            steps.push(Step {
+                time: ended + s,
+                dy: (sign * dy) as i32,
+                phase: 0,
+                momentum: if j == 1 { 1 } else { 2 },
+            });
+        }
+        steps.push(Step {
+            time: ended + (j + 1) as f64 * dt,
+            dy: 0,
+            phase: 0,
+            momentum: 3,
+        });
+        steps
+    }
+}
+
+/// `loom-tools inspect <screen>`: serves the inspector until the process is stopped.
+pub fn command(args: &[String]) -> Result<String, String> {
+    let mut options = OPTIONS.to_vec();
+    options.extend([
+        "--case", "--state", "--strings", "--data", "--size", "--socket", "--info",
+    ]);
+    let parsed = Arguments::parse(
+        "inspect",
+        args,
+        &options,
+        &[
+            "--day",
+            "--night",
+            "--rtl",
+            "--reduced-motion",
+            "--allow-input",
+            "--exit-on-stdin-close",
+        ],
+    )?;
+    parsed.require("inspect", 1..=1)?;
+    let config = parsed.runtime_environment()?;
+    let name = parsed.words[0];
+    let file = files::screen(config.root.as_deref(), name)
+        .ok_or_else(|| format!("cannot open {name}"))?;
+    let setup = super::command::setup(&parsed)?;
+    let (socket, info) = default_paths();
+    let socket = parsed.values.get("--socket").map_or(socket, |s| s.to_string());
+    let info = parsed.values.get("--info").map_or(info, PathBuf::from);
+    let server = Server::start(&socket, &info, None, parsed.flags.contains("--allow-input"))
+        .map_err(|e| e.to_string())?;
+    let stop = Arc::new(AtomicBool::new(false));
+    if parsed.flags.contains("--exit-on-stdin-close") {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut sink = [0u8; 256];
+            let mut input = std::io::stdin();
+            while input.read(&mut sink).is_ok_and(|n| n > 0) {}
+            stop.store(true, Ordering::Relaxed)
+        });
+    }
+    println!("inspector {} {}", server.socket, server.info.display());
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let case = parsed.values.get("--case").copied().unwrap_or("default");
+    Host::new(&server, &stop, &config.env, config.root.as_deref(), setup).run(&file, name, case)?;
+    Ok(String::new())
+}
+
+fn default_paths() -> (String, PathBuf) {
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "user".into());
+    let socket = std::env::temp_dir().join(format!("loom-dev-{user}")).join("inspector.sock");
+    let home = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state"))
+        })
+        .unwrap_or_else(std::env::temp_dir);
+    (
+        socket.to_string_lossy().into_owned(),
+        home.join("loom-dev").join("inspector.json"),
+    )
+}

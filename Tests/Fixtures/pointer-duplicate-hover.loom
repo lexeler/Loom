@@ -1,0 +1,8 @@
+state enters = 0
+state target = false
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 300, height: 200).background("#ffffff")
+    if target {
+        Rect().frame(width: 100, height: 100).background("#ff0000").onHover { if hovering { enters += 1 } }
+    }
+}.fillWidth().fillHeight()

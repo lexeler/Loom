@@ -1,0 +1,8 @@
+state rows = [1, 2]
+ScrollView {
+    List(spacing: 0) {
+        for r in rows key r {
+            Media("row:\(r)").frame(height: 50).fillWidth().transition("fade/0.5|fade/0.5").animation(duration: 0.5).id("m\(r)")
+        }
+    }
+}

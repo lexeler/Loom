@@ -375,7 +375,7 @@ public final class LoomClusterLine: LoomLineGeometry {
 public struct LoomClusterBreaker {
     private let clusters: [LoomClusterLine.Cluster]
     private let text: LoomClusterText
-    private let source: NSString
+    let source: NSString
     private let breaks: [Bool]
     private let isHardBreak: [Bool]
     private let parts: [LoomReadingPart]

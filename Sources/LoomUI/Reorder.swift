@@ -1,21 +1,16 @@
+import CLoomBridge
 import LoomCore
 import LoomCoreAnimationCA
 
 final class LoomLift {
     let host: LoomRaisedView
     var plate: CALayer { host.content }
-    let content = CALayer()
-    let shape = CAShapeLayer()
+    let content = CALayer(), shape = CAShapeLayer()
 
     init(host: LoomRaisedView) {
         self.host = host
         let still: [String: CAAction] = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull(), "backgroundColor": NSNull(), "path": NSNull(), "mask": NSNull()]
-        plate.anchorPoint = .zero
-        plate.actions = still
-        content.anchorPoint = .zero
-        content.actions = still
-        shape.anchorPoint = .zero
-        shape.actions = still
+        for layer in [plate, content, shape] { layer.anchorPoint = .zero; layer.actions = still }
         plate.addSublayer(content)
         plate.mask = shape
     }
@@ -49,12 +44,11 @@ final class LoomLift {
 
 final class LoomReorder: RowDrag {
     var sliding = false
-    var lift: LoomLift?
-    var gap: CALayer?
-    var plate: Plate<CGColor>?
+    var lift: LoomLift?, gap: CALayer?, plate: Plate<CGColor>?
 
     var hole: Int { drag.hole }
     var landing: Bool { drag.isLanding }
+    var commands: LoomRowState { loom_row_state(drag.phase.rawValue, drag.from, drag.hole) }
 }
 
 extension LoomView {
@@ -66,9 +60,7 @@ extension LoomView {
 
     func moveRange(_ fe: Element, around index: Int) -> ClosedRange<Int>? { fe.movableRange(around: index) }
 
-    func slotRect(_ group: Element) -> CGRect? {
-        ReorderLiftMath.unionSlotRect(group.layoutChildren.map(frameInRoot))
-    }
+    func slotRect(_ group: Element) -> CGRect? { ReorderLiftMath.unionSlotRect(group.layoutChildren.map(frameInRoot)) }
 
     func reorderMouseDown(_ p: CGPoint) {
         reorder?.cancelHold?()
@@ -77,11 +69,8 @@ extension LoomView {
         reorder = r
         guard r.drag.hold else { return }
         let item = DispatchWorkItem { [weak self, weak r] in
-            guard let self, let r, self.reorder === r, !r.drag.isActive else { return }
-            guard r.drag.finishHold(), self.beginReorder(r) else {
-                self.reorder = nil
-                return
-            }
+            guard let self, let r, loomRustControls ? loom_row_timer(self.reorder === r, r.drag.phase.rawValue) : self.reorder === r && !r.drag.isActive else { return }
+            guard r.drag.finishHold(), self.beginReorder(r) else { self.reorder = nil; return }
             self.cancelPressForReorder()
         }
         r.cancelHold = item.cancel
@@ -89,13 +78,12 @@ extension LoomView {
     }
 
     func reorderMouseDragged(_ p: CGPoint) -> Bool {
-        guard let r = reorder, !r.landing else { return false }
-        if !r.drag.isActive {
+        guard let r = reorder else { return false }
+        let command: UInt8 = loomRustControls ? r.commands.drag : r.landing ? 0 : r.drag.isActive ? 2 : 1
+        guard command != 0 else { return false }
+        if command == 1 {
             guard r.drag.startsLift(at: p) else { return false }
-            guard beginReorder(r) else {
-                reorder = nil
-                return false
-            }
+            guard beginReorder(r) else { reorder = nil; return false }
             return true
         }
         carryReorder(r, to: p, isResting: false)
@@ -110,26 +98,20 @@ extension LoomView {
 
     func reorderMouseUp() -> Bool {
         guard let r = reorder else { return false }
-        guard r.drag.phase == .dragging else {
-            if !r.drag.isActive {
-                r.cancelHold?()
-                reorder = nil
-            }
-            return r.landing
+        switch loomRustControls ? r.commands.release : r.drag.phase == .dragging ? 1 : r.landing ? 2 : 0 {
+        case 1: dropReorder(r); return true
+        case 2: return true
+        default: r.cancelHold?(); reorder = nil; return false
         }
-        dropReorder(r)
-        return true
     }
 
     private func beginReorder(_ r: LoomReorder) -> Bool {
         guard let rect = slotRect(r.row), r.lift(at: rect.origin) else { return false }
         drawForItself(r.row)
         let lift = LoomLift(host: raisedLayerHost(forLift: true))
-        lift.plateFrame = rect
-        r.lift = lift
+        (lift.plateFrame, r.lift) = (rect, lift)
         addSubview(lift.host)
-        renderer.lifted = r.row
-        renderer.liftHost = lift.content
+        (renderer.lifted, renderer.liftHost) = (r.row, lift.content)
         LoomPresentationPlan.markForRender(r.row)
         updateForReorder(animation: 0, curve: nil)
         installDragEscape()
@@ -139,7 +121,7 @@ extension LoomView {
     private func placeLiftedNatives(_ r: LoomReorder) {
         guard let lift = r.lift else { return }
         r.row.forEachDescendant { d in
-            guard let control = nativeControl(for: d), let l = d.renderObject as? CALayer, l.superlayer != nil else { return }
+            guard let control = nativeControl(for: d), let l = rustPage?.isLive == true ? rustPage?.place(of: d) : d.renderObject as? CALayer, l.superlayer != nil else { return }
             let v = control.view
             if v.superview !== lift.host { lift.host.addSubview(v) }
             let frame = control.frame(for: l.convert(l.bounds, to: lift.host.layer))
@@ -148,19 +130,18 @@ extension LoomView {
     }
 
     private func contentOrigin(_ container: Element) -> CGPoint {
+        if loomRustControls, let origin = rustPage?.rowContent(container) { return origin }
         var o = frameInRoot(container).origin
-        if container.kind.isScroll {
-            o.x -= container.scrollOffset.x
-            o.y -= container.scrollOffset.y
-        }
+        if container.kind.isScroll { o = ReorderLiftMath.shiftedOrigin(o, by: container.scrollOffset) }
         return o
     }
 
     private func followReorder(_ r: LoomReorder, _ p: CGPoint) {
         guard let lift = r.lift else { return }
-        let horizontal = r.drag.horizontal
-        let contentStart = r.drag.grid ? nil : r.scroll.map { s in
-            horizontal ? frameInRoot(s).minX - s.scrollOffset.x : frameInRoot(s).minY - s.scrollOffset.y
+        let contentStart = r.drag.grid ? nil : r.scroll.map { [horizontal = r.drag.horizontal] s in
+            if loomRustControls { return CGFloat(loom_row_start(horizontal, .init(CGRect(origin: contentOrigin(s), size: .zero)), 0, 0)) }
+            let frame = frameInRoot(s), offset = s.scrollOffset
+            return horizontal ? frame.minX - offset.x : frame.minY - offset.y
         }
         let target = r.drag.position(at: p, from: lift.plate.position, contentStart: contentStart)
         guard target != lift.plate.position else { return }
@@ -187,10 +168,7 @@ extension LoomView {
     }
 
     private func dropReorder(_ r: LoomReorder) {
-        guard let lift = r.lift, let dest = slotRect(r.row) else {
-            cancelReorder(revert: false)
-            return
-        }
+        guard let lift = r.lift, let dest = slotRect(r.row) else { cancelReorder(revert: false); return }
         r.land()
         LoomLayerTransaction.begin()
         CATransaction.setCompletionBlock { [weak self, weak r] in
@@ -202,13 +180,10 @@ extension LoomView {
     }
 
     func landReorder(_ r: LoomReorder, emit: Bool) {
-        reorder = nil
+        (reorder, renderer.lifted, renderer.liftHost) = (nil, nil, nil)
         removeDragEscape()
-        renderer.lifted = nil
-        renderer.liftHost = nil
         LoomLayerTransaction.begin(animated: false)
-        r.gap?.removeFromSuperlayer()
-        r.gap = nil
+        r.gap?.removeFromSuperlayer(); r.gap = nil
         if let lift = r.lift {
             for v in lift.host.subviews {
                 v.layer?.removeAnimation(forKey: "loom.reorder.follow")
@@ -221,20 +196,16 @@ extension LoomView {
         LoomPresentationPlan.markForRender(r.row)
         LoomLayerTransaction.commit()
         updateForReorder(animation: 0, curve: nil)
-        r.lift?.host.removeFromSuperview()
-        r.lift = nil
+        r.lift?.host.removeFromSuperview(); r.lift = nil
         r.finish(emit: emit)
     }
 
     func cancelReorder(revert: Bool) {
         guard let r = reorder else { return }
-        guard r.drag.isActive else {
-            r.cancelHold?()
-            reorder = nil
-            return
-        }
+        let command: UInt8 = loomRustControls ? r.commands.cancel : !r.drag.isActive ? 0 : r.drag.hasMoved ? 2 : 1
+        guard command != 0 else { r.cancelHold?(); reorder = nil; return }
         r.lift?.plate.removeAllAnimations()
-        if revert, r.drag.hasMoved { _ = r.moveHole(to: r.drag.from) }
+        if revert, command == 2 { _ = r.moveHole(to: r.drag.from) }
         landReorder(r, emit: false)
     }
 
@@ -257,7 +228,7 @@ extension LoomView {
         if plate.backgroundColor != r.plate?.color { plate.backgroundColor = r.plate?.color }
         let card = r.plate == nil ? nil : r.roundedCard
         let path = card.map { card in
-            let frame = frameInRoot(card).offsetBy(dx: -slot.minX, dy: -slot.minY), radius = min(card.style.cornerRadius, frame.width / 2, frame.height / 2)
+            let frame = frameInRoot(card).offsetBy(dx: -slot.minX, dy: -slot.minY), radius = loomRustControls ? CGFloat(loom_row_corner(card.style.cornerRadius, frame.width, frame.height)) : min(card.style.cornerRadius, frame.width / 2, frame.height / 2)
             return CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil)
         } ?? CGPath(rect: plate.bounds, transform: nil)
         guard lift.shape.path != path else { return }
@@ -268,29 +239,25 @@ extension LoomView {
     }
 
     private func placeGap(_ r: LoomReorder, slot: CGRect, animated: Bool) {
-        guard let (card, color) = r.plate?.gap, let host = card.renderObject as? CALayer else {
-            r.gap?.removeFromSuperlayer()
-            r.gap = nil
-            return
+        guard let (card, color) = r.plate?.gap,
+              let host = rustPage?.isLive == true ? rustPage?.layers(of: [card])[ObjectIdentifier(card)]?.first : card.renderObject as? CALayer else {
+            r.gap?.removeFromSuperlayer(); r.gap = nil; return
         }
         let gap: CALayer
-        if let g = r.gap, g.superlayer === host {
-            gap = g
-        } else {
+        if let g = r.gap, g.superlayer === host { gap = g }
+        else {
             r.gap?.removeFromSuperlayer()
             gap = CALayer()
             gap.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
             gap.anchorPoint = .zero
             host.insertSublayer(gap, at: 0)
-            r.gap = gap
-            renderer.reorderGap = gap
+            (r.gap, renderer.reorderGap) = (gap, gap)
         }
         if gap.backgroundColor != color { gap.backgroundColor = color }
-        let frame = host.convert(slot, from: content)
-        let old = gap.frame
+        let frame = host.convert(slot, from: content), old = gap.frame
         guard old != frame else { return }
         gap.frame = frame
-        if animated, old.size == frame.size {
+        if loomRustControls ? loom_row_gap(animated, .init(old), .init(frame)) : animated && old.size == frame.size {
             renderer.slideAdditively(gap, from: old.origin, to: frame.origin, curve: r.slideCurve)
         }
     }

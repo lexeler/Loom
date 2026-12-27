@@ -1,0 +1,18 @@
+state log = ""
+
+ZStack(alignment: .topLeading) {
+    VStack(spacing: 0, alignment: .leading) {
+        Rect().frame(width: 400, height: 60).id("row")
+            .reveal(trailing: [["id": "del", "title": "Delete"]]) { log = log + action + "," }
+        HStack(spacing: 0) {
+            Rect().frame(width: 50, height: 60).swallowsScroll()
+            VStack(spacing: 0) { Rect().frame(width: 50, height: 60) }.swallowsScroll()
+            Rect().frame(width: 50, height: 60).swallowsScroll().busy(true)
+            Rect().frame(width: 50, height: 60).onScroll { log = log + str(dy) + "," }
+            Rect().frame(width: 50, height: 60).onScroll { log = log + str(dy) + "," }.disabled(true)
+            Rect().frame(width: 50, height: 60).onScroll { log = log + str(dy) + "," }.busy(true)
+            Rect().frame(width: 50, height: 60)
+        }
+    }
+    Rect().frame(width: 50, height: 60).swallowsScroll()
+}

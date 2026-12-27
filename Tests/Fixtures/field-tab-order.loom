@@ -1,0 +1,9 @@
+state locked = true
+state name = ""
+state email = ""
+VStack {
+    Button("Before") {}.id("before")
+    TextField("Name", text: $name).disabled(locked).id("name")
+    TextField("Email", text: $email).id("email")
+    Button("After") {}.id("after")
+}

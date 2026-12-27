@@ -26,6 +26,17 @@ impl ProjectivePose {
             && self.yx == 0.
     }
 
+    pub(super) fn bounds(self, frame: Frame) -> Frame {
+        if self.is_translation() {
+            return crate::display::Affine::moved(self.tx, self.ty).bounds(frame);
+        }
+        let Point { x, y } = self.center;
+        let [a, b, c, d] = [self.xx, self.xy, self.yx, self.yy].map(|n| if n.abs() < 1e-15 { 0. } else { n });
+        let tx = -x * a - y * c + self.tx + x;
+        let ty = -x * b - y * d + self.ty + y;
+        crate::display::Affine { a, b, c, d, tx, ty }.bounds(frame)
+    }
+
     fn unpose(self, p: Point, plugin: bool) -> Option<Point> {
         let center = self.center;
         if self.xw == 0. && self.yw == 0. && self.tw == 1. {
@@ -314,7 +325,7 @@ impl NativeCover {
             return false;
         };
         if !self.covers.is_empty()
-            && (target.control.kind == super::widgets::Kind::Field || target.is_color_picker)
+            && (target.control.kind == super::widgets::Kind::Field || target.is_picker)
             && self
                 .covers
                 .iter()
@@ -525,15 +536,24 @@ impl HitWalk {
         tree: &HitTree<'_>,
         root: u32,
         instance: u32,
+        p: Point,
+    ) -> Option<Point> {
+        let local = self.point_inside(tree, root, instance, p)?;
+        let hides = |id: &u32| tree.nodes.get(*id as usize).is_some_and(|node| node.hidden);
+        (!self.ancestors.iter().any(hides)).then_some(local)
+    }
+
+    pub fn point_inside(
+        &mut self,
+        tree: &HitTree<'_>,
+        root: u32,
+        instance: u32,
         mut p: Point,
     ) -> Option<Point> {
         self.ancestors.clear();
         let mut id = instance;
         loop {
             let node = tree.nodes.get(id as usize)?;
-            if node.hidden {
-                return None;
-            }
             self.ancestors.push(id);
             if id == root {
                 break;

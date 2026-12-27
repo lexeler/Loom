@@ -419,3 +419,28 @@ fn mixed_texts_are_cut_between_letters_and_never_stand_still() {
         }
     });
 }
+
+#[test]
+fn a_run_of_emoji_is_a_word_of_its_own() {
+    let mixed = "ab 👍🏽👨‍👩‍👧🇫🇷, cd ❤️";
+    for (text, start, forward, end) in [
+        ("qqab 😀😀", "qqab 😀😀", false, "qqab "),
+        ("qqab 😀😀", "qqab ", false, ""),
+        ("😀😀", "😀😀", false, ""),
+        ("cd😀", "cd😀", false, "cd"),
+        ("one, two", "one", true, "one, two"),
+        (mixed, "ab ", true, "ab 👍🏽👨‍👩‍👧🇫🇷"),
+        (mixed, "ab 👍🏽👨‍👩‍👧🇫🇷", true, "ab 👍🏽👨‍👩‍👧🇫🇷, cd"),
+        (mixed, mixed, false, "ab 👍🏽👨‍👩‍👧🇫🇷, cd "),
+        (mixed, "ab 👍🏽👨‍👩‍👧🇫🇷, ", false, "ab "),
+    ] {
+        let units = |part: &str| part.encode_utf16().count();
+        let found = map(text).move_word(units(start), forward);
+        assert_eq!(found, units(end), "{text} from {start}");
+    }
+}
+
+#[test]
+fn a_double_click_takes_emoji_with_the_signs_beside_them() {
+    assert_eq!(map("ab 😀!").word_at(3), 3..6);
+}

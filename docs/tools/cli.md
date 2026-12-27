@@ -71,6 +71,14 @@ Repeat `--library <manifest.json>` to load separate libraries into the same deve
 
 ## Tests, mock files and screenshots
 
+The Rust screenshot command can use desktop fonts without opening a window. From the repository root, run
+
+```sh
+cargo run --manifest-path Devkit/gpui/Cargo.toml --features desktop-tools --bin loom-tools -- shot screen.loom out.png
+```
+
+This build uses the same scenario and output arguments as the standalone Rust command. The CPU painter currently supports boxes and text. It reports an error for unsupported drawing operations or `LOOM_SHOT_TREE=1`.
+
 A screenshot batch requires unique PNG names on the destination volume. If a scenario named `checkout-dark` would share a filename with the automatic dark shot for `checkout`, rename one of the scenarios. The command reports the conflict before writing screenshots.
 
 `loomc test` runs `<screen>.test.loom`; `loomc shot`, `loomc tree` and `loomc run` use the scenarios of `<screen>.mock.json`. The test commands (`tap`, `menu`, `key`, `scroll`, `swipe`, `move`, `advance`, …), what a test body may contain, the mock file format and what headless screenshots draw are in the `testing` topic: `loomc docs testing` ([testing.md](../../Sources/LoomCompiler/Docs/testing.md)). The [Devkit widget template](../../Devkit/Templates/widget) has a complete document with a test and a scenario file, and the [recipes](../../Sources/LoomCompiler/Docs/recipes) folder has three complete screens with tests and mock files.

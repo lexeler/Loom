@@ -572,8 +572,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         try flick(view, speed: 3000)
         advance(view, frames: 10)
         XCTAssertTrue(motion.glide.owned)
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))
-        view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: cg)), at: CGPoint(x: 100, y: 100))
+        view.scrollWheel(with: wheel(dy: -1, lines: true), at: CGPoint(x: 100, y: 100))
         XCTAssertFalse(motion.glide.owned, "a mouse wheel notch takes over")
     }
 
@@ -668,8 +667,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         try send(view, 0, phase: 8)
         XCTAssertFalse(view.isScrollTouched(scroll), "fingers that lift without scrolling cancel the touch")
         try send(view, 0, phase: 128)
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))
-        view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: cg)), at: CGPoint(x: 100, y: 100))
+        view.scrollWheel(with: wheel(dy: -1, lines: true), at: CGPoint(x: 100, y: 100))
         XCTAssertFalse(view.isScrollTouched(scroll), "a mouse wheel notch means no fingers are on a trackpad gesture")
         try send(view, 0, phase: 128)
         XCTAssertTrue(view.isScrollTouched(scroll))

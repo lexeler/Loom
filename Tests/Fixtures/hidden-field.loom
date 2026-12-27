@@ -1,0 +1,4 @@
+state a = ""
+state b = ""
+state show = false
+VStack { if show { TextField("first", text: $a) }; TextField("second", text: $b) }

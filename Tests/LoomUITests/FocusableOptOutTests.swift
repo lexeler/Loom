@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 
 final class FocusableOptOutTests: LoomUITestCase {
     private func makeView(_ body: String) throws -> LoomView {
@@ -15,12 +15,7 @@ final class FocusableOptOutTests: LoomUITestCase {
         """, width: 400, height: 300, encoded: true))
     }
 
-    private func press(_ view: LoomView, _ keyCode: UInt16, _ characters: String) {
-        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)!
-        view.keyDown(with: e)
-    }
-
-    private func tab(_ view: LoomView) { press(view, 48, "\t") }
+    private func tab(_ view: LoomView) { XCTAssertTrue(view.automationKey("tab")) }
 
     private let picker = """
     ZStack(alignment: .topLeading) {
@@ -45,13 +40,7 @@ final class FocusableOptOutTests: LoomUITestCase {
     }
 
     func testTabSkipsOptedOutControls() throws {
-        let view = try makeView("""
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 32, height: 32).margin(leading: 20, top: 20).onTap { taps += 1 }.id("close")
-            Rect().frame(width: 32, height: 32).margin(leading: 100, top: 20).onTap { taps += 1 }.focusable(false).id("swatch")
-            Rect().frame(width: 32, height: 32).margin(leading: 160, top: 20).onTap { taps += 1 }.id("eyedropper")
-        }
-        """)
+        let view = try makeView(Self.fixture("skip-tab-control"))
         tab(view)
         XCTAssertEqual(view.focused?.style.id, "close")
         tab(view)
@@ -69,15 +58,7 @@ final class FocusableOptOutTests: LoomUITestCase {
     }
 
     func testTabSkipsDisabledViewsAndMovesOnFromOneThatBecameDisabled() throws {
-        let view = try makeView("""
-        VStack {
-            Button("First") {}.id("first")
-            Button("Save") {}.disabled(tabbable).id("save")
-            Rect().frame(width: 32, height: 32).onTap { taps += 1 }.disabled(true).id("row")
-            Toggle(value: false).onTap { taps += 1 }.disabled(true).id("toggle")
-            Button("Last") {}.id("last")
-        }
-        """)
+        let view = try makeView(Self.fixture("skip-disabled-tab"))
         view.focus(view.element(id: "save"))
         view.runtime.set("tabbable", .bool(true))
         view.updateNow()
@@ -100,12 +81,12 @@ final class FocusableOptOutTests: LoomUITestCase {
         """)
         let row = try XCTUnwrap(view.element(id: "row0"))
         let elements = view.accessibilityChildren()?.count
-        for (code, characters) in [(UInt16(36), "\r"), (49, " ")] {
+        for key in ["return", "space"] {
             view.runtime.set("log", .list([]))
             view.focus(nil)
             for _ in 0..<6 {
                 tab(view)
-                press(view, code, characters)
+                XCTAssertTrue(view.automationKey(key))
             }
             XCTAssertEqual(view.runtime.value(of: "log")?.asList?.compactMap(\.asString), ["row 0", "accept 0", "decline 0", "row 1", "accept 1", "decline 1"])
         }

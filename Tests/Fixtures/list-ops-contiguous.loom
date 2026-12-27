@@ -1,0 +1,8 @@
+state rows = []
+ScrollView {
+    List(spacing: 0) {
+        for row, i in rows key row {
+            Text("\(row):\(i)").frame(height: 44)
+        }
+    }
+}

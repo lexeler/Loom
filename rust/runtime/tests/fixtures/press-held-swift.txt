@@ -1,0 +1,63 @@
+# held from a text field to other views
+move 20 20 | | - | field
+down 20 20 | | field | -
+drag 270 20 | first(true) | - | first
+drag 270 100 | first(false) | - | second
+up 270 100 | | - | second
+move 271 100 | | - | second
+# held from a slider to other views
+move 180 20 | | - | -
+down 180 20 | | - | -
+drag 270 20 | first(true) | - | -
+drag 270 100 | first(false) | - | -
+up 270 100 | | - | -
+move 271 100 | | - | second
+# held from a toggle to other views
+move 30 60 | | - | -
+down 30 60 | | - | -
+drag 270 20 | first(true) | - | first
+drag 270 100 | first(false) | - | second
+up 270 100 | | - | second
+move 271 100 | | - | second
+# held from segments to other views
+move 90 60 | | - | -
+down 90 60 | | - | -
+drag 270 20 | first(true) | - | first
+drag 270 100 | first(false) | - | second
+up 270 100 | | - | second
+move 271 100 | | - | second
+# held from the track of a step slider to other views
+move 240 72 | | - | -
+down 240 72 | | - | -
+drag 270 20 | first(true) | - | -
+drag 270 100 | first(false) | - | -
+up 270 100 | | - | -
+move 271 100 | | - | second
+# held from the titles of a step slider to other views
+move 240 50 | | - | -
+down 240 50 | | - | -
+drag 270 20 | first(true) | - | first
+drag 270 100 | first(false) | - | second
+up 270 100 | | - | second
+move 271 100 | | - | second
+# held from the preview of a chart to other views
+move 120 100 | | - | -
+down 120 100 | | - | -
+drag 270 20 | first(true) | - | -
+drag 270 100 | first(false) | - | -
+up 270 100 | | - | -
+move 271 100 | | - | second
+# held from a view with a tap to other views
+move 270 100 | | - | second
+down 270 100 | | second | -
+drag 270 20 | first(true) | - | first
+drag 270 100 | first(false) | second | -
+up 270 100 | | - | second
+move 271 100 | | - | second
+# held from an empty place to other views
+move 150 200 | | - | -
+down 150 200 | | - | -
+drag 270 20 | first(true) | - | -
+drag 270 100 | first(false) | - | -
+up 270 100 | | - | -
+move 271 100 | | - | second

@@ -1,0 +1,112 @@
+# a text field in a row: two clicks
+move 20 10 | | - | inner-text-0
+down 20 10 | | inner-text-0 | -
+up 20 10 | | - | inner-text-0
+again 20 10 20 10 2 | | - | inner-text-0
+# a text field in a row: held
+down 20 10 | | inner-text-0 | -
+wait 0.5 | | inner-text-0 | -
+up 20 10 | | - | inner-text-0
+# a search field in a row: two clicks
+move 20 30 | | - | inner-search-1
+down 20 30 | | inner-search-1 | -
+up 20 30 | | - | inner-search-1
+again 20 30 20 30 2 | | - | inner-search-1
+# a search field in a row: held
+down 20 30 | | inner-search-1 | -
+wait 0.5 | | inner-search-1 | -
+up 20 30 | | - | inner-search-1
+# a field with tokens in a row: two clicks
+move 20 50 | | - | tokens
+down 20 50 | | - | tokens
+up 20 50 | | - | tokens
+again 20 50 20 50 2 | | - | tokens
+# a field with tokens in a row: held
+down 20 50 | | - | tokens
+wait 0.5 | | - | tokens
+up 20 50 | | - | tokens
+# a field for a code in a row: two clicks
+move 20 70 | | - | code
+down 20 70 | | - | code
+up 20 70 | | - | code
+again 20 70 20 70 2 | | - | code
+# a field for a code in a row: held
+down 20 70 | | - | code
+wait 0.5 | | - | code
+up 20 70 | | - | code
+# a key entry in a row: two clicks
+move 20 90 | | - | entry
+down 20 90 | | - | entry
+up 20 90 | | - | entry
+again 20 90 20 90 2 | | - | entry
+# a key entry in a row: held
+down 20 90 | | - | entry
+wait 0.5 | | - | entry
+up 20 90 | | - | entry
+# a time picker in a row: two clicks
+move 20 110 | | - | time
+down 20 110 | | - | time
+up 20 110 | | - | time
+again 20 110 20 110 2 | twice(20,10) | - | time
+# a time picker in a row: held
+down 20 110 | | - | time
+wait 0.5 | | - | time
+up 20 110 | | - | time
+# a color picker in a row: two clicks
+move 20 130 | | - | color
+down 20 130 | | - | color
+up 20 130 | | - | color
+again 20 130 20 130 2 | | - | color
+# a color picker in a row: held
+down 20 130 | | - | color
+wait 0.5 | | - | color
+up 20 130 | | - | color
+# a disabled text field in a row: two clicks
+move 20 150 | | - | shut-text
+down 20 150 | press(true,20,10) | shut-text | -
+up 20 150 | press(false,20,10) tap(20,10) | - | shut-text
+again 20 150 20 150 2 | press(true,20,10) press(false,20,10) twice(20,10) tap(20,10) | - | shut-text
+# a disabled search field in a row: two clicks
+move 20 170 | | - | shut-search
+down 20 170 | | - | shut-search
+up 20 170 | | - | shut-search
+again 20 170 20 170 2 | twice(20,10) | - | shut-search
+# a disabled field with tokens in a row: two clicks
+move 20 190 | | - | shut-tokens
+down 20 190 | | - | shut-tokens
+up 20 190 | | - | shut-tokens
+again 20 190 20 190 2 | twice(20,10) | - | shut-tokens
+# a disabled field for a code in a row: two clicks
+move 20 210 | | - | shut-code
+down 20 210 | | - | shut-code
+up 20 210 | | - | shut-code
+again 20 210 20 210 2 | | - | shut-code
+# a disabled key entry in a row: two clicks
+move 20 230 | | - | shut-entry
+down 20 230 | | - | shut-entry
+up 20 230 | | - | shut-entry
+again 20 230 20 230 2 | | - | shut-entry
+# a disabled time picker in a row: two clicks
+move 20 250 | | - | shut-time
+down 20 250 | | - | shut-time
+up 20 250 | | - | shut-time
+again 20 250 20 250 2 | twice(20,10) | - | shut-time
+# a disabled color picker in a row: two clicks
+move 20 270 | | - | shut-color
+down 20 270 | | - | shut-color
+up 20 270 | | - | shut-color
+again 20 270 20 270 2 | twice(20,10) | - | shut-color
+# beside a text field in a row
+move 200 10 | | - | text
+down 200 10 | press(true,200,10) | text | -
+up 200 10 | press(false,200,10) tap(200,10) | - | text
+# from a text field to its row
+move 20 10 | | - | inner-text-0
+down 20 10 | | inner-text-0 | -
+drag 200 10 | | - | text
+up 200 10 | | - | text
+# from a row to its text field
+move 200 10 | | - | text
+down 200 10 | press(true,200,10) | text | -
+drag 20 10 | | text | inner-text-0
+up 20 10 | press(false,20,10) | - | inner-text-0

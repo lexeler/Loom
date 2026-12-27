@@ -195,6 +195,37 @@ impl Search<'_> {
 }
 
 impl Session<'_> {
+    pub fn may_have_element(&self, id: &str, pending: bool) -> Result<bool> {
+        let values = self.values();
+        let name = values.canonical(id)?;
+        if pending {
+            for prop in self.document.tree.properties.iter().filter(|p| p.key == ID) {
+                match prop.value {
+                    PropertyValue::Constant(Value::String(key)) if values.key(key)? != name => (),
+                    _ => return Ok(true),
+                }
+            }
+            return Ok(false);
+        }
+        for prop in self.properties().iter().filter(|p| p.key == ID) {
+            if match prop.value {
+                Value::String(key) => values.key(key)? == name,
+                value => values.canonical(&values.text(value)?)? == name,
+            } {
+                return Ok(true);
+            }
+        }
+        for list in self.frame.lists.values() {
+            if list.window.range.len() + list.window.retained.len() < list.count as usize {
+                let instance = &self.frame.instances[list.instance as usize];
+                if self.document.tree.holds(instance.node, |key| key == ID) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     pub fn row_with_id(&mut self, list: InstanceId, id: &str) -> Result<Option<u32>> {
         let found = self.frame.lists.get(&list).ok_or(Error::InvalidReference)?;
         let (count, items) = (found.count, found.items);

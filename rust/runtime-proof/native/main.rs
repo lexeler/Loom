@@ -22,7 +22,12 @@ fn main() -> Result<(), String> {
         .ok_or("invalid scale")?;
     let background = std::env::var_os("LOOM_PROOF_WHITE_HOST").map(|_| 0xffffffff);
     let audit = std::env::var("LOOM_PROOF_SLOT_AUDIT").as_deref() == Ok("1");
-    let mut page = NativePage::default();
+    let model = Path::new(bundle).join("sample.tgm");
+    let mut page = if model.is_file() {
+        NativePage::proof_with_model("sample", &std::fs::read(model).map_err(|e| e.to_string())?)?
+    } else {
+        NativePage::default()
+    };
     let mut history = Default::default();
     let _fonts = Capture::open(1., 1., scale as f32).map_err(|e| format!("open: {e:?}"))?;
     let mut measure = DesktopMeasurer::new(scale.into());

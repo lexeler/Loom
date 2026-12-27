@@ -7,10 +7,7 @@ final class LoomScrollPaths: LoomViewPlugin {
 
     private struct Installed {
         weak var layer: LoomPlatformLayer?
-        let track: LoomScrollPath.Track
-        let stepped: Bool
-        let transform: LoomTransform3D
-        let corner: CGPoint
+        let track: LoomScrollPath.Track, stepped: Bool, transform: LoomTransform3D, corner: CGPoint
     }
 
     private weak var view: LoomView?
@@ -27,7 +24,7 @@ final class LoomScrollPaths: LoomViewPlugin {
     func didRender(_ view: LoomView) {
         (elements, contents) = view.scrollPathFollowers()
         for content in contents { content.onScrollPathsChange = { [weak self] in self?.follow() } }
-        for content in contents { content.pageDidRender() }
+        contents.forEach { $0.pageDidRender() }
         follow()
     }
 
@@ -43,9 +40,7 @@ final class LoomScrollPaths: LoomViewPlugin {
                 install(track, on: layer, around: path.corner(of: layer.bounds.size), in: ride, scales: scales)
                 live.insert(ObjectIdentifier(layer))
             }
-            for (element, path) in elements {
-                for (layer, scales) in view.scrollPathLayers(of: element) { play(path, on: layer, scales: scales) }
-            }
+            for (element, path) in elements { view.scrollPathLayers(of: element).forEach { play(path, on: $0.layer, scales: $0.scales) } }
             for content in contents {
                 for (layer, path) in content.scrollPaths { if let layer = layer as? LoomPlatformLayer { play(path, on: layer) } }
             }
@@ -65,10 +60,7 @@ final class LoomScrollPaths: LoomViewPlugin {
             "opacity": track.opacities?.map { .number($0) },
         ]
         for (path, values) in tracks {
-            guard let values else {
-                layer.removeAnimation(forKey: Self.key + path)
-                continue
-            }
+            guard let values else { layer.removeAnimation(forKey: Self.key + path); continue }
             ride.play(values, at: track.times, path, on: layer, forKey: Self.key + path)
         }
     }
@@ -78,7 +70,5 @@ final class LoomScrollPaths: LoomViewPlugin {
         for path in ["position", "transform", "opacity"] { layer.removeAnimation(forKey: Self.key + path) }
     }
 
-    private func stopAll() {
-        for id in Array(installed.keys) { stop(id) }
-    }
+    private func stopAll() { for id in Array(installed.keys) { stop(id) } }
 }

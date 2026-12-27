@@ -60,9 +60,9 @@ extension FieldLayout {
     private func runs(turned: Bool) -> LoomFieldTextRuns {
         if let known = block.speech, known.turned == turned, known.text.utf8.elementsEqual(edit.text.utf8) { return known.runs }
         let starts = showsHint ? [0] : (0..<block.lines).map { max(0, block.start($0) - prefix) }
-        let runs = LoomFieldTextRuns(edit.text, lineStarts: starts) { line, bytes in
-            turned && block.mirrored.indices.contains(line) && block.mirrored[line] && block.glyph(line, prefix + bytes.lowerBound).backwards
-        }
+        let runs = LoomFieldTextRuns(edit.text, lineStarts: starts, isBackwards: !turned ? nil : { line, bytes in
+            block.mirrored.indices.contains(line) && block.mirrored[line] && block.glyph(line, prefix + bytes.lowerBound).backwards
+        })
         block.speech = (edit.text, turned, runs)
         return runs
     }

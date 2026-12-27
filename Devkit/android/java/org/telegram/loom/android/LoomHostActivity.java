@@ -30,7 +30,6 @@ public class LoomHostActivity extends LoomActivity {
     private ClipboardManager clipboard;
     private volatile boolean attached = false;
     private volatile int[] state = new int[5];
-    private boolean hasPageColor = false;
 
     private static native void nativeHostChanged(int[] state);
     private static native void nativeMemoryAsked();
@@ -59,13 +58,13 @@ public class LoomHostActivity extends LoomActivity {
             return insets;
         });
         addContentView(frame, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        showAppearance();
+        noteSystemAppearance();
     }
 
     @Override
     public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
-        showAppearance();
+        noteSystemAppearance();
     }
 
     @Override
@@ -97,23 +96,31 @@ public class LoomHostActivity extends LoomActivity {
         publish(left, top, right, bottom, state[4]);
     }
 
-    private boolean isNight() {
-        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    private void noteSystemAppearance() {
+        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        int[] last = state;
+        publish(last[0], last[1], last[2], last[3], dark ? 1 : 0);
+        if (!hasChrome) {
+            paintBars(getPreferences(MODE_PRIVATE).getInt(dark ? "night" : "day", dark ? DARK_BACKGROUND : LIGHT_BACKGROUND));
+        }
     }
 
-    private void showAppearance() {
-        boolean night = isNight();
-        if (!hasPageColor) {
-            paintBars(getPreferences(MODE_PRIVATE).getInt(night ? "night" : "day", night ? DARK_BACKGROUND : LIGHT_BACKGROUND));
-        }
-        int[] last = state;
-        publish(last[0], last[1], last[2], last[3], night ? 1 : 0);
+    private boolean hasChrome = false;
+
+    public void setChromeColor(int color) {
+        runOnUiThread(() -> applyChrome(color));
     }
 
     @SuppressWarnings("deprecation")
-    private void paintBars(int color) {
-        frame.setBackgroundColor(color);
-        boolean dark = Color.luminance(color) < 0.5f;
+    private void applyChrome(int color) {
+        hasChrome = true;
+        paintBars(0xFF000000 | (color >>> 8));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void paintBars(int opaque) {
+        frame.setBackgroundColor(opaque);
+        boolean dark = Color.red(opaque) * 0.299f + Color.green(opaque) * 0.587f + Color.blue(opaque) * 0.114f <= 128;
         View decor = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= 30) {
             int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -192,8 +199,9 @@ public class LoomHostActivity extends LoomActivity {
 
     public void showPageColor(int color) {
         runOnUiThread(() -> {
-            hasPageColor = true;
-            getPreferences(MODE_PRIVATE).edit().putInt(isNight() ? "night" : "day", color).apply();
+            boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+            hasChrome = true;
+            getPreferences(MODE_PRIVATE).edit().putInt(night ? "night" : "day", color).apply();
             paintBars(color);
         });
     }

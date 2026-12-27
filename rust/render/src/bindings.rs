@@ -40,6 +40,7 @@ pub struct Prepared<'a> {
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
     pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
+    pub grouped_media: &'a [(u64, crate::hosted_exit::MediaFrame)],
     pub departing_pictures: &'a [(bool, Picture)],
     pub departing_before: &'a [(u32, Picture)],
     pub hosted_pictures: &'a [(u32, Picture)],
@@ -83,6 +84,10 @@ impl Bindings for Prepared<'_> {
 
     fn effect(&self, name: &str) -> Option<&SceneEffect> {
         self.effects.iter().find(|effect| &*effect.name == name)
+    }
+
+    fn grouped_media(&self) -> &[(u64, crate::hosted_exit::MediaFrame)] {
+        self.grouped_media
     }
 
     fn departing_pictures(&self) -> &[(bool, Picture)] {
@@ -173,6 +178,12 @@ impl Bindings for Prepared<'_> {
         range.slice(self.lines).ok_or(Error::Index)
     }
 
+    fn letters(&self, instance: u32, copy: u8) -> Result<crate::page_text::ShownLetters<'_>, Error> {
+        let (rows, expected) = self.text_rows.ok_or(Error::Resource)?;
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.letters(instance, copy)
+    }
+
     fn text_clip(&self, layer: &DisplayLayer) -> Result<Option<crate::Frame>, Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(None) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
@@ -188,10 +199,15 @@ impl Bindings for Prepared<'_> {
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.spoilers(layer)
     }
-    fn text_quote(&self, layer: &DisplayLayer) -> Result<Option<crate::page_text::QuoteBox>, Error> {
-        let Some((rows, expected)) = self.text_rows else { return Ok(None) };
+    fn text_quotes(&self, layer: &DisplayLayer) -> Result<&[crate::page_text::QuoteBox], Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
-        rows.quote(layer)
+        rows.quotes(layer)
+    }
+    fn search_shift(&self, layer: &DisplayLayer) -> Result<f64, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(0.) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.shift(layer)
     }
     fn text_icons(&self, layer: &DisplayLayer) -> Result<&[crate::search_icon::IconMark], Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };

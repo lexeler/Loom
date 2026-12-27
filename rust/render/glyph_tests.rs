@@ -31,6 +31,21 @@ fn face(size: f32) -> Face<'static> {
     }
 }
 
+#[test]
+fn a_glyph_mask_needs_no_window() {
+    std::thread::spawn(|| {
+        assert!(text::system().is_none() && text::platform().is_none());
+        for scale in [1., 2.] {
+            let mask = face(20.).mask("Ag", scale, 0.25).unwrap().unwrap();
+            assert_eq!(mask.bytes.len(), mask.width * mask.height);
+            assert!(mask.bytes.iter().any(|&value| value != 0));
+            assert!(text::system().is_none() && text::platform().is_none());
+        }
+    })
+    .join()
+    .unwrap();
+}
+
 fn row(source: &str, face: Face<'_>, paragraphs: &mut Paragraphs) -> String {
     let metric = face.metrics().unwrap();
     let mut row = format!(

@@ -55,7 +55,7 @@ pub fn time_key(code: u16, shift: bool, busy: bool, enabled: bool) -> TimeKey {
     }
 }
 
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct TimePicker {
     pub time: TimeValue,
     pub focused: Option<usize>,

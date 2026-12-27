@@ -2,8 +2,7 @@ import Foundation
 import LoomCore
 
 struct LoomAccessibilityGroupContext: Equatable {
-    let voiceOver: Bool
-    let segmentParent: ObjectIdentifier?
+    let voiceOver: Bool, segmentParent: ObjectIdentifier?
 }
 
 extension LoomView: LoomAccessibilityHost {
@@ -47,16 +46,14 @@ extension LoomView {
     func adjust(_ e: Element?, up: Bool) -> Bool {
         guard let e, takesAccessibilityAdjust(e), !e.style.hidden, let action = e.style.onAccessibilityAdjust else { return false }
         runtime.perform(action: action, on: e, arguments: [.bool(up)])
-        updateNow()
-        return true
+        updateNow(); return true
     }
 
     func step(_ e: Element?, up: Bool) -> Bool {
         if let e, e.kind == .stepSlider { return stepSlider(e, by: up ? 1 : -1) }
         guard let e = e, e.takesSliderSteps, !isBusy(e) else { return false }
         if let next = LoomSliderStep.value(from: e.style.value, by: up ? 1 : -1, style: e.style) { setSlider(e, next) }
-        updateNow()
-        return true
+        updateNow(); return true
     }
 
     func customActions(for e: Element) -> [LoomAccessibilityAction] {
@@ -79,10 +76,12 @@ extension LoomView {
             }
             return true
         }
+        return availableActions(actions, for: e)
+    }
+
+    func availableActions(_ actions: [LoomAccessibilityAction], for e: Element) -> [LoomAccessibilityAction] {
         guard runtime.hasBusy else { return actions }
-        return actions.map { action in
-            LoomAccessibilityAction(name: action.name) { [weak e] in e?.isInBusySubtree != true && action.handler() }
-        }
+        return actions.map { action in LoomAccessibilityAction(name: action.name) { [weak e] in e?.isInBusySubtree != true && action.handler() } }
     }
 
     func sliderActions(for e: Element) -> [LoomAccessibilityAction] {
@@ -106,7 +105,7 @@ extension LoomView {
         }
     }
 
-    private func performChartStep(_ step: ChartAccessibility.Step, on e: Element) -> Bool {
+    func performChartStep(_ step: ChartAccessibility.Step, on e: Element) -> Bool {
         switch step {
         case .page, .period:
             guard let next = (e.renderObject as? ChartPreviewLayer)?.take(step) else { return false }

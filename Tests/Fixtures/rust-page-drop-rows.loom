@@ -1,0 +1,11 @@
+state over = -1
+state dropped = []
+ScrollView {
+    List(spacing: 0) {
+        for i in range(200) key i {
+            Rect().frame(height: 40).fillWidth().dropKinds("files")
+                .onDropHover { over = hovering ? i : -1 }
+                .onDrop { dropped = [i, files[0]] }
+        }.rowHeight(40)
+    }
+}

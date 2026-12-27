@@ -1,3 +1,4 @@
+use super::motion::{Radii, Track};
 use super::{Affine, Grid, Stage};
 use crate::{hashing::Map, layout::box_model::Size, model::Frame};
 use loom_motion::{
@@ -8,7 +9,7 @@ use std::sync::Arc;
 
 struct Travel {
     from: Frame,
-    radii: Option<[f64; 4]>,
+    radii: Option<Radii>,
     began: f64,
     curve: Curve,
 }
@@ -18,7 +19,7 @@ pub(crate) struct Matches {
     pub(super) matches_views: bool,
     ids: Map<u32, Arc<str>>,
     shown: Map<u32, Frame>,
-    radii: Map<u32, [f64; 4]>,
+    radii: Map<u32, Radii>,
     left: MatchedViews,
     leaving: Vec<u32>,
     taken: Vec<(u32, u32)>,
@@ -117,19 +118,18 @@ impl Matches {
     pub fn named(&self, e: u32) -> bool {
         self.clock.is_some() && !self.ids.is_empty() && self.ids.contains_key(&e)
     }
-    pub fn note(&mut self, e: u32, frame: Frame, radii: [f64; 4]) {
+    pub fn names(&self) -> impl Iterator<Item = u32> {
+        self.ids.keys().copied()
+    }
+    pub(super) fn note(&mut self, e: u32, frame: Frame, radii: Radii) {
         if self.named(e) {
             self.shown.insert(e, frame);
             self.radii.insert(e, radii);
         }
     }
-    pub fn arriving_radii(&self, e: u32, rest: [f64; 4]) -> Option<[f64; 4]> {
-        self.sampled.get(&e)?;
-        let (_, _, now) = self.clock?;
-        let travel = self.moving.get(&e)?;
-        let from = travel.radii?;
-        let progress = travel.curve.progress(now - travel.began);
-        Some(std::array::from_fn(|i| from[i] + (rest[i] - from[i]) * progress))
+    pub(super) fn take_radii(&mut self, e: u32, rest: Radii) -> Option<Track<Radii>> {
+        let travel = self.moving.get_mut(&e)?;
+        Some(Track::departing(travel.radii.take()?, rest, travel.curve, travel.began))
     }
     pub fn watches(&self) -> bool {
         self.clock.is_some() && !self.ids.is_empty()
@@ -141,6 +141,11 @@ impl Matches {
         }
         self.sampled.get(&e)?;
         self.shown.get(&e).copied()
+    }
+
+    pub(super) fn arriving_corners(&self, e: u32) -> Option<Radii> {
+        self.arriving_frame(e)?;
+        self.radii.get(&e).copied()
     }
 
     #[inline(always)]
@@ -257,21 +262,27 @@ mod tests {
         matched.begin(Stage::at(0.), size, Grid::default());
         matched.name(1, "pill");
         matched.sample(1, [0.; 2], place, curve);
-        matched.note(1, place, [18.; 4]);
+        let corners = |radius: f64| Radii { values: [radius; 4], smooth: false };
+        matched.note(1, place, corners(18.));
         matched.end();
-        assert_eq!(matched.arriving_radii(1, [18.; 4]), None);
+        assert!(matched.take_radii(1, corners(18.)).is_none());
         matched.forget(1);
         matched.name(1, "pill");
+        matched.begin(Stage::at(1.), size, Grid::default());
+        matched.sample(1, [0.; 2], place, curve);
+        let mut radii = matched.take_radii(1, corners(10.)).unwrap();
         for (time, radius) in [(1., 18.), (1.5, 14.)] {
             matched.begin(Stage::at(time), size, Grid::default());
             matched.sample(1, [0.; 2], place, curve);
-            assert_eq!(matched.arriving_radii(1, [10.; 4]), Some([radius; 4]));
-            matched.note(1, place, [radius; 4]);
+            assert_eq!(radii.value(time), corners(radius));
+            matched.note(1, place, radii.value(time));
+            assert_eq!(matched.arriving_corners(1), Some(corners(radius)));
             matched.end();
         }
         matched.begin(Stage::at(2.), size, Grid::default());
         matched.sample(1, [0.; 2], place, curve);
-        assert_eq!(matched.arriving_radii(1, [10.; 4]), None);
+        assert_eq!(matched.arriving_corners(1), None);
+        assert!(matched.take_radii(1, corners(10.)).is_none() && !radii.settle(2.));
     }
 
     #[test]

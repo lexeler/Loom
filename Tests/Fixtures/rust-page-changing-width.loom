@@ -1,0 +1,5 @@
+state wide = false
+HStack(spacing: 10) {
+    Rect().frame(width: 30, height: 40)
+    Rect().frame(width: wide ? 120 : 40, height: 30).opacity(wide ? 0.75 : 0.25).onTap { }.id("target")
+}

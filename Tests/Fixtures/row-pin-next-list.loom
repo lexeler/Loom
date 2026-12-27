@@ -1,0 +1,6 @@
+ScrollView {
+    VStack(spacing: 0) {
+        List(spacing: 0) { for i in range(20) key i { Rect().frame(height: 40).fillWidth().sticky(i == 0).id("a\(i)") } }
+        List(spacing: 0) { for i in range(20) key i { Rect().frame(height: 40).fillWidth().sticky(i == 0).id("b\(i)") } }
+    }
+}

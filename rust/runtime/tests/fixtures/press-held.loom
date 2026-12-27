@@ -1,0 +1,30 @@
+state log = ""
+state word = ""
+state level = 0.5
+state on = false
+state tab = 0
+state step = 1
+state days = [1704067200.0, 1704153600.0, 1704240000.0, 1704326400.0, 1704412800.0]
+state series = [["id": "y0", "name": "Joined", "values": [10.0, 20.0, 30.0, 40.0, 50.0]]]
+state options = ["minRange": 0.1]
+
+VStack(spacing: 0, alignment: .leading) {
+    HStack(spacing: 0) {
+        TextField("", text: $word).frame(width: 120, height: 40).id("field").hoverColor("#ff0000").pressColor("#00ff00")
+        Slider(value: $level).frame(width: 120, height: 40)
+        Rect().frame(width: 60, height: 40).id("first").hoverColor("#ff0000").pressColor("#00ff00")
+            .onHover { log = log + " first(\(hovering))" }
+    }
+    HStack(spacing: 0) {
+        Toggle(isOn: $on).frame(width: 60, height: 40)
+        Segments(titles: ["A", "B"], binding: $tab).frame(width: 120, height: 40)
+        StepSlider(value: step, steps: ["A", "B", "C"]).frame(width: 120, height: 40).onChange { step = newValue }
+    }
+    HStack(spacing: 0) {
+        ChartPreview(type: "line", series: series, x: days, options: options).frame(width: 240, height: 40)
+        Rect().frame(width: 60, height: 40).id("second").hoverColor("#ff0000").pressColor("#00ff00")
+            .onTap { log = log + " second" }
+    }
+    Text(log).lineLimit(1).frame(width: 300, height: 180).id("log")
+}
+.frame(width: 300, height: 300, alignment: .topLeading)

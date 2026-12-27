@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
-use loom_runtime::display::{Display, DisplayLayer, Grid, Scene, Stage, Theme};
+use loom_runtime::display::{Display, DisplayLayer, Effect, Grid, Scene, Stage, Step, Theme};
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
@@ -148,7 +148,7 @@ fn successive_exits_keep_sibling_order_when_the_next_stack_inserts_a_view() {
     shown.present(1.0);
     let first = &shown.display.drawing().unwrap().exits.samples;
     assert_eq!(first.len(), 1);
-    assert_eq!(first[0].before, Some(1));
+    assert_eq!(first[0].before, Some(0));
     shown.act(Act::Do("next"));
     shown.present(1.0);
     let exits = &shown.display.drawing().unwrap().exits.samples;
@@ -174,6 +174,32 @@ fn overlapping_exits_keep_sibling_order_without_moving_the_other_stack() {
     let next = ids(&shown);
     let added = *next.iter().find(|id| !first.contains(id)).unwrap();
     assert_eq!(next, [first[0], added, first[2], first[3], first[1]]);
+}
+
+#[test]
+fn views_that_leave_in_any_order_stay_in_the_order_they_were_painted_in() {
+    let bytes = page(include_str!("fixtures/display-exit-places.txt"));
+    for code in 0..256 {
+        let order = [0, 2, 4, 6].map(|shift| code >> shift & 3);
+        if (0..4).any(|view| !order.contains(&view)) {
+            continue;
+        }
+        let mut shown = Shown::open(&bytes);
+        shown.present(1.0);
+        let mut left = Vec::new();
+        for (step, view) in order.into_iter().enumerate() {
+            shown.session.step(&[Event::Handler("hide", &[Input::Int(view)])]).unwrap();
+            shown.present(1.1 + step as f64 * 0.1);
+            left.push(10. + view as f64);
+            left.sort_by(f64::total_cmp);
+            let samples = &shown.display.drawing().unwrap().exits.samples;
+            let painted: Vec<_> = samples.iter().map(|exit| exit.frame.width).collect();
+            let places: Vec<_> = samples.iter().map(|exit| exit.before.unwrap_or(usize::MAX)).collect();
+            let mut drawn: Vec<_> = places.into_iter().zip(painted).collect();
+            drawn.sort_by_key(|&(place, _)| place);
+            assert_eq!(drawn.into_iter().map(|(_, width)| width).collect::<Vec<_>>(), left, "{order:?}");
+        }
+    }
 }
 
 #[test]
@@ -647,4 +673,38 @@ fn a_tile_leaving_a_blurred_list_keeps_fading_inside_its_clip() {
     }
     shown.present(2.0);
     assert!(shown.display.drawing().unwrap().exits.samples.is_empty());
+}
+
+#[test]
+fn a_hosted_view_isnt_asked_for_while_its_entrance_is_unseen() {
+    let bytes = page(include_str!("fixtures/display-hidden-entrance.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    shown.session.step(&[Event::Handler("show", &[])]).unwrap();
+    let seen = [1.0, 1.0, 1.016].map(|now| {
+        shown.present(now);
+        let commands = &shown.display.drawing().unwrap().commands;
+        let fills = commands.iter().filter(|command| matches!(command.step, Step::Fill { .. })).count();
+        let hosted = commands.iter().filter(|command| matches!(command.step, Step::Control { kind: Kind::Media, .. })).count();
+        (fills, hosted)
+    });
+    assert_eq!(seen, [(1, 0), (1, 0), (1, 1)]);
+}
+
+#[test]
+fn what_loops_inside_an_entering_element_starts_when_it_is_first_seen() {
+    let bytes = page(include_str!("fixtures/display-entering-loop.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    shown.session.step(&[Event::Handler("show", &[])]).unwrap();
+    let moved = [1.0, 1.1, 1.2, 1.3].map(|now| {
+        shown.present(now);
+        let commands = &shown.display.drawing().unwrap().commands;
+        let shifts = commands.iter().filter_map(|command| match command.step {
+            Step::Group { effect: Effect::Transform(by), .. } => Some(by.tx.abs().round()),
+            _ => None,
+        });
+        shifts.sum::<f64>()
+    });
+    assert_eq!(moved, [0.0, 0.0, 10.0, 20.0]);
 }

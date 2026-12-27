@@ -31,11 +31,8 @@ extension LoomView {
 
     func syncTooltips(includingProjection: Bool = false) {
         guard LoomTooltipSyncPlan.shouldSync(includingProjection: includingProjection, hasRenderLayerHost: renderLayerHost != nil, syncScheduled: tooltipSyncScheduled) else { return }
-        guard runtime.realizedTooltipCount > 0 else {
-            if LoomTooltipSyncPlan.shouldClearTags(realizedTooltipCount: runtime.realizedTooltipCount, hasExistingTags: !tooltipTags.isEmpty) { setTooltips([]) }
-            return
-        }
-        var found = Self.tooltipRegions(under: runtime.root, clip: projectedRect(fromView: bounds), nodes: tooltipNodes ?? [])
+        let clip = projectedRect(fromView: bounds)
+        var found = rustPage?.tooltipRegions(in: clip) ?? (runtime.realizedTooltipCount > 0 ? Self.tooltipRegions(under: runtime.root, clip: clip, nodes: tooltipNodes ?? []) : [])
         if renderLayerHost != nil {
             for i in found.indices { found[i].rect = viewRect(fromProjection: found[i].rect) }
         }

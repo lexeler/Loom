@@ -1,0 +1,24 @@
+{
+  "about": "A strip moved by the wheel sideways, there and back and up to its end",
+  "page": {
+    "loom": [
+      "ScrollView(.horizontal) {",
+      "    HStack(spacing: 0) { for column in range(12) { Rect().fill(.accent).frame(width: 90, height: 200) } }",
+      "}"
+    ],
+    "width": 300, "height": 200
+  },
+  "frames": 40,
+  "events": [
+    {"at": 0.05, "kind": "wheel", "sideways": 12},
+    {"at": 0.0833, "kind": "wheel", "sideways": 40},
+    {"at": 0.1167, "kind": "wheel", "sideways": 75},
+    {"at": 0.15, "kind": "wheel", "sideways": 60},
+    {"at": 0.1833, "kind": "wheel", "sideways": -30},
+    {"at": 0.2167, "kind": "wheel", "sideways": -90},
+    {"at": 0.25, "kind": "wheel", "sideways": 20},
+    {"at": 0.2833, "kind": "wheel", "sideways": 300},
+    {"at": 0.3167, "kind": "wheel", "sideways": 400},
+    {"at": 0.35, "kind": "wheel", "sideways": -60}
+  ]
+}

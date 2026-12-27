@@ -1,0 +1,9 @@
+state extras = false
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 300, height: 200).background("#ffffff")
+    Text("plain").margin(leading: 10, top: 10)
+    if extras {
+        Rect().frame(width: 80, height: 40).background("#ff0000").cursor("pointingHand").hoverColor("#00ff00").margin(leading: 100, top: 100)
+        Text("pick me").selectable().margin(leading: 10, top: 150)
+    }
+}.fillWidth().fillHeight()

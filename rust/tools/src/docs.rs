@@ -63,7 +63,7 @@ pub fn page(id: &str) -> Option<&'static str> {
         .map(|i| PAGES[i].1)
 }
 
-fn lines(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
     let mut lines = text.split('\n').peekable();
     std::iter::from_fn(move || {
         let line = lines.next()?;

@@ -1,0 +1,55 @@
+state seen = []
+state shown = true
+state locked = false
+state waits = false
+VStack(alignment: .leading, spacing: 0) {
+    HStack(alignment: .top, spacing: 0) {
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 60, height: 60)
+                .onDropHover { seen = seen + ["inner" + (hovering ? "+" : "-") + str(kinds) + str(files) + text] }
+                .onDrop { seen = seen + ["inner!" + str(kinds) + str(files) + text + pasteboard] }
+        }
+        .frame(width: 100, height: 100)
+        .onDropHover { seen = seen + ["outer" + (hovering ? "+" : "-") + str(kinds) + str(files) + text] }
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 50, height: 50)
+                .onDropHover { seen = seen + ["texts" + (hovering ? "+" : "-") + str(kinds) + str(files) + text] }
+                .onDrop { seen = seen + ["texts!" + str(kinds) + str(files) + text + pasteboard] }
+                .dropKinds("text")
+        }
+        .frame(width: 100, height: 100)
+        .onDropHover { seen = seen + ["pictures" + (hovering ? "+" : "-") + str(kinds) + str(files) + text] }
+        .onDrop { seen = seen + ["pictures!" + str(kinds) + str(files) + text + pasteboard] }
+        .dropKinds(["image", "text"])
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 80, height: 90)
+                .onDropHover { seen = seen + ["child" + (hovering ? "+" : "-") + str(kinds) + str(files) + text] }
+                .onDrop { seen = seen + ["child!" + str(kinds) + str(files) + text + pasteboard] }
+        }
+        .frame(width: 40, height: 40)
+        .onDropHover { seen = seen + ["parent" + (hovering ? "+" : "-") + str(kinds) + str(files) + text] }
+    }
+    .frame(height: 100)
+    HStack(alignment: .top, spacing: 0) {
+        if shown {
+            Rect().frame(width: 100, height: 100)
+                .onDropHover { seen = seen + ["leaving" + (hovering ? "+" : "-") + str(kinds) + str(files) + text]; if hovering { shown = false } }
+        }
+        Rect().frame(width: 100, height: 100)
+            .onDropHover { seen = seen + ["next" + (hovering ? "+" : "-") + str(kinds) + str(files) + text] }
+            .onDrop { seen = seen + ["next!" + str(kinds) + str(files) + text + pasteboard]; shown = true }
+        Rect().frame(width: 50, height: 100)
+            .onDropHover { seen = seen + ["locked" + (hovering ? "+" : "-") + str(kinds) + str(files) + text] }
+            .onDrop { seen = seen + ["locked!" + str(kinds) + str(files) + text + pasteboard] }
+            .disabled(locked)
+        Rect().frame(width: 50, height: 100)
+            .onDropHover { seen = seen + ["busy" + (hovering ? "+" : "-") + str(kinds) + str(files) + text] }
+            .busy(waits)
+    }
+    .frame(height: 100)
+    TextField("Message").frame(width: 200, height: 40)
+    Rect().frame(width: 400, height: 60)
+}
+.frame(width: 400, height: 300, alignment: .topLeading)
+.onDropHover { seen = seen + ["page" + (hovering ? "+" : "-") + str(kinds) + str(files) + text] }
+.onDrop { seen = seen + ["page!" + str(kinds) + str(files) + text + pasteboard] }

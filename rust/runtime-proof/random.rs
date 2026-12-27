@@ -2,6 +2,8 @@
 
 #[path = "random/check.rs"]
 mod check;
+#[path = "random/fixture.rs"]
+mod fixture;
 #[path = "random/host.rs"]
 mod host;
 #[path = "random/steps.rs"]
@@ -136,6 +138,7 @@ fn format_actions(actions: &[Action]) -> String {
 }
 
 struct Config {
+    fixture: Option<PathBuf>,
     manifest: PathBuf,
     strings: Option<PathBuf>,
     locale_host: Option<PathBuf>,
@@ -161,6 +164,7 @@ impl Default for Config {
     fn default() -> Self {
         let shared = PathBuf::from("/Users/r/farm/handover/loom-rust-tools/shared");
         Self {
+            fixture: None,
             manifest: shared.join("drawing.jsonl"),
             strings: Some(shared.join("corpus/projection/strings")),
             locale_host: Some(shared.join("swift-sized")),
@@ -194,6 +198,7 @@ fn parse_args() -> Result<Config, String> {
             args.get(*i).cloned().ok_or_else(|| format!("missing value for {}", args[*i - 1]))
         };
         match args[i].as_str() {
+            "--fixture" => cfg.fixture = Some(PathBuf::from(next(&mut i)?)),
             "--manifest" => cfg.manifest = PathBuf::from(next(&mut i)?),
             "--strings" => cfg.strings = Some(PathBuf::from(next(&mut i)?)),
             "--locale-host" => cfg.locale_host = Some(PathBuf::from(next(&mut i)?)),
@@ -322,6 +327,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(dir) = &cfg.fixture {
+        if let Err(error) = fixture::write(dir, cfg.seed_start, cfg.steps_per_seed) {
+            eprintln!("{}: {error}", dir.display());
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
     let entries = match load_manifest(
         &cfg.manifest,
         cfg.filter.as_deref(),

@@ -17,11 +17,11 @@ if ($Check) {
 Set-Location (Join-Path $root "rust")
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Write-Error "cargo is not in the PATH: install Rust (https://rustup.rs) and run this script again."; exit 1 }
 if ($Targets.Count -eq 0) {
-    cargo build --release --locked -p loom-bridge
+    cargo build --release --locked -p loom-bridge --features language-server
     exit $LASTEXITCODE
 } else {
     foreach ($target in $Targets) {
-        cargo build --release --locked -p loom-bridge --target $target
+        cargo build --release --locked -p loom-bridge --features language-server --target $target
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 }

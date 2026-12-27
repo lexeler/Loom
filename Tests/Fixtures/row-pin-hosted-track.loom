@@ -1,0 +1,5 @@
+state y = 0
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 40, height: 20).offset(x: 10, y: max(8, 1008 - y))
+        .scrollPath(offset: y, at: [0, 1000], x: [10, 10], y: [1008, 8], opacity: [1, 0]).id("drop")
+}.fillWidth().fillHeight()

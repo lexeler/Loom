@@ -1,0 +1,7 @@
+state open = false
+state tick = 0
+state log = []
+VStack {
+    Text("\(tick)")
+    if open { Text("details").onAppear { log = log + ["in"] }.onDisappear { log = log + ["out"] }.id("details") }
+}

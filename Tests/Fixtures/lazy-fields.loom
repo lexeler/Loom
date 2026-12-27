@@ -1,0 +1,7 @@
+state a = "hello"
+state b = ""
+VStack {
+    Text("x")
+    TextField("first", text: $a).id("a").frame(height: 16).onTap { emit("submit", "a") }
+    TextField("second", text: $b).id("b").frame(height: 16)
+}

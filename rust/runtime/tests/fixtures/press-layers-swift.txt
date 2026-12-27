@@ -1,0 +1,96 @@
+# a raised layer over a field: button and field
+move 30 25 | | - | button-1
+down 30 25 | | button-1 | -
+up 30 25 | raised | - | button-1
+# a raised layer over a field: button
+move 10 50 | | - | button-1
+down 10 50 | | button-1 | -
+up 10 50 | raised | - | button-1
+# a raised layer over a field: rect and field
+move 90 20 | | - | field-1
+down 90 20 | | - | field-1
+up 90 20 | | - | field-1
+# a raised layer over a field: field
+move 60 10 | | - | field-1
+down 60 10 | | field-1 | -
+up 60 10 | | - | field-1
+# a layer that clicks go through over a field: button and field
+move 130 25 | | - | button-2
+down 130 25 | | button-2 | -
+up 130 25 | through | - | button-2
+# a layer that clicks go through over a field: button
+move 110 50 | | - | button-2
+down 110 50 | | button-2 | -
+up 110 50 | through | - | button-2
+# a layer that clicks go through over a field: rect and field
+move 190 20 | | - | field-2
+down 190 20 | | field-2 | -
+up 190 20 | | - | field-2
+# a layer that clicks go through over a field: field
+move 160 10 | | - | field-2
+down 160 10 | | field-2 | -
+up 160 10 | | - | field-2
+# a plain layer over a field: button and field
+move 230 25 | | - | button-3
+down 230 25 | | button-3 | -
+up 230 25 | plain | - | button-3
+# a plain layer over a field: button
+move 210 50 | | - | button-3
+down 210 50 | | button-3 | -
+up 210 50 | plain | - | button-3
+# a plain layer over a field: rect and field
+move 290 20 | | - | field-3
+down 290 20 | | field-3 | -
+up 290 20 | | - | field-3
+# a plain layer over a field: field
+move 260 10 | | - | field-3
+down 260 10 | | field-3 | -
+up 260 10 | | - | field-3
+# a raised layer under a field: button and field
+move 30 85 | | - | field-4
+down 30 85 | | field-4 | -
+up 30 85 | | - | field-4
+# a raised layer under a field: button
+move 10 110 | | - | button-4
+down 10 110 | | button-4 | -
+up 10 110 | raised | - | button-4
+# a raised layer under a field: rect and field
+move 90 80 | | - | field-4
+down 90 80 | | field-4 | -
+up 90 80 | | - | field-4
+# a raised layer under a field: field
+move 60 70 | | - | field-4
+down 60 70 | | field-4 | -
+up 60 70 | | - | field-4
+# a layer that clicks go through under a field: button and field
+move 130 85 | | - | field-5
+down 130 85 | | field-5 | -
+up 130 85 | | - | field-5
+# a layer that clicks go through under a field: button
+move 110 110 | | - | button-5
+down 110 110 | | button-5 | -
+up 110 110 | through | - | button-5
+# a layer that clicks go through under a field: rect and field
+move 190 80 | | - | field-5
+down 190 80 | | field-5 | -
+up 190 80 | | - | field-5
+# a layer that clicks go through under a field: field
+move 160 70 | | - | field-5
+down 160 70 | | field-5 | -
+up 160 70 | | - | field-5
+# a plain layer under a field: button and field
+move 230 85 | | - | field-6
+down 230 85 | | field-6 | -
+up 230 85 | | - | field-6
+# a plain layer under a field: button
+move 210 110 | | - | button-6
+down 210 110 | | button-6 | -
+up 210 110 | plain | - | button-6
+# a plain layer under a field: rect and field
+move 290 80 | | - | field-6
+down 290 80 | | field-6 | -
+up 290 80 | | - | field-6
+# a plain layer under a field: field
+move 260 70 | | - | field-6
+down 260 70 | | field-6 | -
+up 260 70 | | - | field-6

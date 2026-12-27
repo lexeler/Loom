@@ -150,8 +150,16 @@ fn intersection(a: Frame, b: Frame) -> Option<Frame> {
 
 impl Scene<'_> {
     pub fn focus_frame(&self, id: u32) -> Option<Frame> {
+        self.placed_focus_frame(id, false)
+    }
+
+    pub(crate) fn placed_focus_frame(&self, id: u32, drawn: bool) -> Option<Frame> {
+        let place = |pose: Option<u32>, frame| {
+            pose.filter(|_| drawn).and_then(|i| self.tree.poses.get(i as usize))
+                .map_or(frame, |pose| pose.bounds(frame))
+        };
         let node = self.tree.nodes.get(id as usize)?;
-        let mut frame = node.frame;
+        let mut frame = place(node.pose, node.frame);
         let mut parent = node.parent;
         let mut child = id;
         while let Some(id) = parent {
@@ -171,6 +179,7 @@ impl Scene<'_> {
                 let offset = n.scroll_offset.unwrap_or_default();
                 frame.x += n.frame.x - offset.x;
                 frame.y += n.frame.y - offset.y;
+                frame = place(n.pose, frame);
             }
             child = id;
             parent = n.parent;

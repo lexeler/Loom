@@ -123,10 +123,12 @@ struct LoomParagraphShaper {
     }
 
     private mutating func lastLine(in slot: Slot) -> LoomShapedLine {
-        let tail = breaker.rest(at: cursor, offset: 0)
-        let fitted = breaker.truncated(tail, maxWidth: width, reserve: options.cutouts.bottomTrailing?.width ?? 0, truncation: options.truncation) {
+        let reserve = options.cutouts.bottomTrailing?.width ?? 0
+        func ellipsis() -> LoomShapedLine {
             paragraph.label.ellipsis(font: font, color: options.truncationColor ?? visibleColor(near: truncationIndex(in: slot)))
         }
+        let fitted = breaker.paragraphEndLine(from: cursor, maxWidth: width - reserve, truncation: options.truncation, token: ellipsis).map { (line: $0, truncated: true) }
+            ?? breaker.truncated(breaker.rest(at: cursor, offset: 0), maxWidth: width, reserve: reserve, truncation: options.truncation, token: ellipsis)
         if fitted.truncated { result.truncated = true }
         return fitted.line
     }

@@ -1,0 +1,7 @@
+state rows = []
+state hide = 0
+ScrollView {
+    VStack(spacing: 0) {
+        for r in rows key r { Text("\(r)").frame(height: 50).fillWidth().hidden(r == hide).tooltip("row \(r)") }
+    }
+}

@@ -11,13 +11,14 @@ final class LanguageServerProgramTests: XCTestCase {
         private var isFinished = false
         private var id = 0
 
-        init(_ arguments: [String] = [], folder: URL? = nil) throws {
+        init(_ arguments: [String] = [], folder: URL? = nil, environment: [String: String] = [:]) throws {
             let places = [Bundle.main.bundleURL, Bundle(for: LanguageServerProgramTests.self).bundleURL, URL(fileURLWithPath: CommandLine.arguments[0])]
             let candidates = places.flatMap { [$0, $0.deletingLastPathComponent()] }.flatMap { [$0.appendingPathComponent("loomc"), $0.appendingPathComponent("loomc.exe")] }
             guard let executable = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else { throw XCTSkip("loomc isn't built beside the tests") }
             process.executableURL = executable
             process.arguments = ["lsp"] + arguments
             if let folder { process.currentDirectoryURL = folder }
+            process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
             (process.standardInput, process.standardOutput) = (input, output)
             try process.run()
             Thread.detachNewThread { [self] in
@@ -241,5 +242,37 @@ final class LanguageServerProgramTests: XCTestCase {
         while program.wait(0.2, { $0["method"] != nil }) != nil { older += 1 }
         XCTAssertLessThan(older, 20)
         XCTAssertEqual(try program.stop(), 0)
+    }
+
+    func testBothServersGiveTheSameAnswers() throws {
+        let library = #"{"name": "notes", "summary": "Notes.", "functions": [{"name": "notes.add", "parameters": ["text"], "parameterDetails": [{"name": "text", "type": "string", "nullable": false}], "optional": 0, "kind": "action", "access": "app", "summary": "Adds a note."}]}"#
+        let root = try folder(["prelude.loom": "component Badge(text, tint = .red) { Text(text) }", "notes.json": library, "Loom/parts.loom": "component Tile(text: string) { Text(text) }\nlet caption = \"🙂\""])
+        let texts = [
+            "import notes\r\nimport text\r\nstate name: string = \"é🙂\"\r\nText(name).padding(8).onTap { notes.add(name) }\r\nText(str(text.measure(name)))\r\nBadge(text: name)\r\n",
+            "import parts from \"./parts.loom\"\ntype Song { title: string }\nenum Tab { all, unread }\nstate song: Song = [\"title\": \"a\"]\nstate tab: Tab = .all\nparts.Tile(text: song.title)\nif tab == .unread { Text(parts.caption) }",
+            "Physics { Rect().body(.dynamic, friction: 1) }\nText(\"a\").onTap { let clock = after(1) { }\n clock.can", "Text(\"a"
+        ]
+        func answers(_ environment: [String: String]) throws -> [NSDictionary] {
+            let program = try Program(["--prelude", "prelude.loom", "--library", "notes.json"], folder: root, environment: environment)
+            var out = [try program.ask("initialize") as NSDictionary]
+            for (number, text) in texts.enumerated() {
+                let uri = root.appendingPathComponent("Loom/\(number).loom").absoluteString
+                program.open(uri, text)
+                out.append(["issues": try program.issues(uri, version: 1)])
+                for (line, row) in text.components(separatedBy: .newlines).enumerated() {
+                    for character in 0...row.utf16.count {
+                        for method in ["completion", "hover", "signatureHelp", "definition"] {
+                            out.append(try program.ask("textDocument/" + method, program.at(uri, line, character)) as NSDictionary)
+                        }
+                    }
+                }
+                program.tell("textDocument/didClose", ["textDocument": ["uri": uri]])
+            }
+            XCTAssertEqual(try program.stop(), 0)
+            return out
+        }
+        let (rust, swift) = (try answers([:]), try answers(["LOOM_SWIFT_LSP": "1"]))
+        XCTAssertEqual(rust.count, swift.count)
+        for (a, b) in zip(rust, swift) { XCTAssertEqual(a, b) }
     }
 }

@@ -299,8 +299,7 @@ final class TokenFieldTests: XCTestCase {
         XCTAssertGreaterThan(f.input.frame.minY, f.frame.maxY - 16)
         XCTAssertNotNil(f.input.layer?.mask)
         func wheel(_ delta: Int32) throws {
-            let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0))
-            XCTAssertTrue(f.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel))))
+            XCTAssertTrue(f.scrollWheel(with: LoomUITests.wheel(dy: delta)))
         }
         XCTAssertTrue(view.tokenField(at: CGPoint(x: f.frame.minX + 20, y: f.frame.minY + 20)) === f)
         XCTAssertNil(view.tokenField(at: CGPoint(x: f.frame.minX + 20, y: f.frame.maxY + 20)))

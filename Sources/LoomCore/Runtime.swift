@@ -58,23 +58,15 @@ final class ScrollState {
     var placedProposal = CGSize.zero
     var placeFrom = Int.max
     var placeThrough = -1
-    var rowOffsets: [CGFloat] = [] {
-        didSet { hasFullGridOffsets = false }
-    }
-    var rowHeights: [CGFloat] = [] {
-        didSet { hasFullGridOffsets = false }
-    }
+    var rowOffsets: [CGFloat] = [] { didSet { hasFullGridOffsets = false } }
+    var rowHeights: [CGFloat] = [] { didSet { hasFullGridOffsets = false } }
     var estimatedRowHeight: CGFloat = 0
-    var openedAhead: CGFloat? {
-        didSet { if openedAhead == nil { plannedRows = nil } }
-    }
+    var openedAhead: CGFloat? { didSet { if openedAhead == nil { plannedRows = nil } } }
     var plannedRows: (rows: Range<Int>, count: Int)?
     var estimatedHeaderHeight: CGFloat = 0
     var offsetsValid: Bool = false
     var offsetsPlaced: Bool = false
-    var totalHeight: CGFloat = 0 {
-        didSet { hasFullGridOffsets = false }
-    }
+    var totalHeight: CGFloat = 0 { didSet { hasFullGridOffsets = false } }
     var listBase: CGFloat = 0
     var choice: Int = 0
     var displayOrder: [Int]? = nil
@@ -91,9 +83,7 @@ final class ScrollState {
     var reflowThrough: Int = -1
     var stickyRows: [Int]? = nil
     var stickyNodes: [Int32] = []
-    var sectionRows: [Int]? = nil {
-        didSet { hasFullGridOffsets = false }
-    }
+    var sectionRows: [Int]? = nil { didSet { hasFullGridOffsets = false } }
     var grid: GridGeometry? = nil
     var gridAnchor: GridAnchor?
     var fixedStickyRows: [Int] = []
@@ -240,10 +230,7 @@ public final class ElementLink {
 
 public final class Element {
     private var scroll: ScrollState?
-    public var fitsChoice: Int {
-        get { scroll?.choice ?? 0 }
-        set { if newValue != 0 || scroll != nil { scrollState.choice = newValue } }
-    }
+    public var fitsChoice: Int { get { scroll?.choice ?? 0 } set { if newValue != 0 || scroll != nil { scrollState.choice = newValue } } }
     public var contentInsetTop: CGFloat {
         get {
             if case let .record(r) = storedStyle.contentInsets, let top = r["top"].flatMap(Style.finite) { return top }
@@ -272,27 +259,13 @@ public final class Element {
     }
     public var shownScrollerInsets: (top: CGFloat, bottom: CGFloat) { styleScrollerInsets ?? hostScrollerInsets ?? (0, 0) }
     public var anchorsBottom: Bool { kind == .scroll && style.anchor.asString == "bottom" }
-    public var sticksToBottom: Bool {
-        get { anchorsBottom && (scroll?.sticksToBottom ?? true) }
-        set { if anchorsBottom { scrollState.sticksToBottom = newValue } }
-    }
+    public var sticksToBottom: Bool { get { anchorsBottom && (scroll?.sticksToBottom ?? true) } set { if anchorsBottom { scrollState.sticksToBottom = newValue } } }
     public var maxScrollOffset: CGFloat { max(0, contentSize.height - frame.height) }
-    public var scrollsContent: Bool {
-        kind == .scroll ? maxScrollOffset > 0 : kind == .hscroll && !(isPager && style.disabled) && contentSize.width > frame.width
-    }
+    public var scrollsContent: Bool { kind == .scroll ? maxScrollOffset > 0 : kind == .hscroll && !(isPager && style.disabled) && contentSize.width > frame.width }
     public var pageDistance: CGFloat { max(1, frame.height - contentInsetTop - contentInsetBottom - 24) }
-    public var elasticOffsets: Bool {
-        get { scroll?.elastic ?? false }
-        set { if newValue || scroll != nil { scrollState.elastic = newValue } }
-    }
-    public var contentLead: CGFloat {
-        get { scroll?.contentLead ?? 0 }
-        set { if newValue != 0 || scroll != nil { scrollState.contentLead = newValue } }
-    }
-    public var resizeDeferred: Bool {
-        get { scroll?.resizeDeferred ?? false }
-        set { if newValue || scroll != nil { scrollState.resizeDeferred = newValue } }
-    }
+    public var elasticOffsets: Bool { get { scroll?.elastic ?? false } set { if newValue || scroll != nil { scrollState.elastic = newValue } } }
+    public var contentLead: CGFloat { get { scroll?.contentLead ?? 0 } set { if newValue != 0 || scroll != nil { scrollState.contentLead = newValue } } }
+    public var resizeDeferred: Bool { get { scroll?.resizeDeferred ?? false } set { if newValue || scroll != nil { scrollState.resizeDeferred = newValue } } }
     var boundaryCount: Int { scroll?.boundaries.count ?? 0 }
     var pendingBoundaries: [Element] { scroll?.boundaries.map(\.element) ?? [] }
 
@@ -306,23 +279,15 @@ public final class Element {
         }
     }
 
-    func takeBoundaries(_ b: inout [LayoutBoundary]) {
-        if let s = scroll { swap(&s.boundaries, &b) }
-    }
+    func takeBoundaries(_ b: inout [LayoutBoundary]) { if let s = scroll { swap(&s.boundaries, &b) } }
 
     func returnBoundaries(_ b: inout [LayoutBoundary]) {
         b.removeAll(keepingCapacity: b.capacity <= LayoutBoundary.keptCapacity)
         if let s = scroll, s.boundaries.isEmpty { swap(&s.boundaries, &b) }
     }
 
-    var heldLayouts: [Element] {
-        get { scroll?.heldLayouts ?? [] }
-        set { if !newValue.isEmpty || scroll != nil { scrollState.heldLayouts = newValue } }
-    }
-    var measuresPages: Bool {
-        get { scroll?.measuresPages ?? false }
-        set { if newValue || scroll != nil { scrollState.measuresPages = newValue } }
-    }
+    var heldLayouts: [Element] { get { scroll?.heldLayouts ?? [] } set { if !newValue.isEmpty || scroll != nil { scrollState.heldLayouts = newValue } } }
+    var measuresPages: Bool { get { scroll?.measuresPages ?? false } set { if newValue || scroll != nil { scrollState.measuresPages = newValue } } }
 
     private var scrollState: ScrollState {
         if let s = scroll { return s }
@@ -330,18 +295,9 @@ public final class Element {
         scroll = s
         return s
     }
-    public var contentSize: CGSize {
-        get { scroll?.contentSize ?? CGSize.zero }
-        set { scrollState.contentSize = newValue }
-    }
-    public var renderedRange: Range<Int> {
-        get { scroll?.renderedRange ?? 0..<0 }
-        set { scrollState.renderedRange = newValue }
-    }
-    public var createdRange: Range<Int> {
-        get { scroll?.createdRange ?? 0..<0 }
-        set { scrollState.createdRange = newValue }
-    }
+    public var contentSize: CGSize { get { scroll?.contentSize ?? CGSize.zero } set { scrollState.contentSize = newValue } }
+    public var renderedRange: Range<Int> { get { scroll?.renderedRange ?? 0..<0 } set { scrollState.renderedRange = newValue } }
+    public var createdRange: Range<Int> { get { scroll?.createdRange ?? 0..<0 } set { scrollState.createdRange = newValue } }
     public var createdSpan: ClosedRange<CGFloat>? {
         get {
             guard let s = scroll, s.createdLo <= s.createdHi else { return nil }
@@ -353,14 +309,8 @@ public final class Element {
             s.createdHi = newValue?.upperBound ?? -1
         }
     }
-    public var scrollOffset: CGPoint {
-        get { scroll?.scrollOffset ?? CGPoint.zero }
-        set { scrollState.scrollOffset = newValue }
-    }
-    fileprivate var revealRowLookup: RevealRowLookup? {
-        get { scroll?.revealRowLookup }
-        set { scrollState.revealRowLookup = newValue }
-    }
+    public var scrollOffset: CGPoint { get { scroll?.scrollOffset ?? CGPoint.zero } set { scrollState.scrollOffset = newValue } }
+    fileprivate var revealRowLookup: RevealRowLookup? { get { scroll?.revealRowLookup } set { scrollState.revealRowLookup = newValue } }
 
     public var lazyRows: [Element?]? {
         get { scroll?.lazyRows ?? nil }
@@ -382,9 +332,7 @@ public final class Element {
         }
     }
 
-    package func isLazyRowRealized(_ index: Int) -> Bool {
-        scroll?.lazyRows?[index] != nil
-    }
+    package func isLazyRowRealized(_ index: Int) -> Bool { scroll?.lazyRows?[index] != nil }
 
     package func firstUnrealizedLazyRow(from start: Int, offsets: [CGFloat], limit: CGFloat, forward: Bool) -> Int {
         guard let rows = scroll?.lazyRows else { return start }
@@ -481,14 +429,8 @@ public final class Element {
         }
     }
     var lazyState: ScrollState { scrollState }
-    var estimatedRowHeight: CGFloat {
-        get { scroll?.estimatedRowHeight ?? 0 }
-        set { scrollState.estimatedRowHeight = newValue }
-    }
-    var estimatedHeaderHeight: CGFloat {
-        get { scroll?.estimatedHeaderHeight ?? 0 }
-        set { scrollState.estimatedHeaderHeight = newValue }
-    }
+    var estimatedRowHeight: CGFloat { get { scroll?.estimatedRowHeight ?? 0 } set { scrollState.estimatedRowHeight = newValue } }
+    var estimatedHeaderHeight: CGFloat { get { scroll?.estimatedHeaderHeight ?? 0 } set { scrollState.estimatedHeaderHeight = newValue } }
     public internal(set) var offsetsValid: Bool {
         get { scroll?.offsetsValid ?? false }
         set {
@@ -497,18 +439,9 @@ public final class Element {
         }
     }
     public var offsetsLaidOut: Bool { scroll.map { $0.offsetsValid || $0.offsetsPlaced } ?? false }
-    var insertedSpan: ClosedRange<Int>? {
-        get { scroll?.insertedSpan }
-        set { if newValue != nil || scroll != nil { scrollState.insertedSpan = newValue } }
-    }
-    var reflowFrom: Int {
-        get { scroll?.reflowFrom ?? Int.max }
-        set { if newValue != Int.max || scroll != nil { scrollState.reflowFrom = newValue } }
-    }
-    var reflowThrough: Int {
-        get { scroll?.reflowThrough ?? -1 }
-        set { if newValue != -1 || scroll != nil { scrollState.reflowThrough = newValue } }
-    }
+    var insertedSpan: ClosedRange<Int>? { get { scroll?.insertedSpan } set { if newValue != nil || scroll != nil { scrollState.insertedSpan = newValue } } }
+    var reflowFrom: Int { get { scroll?.reflowFrom ?? Int.max } set { if newValue != Int.max || scroll != nil { scrollState.reflowFrom = newValue } } }
+    var reflowThrough: Int { get { scroll?.reflowThrough ?? -1 } set { if newValue != -1 || scroll != nil { scrollState.reflowThrough = newValue } } }
 
     func requestReflow(from first: Int, through last: Int, countChanged: Bool) {
         let shiftsPending = countChanged && reflowFrom != Int.max
@@ -516,28 +449,13 @@ public final class Element {
         reflowThrough = shiftsPending ? Int.max : Swift.max(reflowThrough, last)
     }
 
-    public internal(set) var stickyRows: [Int]? {
-        get { scroll?.stickyRows }
-        set { if newValue != nil || scroll != nil { scrollState.stickyRows = newValue } }
-    }
-    var stickyNodes: [Int32] {
-        get { scroll?.stickyNodes ?? [] }
-        set { scrollState.stickyNodes = newValue }
-    }
-    public internal(set) var sectionRows: [Int]? {
-        get { scroll?.sectionRows }
-        set { if newValue != nil || scroll != nil { scrollState.sectionRows = newValue } }
-    }
-    public internal(set) var gridGeometry: GridGeometry? {
-        get { scroll?.grid }
-        set { if newValue != nil || scroll != nil { scrollState.grid = newValue } }
-    }
+    public internal(set) var stickyRows: [Int]? { get { scroll?.stickyRows } set { if newValue != nil || scroll != nil { scrollState.stickyRows = newValue } } }
+    var stickyNodes: [Int32] { get { scroll?.stickyNodes ?? [] } set { scrollState.stickyNodes = newValue } }
+    public internal(set) var sectionRows: [Int]? { get { scroll?.sectionRows } set { if newValue != nil || scroll != nil { scrollState.sectionRows = newValue } } }
+    public internal(set) var gridGeometry: GridGeometry? { get { scroll?.grid } set { if newValue != nil || scroll != nil { scrollState.grid = newValue } } }
     public var stickyFixed: Bool { !fixedStickyRows.isEmpty }
 
-    fileprivate var fixedStickyRows: [Int] {
-        get { scroll?.fixedStickyRows ?? [] }
-        set { scrollState.fixedStickyRows = newValue }
-    }
+    fileprivate var fixedStickyRows: [Int] { get { scroll?.fixedStickyRows ?? [] } set { scrollState.fixedStickyRows = newValue } }
 
     public var pinnedRow: (row: Element, dy: CGFloat)? {
         get { scroll?.pinnedRow.map { ($0, scroll?.pinnedOffset ?? 0) } }
@@ -582,10 +500,7 @@ public final class Element {
         return (row, y)
     }
 
-    var totalHeight: CGFloat {
-        get { scroll?.totalHeight ?? 0 }
-        set { scrollState.totalHeight = newValue }
-    }
+    package var totalHeight: CGFloat { get { scroll?.totalHeight ?? 0 } set { scrollState.totalHeight = newValue } }
     public internal(set) var displayOrder: [Int]? {
         get { scroll?.displayOrder ?? nil }
         set {
@@ -595,10 +510,7 @@ public final class Element {
             scroll?.revealRowLookup = nil
         }
     }
-    fileprivate var displayOrderKeys: [Value]? {
-        get { scroll?.displayOrderKeys ?? nil }
-        set { scrollState.displayOrderKeys = newValue }
-    }
+    fileprivate var displayOrderKeys: [Value]? { get { scroll?.displayOrderKeys ?? nil } set { scrollState.displayOrderKeys = newValue } }
     var revealed: (id: String?, width: CGFloat) {
         get { (scroll?.revealed, scroll?.revealedWidth ?? 0) }
         set {
@@ -612,10 +524,7 @@ public final class Element {
         s.revealFromX = .nan
         return from
     }
-    public var revealAnimationFrom: CGFloat {
-        get { scroll?.revealFromX ?? .nan }
-        set { scrollState.revealFromX = newValue }
-    }
+    public var revealAnimationFrom: CGFloat { get { scroll?.revealFromX ?? .nan } set { scrollState.revealFromX = newValue } }
     public var isPager: Bool { kind == .hscroll && style.pager }
     public var pageCount: Int { layoutChildren.count }
     public var selectedPage: Int {
@@ -624,18 +533,9 @@ public final class Element {
         let last = max(0, pageCount - 1)
         return value < Double(last) ? Int(value) : last
     }
-    public var pagerOffset: CGFloat {
-        get { scroll?.pagerOffset ?? 0 }
-        set { scrollState.pagerOffset = newValue }
-    }
-    public var pagerKeep: Int {
-        get { scroll?.pagerKeep ?? -1 }
-        set { scrollState.pagerKeep = newValue }
-    }
-    var pagerShown: Int {
-        get { scroll?.pagerShown ?? -1 }
-        set { scrollState.pagerShown = newValue }
-    }
+    public var pagerOffset: CGFloat { get { scroll?.pagerOffset ?? 0 } set { scrollState.pagerOffset = newValue } }
+    public var pagerKeep: Int { get { scroll?.pagerKeep ?? -1 } set { scrollState.pagerKeep = newValue } }
+    var pagerShown: Int { get { scroll?.pagerShown ?? -1 } set { scrollState.pagerShown = newValue } }
     public func takePagerShift() -> CGFloat {
         guard let s = scroll else { return 0 }
         let shift = s.pagerShift
@@ -657,10 +557,7 @@ public final class Element {
     private var storedPaintFlags: UInt8 = 0
     private var cachedLayoutParentKind: NodeKind??
     private var styleValue = Style()
-    var storedStyle: Style {
-        get { styleValue }
-        set { styleValue = newValue }
-    }
+    var storedStyle: Style { get { styleValue } set { styleValue = newValue } }
     var layoutPriority: CGFloat { styleValue.rare?.v.layout?.v.priority ?? 0 }
     @inlinable public var style: ElementStyle { ElementStyle(self) }
     @inline(__always) package func withStyle<R>(_ body: (borrowing Style) -> R) -> R { body(styleValue) }
@@ -680,9 +577,7 @@ public final class Element {
         swap(&rare, &styleValue.rare)
     }
 
-    func updateOpacity(_ v: Value) {
-        styleValue.opacity = Style.opacity(v)
-    }
+    func updateOpacity(_ v: Value) { styleValue.opacity = Style.opacity(v) }
     var storedChildren: [Element] = []
     private var storedParent: UnownedElement?
     public internal(set) var children: [Element] {
@@ -692,10 +587,7 @@ public final class Element {
             storedChildren = newValue
         }
     }
-    public internal(set) var parent: Element? {
-        get { storedParent?.element }
-        set { storedParent = newValue.map(UnownedElement.init) }
-    }
+    public internal(set) var parent: Element? { get { storedParent?.element } set { storedParent = newValue.map(UnownedElement.init) } }
     var storedKey: Value = .null
     var storedDirty: Dirty = [.created]
     private var storedBits: UInt8 = Element.touchedBit
@@ -735,25 +627,14 @@ public final class Element {
     func bit(_ mask: UInt8) -> Bool { storedBits & mask != 0 }
 
     @inline(__always)
-    func setBit(_ mask: UInt8, _ on: Bool) {
-        if on { storedBits |= mask } else { storedBits &= ~mask }
-    }
+    func setBit(_ mask: UInt8, _ on: Bool) { if on { storedBits |= mask } else { storedBits &= ~mask } }
 
-    var usesLocals: Bool {
-        get { bit(Element.usesLocalsBit) }
-        set { setBit(Element.usesLocalsBit, newValue) }
-    }
-    var subtreeUsesLocals: Bool {
-        get { bit(Element.subtreeUsesLocalsBit) }
-        set { setBit(Element.subtreeUsesLocalsBit, newValue) }
-    }
+    var usesLocals: Bool { get { bit(Element.usesLocalsBit) } set { setBit(Element.usesLocalsBit, newValue) } }
+    var subtreeUsesLocals: Bool { get { bit(Element.subtreeUsesLocalsBit) } set { setBit(Element.subtreeUsesLocalsBit, newValue) } }
     static let directionRTL: UInt8 = 0x10
     static let directionMirrored: UInt8 = 0x20
     static let directionMask: UInt8 = 0x30
-    var storedDirection: UInt8 {
-        get { storedHitFlags & Element.directionMask }
-        set { storedHitFlags = (storedHitFlags & ~Element.directionMask) | newValue }
-    }
+    var storedDirection: UInt8 { get { storedHitFlags & Element.directionMask } set { storedHitFlags = (storedHitFlags & ~Element.directionMask) | newValue } }
     static let heldLayoutBit: UInt8 = 0x40
     var layoutHeld: Bool {
         get { storedHitFlags & Element.heldLayoutBit != 0 }
@@ -780,10 +661,7 @@ public final class Element {
         }
     }
 
-    public var hitFlags: UInt8 {
-        get { storedHitFlags }
-        set { storedHitFlags = newValue }
-    }
+    public var hitFlags: UInt8 { get { storedHitFlags } set { storedHitFlags = newValue } }
 
     private var storedFrame = CGRect.zero
     public internal(set) var frame: CGRect {
@@ -839,27 +717,15 @@ public final class Element {
     }
     public var awaitsMeasure: Bool { !bit(Element.measuredBit) }
     public var awaitsLayout: Bool { awaitsMeasure || needsLayout || subtreeNeedsLayout }
-    public var textStamp: UInt32 {
-        get { storedTextStamp }
-        set { storedTextStamp = newValue }
-    }
+    public var textStamp: UInt32 { get { storedTextStamp } set { storedTextStamp = newValue } }
     var storedRenderObject: AnyObject?
     var storedTextLayout: AnyObject?
-    public var dirty: Dirty {
-        get { storedDirty }
-        set { storedDirty = newValue }
-    }
-    public var uniformPaint: Bool {
-        get { storedPaintKinds == Element.shaderPaint }
-        set { storedPaintKinds = newValue ? Element.shaderPaint : Element.otherPaint }
-    }
+    public var dirty: Dirty { get { storedDirty } set { storedDirty = newValue } }
+    public var uniformPaint: Bool { get { storedPaintKinds == Element.shaderPaint } set { storedPaintKinds = newValue ? Element.shaderPaint : Element.otherPaint } }
     public var backgroundPaint: Bool { storedPaintKinds == Element.backgroundPaint }
     public var textPaint: Bool { storedPaintKinds == Element.textPaint }
     static let revisedBit: UInt8 = 0x80
-    var storedPaintKinds: UInt8 {
-        get { storedPaintFlags & ~Element.revisedBit }
-        set { storedPaintFlags = storedPaintFlags & Element.revisedBit | newValue }
-    }
+    var storedPaintKinds: UInt8 { get { storedPaintFlags & ~Element.revisedBit } set { storedPaintFlags = storedPaintFlags & Element.revisedBit | newValue } }
     public private(set) var isRevised: Bool {
         get { storedPaintFlags & Element.revisedBit != 0 }
         set { storedPaintFlags = newValue ? storedPaintFlags | Element.revisedBit : storedPaintFlags & ~Element.revisedBit }
@@ -868,38 +734,14 @@ public final class Element {
     static let backgroundPaint: UInt8 = 2
     static let otherPaint: UInt8 = 4
     static let textPaint: UInt8 = 8
-    public var touched: Bool {
-        get { bit(Element.touchedBit) }
-        set { setBit(Element.touchedBit, newValue) }
-    }
-    public var rendered: Bool {
-        get { bit(Element.renderedBit) }
-        set { setBit(Element.renderedBit, newValue) }
-    }
-    public var walkStatic: Bool {
-        get { bit(Element.walkStaticBit) }
-        set { setBit(Element.walkStaticBit, newValue) }
-    }
-    public internal(set) var mayPaint: Bool {
-        get { bit(Element.mayPaintBit) }
-        set { setBit(Element.mayPaintBit, newValue) }
-    }
-    public var cullPlain: UInt16 {
-        get { storedCullPlain & ~Element.flatKindsMask }
-        set { storedCullPlain = newValue == 0 ? 0 : storedCullPlain & Element.flatKindsMask | newValue }
-    }
-    package var flatKinds: UInt8 {
-        get { UInt8(storedCullPlain >> 14) }
-        set { storedCullPlain = storedCullPlain & ~Element.flatKindsMask | UInt16(newValue & 3) << 14 }
-    }
-    public var renderObject: AnyObject? {
-        get { storedRenderObject }
-        set { storedRenderObject = newValue }
-    }
-    public var textLayout: AnyObject? {
-        get { storedTextLayout }
-        set { storedTextLayout = newValue }
-    }
+    public var touched: Bool { get { bit(Element.touchedBit) } set { setBit(Element.touchedBit, newValue) } }
+    public var rendered: Bool { get { bit(Element.renderedBit) } set { setBit(Element.renderedBit, newValue) } }
+    public var walkStatic: Bool { get { bit(Element.walkStaticBit) } set { setBit(Element.walkStaticBit, newValue) } }
+    public internal(set) var mayPaint: Bool { get { bit(Element.mayPaintBit) } set { setBit(Element.mayPaintBit, newValue) } }
+    public var cullPlain: UInt16 { get { storedCullPlain & ~Element.flatKindsMask } set { storedCullPlain = newValue == 0 ? 0 : storedCullPlain & Element.flatKindsMask | newValue } }
+    package var flatKinds: UInt8 { get { UInt8(storedCullPlain >> 14) } set { storedCullPlain = storedCullPlain & ~Element.flatKindsMask | UInt16(newValue & 3) << 14 } }
+    public var renderObject: AnyObject? { get { storedRenderObject } set { storedRenderObject = newValue } }
+    public var textLayout: AnyObject? { get { storedTextLayout } set { storedTextLayout = newValue } }
 
     init(node: Int32, kind: NodeKind, scope: LocalScope) {
         self.node = node
@@ -1094,29 +936,17 @@ public final class Element {
     }
 
     private var storedMemo: MeasureMemo?
-    var measureMemo: MeasureMemo? {
-        get { storedMemo }
-        set { storedMemo = newValue }
-    }
+    var measureMemo: MeasureMemo? { get { storedMemo } set { storedMemo = newValue } }
     var storedTextStamp: UInt32 = .max
     var markStamp: UInt32 = 0
     private var storedTextMeasureWidth: Float = .nan
-    var textMeasureWidth: Float {
-        get { storedTextMeasureWidth }
-        set { storedTextMeasureWidth = newValue }
-    }
+    var textMeasureWidth: Float { get { storedTextMeasureWidth } set { storedTextMeasureWidth = newValue } }
     var storedCullPlain: UInt16 = 0
     private static let flatKindsMask: UInt16 = 0xC000
     private var storedNeedsLayout = true
     private var storedSubtreeNeedsLayout = true
-    var needsLayout: Bool {
-        get { storedNeedsLayout }
-        set { storedNeedsLayout = newValue }
-    }
-    var subtreeNeedsLayout: Bool {
-        get { storedSubtreeNeedsLayout }
-        set { storedSubtreeNeedsLayout = newValue }
-    }
+    var needsLayout: Bool { get { storedNeedsLayout } set { storedNeedsLayout = newValue } }
+    var subtreeNeedsLayout: Bool { get { storedSubtreeNeedsLayout } set { storedSubtreeNeedsLayout = newValue } }
 
     public var layoutParentKind: NodeKind? {
         if let k = cachedLayoutParentKind { return k }
@@ -1274,6 +1104,15 @@ public final class LoomGeometryTarget {
     }
 }
 
+package protocol LoomPageSession: AnyObject {
+    func read(_ slot: Int) -> Value
+    func listCount(_ slot: Int) -> Int?
+    func snapshot() -> [Value]
+    func evaluate(_ expression: Int32, _ locals: [Value]) -> Value
+    @discardableResult func send(_ event: [Value]) -> [Int]
+    func control(_ name: String, _ id: UInt64?)
+}
+
 public final class LoomRuntime {
     public let document: Document
     #if DEBUG || LOOM_DIAGNOSTICS
@@ -1299,14 +1138,8 @@ public final class LoomRuntime {
     package private(set) var hierarchyGeneration = 0
     var storedScrollTargetGeneration = 0
     var storedRealizedTooltipCount = 0
-    package private(set) var scrollTargetGeneration: Int {
-        get { storedScrollTargetGeneration }
-        set { storedScrollTargetGeneration = newValue }
-    }
-    package private(set) var realizedTooltipCount: Int {
-        get { storedRealizedTooltipCount }
-        set { storedRealizedTooltipCount = newValue }
-    }
+    package private(set) var scrollTargetGeneration: Int { get { storedScrollTargetGeneration } set { storedScrollTargetGeneration = newValue } }
+    package private(set) var realizedTooltipCount: Int { get { storedRealizedTooltipCount } set { storedRealizedTooltipCount = newValue } }
     private var pointerCensusCounts = [Int](repeating: 0, count: 5)
     private var totalPointerCensus = 0
     package var pointerCensus: PointerCensus {
@@ -1316,25 +1149,100 @@ public final class LoomRuntime {
     }
     private var isBuildingInitialTree = true
     package var traceInput: ((String, String, [Value]) -> Void)?
-    public private(set) var slots: [Value]
-    private var storedRoot: Element?
-    public private(set) var root: Element! {
-        get { storedRoot }
-        set { storedRoot = newValue }
+    private var swiftSlots: [Value]
+    package private(set) var pageSession: LoomPageSession?
+    public private(set) var slots: [Value] {
+        get { pageSession?.snapshot() ?? swiftSlots }
+        set { swiftSlots = newValue }
+        _modify { yield &swiftSlots }
     }
+    package func slotValue(_ slot: Int) -> Value { pageSession?.read(slot) ?? swiftSlots[slot] }
+    private var pageCalls: [UInt64: [Int: LoomCallToken]] = [:]
+    package var observedPageState: [Value]? {
+        #if DEBUG || LOOM_DIAGNOSTICS
+        if diagnostics?.onEntry != nil { return slots }
+        #endif
+        return nil
+    }
+    package func pageChanged(_ changed: [Int], animation: Double, previous: [Value]?) {
+        guard !changed.isEmpty else { return }
+        let clean = changedSlots.isEmpty
+        for slot in changed {
+            #if DEBUG || LOOM_DIAGNOSTICS
+            if let previous { observeState(slot, slotValue(slot), replacing: previous[slot]) }
+            #endif
+            if let main = offMainMain, !main.suppressInvalidation { invalidateOffMainSlot(slot, main) }
+            invalidateListState(slot: slot, fields: nil)
+            noteChangedSlot(slot)
+        }
+        animateNextFlush(animation)
+        if clean { delegate?.loomRuntimeNeedsFlush(self) }
+    }
+    package func pageEffect(_ kind: UInt8, _ name: String, _ args: [Value], slot: Int = 0, request: UInt64 = 0, branch: Int = 0) {
+        switch kind {
+        case 0:
+            let token = LoomCallToken { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self, self.pageCalls[request]?.removeValue(forKey: branch) != nil, self.replacement == nil else { return }
+                    if self.pageCalls[request]?.isEmpty == true { self.pageCalls[request] = nil }
+                    let answer: [Value]
+                    switch result {
+                    case let .success(value): answer = [.bool(true), value]
+                    case let .failure(error): answer = [.bool(false), error.value]
+                    }
+                    self.pageSession?.send([.int(5), .int(Int(request)), .int(branch)] + answer)
+                }
+            }
+            pageCalls[request, default: [:]][branch] = token
+            guard let index = document.functions.firstIndex(of: name), let body = asyncState?.hostAsync[index] else { return token.fail(.string("unimplemented")) }
+            body(args, LoomCall(id: request, origin: delegate, trust: trust, token: token, send: { [weak self] name, values in
+                DispatchQueue.main.async { if !token.isCancelled { self?.handle(name, values) } }
+            }))
+            if token.waivesTimeout { pageSession?.control("waive", request) }
+        case 1:
+            pageCalls[request]?.removeValue(forKey: branch)?.cancel()
+            if pageCalls[request]?.isEmpty == true { pageCalls[request] = nil }
+        case 2:
+            guard let index = document.functions.firstIndex(of: name), let body = hostActions[index] else { return }
+            actionEffects &+= 1
+            body(args, LoomCall(origin: delegate, trust: trust, cancelAwaits: callCancelAwaits, send: callSend))
+        case 3:
+            actionEffects &+= 1
+            delegate?.loomRuntime(self, emitted: name, args: args)
+        case 4:
+            guard sourcesStarted, let i = document.sources.firstIndex(where: { Int($0.slot) == slot }), subscriptions.indices.contains(i) else { return }
+            let old = subscriptions[i], generation = sourceGeneration
+            guard request > old.request else { return }
+            subscriptions[i].request = request
+            let previous = old.token != nil ? old.args : suspendedSourceArguments.indices.contains(i) ? suspendedSourceArguments[i] : nil
+            subscriptions[i].cancel = nil
+            old.token?.live = false
+            old.cancel?()
+            subscribe(i, args: args, previous: previous, generation: generation)
+        default: break
+        }
+    }
+    private func cancelPageCalls() {
+        let old = pageCalls
+        pageCalls.removeAll()
+        for group in old.values { for token in group.values { token.cancel() } }
+    }
+    private var storedRoot: Element?
+    public private(set) var root: Element! { get { storedRoot } set { storedRoot = newValue } }
     public weak var delegate: LoomRuntimeDelegate?
     weak var documentScope: LoomDocumentScope?
-    public var environment: LoomEnvironment? {
-        didSet { hostEnvironment?.inner = environment }
-    }
-    public var libraries: LoomLibraries? {
-        didSet { resolveHost() }
-    }
+    public var environment: LoomEnvironment? { didSet { hostEnvironment?.inner = environment } }
+    public var libraries: LoomLibraries? { didSet { resolveHost() } }
     private var storedTrust: LoomTrust = .untrusted
     public var trust: LoomTrust {
         get { storedTrust }
         set {
             let oldValue = storedTrust
+            if oldValue != newValue, let session = pageSession {
+                swiftSlots = session.snapshot()
+                pageSession = nil
+                cancelPageCalls()
+            }
             storedTrust = newValue
             if newValue == .app { exceeded = nil }
             else if oldValue == .app { resetSlotLimits() }
@@ -1389,9 +1297,7 @@ public final class LoomRuntime {
         return nil
     }
 
-    func noteCall(_ i: Int, _ steps: Int) {
-        if storedTrust == .app, steps >= LoomRuntime.expensiveSteps { compileNextTime(i, after: steps) }
-    }
+    func noteCall(_ i: Int, _ steps: Int) { if storedTrust == .app, steps >= LoomRuntime.expensiveSteps { compileNextTime(i, after: steps) } }
 
     private var meterExpired: Bool {
         guard meter.running else { return false }
@@ -1406,9 +1312,7 @@ public final class LoomRuntime {
     private var remainingStateBytes = LoomRuntimeLimits.stateBytes
     public private(set) var lastActionError: String?
     private let spanTextLayout: LoomSpanTextLayout?
-    private var hostEnvironment: HostEnvironment? {
-        didSet { hostEnvironment?.imageSizes = imageSizes }
-    }
+    private var hostEnvironment: HostEnvironment? { didSet { hostEnvironment?.imageSizes = imageSizes } }
 
     public var imageSizes: ((String) -> CGSize?)? {
         didSet {
@@ -1416,12 +1320,8 @@ public final class LoomRuntime {
             hostEnvironment?.imageSizes = imageSizes
         }
     }
-    package func answer(function name: String, _ args: [Value]) -> Value? {
-        document.functions.firstIndex(of: name).map { (hostEnvironment ?? environment)?.host(Int32($0), args) ?? .null }
-    }
-    package func answer(builtin code: UInt8, _ args: [Value]) -> Value? {
-        Builtin(rawValue: code).map { VM.call($0, args, hostEnvironment ?? environment) }
-    }
+    package func answer(function name: String, _ args: [Value]) -> Value? { document.functions.firstIndex(of: name).map { (hostEnvironment ?? environment)?.host(Int32($0), args) ?? .null } }
+    package func answer(builtin code: UInt8, _ args: [Value]) -> Value? { Builtin(rawValue: code).map { VM.call($0, args, hostEnvironment ?? environment) } }
     package func functions(named name: String) -> [LoomFunction] { libraries?.functions(named: name) ?? [] }
     package func imageSizeValue(_ name: String) -> Value { VM.imageSizeValue(imageSizes?(name)) }
 
@@ -1441,20 +1341,20 @@ public final class LoomRuntime {
 
     deinit {
         stopSources()
+        cancelPageCalls()
         asyncState?.cancelAll(close: true)
         if storedTrust == .app, fusedCount > adoptedFuses {
             prepared?.publish(.init(exprs: fusedExprs, state: fuseState.map { $0 == LoomRuntime.treeReady ? $0 : 0 }, count: fusedCount))
         }
     }
 
-    public var defaultAwaitTimeout: Double {
-        get { asyncState?.defaultAwaitTimeout ?? LoomRuntimeLimits.defaultAwaitTimeout }
-        set { ensureAsyncState().defaultAwaitTimeout = newValue }
-    }
+    public var defaultAwaitTimeout: Double { get { asyncState?.defaultAwaitTimeout ?? LoomRuntimeLimits.defaultAwaitTimeout } set { ensureAsyncState().defaultAwaitTimeout = newValue } }
 
-    public var pendingAwaitCount: Int { asyncState?.pendingCost ?? 0 }
+    public var pendingAwaitCount: Int { pageCalls.values.reduce(asyncState?.pendingCost ?? 0) { $0 + $1.count } }
 
     public func cancelPendingAwaits() {
+        pageSession?.control("cancelAwaits", nil)
+        cancelPageCalls()
         asyncState?.cancelAll(close: false)
         #if DEBUG || LOOM_DIAGNOSTICS
         diagnostics?.actionDebugger?.reset()
@@ -1462,14 +1362,14 @@ public final class LoomRuntime {
     }
 
     private func ensureAsyncState() -> LoomAsyncState {
-        if let state = asyncState { return state }
-        let state = LoomAsyncState()
+        let state = asyncState ?? LoomAsyncState()
         asyncState = state
         return state
     }
 
     public func stopSources() {
         guard !isPreparingLazyRowResource else { return }
+        if !subscriptions.isEmpty { pageSession?.control("suspend", nil) }
         sourceGeneration &+= 1
         let cancels = subscriptions
         subscriptions = []
@@ -1502,10 +1402,7 @@ public final class LoomRuntime {
 
     public var actionTimerClock: ((LoomTimerKind, Double, @escaping () -> Void) -> (() -> Void)?)?
 
-    @_spi(LoomTools) public var developerTimerClock: ((LoomTimerKind, Double, @escaping () -> Void) -> (() -> Void)?)? {
-        get { actionTimerClock }
-        set { actionTimerClock = newValue }
-    }
+    @_spi(LoomTools) public var developerTimerClock: ((LoomTimerKind, Double, @escaping () -> Void) -> (() -> Void)?)? { get { actionTimerClock } set { actionTimerClock = newValue } }
 
     @_spi(LoomTools) public var developerAwaitClock: ((Double, @escaping () -> Void) -> (() -> Void)?)?
 
@@ -1520,6 +1417,11 @@ public final class LoomRuntime {
         sourceDeps = SlotSet()
         guard sourcesStarted else { return }
         subscriptions = document.sources.map { _ in SourceSubscription() }
+        if let pageSession, !subscriptions.isEmpty {
+            pageSession.control("resume", nil)
+            if generation == sourceGeneration { suspendedSourceArguments.removeAll() }
+            return
+        }
         let limit = trust == .app ? document.sources.count : LoomRuntimeLimits.sourceSubscriptions
         for (i, source) in document.sources.prefix(limit).enumerated() {
             guard generation == sourceGeneration else { return }
@@ -1537,11 +1439,11 @@ public final class LoomRuntime {
         subscriptions[i].args = args
         guard Int(source.function) < hostSources.count, let subscribe = hostSources[Int(source.function)] else { return }
         let slot = Int(source.slot)
-        let token = SourceToken()
+        let token = SourceToken(), request = subscriptions[i].request
         subscriptions[i].token = token
         let call = LoomCall(
             origin: delegate,
-            current: slot < slots.count ? slots[slot] : .null,
+            current: document.state.indices.contains(slot) ? slotValue(slot) : .null,
             previous: previous,
             trust: trust,
             listOps: { [weak self] field, ops in
@@ -1560,7 +1462,14 @@ public final class LoomRuntime {
             }
         )
         let cancel = subscribe(args, call) { [weak self] value in
-            if Thread.isMainThread {
+            if request != 0 {
+                let send: () -> Void = { [weak self] in
+                    guard token.live, let self else { return }
+                    self.traceInput?("source", self.document.state[slot].name, [value])
+                    self.pageSession?.send([.int(4), .int(slot), .int(Int(request)), value])
+                }
+                if Thread.isMainThread { send() } else { DispatchQueue.main.async(execute: send) }
+            } else if Thread.isMainThread {
                 guard token.live else { return }
                 self?.deliver(slot, value)
             } else {
@@ -1667,7 +1576,7 @@ public final class LoomRuntime {
         update(root, changed: SlotSet(), localsChanged: false)
         parkedLazyRows.removeAll()
         parkedLazyRowNodes.removeAll()
-        for slot in changedSlots.slots where selectorSeen[slot] != nil { selectorSeen[slot] = selectorKey(slots[slot]) }
+        for slot in changedSlots.slots where selectorSeen[slot] != nil { selectorSeen[slot] = selectorKey(slotValue(slot)) }
         markEpoch = saved
         if !boundaries.isEmpty { handOffBoundaries() }
         refreshing = false
@@ -1780,6 +1689,7 @@ public final class LoomRuntime {
         didSet {
             if replacement != nil {
                 retiredForTimers = true
+                cancelPageCalls()
                 cancelScheduledActions()
                 asyncState?.cancelAll(close: true)
             }
@@ -1787,6 +1697,7 @@ public final class LoomRuntime {
     }
 
     public func cancelScheduledActions() {
+        pageSession?.control("cancel", nil)
         let timers = actionTimers
         actionTimers = nil
         timers?.cancelAll()
@@ -1805,6 +1716,7 @@ public final class LoomRuntime {
     private struct SourceSubscription {
         var cancel: (() -> Void)?
         var args: [Value] = []
+        var request: UInt64 = 0
         var token: SourceToken?
     }
 
@@ -1874,9 +1786,7 @@ public final class LoomRuntime {
         return created
     }
 
-    public var keyedListSlots: [LoomKeyedListSlot] {
-        offMainHub().keyedListSlots
-    }
+    public var keyedListSlots: [LoomKeyedListSlot] { offMainHub().keyedListSlots }
     private var markEpoch: UInt32 = 0
     private var boundaries: [LayoutBoundary] = []
     private var boundaryEpoch: UInt32 = 0
@@ -1958,25 +1868,43 @@ public final class LoomRuntime {
     }
 
     private func pruneLazyLists() {
-        let lists = lazyLists
-        var kept: [Element] = []
-        var removed = false
-        for (index, list) in lists.enumerated() {
-            if list.topmostParent === root {
-                if removed { kept.append(list) }
-                continue
-            }
+        var kept: [Element]?
+        for (index, list) in lazyLists.enumerated() {
+            var ancestor = list
+            while let parent = ancestor.parent { ancestor = parent }
+            if ancestor === root { kept?.append(list); continue }
             retireLazyList(list)
-            if !removed {
-                kept = Array(lists.prefix(index))
-                removed = true
-            }
+            if kept == nil { kept = Array(lazyLists.prefix(index)) }
         }
-        if removed { editLazyLists { $0 = kept } }
+        if let kept { editLazyLists { $0 = kept } }
     }
 
     package var hasLazyRowResources: Bool { lazyRowResources?.isActive == true }
+    package func hasLazyRowResources(for list: Element) -> Bool { lazyRowResources?.bindings[ObjectIdentifier(list)] != nil }
     package var hasPendingLazyRowRemovals: Bool { lazyRowResources?.awaitsRetirement == true }
+    package var pageResourceLists: [Int32]? {
+        guard let resources = lazyRowResources else { return [] }
+        let bound = lazyForEaches.filter { resources.bindings[ObjectIdentifier($0)] != nil }
+        let nodes = bound.map(\.node)
+        let wanted = Set(nodes)
+        return wanted.count == resources.bindings.count && lazyForEaches.lazy.filter { wanted.contains($0.node) }.count == wanted.count ? nodes : nil
+    }
+    package func preparePageRow(_ id: UInt64, node: Int32, key: Value, item: Value) -> Bool {
+        guard let resources = lazyRowResources, !resources.preparing, let list = lazyForEaches.first(where: { $0.node == node }),
+              let binding = resources.bindings[ObjectIdentifier(list)] else { return false }
+        if resources.pageRows[id] == nil { resources.prepare(binding, list: ObjectIdentifier(list), key: key, item: item, peers: resources.live.values) { resources.pageRows[id] = $0 } }
+        return true
+    }
+    package func releasePageRows() {
+        guard let resources = lazyRowResources, !resources.pageRows.isEmpty else { return }
+        resources.recycled.append(contentsOf: resources.pageRows.values)
+        resources.pageRows.removeAll()
+    }
+    package func releasePageRow(_ id: UInt64) {
+        guard let resources = lazyRowResources, let lease = resources.pageRows.removeValue(forKey: id) else { return }
+        resources.recycled.append(lease)
+    }
+
     package var isPreparingLazyRowResource: Bool { lazyRowResources?.preparing == true }
 
     package func bindLazyRowResources(to list: Element, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void,
@@ -2002,8 +1930,7 @@ public final class LoomRuntime {
     private func supportsLazyRowResourceKey(_ node: Node) -> Bool {
         guard let key = node.prop(.key) else { return true }
         switch key {
-        case .constant:
-            return true
+        case .constant: return true
         case let .expr(index):
             let item = Int32(node.locals)
             return exprs[Int(index)].code.allSatisfy { instruction in
@@ -2013,23 +1940,18 @@ public final class LoomRuntime {
                 default: return true
                 }
             }
-        default:
-            return false
+        default: return false
         }
     }
 
-    package func tracksLazyRowRemoval(_ root: Element) -> Bool {
-        lazyRowResources?.removals[ObjectIdentifier(root)] != nil
-    }
+    package func tracksLazyRowRemoval(_ root: Element) -> Bool { lazyRowResources?.removals[ObjectIdentifier(root)] != nil }
 
     @discardableResult
     package func mergeLazyRowRemovals(into removed: inout [Element]) -> Bool {
         guard let resources = lazyRowResources, !resources.removals.isEmpty else { return false }
         let count = removed.count
         let present = Set(removed.map { ObjectIdentifier($0) })
-        for (id, removal) in resources.removals where !present.contains(id) {
-            removed.append(removal.root)
-        }
+        for (id, removal) in resources.removals where !present.contains(id) { removed.append(removal.root) }
         return removed.count != count
     }
 
@@ -2055,6 +1977,7 @@ public final class LoomRuntime {
         for removal in resources.removals.values { detach(removal.root) }
         for lease in resources.takeRetiring(resources.removals.values.map(\.root)) { lease.end() }
         for lease in resources.live.values { lease.end() }
+        for lease in resources.pageRows.values { lease.end() }
         return true
     }
 
@@ -2071,7 +1994,7 @@ public final class LoomRuntime {
         guard let item = forEachItem(e, node: node, at: i) else { return nil }
         meterEnter()
         defer { meterLeave() }
-        let row = reuseLazyRow(e, node: node, item: item, index: i) ?? makeRow(e, node: node, item: item, index: i, resources: lazyRowResources)
+        let row = reuseLazyRow(e, node: node, item: item, index: i) ?? makeRow(e, node: node, item: item, index: i)
         if let span = e.insertedSpan, span.contains(i) { row.dirty.insert(.inserted) }
         pending.realizedRows.append(row)
         e.setLazyRow(i, row)
@@ -2108,9 +2031,7 @@ public final class LoomRuntime {
         return dependencies.slots.filter { slots.indices.contains($0) }
     }
 
-    package func textProjectionInputs(for list: Element) -> [Value] {
-        [structuralValue(list, nodes[Int(list.node)], .items)] + list.scope
-    }
+    package func textProjectionInputs(for list: Element) -> [Value] { [structuralValue(list, nodes[Int(list.node)], .items)] + list.scope }
 
     package final class TextProjectionBatch {
         fileprivate let source: LoomRuntime
@@ -2192,15 +2113,12 @@ public final class LoomRuntime {
         let count = removeCounting(row)
         dropGeometryTargets(in: row)
         guard lazyRowResources == nil, !row.subtreeDeps.intersects(changed) else { return }
-        guard !document.hasAppearanceHandlers || !(row.keepsScope || handlesAppearance(row)) else { return }
-        guard !runsExclusiveAction(row) else { return }
+        guard canPark(row) else { return }
         retiringLazyRows[ObjectIdentifier(row)] = (list, count)
     }
 
     private static func hasNoRenderObject(_ e: Element) -> Bool {
-        guard e.renderObject == nil else { return false }
-        for child in e.children where !hasNoRenderObject(child) { return false }
-        return true
+        e.renderObject == nil && e.children.allSatisfy(hasNoRenderObject)
     }
 
     public func parkDetachedLazyRows(_ removed: [Element]) {
@@ -2214,30 +2132,27 @@ public final class LoomRuntime {
             guard list.lazyState.isRegisteredLazyList, list.rowCount > 0, row.parent == nil,
                   !row.subtreeDeps.intersects(activeSlotChanges), !row.subtreeDeps.intersects(changedSlots),
                   LoomRuntime.hasNoRenderObject(row) else { continue }
-            let id = ObjectIdentifier(list)
-            let structure = rowTemplateHasConditionals(list.node) ? lazyRowStructure(row) : .empty
-            var pool = parkedLazyRows.removeValue(forKey: id) ?? []
-            let limit = parkedLazyRowLimit(for: list)
-            if pool.count < limit {
-                pool.append(ParkedLazyRow(row: row, structure: structure, elementCount: entry.count))
-            } else {
-                discardNestedParkedLazyRows(row)
-            }
-            parkedLazyRows[id] = pool
-            parkedLazyRowNodes[id] = list.node
+            park(row, in: list, count: entry.count, scrolledAway: false)
         }
     }
 
     private func parkLazyRow(_ row: Element, list: Element) {
         let count = removeCounting(row, scrolledAway: true)
         dropGeometryTargets(in: row)
-        guard !document.hasAppearanceHandlers || !(row.keepsScope || handlesAppearance(row)) else { return }
-        guard !runsExclusiveAction(row) else { return }
-        let id = ObjectIdentifier(list)
-        let structure = rowTemplateHasConditionals(list.node) ? lazyRowStructure(row) : .empty
+        guard canPark(row) else { return }
+        park(row, in: list, count: count, scrolledAway: true)
+    }
+
+    private func canPark(_ row: Element) -> Bool {
+        (!document.hasAppearanceHandlers || !(row.keepsScope || handlesAppearance(row))) && !runsExclusiveAction(row)
+    }
+
+    private func park(_ row: Element, in list: Element, count: Int, scrolledAway: Bool) {
+        let id = ObjectIdentifier(list), limit = parkedLazyRowLimit(for: list)
+        if !scrolledAway, (parkedLazyRows[id]?.count ?? 0) >= limit { discardNestedParkedLazyRows(row); return }
+        let structure = !hasLazyRowResources(for: list) && rowTemplateHasConditionals(list.node) ? lazyRowStructure(row) : .empty
         var pool = parkedLazyRows.removeValue(forKey: id) ?? []
         pool.append(ParkedLazyRow(row: row, structure: structure, elementCount: count))
-        let limit = parkedLazyRowLimit(for: list)
         if pool.count > limit {
             let extra = pool.count - limit
             for dropped in pool.prefix(extra) { discardNestedParkedLazyRows(dropped.row) }
@@ -2248,9 +2163,7 @@ public final class LoomRuntime {
         if list.rowCount == 0 { discardParkedLazyRows(list) }
     }
 
-    private func handlesAppearance(_ e: Element) -> Bool {
-        e.style.onAppear != nil || e.style.onDisappear != nil || e.children.contains(where: handlesAppearance)
-    }
+    private func handlesAppearance(_ e: Element) -> Bool { e.style.onAppear != nil || e.style.onDisappear != nil || e.children.contains(where: handlesAppearance) }
 
     private func runsExclusiveAction(_ row: Element) -> Bool {
         guard let running = asyncState?.activeExclusive, !running.isEmpty else { return false }
@@ -2347,22 +2260,18 @@ public final class LoomRuntime {
 
     private func parkedLazyRowIndex(_ list: Element, node: Node, item: Value, index: Int) -> Int? {
         guard let pool = parkedLazyRows[ObjectIdentifier(list)], !pool.isEmpty else { return nil }
-        guard rowTemplateHasConditionals(list.node),
+        guard !hasLazyRowResources(for: list), rowTemplateHasConditionals(list.node),
               let planned = plannedLazyRowStructure(list, node: node, item: item, index: index) else { return pool.count - 1 }
         return pool.lastIndex { $0.structure == planned }
     }
 
     private func rebindLazyRow(_ row: Element, elementCount: Int, list: Element, node: Node, item: Value, index: Int, changed: SlotSet) {
         lazyRowResources?.recycle(row)
-        dropPendingRemoved(row)
+        if let index = pending.removed.lastIndex(where: { $0 === row }) { pending.removed.remove(at: index) }
         liveElements += elementCount
         prepareReboundLazyRow(row)
         row.parent = list
-        let scope = row.scope
-        let base = Int(node.locals)
-        scope.copyPrefix(from: list.scope, count: base)
-        scope.set(base, item)
-        scope.set(base + 1, .int(index))
+        let scope = rowScope(list, node: node, item: item, index: index, reusing: row.scope)
         row.key = rowKey(node, scope: scope, item: item)
         prepareLazyRowResources(row, list: list, item: item)
         let earlierValueChanges = valueChanges.count
@@ -2374,9 +2283,7 @@ public final class LoomRuntime {
         refreshReboundLazyRow(row, elementCount: elementCount)
     }
 
-    private func rowHasNestedSelectors(_ list: Node) -> Bool {
-        list.children.contains { nestedSelectors(in: $0, nested: false) }
-    }
+    private func rowHasNestedSelectors(_ list: Node) -> Bool { list.children.contains { nestedSelectors(in: $0, nested: false) } }
 
     private func nestedSelectors(in nodeId: Int32, nested: Bool) -> Bool {
         if !nested, let cached = subtreeHasNestedSelectors[nodeId] { return cached }
@@ -2412,21 +2319,7 @@ public final class LoomRuntime {
     private func prepareLazyRowResources(_ row: Element, list: Element, item: Value) {
         guard let resources = lazyRowResources, let binding = resources.bindings[ObjectIdentifier(list)], trust == .app, lazyAllowed else { return }
         precondition(Thread.isMainThread)
-        let lifetime = LoomLazyRowLifetime(key: row.key)
-        resources.live[ObjectIdentifier(row)] = LazyRowResources.Lease(lifetime: lifetime, retire: binding.retire)
-        resources.preparing = true
-        binding.prepare(lifetime, item)
-        resources.preparing = false
-    }
-
-    private func dropPendingRemoved(_ row: Element) {
-        guard !pending.removed.isEmpty else { return }
-        var list: [Element] = []
-        swap(&list, &pending.removed)
-        if let index = list.lastIndex(where: { $0 === row }) {
-            list.remove(at: index)
-        }
-        swap(&list, &pending.removed)
+        resources.prepare(binding, list: ObjectIdentifier(list), key: row.key, item: item, peers: resources.pageRows.values) { resources.live[ObjectIdentifier(row)] = $0 }
     }
 
     private func refreshReboundLazyRow(_ row: Element, elementCount: Int) {
@@ -2499,18 +2392,7 @@ public final class LoomRuntime {
 
     public func rowTemplateHasConditionals(_ nodeId: Int32) -> Bool {
         if let cached = lazyRowHasConditionals[nodeId] { return cached }
-        var found = false
-        func walk(_ id: Int32) {
-            guard !found else { return }
-            let child = nodes[Int(id)]
-            if child.kind == .conditional {
-                found = true
-                return
-            }
-            if child.kind == .forEach { return }
-            for grandchild in child.children { walk(grandchild) }
-        }
-        for child in nodes[Int(nodeId)].children { walk(child) }
+        let found = nodes[Int(nodeId)].children.contains(where: nodeHasConditionals)
         lazyRowHasConditionals[nodeId] = found
         return found
     }
@@ -2541,24 +2423,14 @@ public final class LoomRuntime {
     private func nodeHasConditionals(_ nodeId: Int32) -> Bool {
         if let cached = subtreeHasConditionals[nodeId] { return cached }
         let node = nodes[Int(nodeId)]
-        var found = node.kind == .conditional
-        if !found && node.kind != .forEach {
-            for child in node.children where nodeHasConditionals(child) {
-                found = true
-                break
-            }
-        }
+        let found = node.kind == .conditional || node.kind != .forEach && node.children.contains(where: nodeHasConditionals)
         subtreeHasConditionals[nodeId] = found
         return found
     }
 
     private func plannedLazyRowStructure(_ list: Element, node: Node, item: Value, index: Int) -> LazyRowStructure? {
-        let base = Int(node.locals)
-        let needed = base + 2
-        let scope = structureProbeScope(at: 0, capacity: needed)
-        scope.copyPrefix(from: list.scope, count: base)
-        scope.set(base, item)
-        scope.set(base + 1, .int(index))
+        let probe = structureProbeScope(at: 0, capacity: Int(node.locals) + 2)
+        let scope = rowScope(list, node: node, item: item, index: index, reusing: probe)
         var maxDepth = 0
         defer {
             for depth in 0...maxDepth {
@@ -2616,14 +2488,10 @@ public final class LoomRuntime {
 
     private func plannedCondition(_ node: Node, scope: LocalScope) -> Bool {
         switch node.prop(.condition) {
-        case let .constant(value):
-            return value.isTruthy
-        case let .expr(index):
-            return eval(index, scope).isTruthy
-        case let .binding(slot):
-            return slots.indices.contains(Int(slot)) ? slots[Int(slot)].isTruthy : false
-        default:
-            return false
+        case let .constant(value): return value.isTruthy
+        case let .expr(index): return eval(index, scope).isTruthy
+        case let .binding(slot): return document.state.indices.contains(Int(slot)) && slotValue(Int(slot)).isTruthy
+        default: return false
         }
     }
     private struct SelectorView {
@@ -2694,9 +2562,7 @@ public final class LoomRuntime {
     }
 
     @inline(__always)
-    private func propPlan(_ n: Int) -> NodePropPlan {
-        knownPropPlan(n) ?? buildPropPlan(n)
-    }
+    private func propPlan(_ n: Int) -> NodePropPlan { knownPropPlan(n) ?? buildPropPlan(n) }
 
     @inline(__always)
     private func initialPropPlan(_ n: Int) -> NodePropPlan {
@@ -3109,7 +2975,7 @@ public final class LoomRuntime {
         self.init(document: document, trust: trust, sharesStaticStyles: sharesStaticStyles, projectionBatch: nil)
     }
 
-    package init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool = true, projectionBatch: TextProjectionBatch? = nil, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, spanTextLayout: LoomSpanTextLayout? = nil, imageSizes: ((String) -> CGSize?)? = nil, deferLazy: Bool = false) {
+    package init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool = true, projectionBatch: TextProjectionBatch? = nil, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, spanTextLayout: LoomSpanTextLayout? = nil, imageSizes: ((String) -> CGSize?)? = nil, deferLazy: Bool = false, openSession: ((LoomRuntime) -> LoomPageSession?)? = nil) {
         let prepared = projectionBatch == nil ? LoomDocumentCache.prepared(document) : nil
         self.prepared = prepared
         sharedKernels = prepared?.speculativeKernels() ?? []
@@ -3152,9 +3018,10 @@ public final class LoomRuntime {
         self.environment = environment
         self.imageSizes = imageSizes
         self.spanTextLayout = spanTextLayout
-        self.slots = projectionBatch?.slots ?? document.state.map { initialState[$0.name] ?? $0.initial }
+        self.swiftSlots = projectionBatch?.slots ?? document.state.map { initialState[$0.name] ?? $0.initial }
         if trust < .app { resetSlotLimits(reusing: projectionBatch) }
         resolveHost()
+        if let session = openSession?(self) { pageSession = session; swiftSlots = [] }
         deferLazyForRust = deferLazy
         meterEnter()
         self.root = instantiate(document.root, scope: LocalScope.empty, parent: nil)
@@ -3192,13 +3059,10 @@ public final class LoomRuntime {
         if exceeded == nil { batch?.admitted = (slots, slotSizes, remainingStateBytes) }
     }
 
-    public func value(of name: String) -> Value? {
-        document.slot(named: name).map { slots[$0] }
-    }
+    public func value(of name: String) -> Value? { document.slot(named: name).map(slotValue) }
+    public func listCount(of name: String) -> Int? { document.slot(named: name).flatMap { listCount($0) } }
 
-    public func set(_ name: String, _ value: Value) {
-        if let s = document.slot(named: name) { set(slot: s, value) }
-    }
+    public func set(_ name: String, _ value: Value) { if let s = document.slot(named: name) { set(slot: s, value) } }
 
     public func set(_ name: String, _ value: Value, animation: Double) {
         guard let s = document.slot(named: name) else { return }
@@ -3215,25 +3079,20 @@ public final class LoomRuntime {
 
     public func setKeyedListSnapshot(_ name: String, _ value: Value) {
         guard let slot = document.slot(named: name) else { return }
-        guard LoomListOps.enabled, let targets = offMainHub().targetsBySlot[slot] else {
+        guard pageSession == nil, LoomListOps.enabled, let targets = offMainHub().targetsBySlot[slot] else {
             set(slot: slot, value)
             return
         }
         switch LoomOffMainListDiffer.diffSlot(old: slots[slot], new: value, targets: targets, exprs: exprs) {
-        case .unchanged:
-            break
-        case .full:
-            set(slot: slot, value)
+        case .unchanged: break
+        case .full: set(slot: slot, value)
         case let .delta(delta):
             if !delta.fieldPatches.isEmpty { applyRecordFields(slot: slot, patches: delta.fieldPatches) }
             for (field, ops) in delta.listOps { applyListOps(slot: slot, field: field, ops) }
         }
     }
 
-    public func publish(_ name: String, _ value: Value) {
-        guard let s = document.slot(named: name) else { return }
-        publish(slot: s, value)
-    }
+    public func publish(_ name: String, _ value: Value) { if let s = document.slot(named: name) { publish(slot: s, value) } }
 
     public func publish(slot: Int, _ value: Value) {
         if Thread.isMainThread {
@@ -3249,7 +3108,7 @@ public final class LoomRuntime {
 
     private func publishOffMain(slot: Int, _ value: Value, notifyChange: Bool, token: SourceToken? = nil) {
         guard slot >= 0, slot < document.state.count else { return }
-        guard LoomListOps.enabled, LoomListOps.offMain, let targets = offMainHub().targetsBySlot[slot], !targets.isEmpty else {
+        guard pageSession == nil, LoomListOps.enabled, LoomListOps.offMain, let targets = offMainHub().targetsBySlot[slot], !targets.isEmpty else {
             DispatchQueue.main.async { [self] in
                 if token?.live == false { return }
                 if let successor {
@@ -3386,7 +3245,12 @@ public final class LoomRuntime {
 
     @discardableResult
     func applyRecordFields(slot: Int, patches: [(field: String, value: Value)]) -> Bool {
-        guard slot >= 0, slot < slots.count, !patches.isEmpty else { return false }
+        guard document.state.indices.contains(slot), !patches.isEmpty else { return false }
+        if pageSession != nil {
+            guard case var .record(record) = slotValue(slot) else { return false }
+            for patch in patches { record[patch.field] = patch.value }
+            return set(slot: slot, .record(record))
+        }
         var slotVal = Value.null
         swap(&slotVal, &slots[slot])
         guard case var .record(rec) = slotVal else {
@@ -3427,7 +3291,8 @@ public final class LoomRuntime {
 
     @discardableResult
     public func set(slot: Int, _ value: Value) -> Bool {
-        guard !isPreparingLazyRowResource, slot >= 0, slot < slots.count else { return false }
+        guard !isPreparingLazyRowResource, document.state.indices.contains(slot) else { return false }
+        if let pageSession { return pageSession.send([.int(0), .int(slot), value]).contains(slot) }
         var size: Int?
         if trust < .app {
             guard !running || lastActionError == nil else { return false }
@@ -3558,7 +3423,19 @@ public final class LoomRuntime {
 
     @discardableResult
     public func applyListOps(slot: Int, field: String? = nil, _ ops: [LoomListOp]) -> Bool {
-        guard !isPreparingLazyRowResource, slot >= 0, slot < slots.count, !ops.isEmpty else { return false }
+        guard !isPreparingLazyRowResource, document.state.indices.contains(slot), !ops.isEmpty else { return false }
+        if let pageSession {
+            let changes = ops.map { op -> Value in
+                switch op {
+                case let .insert(at, value): return .list([.int(0), .int(at), value])
+                case let .update(key, value, at): return .list([.int(1), key, value, at.map(Value.int) ?? .null])
+                case let .patch(key, fields, at): return .list([.int(2), key, .record(fields), at.map(Value.int) ?? .null])
+                case let .remove(key, at): return .list([.int(3), key, at.map(Value.int) ?? .null])
+                case let .move(key, to, from): return .list([.int(4), key, .int(to), from.map(Value.int) ?? .null])
+                }
+            }
+            return pageSession.send([.int(7), .int(slot), field.map(Value.string) ?? .null, .null, .list(changes)]).contains(slot)
+        }
         let target = ListTarget(slot: slot, field: field)
         let needsFullReconcile = changedSlots.contains(slot) && pendingListOps[target] == nil
             && (field.flatMap { changedFields[slot]?.contains($0) } ?? true)
@@ -3619,9 +3496,7 @@ public final class LoomRuntime {
             contentOnly = !moves && !inserts && !removes
             if moves || (inserts && removes) { originalList = list }
         }
-        func itemKey(_ item: Value, _ index: Int) -> Value {
-            extractor.key(of: item, index: index, eval: { x, locals in self.eval(x, locals) })
-        }
+        func itemKey(_ item: Value, _ index: Int) -> Value { extractor.key(of: item, index: index, eval: { x, locals in self.eval(x, locals) }) }
         func findIndex(key: Value, hint: Int?) -> Int? {
             if let h = hint, h >= 0, h < list.count, itemKey(list[h], h) == key { return h }
             if needsFullReconcile {
@@ -3870,9 +3745,7 @@ public final class LoomRuntime {
             guard case let .list(cur) = slots[slot] else { return false }
             list = cur
         }
-        func itemKey(_ item: Value, _ index: Int) -> Value {
-            extractor.key(of: item, index: index, eval: { x, locals in self.eval(x, locals) })
-        }
+        func itemKey(_ item: Value, _ index: Int) -> Value { extractor.key(of: item, index: index, eval: { x, locals in self.eval(x, locals) }) }
         var patchIndex: ListPatchIndex?
         var scanned = 0
         var considerIndex = trust == .app && !list.isEmpty
@@ -4187,9 +4060,7 @@ public final class LoomRuntime {
 
     private lazy var handlerNames = Set(document.handlers.map(\.name))
 
-    public func hasHandler(_ name: String) -> Bool {
-        handlerNames.contains(name)
-    }
+    public func hasHandler(_ name: String) -> Bool { handlerNames.contains(name) }
 
     @discardableResult
     public func handle(_ name: String, _ arguments: [Value] = [], directInput: Bool = false) -> Bool {
@@ -4240,14 +4111,16 @@ public final class LoomRuntime {
     }
 
     private func performNow(action: Int32, on element: Element?, arguments: [Value]) {
-        let act = document.actions[Int(action)]
         var locals = element.map { Array($0.scope) } ?? []
         if !dropsArguments(action, on: element) { locals += arguments }
-        if act.isAsync {
-            performAsync(action: action, on: element, initialLocals: locals)
-            return
-        }
-        runTurn(act.ops, locals: locals)
+        dispatchAction(action, on: element, locals: locals)
+    }
+
+    private func dispatchAction(_ action: Int32, on element: Element?, locals: [Value]) {
+        if let pageSession { pageSession.send([.int(9), .int(Int(action)), .list(locals)]); return }
+        let act = document.actions[Int(action)]
+        if act.isAsync { performAsync(action: action, on: element, initialLocals: locals) }
+        else { runTurn(act.ops, locals: locals) }
     }
 
     private func dropsArguments(_ action: Int32, on element: Element?) -> Bool {
@@ -4294,16 +4167,16 @@ public final class LoomRuntime {
     }
 
     @inline(__always)
-    private func eval(_ e: Int32, _ scope: LocalScope) -> Value {
-        scope.withValues { eval(e, $0) }
-    }
+    private func eval(_ e: Int32, _ scope: LocalScope) -> Value { scope.withValues { eval(e, $0) } }
 
     @inline(__always)
-    private func eval(_ e: Int32, _ locals: [Value]) -> Value {
-        eval(e, ValueBuffer(locals))
-    }
+    private func eval(_ e: Int32, _ locals: [Value]) -> Value { eval(e, ValueBuffer(locals)) }
 
     private func eval(_ e: Int32, _ locals: ValueBuffer) -> Value {
+        if let pageSession { return pageSession.evaluate(e, Array(locals)) }
+        #if DEBUG
+        if rustSyncing, LoomSwiftTrial.enabled { _ = LoomSwiftTrial.write("wake", document.pageID, #function, "vm.expression") }
+        #endif
         if let profiler { return profiledEval(e, locals, profiler) }
         stats.evaluations += 1
         if trust < .app {
@@ -4322,12 +4195,7 @@ public final class LoomRuntime {
             let i = Int(e)
             guard exprs.indices.contains(i) else { return .null }
             let before = work
-            if let value = runKernel(i, locals, allowance: VM.stepLimit) {
-                if running {
-                    guard actionCanProceed() else { return .null }
-                }
-                return value
-            }
+            if let value = runKernel(i, locals, allowance: VM.stepLimit) { return running && !actionCanProceed() ? .null : value }
             noteInterpreted(i)
             var spent = 0
             var stack = VMValues()
@@ -4368,19 +4236,11 @@ public final class LoomRuntime {
             fast = VM.binary(op, x, y)
         case .none: fast = nil
         }
-        if let v = fast {
-            work += steps
-            return v
-        }
-        if let value = search.eval(i, slots: slots, locals: locals, program: exprs, work: &work) {
-            return value
-        }
+        if let v = fast { work += steps; return v }
+        if let value = search.eval(i, slots: slots, locals: locals, program: exprs, work: &work) { return value }
         let isCostly = costlyCalls.contains(i)
         let key = isCostly ? costlyKey(costlyCalls.calls[i], locals) : nil
-        if let key, let known = prepared?.result(of: key) {
-            work += known.steps
-            return .string(known.text)
-        }
+        if let key, let known = prepared?.result(of: key) { work += known.steps; return .string(known.text) }
         let before = work
         if let value = runKernel(i, locals, allowance: LoomRuntimeLimits.appExpressionSteps) {
             if isCostly || work - before >= LoomCostlyCall.leastSteps { noteCost(i, locals, value, key, work - before) }
@@ -4434,10 +4294,7 @@ public final class LoomRuntime {
         DispatchQueue.main.async { self?.handle(name, values) }
     }
 
-    private func listCount(_ slot: Int) -> Int? {
-        if case let .list(l) = slots[slot] { return l.count }
-        return nil
-    }
+    private func listCount(_ slot: Int) -> Int? { if let pageSession { return pageSession.listCount(slot) }; return swiftSlots[slot].asList?.count }
 
     private func listItem(_ slot: Int, _ index: Value) -> (Int, Value)? {
         guard case let .list(l) = slots[slot], let i = index.asInt, i >= 0, i < l.count else { return nil }
@@ -4567,19 +4424,15 @@ public final class LoomRuntime {
         }
         if case let .state(index) = target { set(slot: Int(index), handle) }
         target.storeLocally(handle, in: &locals)
-        if kind == .throttle, !handle.isNull {
-            run(ops, locals: &locals)
-        }
+        if kind == .throttle, !handle.isNull { run(ops, locals: &locals) }
     }
 
     @inline(__always)
     private func apply(_ op: ActionOp, _ locals: inout [Value]) {
         switch op {
         case let .set(s, e): assign(s, e, locals)
-        case let .append(s, e):
-            appendItem(slot: Int(s), eval: { eval(e, locals) })
-        case let .remove(s, e):
-            removeItem(slot: Int(s), at: eval(e, locals))
+        case let .append(s, e): appendItem(slot: Int(s), eval: { eval(e, locals) })
+        case let .remove(s, e): removeItem(slot: Int(s), at: eval(e, locals))
         case let .toggle(s): set(slot: Int(s), .bool(!slots[Int(s)].isTruthy))
         case let .emit(name, args):
             let values = args.map { eval($0, locals) }
@@ -4635,8 +4488,7 @@ public final class LoomRuntime {
             }
         case let .timer(kind, key, delay, target, inner):
             schedule(kind, key: key, delay: delay, target: target, ops: inner, locals: &locals)
-        case let .cancelTimer(expr):
-            actionTimers?.cancel(eval(expr, locals))
+        case let .cancelTimer(expr): actionTimers?.cancel(eval(expr, locals))
         case let .setIndex(s, i, e):
             let newValue = eval(e, locals)
             let index = eval(i, locals)
@@ -4652,20 +4504,21 @@ public final class LoomRuntime {
                 set(slot: Int(s), .record(r))
             default: break
             }
-        case let .setLocal(i, e):
-            setLocal(&locals, i, eval(e, locals))
+        case let .setLocal(i, e): setLocal(&locals, i, eval(e, locals))
         case let .host(f, args):
             guard Int(f) < hostActions.count, let body = hostActions[Int(f)] else { break }
             let values = args.map { eval($0, locals) }
             guard actionCanProceed() else { break }
             actionEffects &+= 1
             body(values, LoomCall(origin: delegate, trust: trust, cancelAwaits: callCancelAwaits, send: callSend))
-        case .animate, .ifElse, .bind, .awaitHost, .awaitGroup, .jump:
-            break
+        case .animate, .ifElse, .bind, .awaitHost, .awaitGroup, .jump: break
         }
     }
 
     private func run(_ ops: [ActionOp], locals: inout [Value]) {
+        #if DEBUG
+        if rustSyncing, LoomSwiftTrial.enabled { _ = LoomSwiftTrial.write("wake", document.pageID, #function, "vm.action") }
+        #endif
         guard locals.count <= LoomRuntimeLimits.actionLocals else { return }
         let scope = locals.count
         defer { if locals.count > scope { locals.removeLast(locals.count - scope) } }
@@ -4678,13 +4531,11 @@ public final class LoomRuntime {
                 pendingAnimation = max(requested, Double(d) / 1000)
                 run(inner, locals: &locals)
                 if actionEffects == effects { pendingAnimation = requested }
-            case let .ifElse(c, t, o):
-                run(eval(c, locals).isTruthy ? t : o, locals: &locals)
+            case let .ifElse(c, t, o): run(eval(c, locals).isTruthy ? t : o, locals: &locals)
             case let .bind(e):
                 guard locals.count < LoomRuntimeLimits.actionLocals else { return }
                 locals.append(eval(e, locals))
-            case let .jump(target):
-                runAsyncTrampoline(startAction: target, locals: &locals, exclusiveKey: nil)
+            case let .jump(target): runAsyncTrampoline(startAction: target, locals: &locals, exclusiveKey: nil)
             default: apply(op, &locals)
             }
         }
@@ -4710,6 +4561,9 @@ public final class LoomRuntime {
     }
 
     private func performAsync(action: Int32, on element: Element?, initialLocals: [Value]) {
+        #if DEBUG
+        if rustSyncing, LoomSwiftTrial.enabled { _ = LoomSwiftTrial.write("wake", document.pageID, #function, "vm.async") }
+        #endif
         guard Int(action) < document.actions.count else { return }
         guard initialLocals.count <= LoomRuntimeLimits.actionLocals, asyncState?.closed != true, replacement == nil else { return }
         let act = document.actions[Int(action)]
@@ -4763,8 +4617,7 @@ public final class LoomRuntime {
                     return
                 }
                 current = next
-            case .suspended:
-                return
+            case .suspended: return
             case .finished, .aborted:
                 if let key = exclusiveKey { asyncState?.activeExclusive.remove(key) }
                 return
@@ -4794,8 +4647,7 @@ public final class LoomRuntime {
             case let .bind(e):
                 guard locals.count < LoomRuntimeLimits.actionLocals else { return .aborted }
                 locals.append(eval(e, locals))
-            case let .jump(target):
-                return .jump(target)
+            case let .jump(target): return .jump(target)
             case let .awaitHost(function, args, timeout, resultLocal, resume, catchLocal, onError):
                 return dispatchAwait(
                     branches: [LoomAwaitBranch(function: function, args: args)],
@@ -4953,9 +4805,7 @@ public final class LoomRuntime {
                 }
             }
         }
-        if processed > 0 {
-            delegate?.loomRuntimeNeedsFlush(self)
-        }
+        if processed > 0 { delegate?.loomRuntimeNeedsFlush(self) }
         state.queueLock.lock()
         let more = !state.completed.isEmpty && !state.closed
         if more && !state.drainScheduled {
@@ -4993,17 +4843,13 @@ public final class LoomRuntime {
 
     public func writeChartRange(_ element: Element, _ range: ClosedRange<Double>) {
         let value: Value = .list([.double(range.lowerBound), .double(range.upperBound)])
-        if let slot = element.storedStyle.chartRangeBinding {
-            set(slot: Int(slot), value)
-        }
+        if let slot = element.storedStyle.chartRangeBinding { set(slot: Int(slot), value) }
         if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [value]) }
     }
 
     public func writeChartVisible(_ element: Element, _ ids: [String]) {
         let value: Value = .list(ids.map { .string($0) })
-        if let slot = element.storedStyle.chartVisibleBinding {
-            set(slot: Int(slot), value)
-        }
+        if let slot = element.storedStyle.chartVisibleBinding { set(slot: Int(slot), value) }
         if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [value]) }
     }
 
@@ -5028,6 +4874,7 @@ public final class LoomRuntime {
 
     @inline(never)
     private func noteValueChange(_ e: Element, dynamicIndex: Int, old: Value, new: Value) {
+        guard pageSession == nil else { return }
         let plan = propPlan(Int(e.node)).dynamic
         var rank = 0
         for d in plan.prefix(dynamicIndex) where d.key == .changeOf { rank += 1 }
@@ -5064,7 +4911,7 @@ public final class LoomRuntime {
     package var hasPendingTreeChanges: Bool { pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty || !retiringLazyRows.isEmpty || !pendingHydrateLazy.isEmpty }
     package var hasDeferredRust: Bool { !deferredRustSlots.isEmpty || !deferredLazyLists.isEmpty }
 
-    package func setRustSync(_ on: Bool) { rustSyncing = on; rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true) }
+    package func setRustSync(_ on: Bool) { rustSyncing = on && pageSession == nil; rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true) }
 
     package func takeRustEvents() -> [Value] {
         guard !rustDirtySlots.isEmpty else { return [] }
@@ -5323,9 +5170,7 @@ public final class LoomRuntime {
     }
 
     @inline(__always)
-    static func readsBaselines(_ p: Element) -> Bool {
-        (p.kind == .hstack || p.kind == .hlist || p.kind == .button) && p.baselineAligned
-    }
+    static func readsBaselines(_ p: Element) -> Bool { (p.kind == .hstack || p.kind == .hlist || p.kind == .button) && p.baselineAligned }
 
     private func acceptBoundary(_ c: Element, above: Element, full: UInt32) -> Bool {
         let cached = boundaryEpoch == full
@@ -5430,9 +5275,7 @@ public final class LoomRuntime {
     private func registerScrollTarget(_ element: Element) {
         var parent = element.parent
         while let ancestor = parent {
-            if ancestor.kind == .conditional || ancestor.kind == .forEach {
-                scrollTargetBranches.insert(ancestor.node)
-            }
+            if ancestor.kind == .conditional || ancestor.kind == .forEach { scrollTargetBranches.insert(ancestor.node) }
             parent = ancestor.parent
         }
     }
@@ -5516,9 +5359,7 @@ public final class LoomRuntime {
         }
     }
 
-    private func hasHeightHint(_ e: Element) -> Bool {
-        rowHeightHint != nil || nodes[Int(e.node)].prop(.rowHeight) != nil
-    }
+    private func hasHeightHint(_ e: Element) -> Bool { rowHeightHint != nil || nodes[Int(e.node)].prop(.rowHeight) != nil }
 
     private func storedRowHeight(_ value: Value) -> CGFloat {
         guard let height = value.asFiniteDouble, height >= 0, height <= Double(Int32.max) else { return 0 }
@@ -5598,21 +5439,13 @@ public final class LoomRuntime {
     public func rowKeys(_ fe: Element) -> [Value] {
         guard fe.isLazy else { return [] }
         let node = nodes[Int(fe.node)]
-        return forEachItems(fe, node: node).enumerated().map { index, item in
-            rowKey(node, locals: rowLocals(fe, node: node, item: item, index: index), item: item)
-        }
+        return rowKeys(fe, node: node, items: forEachItems(fe, node: node))
     }
 
     public struct RowKeyIndices {
-        private let items: [Value]
-        private let order: [Int]?
+        fileprivate let items: [Value]
+        fileprivate let order: [Int]?
         public let indices: [Value: Int]
-
-        fileprivate init(items: [Value], order: [Int]?, indices: [Value: Int]) {
-            self.items = items
-            self.order = order
-            self.indices = indices
-        }
 
         fileprivate func covers(_ items: [Value], order: [Int]?) -> Bool { self.order == order && self.items == items }
     }
@@ -5764,13 +5597,9 @@ public final class LoomRuntime {
         return order
     }
 
-    private func itemsInDisplayOrder(_ e: Element, _ items: [Value]) -> [Value] {
-        return displayOrder(e, count: items.count)?.map { items[$0] } ?? items
-    }
+    private func itemsInDisplayOrder(_ e: Element, _ items: [Value]) -> [Value] { return displayOrder(e, count: items.count)?.map { items[$0] } ?? items }
 
-    private func forEachItems(_ e: Element, node: Node) -> [Value] {
-        itemsInDisplayOrder(e, rawItems(e, node: node))
-    }
+    private func forEachItems(_ e: Element, node: Node) -> [Value] { itemsInDisplayOrder(e, rawItems(e, node: node)) }
 
     func holdDisplayOrder(for drag: RowDrag) {
         let e = drag.loop, node = nodes[Int(e.node)]
@@ -5845,11 +5674,7 @@ public final class LoomRuntime {
         var locals = Array(e.locals.prefix(base))
         while locals.count < base { locals.append(.null) }
         locals += [.int(from), .int(to)]
-        if document.actions[Int(a)].isAsync {
-            performAsync(action: a, on: e, initialLocals: locals)
-        } else {
-            runTurn(document.actions[Int(a)].ops, locals: locals)
-        }
+        dispatchAction(a, on: e, locals: locals)
     }
 
     private func rowLocals(_ e: Element, node: Node, item: Value, index: Int) -> [Value] {
@@ -5901,30 +5726,23 @@ public final class LoomRuntime {
         }
     }
 
-    private func rowScope(_ e: Element, node: Node, item: Value, index: Int) -> LocalScope {
+    private func rowScope(_ e: Element, node: Node, item: Value, index: Int, reusing existing: LocalScope? = nil) -> LocalScope {
         let base = Int(node.locals)
-        let scope = LocalScope.make(capacity: base + 2)
+        let scope = existing ?? LocalScope.make(capacity: base + 2)
         scope.copyPrefix(from: e.scope, count: base)
         scope.set(base, item)
         scope.set(base + 1, .int(index))
         return scope
     }
 
-    private func makeRow(_ e: Element, node: Node, item: Value, index: Int, resources: LazyRowResources? = nil) -> Element {
+    private func makeRow(_ e: Element, node: Node, item: Value, index: Int) -> Element {
         let scope = rowScope(e, node: node, item: item, index: index)
         let row = Element(node: e.node, kind: .group, scope: scope)
         row.parent = e
         row.key = rowKey(node, scope: scope, item: item)
         stats.elements += 1
         liveElements += 1
-        if let resources, let binding = resources.bindings[ObjectIdentifier(e)], trust == .app, lazyAllowed {
-            precondition(Thread.isMainThread)
-            let lifetime = LoomLazyRowLifetime(key: row.key)
-            resources.live[ObjectIdentifier(row)] = LazyRowResources.Lease(lifetime: lifetime, retire: binding.retire)
-            resources.preparing = true
-            binding.prepare(lifetime, item)
-            resources.preparing = false
-        }
+        prepareLazyRowResources(row, list: e, item: item)
         row.children = buildElements(node.children) { instantiate($0, scope: scope, parent: row) }
         recomputeSubtree(row)
         return row
@@ -5939,9 +5757,7 @@ public final class LoomRuntime {
 
     public private(set) var geometryTargets: [LoomGeometryTarget] = []
 
-    public func pruneGeometryTargets() {
-        geometryTargets.removeAll { $0.element == nil }
-    }
+    public func pruneGeometryTargets() { geometryTargets.removeAll { $0.element == nil } }
 
     private func updateLoadMore(_ e: Element, _ value: Value) {
         let wasInactive = e.storedStyle.loadMore == .null
@@ -6134,7 +5950,7 @@ public final class LoomRuntime {
             let v: Value
             if d.binding {
                 guard changed.contains(Int(d.source)) else { continue }
-                v = slots[Int(d.source)]
+                v = slotValue(Int(d.source))
                 if d.key == .chartRange { e.updateStyle { $0.chartRangeBinding = d.source } }
                 else if d.key == .chartVisible { e.updateStyle { $0.chartVisibleBinding = d.source } }
                 else { e.storedStyle.binding = d.source }
@@ -6166,11 +5982,7 @@ public final class LoomRuntime {
     private func evaluateProps(_ e: Element, node: Node, changed: SlotSet?, localsChanged: Bool = false) {
         #if DEBUG || LOOM_DIAGNOSTICS
         let before = stats.evaluations
-        defer {
-            if let trace = diagnostics?.onEvaluation, stats.evaluations > before {
-                trace(LoomDiagnostics.label(e), stats.evaluations - before)
-            }
-        }
+        defer { if stats.evaluations > before { diagnostics?.onEvaluation?(LoomDiagnostics.label(e), stats.evaluations - before) } }
         #endif
         let initial = changed == nil
         let changed = changed ?? SlotSet()
@@ -6275,7 +6087,7 @@ public final class LoomRuntime {
             case let .binding(s):
                 slot += 1
                 guard initial || changed.contains(Int(s)) else { continue }
-                v = slots[Int(s)]
+                v = slotValue(Int(s))
                 if p.key == .chartRange { e.updateStyle { $0.chartRangeBinding = s } }
                 else if p.key == .chartVisible { e.updateStyle { $0.chartVisibleBinding = s } }
                 else { e.storedStyle.binding = s }
@@ -6306,11 +6118,7 @@ public final class LoomRuntime {
     private func evaluateBind(_ e: Element, node: Node, outer: LocalScope?, changed: SlotSet?, localsChanged: Bool) -> Bool {
         #if DEBUG || LOOM_DIAGNOSTICS
         let before = stats.evaluations
-        defer {
-            if let trace = diagnostics?.onEvaluation, stats.evaluations > before {
-                trace(LoomDiagnostics.label(e), stats.evaluations - before)
-            }
-        }
+        defer { if stats.evaluations > before { diagnostics?.onEvaluation?(LoomDiagnostics.label(e), stats.evaluations - before) } }
         #endif
         let initial = changed == nil
         let base = Int(node.locals)
@@ -6399,8 +6207,8 @@ public final class LoomRuntime {
         selectorCount += 1
         selectors[slot, default: [:]][key, default: [:]][ObjectIdentifier(e)] = SelectorView(element: e, position: selectorCount)
         if membership { selectorMembershipSlots.insert(slot) }
-        if selectorSeen[slot] == nil { selectorSeen[slot] = selectorKey(slots[slot]) }
-        if changedSlots.contains(slot), membership || selectorKey(slots[slot]) == key {
+        if selectorSeen[slot] == nil { selectorSeen[slot] = selectorKey(slotValue(slot)) }
+        if changedSlots.contains(slot), membership || selectorKey(slotValue(slot)) == key {
             selectorsMatchedBeforeFlush[slot, default: []].append(key)
         }
     }
@@ -6464,7 +6272,7 @@ public final class LoomRuntime {
             guard let index = selectors[slot] else { continue }
             let matchedBefore = selectorsMatchedBeforeFlush.isEmpty ? [] : selectorsMatchedBeforeFlush.removeValue(forKey: slot) ?? []
             let old = selectorSeen[slot] ?? .null
-            let new = selectorKey(slots[slot])
+            let new = selectorKey(slotValue(slot))
             selectorSeen[slot] = new
             var hit: [Element] = []
             if selectorMembershipSlots.contains(slot) {
@@ -6608,9 +6416,7 @@ public final class LoomRuntime {
         e.subtreeUsesLocals = u
     }
 
-    private func remove(_ e: Element) {
-        _ = removeCounting(e)
-    }
+    private func remove(_ e: Element) { _ = removeCounting(e) }
 
     private func removeCounting(_ e: Element, scrolledAway: Bool = false) -> Int {
         let count = unregisterSubtree(e)
@@ -7918,9 +7724,7 @@ public final class LoomRuntime {
     private func revealPlans(_ list: Node, for id: String, locals: [Value], resolveBindings: Bool) -> [RevealPlan] {
         let item = Int(list.locals)
         var expressions: [Int32] = [], ids: [Int32?] = []
-        func note(_ prop: PropValue?) {
-            if case let .expr(x)? = prop { expressions.append(x) }
-        }
+        func note(_ prop: PropValue?) { if case let .expr(x)? = prop { expressions.append(x) } }
         func origin(_ prop: PropValue, _ lets: [Int32?]) -> Int32? {
             guard case let .expr(x) = prop else { return nil }
             if case let .operand(.local(local)) = exprs[Int(x)].fast, lets.indices.contains(local), let bound = lets[local] { return bound }
@@ -8046,7 +7850,7 @@ public final class LoomRuntime {
                 continue
             }
             guard !items.isEmpty else { continue }
-            let resolveBindings = lazyRowResources?.bindings[ObjectIdentifier(fe)] == nil
+            let resolveBindings = !hasLazyRowResources(for: fe)
             var locals = rowLocals(fe, node: node, item: .null, index: 0)
             let plans = revealPlans(node, for: id, locals: locals, resolveBindings: resolveBindings)
             guard !plans.isEmpty else { continue }
@@ -8110,9 +7914,7 @@ public final class LoomRuntime {
         }
 
         mutating func reverse(in range: Range<Int>) {
-            func mirrored(_ indices: [Int]) -> [Int] {
-                indices.reversed().map { range.lowerBound + (range.upperBound - 1 - $0) }
-            }
+            func mirrored(_ indices: [Int]) -> [Int] { indices.reversed().map { range.lowerBound + (range.upperBound - 1 - $0) } }
             sticky = mirrored(sticky)
             sections = mirrored(sections)
             fixed = mirrored(fixed)

@@ -198,14 +198,7 @@ final class StickyHeaderTests: XCTestCase {
     }
 
     func testTheHeaderOfTheNextListPushesThePinnedHeader() throws {
-        let source = """
-        ScrollView {
-            VStack(spacing: 0) {
-                List(spacing: 0) { for i in range(20) key i { Rect().frame(height: 40).fillWidth().sticky(i == 0).id("a\\(i)") } }
-                List(spacing: 0) { for i in range(20) key i { Rect().frame(height: 40).fillWidth().sticky(i == 0).id("b\\(i)") } }
-            }
-        }
-        """
+        let source = try Self.fixture("row-pin-next-list")
         let view = try rendered(source, width: 300, height: 400)
         func top(_ id: String) -> CGFloat? { view.element(id: id).map { view.rect(of: $0).minY } }
         scroll(view, to: 400)

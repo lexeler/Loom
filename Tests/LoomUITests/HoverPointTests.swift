@@ -34,16 +34,7 @@ final class HoverPointTests: LoomUITestCase {
     private func slot(_ view: LoomView, _ name: String) -> Value { view.runtime.value(of: name) ?? .null }
 
     func testHoverReadsThePointerOnEveryMove() throws {
-        let view = try makeView("""
-        state at = []
-        state moves = 0
-        VStack(spacing: 0) {
-            Rect().frame(width: 300, height: 100)
-            Rect().frame(width: 200, height: 100).background("#ff0000")
-                .onHover { moves += 1; at = [hovering, x, y] }
-                .id("pad")
-        }
-        """)
+        let view = try makeView(Self.fixture("hover-point-move"))
         let pad = try XCTUnwrap(view.element(id: "pad"))
         XCTAssertTrue(pad.style.hoverPoint, Self.behaviors[0])
         let frame = view.absoluteFrame(pad)
@@ -60,14 +51,7 @@ final class HoverPointTests: LoomUITestCase {
     }
 
     func testPlainHoverRunsOnlyOnEnterAndLeave() throws {
-        let view = try makeView("""
-        state count = 0
-        state x = 7
-        VStack(spacing: 0) {
-            Rect().frame(width: 200, height: 100).onHover { count += 1 }.id("plain")
-            ZStack {}.frame(width: 200, height: 100).onHover { if hovering { count = x } }.id("named")
-        }
-        """)
+        let view = try makeView(Self.fixture("hover-point-enter-leave"))
         let plain = try XCTUnwrap(view.element(id: "plain"))
         let named = try XCTUnwrap(view.element(id: "named"))
         XCTAssertFalse(plain.style.hoverPoint, Self.behaviors[2])
@@ -83,14 +67,8 @@ final class HoverPointTests: LoomUITestCase {
     }
 
     func testPlainHoverKeepsItsBytecode() throws {
-        let plain = try LoomCompiler.compile("""
-        state n = 0
-        Text("a").onHover { n = hovering ? 1 : 0 }
-        """)
-        let pointer = try LoomCompiler.compile("""
-        state n = 0
-        Text("a").onHover { n = hovering ? x : 0 }
-        """)
+        let plain = try LoomCompiler.compile(Self.fixture("hover-point-bytecode-1"))
+        let pointer = try LoomCompiler.compile(Self.fixture("hover-point-bytecode-2"))
         XCTAssertFalse(plain.nodes.contains { $0.prop(.hoverPoint) != nil }, Self.behaviors[2])
         XCTAssertTrue(pointer.nodes.contains { $0.prop(.hoverPoint) != nil }, Self.behaviors[0])
     }

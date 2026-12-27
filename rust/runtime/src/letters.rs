@@ -1,6 +1,9 @@
 use loom_strings::{character_length, characters, splits_between, stands_alone};
 use std::sync::OnceLock;
 
+mod lowered;
+pub(crate) use lowered::{contains_lowered, find_lowered, is_lowered_query};
+
 pub(crate) const MAX_BYTES: usize = 1 << 16;
 const MAX_TRIES: usize = 8;
 
@@ -193,7 +196,7 @@ pub(crate) fn trimmed(text: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_BYTES, has_one_spelling, position};
+    use super::{MAX_BYTES, contains_lowered, find_lowered, has_one_spelling, position};
     use crate::binary::Constants;
     use crate::builtin_table::call;
     use crate::builtins::batch::{Request, finish};
@@ -207,6 +210,12 @@ mod tests {
         "и\u{306}", "ё", "Й", "日", "本", "か\u{3099}", "が", "ع", "ا", "آ", "ह\u{93f}", "한", "\u{1112}\u{1161}\u{11ab}",
         "\u{212a}", "\u{37e}", "\u{2028}", "\u{a0}", "\u{ad}", "\u{200d}", "👍", "👍🏽", "👩\u{200d}👧", "🇺🇦", "🇺",
         "☀\u{fe0f}", "ß", "\u{600}", "\u{f860}", "क", "\u{94d}", "\u{1100}", "น้ำ", "ำ",
+    ];
+
+    #[rustfmt::skip]
+    const SEARCHED: [&str; 36] = [
+        "a", "A", "m", "M", "k", "K", "i", "I", "п", "П", "р", "Р", "и", "И", "й", "Й", " ", "[", "@", "1", "日", "ع",
+        "\u{130}", "ё", "Ё", "ß", "ẞ", "Å", "\u{11}", "\u{212a}", "\u{301}", "\u{306}", "🎉", "👩", "\u{200d}", "Ⓜ",
     ];
 
     struct Random(u64);
@@ -299,6 +308,58 @@ mod tests {
                     "{op} {source:?} {part:?} {numbers:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_search_that_lowers_on_its_way_answers_like_one_in_lowered_text() {
+        let mut random = Random(0x9e37_79b9_7f4a_7c15);
+        let mut answers = 0;
+        for round in 0..20_000 {
+            let pieces = [&SEARCHED[..22], &SEARCHED, &SEARCHED[32..], &PIECES][round % 4];
+            let source = random.text([6, 30, 200][round % 3], pieces);
+            let mut arena = Arena::default();
+            let constants = Constants::default();
+            let text = arena.push_text(&source).unwrap();
+            let whole = call(&constants, &mut arena, 3, &[text]).unwrap();
+            let values = Values {
+                constants: &constants,
+                arena: &arena,
+            };
+            let lowered = values.text(whole).unwrap();
+            let part: String = if round % 5 == 0 {
+                random.text(2, &SEARCHED)
+            } else {
+                let letters = lowered.chars().skip(random.below(lowered.len() + 1));
+                letters.take(1 + random.below(4)).collect()
+            };
+            let needle = arena.push_text(&part).unwrap();
+            for (op, found) in [
+                (11, contains_lowered(&source, &part).map(Value::Bool)),
+                (74, find_lowered(&source, &part).map(Value::Int)),
+            ] {
+                if let Some(found) = found {
+                    answers += 1;
+                    let expected = call(&constants, &mut arena, op, &[whole, needle]);
+                    assert_eq!(expected, Ok(found), "{op} {source:?} {part:?}");
+                }
+            }
+        }
+        assert!(answers > 5_000, "{answers}");
+    }
+
+    #[test]
+    fn a_search_that_lowers_on_its_way_leaves_hard_texts_alone() {
+        let near = "a".repeat(20) + "b" + &"a".repeat(20);
+        for (text, part) in [
+            ("a".repeat(MAX_BYTES).as_str(), near.as_str()),
+            (&"a".repeat(MAX_BYTES + 1), "b"),
+            ("\u{212a}", "k"),
+            ("Ⓜ\u{200d}👩", "👩"),
+            ("Aé", "é"),
+            ("a", "A"),
+        ] {
+            assert_eq!(contains_lowered(text, part), None);
         }
     }
 

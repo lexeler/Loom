@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public enum DocumentWindowInput {
@@ -30,22 +31,18 @@ public extension DocumentEventHost {
     static var windowInputHandler: String { "windowInput" }
 
     func reportLiveScroll(_ e: Element, started: Bool) {
-        guard e.kind == .scroll, followsLiveScroll else { return }
-        let offset = e.scrollOffset.y
-        if started {
-            documentLiveScroll = e
-            documentLiveScrollOffset = offset
-        } else {
-            guard documentLiveScroll === e else { return }
-            documentLiveScroll = nil
-        }
+        let offset = loomRustControls ? e.scrollPosition : e.scrollOffset.y
+        let event = loomRustControls ? loom_scroll_event(started ? 1 : 3, e.kind == .scroll, followsLiveScroll, documentLiveScroll === e, offset, documentLiveScrollOffset) : nil
+        guard event.map({ $0 != 0 }) ?? (e.kind == .scroll && followsLiveScroll) else { return }
+        if event.map({ $0 == 1 }) ?? started { documentLiveScroll = e; documentLiveScrollOffset = offset }
+        else { guard event != nil || documentLiveScroll === e else { return }; documentLiveScroll = nil }
         liveScrolled(e, started: started)
         reportDocumentEvent(Self.liveScrollHandler, [.string(started ? "began" : "ended"), .double(Double(offset)), scrollIdentifier(e), .double(documentEventTime)], now: true)
     }
 
     func reportLiveScrollStep(_ e: Element, now: Bool = true) {
-        let offset = e.scrollOffset.y
-        guard offset != documentLiveScrollOffset else { return }
+        let offset = loomRustControls ? e.scrollPosition : e.scrollOffset.y
+        guard loomRustControls ? loom_scroll_event(2, e.kind == .scroll, true, documentLiveScroll === e, offset, documentLiveScrollOffset) == 2 : offset != documentLiveScrollOffset else { return }
         documentLiveScrollOffset = offset
         reportDocumentEvent(Self.liveScrollHandler, [.string("changed"), .double(Double(offset)), scrollIdentifier(e), .double(documentEventTime)], now: now)
     }

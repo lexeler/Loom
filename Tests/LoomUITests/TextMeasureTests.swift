@@ -39,6 +39,9 @@ final class TextMeasureTests: XCTestCase {
             let shaped = try XCTUnwrap(TextSystem.shapeAttributedText(attributed, maxWidth: 300, alignment: .leading, lineLimit: limit))
             XCTAssertEqual(shaped.lines.count, limit, text)
             XCTAssertEqual(LoomTypesetter.lineWidth(try XCTUnwrap(shaped.lines.last)), width(last), accuracy: 0.5, text)
+            let paragraph = TextSystem.shapeAttributedParagraph(attributed, width: 300, lineLimit: limit)
+            XCTAssertTrue(paragraph.truncated, text)
+            XCTAssertEqual(LoomTypesetter.lineWidth(try XCTUnwrap(paragraph.lines.last).line), width(last), accuracy: 0.5, text)
 
             for modifier in ["font(size: 13)", "font(.body)"] {
                 let view = try loomView("""

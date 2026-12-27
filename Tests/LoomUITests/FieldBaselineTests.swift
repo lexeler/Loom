@@ -25,14 +25,7 @@ final class FieldBaselineTests: XCTestCase {
     }
 
     func testFieldFollowsAFontChangeWithItsPlaceholderAndHeight() throws {
-        let source = """
-        state size = 11
-        state text = ""
-        HStack(spacing: 8, alignment: .firstBaseline) {
-            Text("Name ›").font(size: size).id("prefix")
-            TextField("Message", text: $text).font(size: size).frame(height: size + 8).fillWidth().id("field")
-        }.frame(width: 420, height: 40)
-        """
+        let source = try Self.fixture("field-font-change")
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 420, height: 40))
         addTeardownBlock { window.close() }
         let view = try loomView(source, width: 420, height: 40)

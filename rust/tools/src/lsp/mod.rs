@@ -1,8 +1,14 @@
 mod completion;
 mod diagnostics;
+mod entries;
 pub mod frames;
+mod index;
+pub mod launch;
 pub mod names;
 pub mod navigation;
+mod physics;
 pub mod server;
 pub mod stream;
+mod symbols;
 pub mod text;
+mod units;

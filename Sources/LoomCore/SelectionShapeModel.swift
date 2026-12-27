@@ -1,24 +1,43 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
 public enum LoomSelectionShapeModel {
     public enum Segment: Equatable {
-        case move(CGPoint)
-        case line(CGPoint)
+        case move(CGPoint), line(CGPoint)
         case arc(corner: CGPoint, next: CGPoint, radius: CGFloat)
         case close
     }
 
+    private static func marks(_ kind: UInt8, _ rects: [LoomControlRect], _ a: CGFloat = 0, _ b: CGFloat = 0) -> ArraySlice<LoomSelectionMark> {
+        let capacity = kind == 1 ? 4 * rects.count : rects.count + 2
+        var output = Array(repeating: LoomSelectionMark(), count: capacity)
+        let count = loom_selection_marks(kind, rects, rects.count, a, b, &output, capacity)
+        return output.prefix(count)
+    }
+
     public static func radius(lineHeight: CGFloat) -> CGFloat {
+        if loomRustControls { return loom_selection_radius(lineHeight) }
         guard lineHeight.isFinite, lineHeight > 0 else { return 0 }
         return min(lineHeight * 0.25, lineHeight / 2)
     }
 
     public static func band(baseline: CGFloat, lineHeight: CGFloat, metrics: LoomLineMetrics) -> (y: CGFloat, height: CGFloat) {
-        (baseline - lineHeight + lineHeight * 0.12, lineHeight + ceil(metrics.descent - metrics.leading))
+        if loomRustControls {
+            let r = loom_selection_band(baseline, lineHeight, metrics.descent, metrics.leading)
+            return (r.y, r.height)
+        }
+        return (baseline - lineHeight + lineHeight * 0.12, lineHeight + ceil(metrics.descent - metrics.leading))
     }
 
     public static func groups(_ rects: [CGRect], minWidth: CGFloat = 2) -> [[CGRect]] {
+        if loomRustControls {
+            return marks(0, rects.map(LoomControlRect.init), minWidth).reduce(into: [[CGRect]]()) { groups, mark in
+                if mark.kind == 1 { groups.append([]) }
+                let r = mark.rect
+                groups[groups.count - 1].append(CGRect(x: r.x, y: r.y, width: r.width, height: r.height))
+            }
+        }
         let sorted = rects.compactMap { r -> CGRect? in
             var s = r.standardized
             guard !s.isNull, s.minX.isFinite, s.minY.isFinite, s.maxX.isFinite, s.maxY.isFinite, s.height > 0 else { return nil }
@@ -34,27 +53,23 @@ public enum LoomSelectionShapeModel {
                 a.size.height = m - a.minY
                 r.size.height = r.maxY - m
                 r.origin.y = m
-                let index = groups.count - 1
-                let line = groups[index].count - 1
+                let index = groups.count - 1, line = groups[index].count - 1
                 groups[index][line] = a
                 groups[index].append(r)
-            } else {
-                groups.append([r])
-            }
+            } else { groups.append([r]) }
         }
         return groups
     }
 
     public static func outline(_ group: [CGRect]) -> [CGPoint] {
+        if loomRustControls { return marks(1, group.map(LoomControlRect.init)).map { CGPoint(x: $0.rect.x, y: $0.rect.y) } }
         var raw: [CGPoint] = []
         raw.reserveCapacity(group.count * 4)
         for r in group {
-            raw.append(CGPoint(x: r.maxX, y: r.minY))
-            raw.append(CGPoint(x: r.maxX, y: r.maxY))
+            raw += [CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY)]
         }
         for r in group.reversed() {
-            raw.append(CGPoint(x: r.minX, y: r.maxY))
-            raw.append(CGPoint(x: r.minX, y: r.minY))
+            raw += [CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.minX, y: r.minY)]
         }
         var points: [CGPoint] = []
         for p in raw where points.last.map({ abs($0.x - p.x) > 0.001 || abs($0.y - p.y) > 0.001 }) ?? true {
@@ -70,18 +85,25 @@ public enum LoomSelectionShapeModel {
             while i < points.count, points.count > 3 {
                 let a = points[(i + points.count - 1) % points.count], b = points[i], c = points[(i + 1) % points.count]
                 let cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
-                if abs(cross) <= 0.0001 {
-                    points.remove(at: i)
-                    changed = true
-                } else {
-                    i += 1
-                }
+                if abs(cross) <= 0.0001 { points.remove(at: i); changed = true }
+                else { i += 1 }
             }
         }
         return points
     }
 
     public static func segments(_ points: [CGPoint], outerRadius: CGFloat, innerRadius: CGFloat) -> [Segment] {
+        if loomRustControls {
+            return marks(2, points.map { .init(x: $0.x, y: $0.y, width: 0, height: 0) }, outerRadius, innerRadius).map { mark in
+                let r = mark.rect, point = CGPoint(x: r.x, y: r.y)
+                switch mark.kind {
+                case 0: return .move(point)
+                case 1: return .line(point)
+                case 2: return .arc(corner: point, next: CGPoint(x: r.width, y: r.height), radius: mark.radius)
+                default: return .close
+                }
+            }
+        }
         let n = points.count
         guard n >= 3 else { return [] }
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(b.x - a.x, b.y - a.y) }
@@ -94,11 +116,7 @@ public enum LoomSelectionShapeModel {
             let turn = (p.x - prev.x) * (next.y - p.y) - (p.y - prev.y) * (next.x - p.x)
             let radius = turn > 0 ? outerRadius : innerRadius
             let r = min(radius, distance(prev, p) / 2, distance(p, next) / 2)
-            if r > 0.01 {
-                out.append(.arc(corner: p, next: next, radius: r))
-            } else {
-                out.append(.line(p))
-            }
+            out.append(r > 0.01 ? .arc(corner: p, next: next, radius: r) : .line(p))
         }
         out.append(.close)
         return out

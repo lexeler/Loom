@@ -12,54 +12,6 @@ private final class FramedMedia: LoomHostFramedControl {
 
 @MainActor
 final class HostedMediaDeclaredMoveTests: LoomUITestCase {
-    private static let chips = """
-    state video = 180.0
-    state widths = ["heart": 64, "fire": 64]
-    component Chip(c, w) {
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                Rect().fill("#2a5db0").frame(width: w, height: 28)
-                HStack(spacing: 0, alignment: .center) {
-                    ZStack(alignment: .center) {
-                        Media("emoji:\\(c)").frame(width: 20, height: 20).id("emoji_\\(c)")
-                    }.frame(width: 20, height: 20)
-                    Text("75").font(size: 13).counter().lineLimit(1).margin(leading: 6).id("count_\\(c)")
-                }.pixelCenter().padding(leading: 9, trailing: 11).frame(width: w, height: 28)
-            }.frame(width: w, height: 28).cornerRadius(14).clip()
-        }.frame(width: w, height: 28)
-            .pressScale(0.96).pressOpacity(1).onTap { }
-            .transition("springGrow@0.2/0.2|shrink@0.1/0.2").animation(0.2).id("chip_\\(c)")
-    }
-    ScrollView {
-        List(spacing: 0) {
-            for k in [1] key k {
-                ZStack(alignment: .topLeading) {
-                    Rect().fill("#202020").frame(height: video).fillWidth()
-                    Wrap(spacing: 6) {
-                        for c in ["heart", "fire"] key c { Chip(c: c, w: widths[c]) }
-                    }.frame(width: 240).margin(leading: 52, top: video + 8)
-                }.fillWidth().frame(height: video + 48)
-            }
-        }
-    }.fillWidth().fillHeight()
-    """
-
-    private static let rows = """
-    state tall = false
-    ScrollView {
-        List(spacing: 0) {
-            for r in [1, 2, 3] key r {
-                HStack(spacing: 8, alignment: .center) {
-                    Text("Row \\(r)").font(size: 13)
-                    Media("emoji:\\(r)").frame(width: 20, height: 20).id("emoji_\\(r)")
-                    Media("badge:\\(r)").frame(width: 16, height: 16).id("badge_\\(r)")
-                }.padding(h: 12, v: 8).frame(height: r == 1 && tall ? 140 : 44).fillWidth().background("#f0f0f0")
-                    .animation(spring: 0.4, bounce: 0.25).id("row_\\(r)")
-            }
-        }
-    }.fillWidth().fillHeight()
-    """
-
     private func host(_ source: String, media: @escaping () -> LoomNativeControl) throws -> (LoomView, LoomTestAnimationClock) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 360, height: 520), media: { _, _ in media() }, rendersInitially: false)
@@ -105,7 +57,7 @@ final class HostedMediaDeclaredMoveTests: LoomUITestCase {
     }
 
     func testReactionChipEmojiStaysOnItsPillWhileTheChipMovesOnItsOwnAnimation() throws {
-        let (view, clock) = try host(Self.chips, media: { EmptyControl(layerBacked: true, followsOpacity: true, followsMotion: true) })
+        let (view, clock) = try host(Self.fixture("hosted-media-chips"), media: { EmptyControl(layerBacked: true, followsOpacity: true, followsMotion: true) })
         let heart = try layer("chip_heart", view), fire = try layer("chip_fire", view)
         let heartEmoji = try native("emoji_heart", view), fireEmoji = try native("emoji_fire", view)
         let pairs = [(heart, heartEmoji), (fire, fireEmoji), (try layer("count_heart", view), heartEmoji), (try layer("count_fire", view), fireEmoji)]
@@ -127,7 +79,7 @@ final class HostedMediaDeclaredMoveTests: LoomUITestCase {
     }
 
     func testCustomEmojiInARowFollowsTheRowSpringWithoutOptingIn() throws {
-        let (view, clock) = try host(Self.rows, media: { EmptyControl(layerBacked: true) })
+        let (view, clock) = try host(Self.fixture("hosted-media-rows"), media: { EmptyControl(layerBacked: true) })
         let row = try layer("row_2", view)
         let emoji = try native("emoji_2", view)
         let badge = try native("badge_2", view)
@@ -227,7 +179,7 @@ final class HostedMediaDeclaredMoveTests: LoomUITestCase {
         XCTAssertFalse(plain.renderer.followHub.active)
         XCTAssertEqual(plain.renderer.followHub.walks, 0)
 
-        let (framed, framedClock) = try host(Self.rows, media: { FramedMedia() })
+        let (framed, framedClock) = try host(Self.fixture("hosted-media-rows"), media: { FramedMedia() })
         let emoji = try native("emoji_2", framed)
         framed.runtime.set("tall", .bool(true))
         framed.updateNow()

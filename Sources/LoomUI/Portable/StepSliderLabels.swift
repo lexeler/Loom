@@ -17,9 +17,12 @@ struct LoomStepSliderLabels: Equatable {
     func frames(in geometry: LoomStepSliderGeometry, titles sizes: [CGSize], pictures: [CGSize?]) -> (titles: [CGRect], pictures: [CGRect]) {
         guard titles == .steps else { return (sizes.map { geometry.captionRect(size: $0) }, []) }
         var frames: (titles: [CGRect], pictures: [CGRect]) = ([], [])
+        let last = sizes.count - 1
+        let end = geometry.titleRects(last, title: sizes[last], image: images[last].isEmpty ? nil : pictures.last.flatMap { $0 } ?? .zero)
         for (index, size) in sizes.enumerated() {
             let picture: CGSize? = images[index].isEmpty ? nil : pictures[frames.pictures.count] ?? .zero
-            let placed = geometry.titleRects(index, title: size, image: picture)
+            let room = index == last - 1 && index > 0 ? LoomStepSliderGeometry.titleRoom(after: frames.titles[index - 1], before: end) : nil
+            let placed = geometry.titleRects(index, title: size, image: picture, room: room)
             frames.titles.append(placed.title)
             if let image = placed.image { frames.pictures.append(image) }
         }

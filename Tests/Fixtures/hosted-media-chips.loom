@@ -1,0 +1,29 @@
+state video = 180.0
+state widths = ["heart": 64, "fire": 64]
+component Chip(c, w) {
+    ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#2a5db0").frame(width: w, height: 28)
+            HStack(spacing: 0, alignment: .center) {
+                ZStack(alignment: .center) {
+                    Media("emoji:\(c)").frame(width: 20, height: 20).id("emoji_\(c)")
+                }.frame(width: 20, height: 20)
+                Text("75").font(size: 13).counter().lineLimit(1).margin(leading: 6).id("count_\(c)")
+            }.pixelCenter().padding(leading: 9, trailing: 11).frame(width: w, height: 28)
+        }.frame(width: w, height: 28).cornerRadius(14).clip()
+    }.frame(width: w, height: 28)
+        .pressScale(0.96).pressOpacity(1).onTap { }
+        .transition("springGrow@0.2/0.2|shrink@0.1/0.2").animation(0.2).id("chip_\(c)")
+}
+ScrollView {
+    List(spacing: 0) {
+        for k in [1] key k {
+            ZStack(alignment: .topLeading) {
+                Rect().fill("#202020").frame(height: video).fillWidth()
+                Wrap(spacing: 6) {
+                    for c in ["heart", "fire"] key c { Chip(c: c, w: widths[c]) }
+                }.frame(width: 240).margin(leading: 52, top: video + 8)
+            }.fillWidth().frame(height: video + 48)
+        }
+    }
+}.fillWidth().fillHeight()

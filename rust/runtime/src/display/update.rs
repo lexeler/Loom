@@ -5,7 +5,7 @@ use super::paint::Paint;
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
 use crate::layout::style::flag;
-use crate::layout::tree::{Kind, NIL};
+use crate::layout::tree::{Kind, NIL, Tree};
 use crate::model::Frame;
 use crate::session::Session;
 use loom_motion::Curve;
@@ -93,6 +93,14 @@ impl Updates {
         }
     }
 
+    pub fn move_on(&mut self, by: f64, mut moves: impl FnMut(u32) -> bool) {
+        for (&e, slide) in &mut self.slides {
+            if moves(e) {
+                slide.track.move_on(by);
+            }
+        }
+    }
+
     pub fn is_quiet(&self) -> bool {
         self.now.is_none() && self.left.is_empty() && self.shifts.is_empty() && self.slides.is_empty()
     }
@@ -176,10 +184,6 @@ impl PageLayout {
     }
 
     pub(crate) fn is_hollow(&self, e: u32, kind: Kind, paint: &Paint, effects: &Effects) -> bool {
-        let is_quiet = effects.motions.is_none() || {
-            let bare = Effects { motions: None, ..effects.clone() };
-            bare == Effects::default()
-        };
         let is_frame = matches!(
             kind,
             Kind::VStack
@@ -196,8 +200,7 @@ impl PageLayout {
                 | Kind::Circle
         );
         is_frame
-            && is_quiet
-            && (effects.motions.is_some() || *effects == Effects::default())
+            && effects.only_motions()
             && paint.opacity == 1.0
             && !(paint.border > 0.0)
             && !paint.clips
@@ -224,7 +227,10 @@ impl PageLayout {
         let tree = &self.layout.tree;
         let mut at = e;
         while at != NIL {
-            if self.was_hidden(at) {
+            if self.was_hidden(at)
+                || at != e && !self.matching.matches_views
+                    && self.entrances.pose(at).is_some_and(|pose| pose.opacity <= super::scene::UNSEEN)
+            {
                 return false;
             }
             at = tree.n(at).parent;
@@ -256,6 +262,7 @@ impl PageLayout {
     }
 
     pub(crate) fn begin_update(&mut self, session: &Session<'_>) {
+        self.entrances.timer_pending = session.has_timers();
         let updates = &mut self.movers.updates;
         let duration = f64::from(session.animation_ms()) / 1000.0;
         let is_asked = duration > 0.0 && updates.announced != session.revision();
@@ -324,6 +331,31 @@ impl PageLayout {
             shift.slid = sum(shift.slid, slid);
         }
         self.layout.left_offsets = offsets;
+    }
+
+    pub(crate) fn follow_clock(&mut self, e: u32, time_offset: f64) {
+        let by = time_offset - self.effects.get(&e).map_or(0.0, |effects| effects.time_offset);
+        if by == 0.0 {
+            return;
+        }
+        let tree = &mut self.layout.tree;
+        let is_inside = |tree: &Tree, inner: u32| {
+            let parent = |&at: &u32| Some(tree.n(at).parent).filter(|&at| at != NIL);
+            std::iter::successors(Some(inner), parent).any(|at| at == e)
+        };
+        self.movers.clocks.leap(tree, e, by);
+        let clocks = std::mem::take(&mut self.movers.clocks);
+        let follows = |tree: &Tree, inner| is_inside(tree, inner) && !clocks.between(tree, inner, e);
+        self.text_rolls.move_on(by, |inner| follows(tree, inner));
+        self.text_paths.move_on(by, |inner| follows(tree, inner));
+        self.movers.move_on(by, |inner| {
+            let moves = follows(tree, inner);
+            if is_inside(tree, inner) {
+                tree.forget_reach(inner);
+            }
+            moves
+        });
+        self.movers.clocks = clocks;
     }
 
     pub(crate) fn is_in_list(&self, e: u32) -> bool {

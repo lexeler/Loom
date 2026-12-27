@@ -1,0 +1,85 @@
+use super::{Node, Presenter, Style, open, present};
+use crate::page::{Output, motion_tests, step};
+use std::sync::Mutex;
+
+const TWO: &str = "4c4f4f4d06000f000573686f776e0665617365496e076f70616369747908726f746174696f6e0178086475726174696f6e067265706561740563757276650723666630303030114d312031204c31392031204c3139203139086f726967696e616c092366666666666666660b6175746f72657665727365097374726f6b65456e6401040d06070e0001010200010d00049a9999999999c93f0003020b020003000003d0050b020003000003120b0200030401000005020c060304050607080003110004110005090a0003280b000314480100001100075000050a7e00050b1400050c150003040a0003280b000328480008000204cdccccccccccf43f02060204000000000000e03f030200000000020001020000070000";
+
+static CHANGES: Mutex<Vec<(u32, u32, usize)>> = Mutex::new(Vec::new());
+
+extern "C" fn count(_: usize, event: u32, _: u64, _: u64, _: u32, style: &Style, _: *const u8, length: usize, _: *const u64, _: usize) -> bool {
+    CHANGES.lock().unwrap().push((event, style.kind, length));
+    true
+}
+
+extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+    true
+}
+
+fn later(page: u64, seconds: f64) {
+    let time = [b"LPI0".as_slice(), &seconds.to_le_bytes()].concat();
+    assert_eq!(step(page, Some(&time), Output::Advance).state, crate::DONE);
+}
+
+fn moves_on(page: u64) -> bool {
+    crate::with_page_snapshot(page, |s| s.moves_on).unwrap()
+}
+
+fn playing(handle: u64) -> Vec<(u32, Vec<[f64; 7]>)> {
+    let state = crate::find::<Mutex<Presenter>>(handle).unwrap();
+    let state = state.lock().unwrap();
+    let rows = |node: &Node| node.looped.as_ref().map_or_else(Vec::new, |looped| looped.0.rows(looped.1));
+    let mut all: Vec<_> = state.previous.nodes.iter().map(|(_, node)| (node.style.kind, rows(node))).filter(|(_, rows)| !rows.is_empty()).collect();
+    all.sort_by_key(|(kind, _)| *kind);
+    all
+}
+
+#[test]
+fn endless_keyframes_are_sent_once_and_the_page_rests() {
+    let page = motion_tests::hosted(motion_tests::page(TWO));
+    let id = open();
+    let start = crate::with_page_snapshot(page, |s| s.seconds).unwrap();
+    later(page, start + 0.5);
+    assert_eq!(present(id.id, page, 2., 0, count), Some(1));
+    let shown = playing(id.id);
+    assert_eq!(shown.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(), [5, 6, 20]);
+    let heads = |rows: &[[f64; 7]]| rows.iter().filter(|row| row[0] == 7.).map(|row| (row[1], row[2], row[4], row[5], row[6])).collect::<Vec<_>>();
+    assert_eq!(heads(&shown[0].1), [(0., 2., 2., 0., f64::INFINITY)]);
+    assert_eq!(heads(&shown[1].1), [(4., 2., 2., 0., f64::INFINITY), (5., 2., 2., 0., f64::INFINITY)]);
+    assert_eq!(heads(&shown[2].1), [(8., 2., 1.3, 1., f64::INFINITY)]);
+    assert_eq!(shown[1].1[2][2], std::f64::consts::TAU);
+    assert!(!moves_on(page));
+    let sent = CHANGES.lock().unwrap().iter().filter(|change| change.0 == 2 && matches!(change.1, 5 | 6 | 20) && change.2 >= 3 * 56).count();
+    assert_eq!(sent, 3);
+    CHANGES.lock().unwrap().clear();
+    later(page, start + 7.3);
+    assert_eq!(present(id.id, page, 2., 0, count), Some(0));
+    assert!(CHANGES.lock().unwrap().is_empty());
+    assert_eq!(step(page, Some(&motion_tests::packet(Some(false), None)), Output::Advance).state, crate::DONE);
+    assert_eq!(present(id.id, page, 2., 0, count), Some(1));
+    assert_eq!(playing(id.id).iter().map(|(kind, _)| *kind).collect::<Vec<_>>(), [20]);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_blur_whose_opacity_and_turn_never_end_keeps_its_movement() {
+    let page = motion_tests::hosted(motion_tests::test_page(
+        r#"Rect().backdrop(blur: 12).frame(width: 40, height: 20).keyframes(opacity: [0.3, 1, 0.3], rotation: [0, 360, 0], duration: 2, repeat: true)"#,
+    ));
+    let id = open();
+    let start = crate::with_page_snapshot(page, |s| s.seconds).unwrap();
+    let kinds = || {
+        let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+        let state = state.lock().unwrap();
+        let mut kinds: Vec<_> = state.previous.nodes.iter().map(|(_, node)| node.style.kind).filter(|kind| matches!(kind, 5 | 6 | 23)).collect();
+        kinds.sort_unstable();
+        kinds
+    };
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    assert_eq!(kinds(), [23]);
+    later(page, start + 0.5);
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    assert_eq!(kinds(), [5, 6, 23]);
+    assert_eq!(playing(id.id).iter().map(|(kind, _)| *kind).collect::<Vec<_>>(), [5, 6]);
+    assert!(!moves_on(page));
+    assert!(crate::free(id.id) && crate::free(page));
+}

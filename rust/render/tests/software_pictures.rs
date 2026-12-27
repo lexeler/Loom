@@ -1,0 +1,325 @@
+#![forbid(unsafe_code)]
+use loom_render::{
+    Frame,
+    list::{BoxShape, Command, DisplayList, Error, Picture, Surface},
+    runtime::{Display, RuntimeFrame},
+    software::{Bitmap, PaintError, PictureSource, paint, paint_with_pictures},
+};
+
+fn picture() -> Picture {
+    let frame = Frame {
+        width: 4.,
+        height: 2.,
+        ..Frame::default()
+    };
+    Picture {
+        handle: 7,
+        time: 0.,
+        shape: BoxShape {
+            frame,
+            ..BoxShape::default()
+        },
+        image: frame,
+        tint: None,
+        opacity: 1.,
+        grows: 1.,
+    }
+}
+
+#[test]
+fn a_bitmap_has_to_come_from_a_source() {
+    let list = DisplayList {
+        commands: &[Command::Picture(0)],
+        pictures: &[picture()],
+        ..DisplayList::default()
+    };
+    let surface = Surface {
+        width: 4.,
+        height: 2.,
+        scale: 1.,
+        effects: true,
+    };
+    assert_eq!(
+        paint(surface, list, &Display::default()).err(),
+        Some(PaintError::Unsupported("picture"))
+    );
+}
+
+const TILE: [u8; 32] = [
+    0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0, 0, 128, 128, 128, 128, 128, 0, 128,
+    128, 0, 128, 128, 255, 255, 255, 255,
+];
+struct Tile;
+
+impl PictureSource for Tile {
+    fn pixels(
+        &self,
+        handle: u32,
+        draw: &mut dyn FnMut(Bitmap<'_>) -> Result<(), PaintError>,
+    ) -> Result<(), PaintError> {
+        if handle == 10 {
+            return Ok(());
+        }
+        if handle == 11 {
+            let bitmap = Bitmap::new(&TILE, 4, 2, 16).unwrap();
+            draw(bitmap)?;
+            return draw(bitmap);
+        }
+        if handle == 9 {
+            return draw(Bitmap::new(&TILE.repeat(1024), 1024, 8, 4096).unwrap());
+        }
+        if handle != 7 {
+            return Err(PaintError::Unsupported("missing picture"));
+        }
+        draw(Bitmap::new(&TILE, 4, 2, 16).unwrap())
+    }
+}
+
+#[test]
+fn the_decoded_bitmap_keeps_its_channels_and_refuses_a_missing_handle() {
+    let surface = Surface {
+        width: 4.,
+        height: 2.,
+        scale: 1.,
+        effects: true,
+    };
+    let frame = RuntimeFrame {
+        display: &Display::default(),
+        resources: &(),
+    };
+    let show = |p| {
+        paint_with_pictures(
+            surface,
+            DisplayList {
+                commands: &[Command::Picture(0)],
+                pictures: &[p],
+                ..DisplayList::default()
+            },
+            frame,
+            None,
+            &Tile,
+        )
+    };
+    assert_eq!(show(picture()).unwrap().bgra(), TILE);
+    assert_eq!(
+        show(Picture {
+            handle: 8,
+            ..picture()
+        })
+        .err(),
+        Some(PaintError::Unsupported("missing picture"))
+    );
+    assert_eq!(
+        show(Picture {
+            time: f64::NAN,
+            ..picture()
+        })
+        .err(),
+        Some(PaintError::Invalid(Error::Geometry))
+    );
+    for (handle, reason) in [
+        (10, "missing picture"),
+        (11, "multiple picture frames"),
+        (9, "picture reduction"),
+    ] {
+        assert_eq!(
+            show(Picture {
+                handle,
+                opacity: 0.,
+                ..picture()
+            })
+            .err(),
+            Some(PaintError::Unsupported(reason))
+        );
+    }
+    let empty = Picture {
+        image: Frame::default(),
+        ..picture()
+    };
+    assert!(show(empty).unwrap().bgra().iter().all(|&b| b == 0));
+    for width in [-1., f64::INFINITY, f64::NAN] {
+        let invalid = Picture {
+            image: Frame {
+                width,
+                ..picture().image
+            },
+            ..picture()
+        };
+        assert_eq!(
+            show(invalid).err(),
+            Some(PaintError::Invalid(Error::Geometry))
+        );
+    }
+}
+
+fn sample(
+    source: &str,
+    scale: f32,
+    width: f32,
+    height: f32,
+) -> Result<loom_render::picture_layer::PictureLayer, PaintError> {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::{
+        TableRange,
+        bindings::{PageScene, Prepared},
+        geometry::Affine,
+        list::Revision,
+        page_images::{ImageAsset, PageImages},
+        runtime::{AccessHost, Grid, Page, PageSurface, Size},
+        scene_drawing::SceneDrawing,
+        text::{TextAnswer, TextHost, TextItem},
+    };
+    use loom_runtime::model::Trust;
+
+    struct Host;
+    impl AccessHost for Host {}
+    impl TextHost for Host {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            panic!("unexpected text")
+        }
+        fn image(&mut self, name: &str) -> Size {
+            if name == "wide" {
+                return Size {
+                    width: 1024.,
+                    height: 8.,
+                };
+            }
+            Size {
+                width: 4.,
+                height: 2.,
+            }
+        }
+    }
+
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &Libraries::standard(),
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let bytes = loom_compiler::compile(source, &options)
+        .unwrap()
+        .document
+        .encoded()
+        .unwrap();
+    let surface = Surface {
+        width,
+        height,
+        scale,
+        effects: true,
+    };
+    let bounds = Frame {
+        width: width.into(),
+        height: height.into(),
+        ..Frame::default()
+    };
+    let screen = PageSurface {
+        viewport: Size {
+            width: width.into(),
+            height: height.into(),
+        },
+        grid: Grid {
+            backing: scale.into(),
+            ..Grid::default()
+        },
+        ..Default::default()
+    };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], screen, &mut Host).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let mut images = PageImages::default();
+    images.prepare(&snapshot, Affine::IDENTITY, |request| {
+        Ok(Some(ImageAsset {
+            handle: if request.name == "wide" { 9 } else { 7 },
+            size: Host.image(&request.name),
+            tint: request.tint_rgba,
+            time: 0.,
+            grows: 1.,
+            viewport: None,
+        }))
+    })?;
+    let scene = PageScene::new(
+        &snapshot,
+        Prepared {
+            image_rows: Some((&images, Revision::from(&snapshot))),
+            ..Prepared::default()
+        },
+    );
+    let runtime = scene.frame();
+    if let Some(scene) = snapshot.display.drawing() {
+        let drawing = SceneDrawing::new(scene, bounds, runtime.resources, snapshot.display)?;
+        paint_with_pictures(surface, drawing.list(), drawing.frame(runtime), None, &Tile)
+    } else {
+        let list = DisplayList {
+            commands: &[Command::Layers(TableRange {
+                start: 0,
+                count: runtime.display.layers.len() as u32,
+            })],
+            ..DisplayList::default()
+        };
+        paint_with_pictures(surface, list, runtime, None, &Tile)
+    }
+}
+
+fn desktop_difference(actual: &[u8], reference: &mut &[u8]) -> String {
+    let (page, rest) = reference.split_at(actual.len());
+    *reference = rest;
+    let mut changed = 0;
+    let mut max = [0; 4];
+    for (&[b, g, r, a], expected) in actual
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(page.as_chunks::<4>().0)
+    {
+        let rgba = [r, g, b, a];
+        changed += usize::from(rgba != *expected);
+        for i in 0..4 {
+            max[i] = max[i].max(rgba[i].abs_diff(expected[i]));
+        }
+    }
+    let [r, g, b, a] = max;
+    format!("{changed}/{r},{g},{b},{a}")
+}
+
+#[test]
+fn picture_pages_match_the_desktop_at_both_scales() {
+    let mut reference = include_bytes!("../proof/software/pictures.rgba").as_slice();
+    for row in include_str!("../proof/software/pictures.txt").lines() {
+        let [name, w, h, one, two, source]: [&str; 6] =
+            row.splitn(6, '|').collect::<Vec<_>>().try_into().unwrap();
+        for (scale, expected) in [(1., one), (2., two)] {
+            let result = sample(source, scale, w.parse().unwrap(), h.parse().unwrap());
+            match result {
+                Ok(layer) => assert_eq!(
+                    desktop_difference(layer.bgra(), &mut reference),
+                    expected,
+                    "{name} {scale}x"
+                ),
+                Err(PaintError::Unsupported(reason)) => {
+                    assert_eq!(reason, expected, "{name} {scale}x")
+                }
+                Err(e) => panic!("{name} {scale}x: {e:?}"),
+            }
+        }
+    }
+    assert!(reference.is_empty());
+}
+
+#[test]
+fn a_picture_inside_a_transformed_group_is_refused() {
+    let group =
+        r#"ZStack { Image("probe").frame(width: 4, height: 2) }.frame(width: 8, height: 6)"#;
+    for modifier in [".rotation(90)", ".scale(0.5)"] {
+        let page = format!("{group}{modifier}");
+        for scale in [1., 2.] {
+            assert_eq!(
+                sample(&page, scale, 8., 6.).err(),
+                Some(PaintError::Unsupported("transformed picture")),
+                "{modifier} at {scale}x"
+            );
+        }
+    }
+}

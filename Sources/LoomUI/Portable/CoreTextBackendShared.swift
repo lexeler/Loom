@@ -228,7 +228,7 @@ public final class LoomCoreTextBackend {
 
     static func shapeQuotes(_ key: LayoutKey, label: Label, theme: LoomTheme) -> (shaped: Shaped, boxes: [TextQuote], hasParagraphEmojis: Bool) {
         let request = key.request, font = key.nativeFont ?? LoomTextMetrics.font(request.font, theme: theme), height = LoomTextBaseline.lineHeight(font)
-        let result = TextSystem.quotedLines(label.breaker, text: label, width: request.maxWidth, limit: request.lineLimit > 0 ? request.lineLimit : .max,
+        let result = TextSystem.quotedLines(label.breaker, width: request.maxWidth, limit: request.lineLimit > 0 ? request.lineLimit : .max,
                                             quotes: request.text.rich.quotes, lineHeight: height, spacing: LoomTextBaseline.spacing(lineHeight: height),
                                             truncation: Int(request.truncation.rawValue), attrs: Style(font: font), font: request.font, theme: theme)
         return (Shaped(lines: result.lines, origins: result.origins, size: CGSize(width: result.width, height: result.height),
@@ -308,7 +308,6 @@ public final class LoomCoreTextBackend {
         var source: LoomSpanStorage { snapshot.source }
         var storage: NSAttributedString { snapshot.bridged }
         private var hostString: String { string }
-        var paragraphSource: NSString { string as NSString }
         var paragraphText: LoomClusterText { LoomTypesetter.clusters(source) }
         init(storage: NSAttributedString) { snapshot = LoomSpanSnapshot(storage: storage) }
         init(input: LoomSpanStorage) { snapshot = LoomSpanSnapshot(input) }
@@ -323,7 +322,6 @@ public final class LoomCoreTextBackend {
         let storage: NSAttributedString
         var source: NSAttributedString { storage }
         private var hostString: NSAttributedString { storage }
-        var paragraphSource: NSAttributedString { storage }
         var paragraphText: Self { self }
         init(storage: NSAttributedString) { self.storage = storage }
         init(source: NSAttributedString) { self.storage = source }

@@ -1,0 +1,12 @@
+state items = range(0, 2)
+state open = false
+state log = []
+ScrollView {
+    LazyVStack {
+        for it in items key it {
+            VStack {
+                if open { Text("details").onAppear { log = log + ["in"] }.onDisappear { log = log + ["out"] } }
+            }.frame(height: 60)
+        }
+    }
+}.frame(width: 300, height: 300)

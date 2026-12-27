@@ -541,7 +541,7 @@ extension VM {
         if nativeFields { return [.double(x), .double(y), .double(z), .double(l), .double(m), .double(s)] }
         let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
         let b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
-        return [.double(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s), .double(hypot(a, b)), .double(atan2(b, a))]
+        return [.double(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s), .double((a * a + b * b).squareRoot()), .double(atan2(b, a))]
     }
 
     private static func oklabLinear(_ lightness: Double, _ chroma: Double, _ hue: Double) -> [Double] {

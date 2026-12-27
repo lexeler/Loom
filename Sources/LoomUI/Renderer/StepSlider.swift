@@ -134,7 +134,9 @@ extension Painter {
             guard s.stepsTitled, track.per > 0 else { return }
             let face = palette.face(FontSpec(size: 12))
             var next = 0
-            for (step, option) in LoomStepOption.read(s.steps).enumerated() where !option.title.isEmpty || !option.image.isEmpty {
+            var previous = CGRect.null
+            let options = LoomStepOption.read(s.steps)
+            for (step, option) in options.enumerated() where !option.title.isEmpty || !option.image.isEmpty {
                 guard step >= next || step == track.count - 1 else { continue }
                 next = step + track.titleStride
                 let block = type.line(option.title, face, Ink(0, 0, 0))
@@ -143,7 +145,14 @@ extension Painter {
                     continue
                 }
                 let picture: CGSize? = option.image.isEmpty ? nil : images.size(option.image) ?? .zero
-                let frames = track.titleRects(step, title: block.size, image: picture)
+                var room: (min: CGFloat, max: CGFloat)?
+                if step == track.count - 2, step > 0, !previous.isNull, let last = options.last, options.count == track.count, !last.title.isEmpty || !last.image.isEmpty {
+                    let end = track.titleRects(step + 1, title: type.line(last.title, face, Ink(0, 0, 0)).size, image: last.image.isEmpty ? nil : images.size(last.image) ?? .zero)
+                    room = LoomStepSliderGeometry.titleRoom(after: previous, before: end)
+                }
+                let frames = track.titleRects(step, title: block.size, image: picture, room: room)
+                previous = frames.title
+                guard frames.title.width > 0 || (frames.image?.width ?? 0) > 0 else { continue }
                 if let frame = frames.image, !frame.isEmpty { image(e, self.face(e, option.image), c, place(frame), Radii()) }
                 write(block, frames.title, colors.secondary, on: c)
             }

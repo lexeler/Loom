@@ -1,10 +1,15 @@
+use super::command::document;
 use super::{
     index_sources,
     reference::VIEWS,
     search::{Index, Section},
     sections,
 };
-use crate::{Value, protocol::Fields};
+use crate::{
+    Value,
+    protocol::{Fields, encode},
+};
+use loom_compiler::libraries::Library;
 use std::{cell::OnceCell, collections::HashSet};
 
 pub const SYMBOL_PAGES: &[&str] = &[
@@ -54,6 +59,7 @@ const SECONDARY: &[&str] = &[
 pub struct Catalog {
     pub entries: Vec<Value>,
     pub libraries: Vec<Value>,
+    pub manifests: Vec<Value>,
     host: Vec<Section>,
     index: OnceCell<Index>,
     reference: OnceCell<String>,
@@ -80,9 +86,15 @@ pub fn with<T>(f: impl FnOnce(&Catalog) -> T) -> T {
 
 impl Catalog {
     fn new() -> Self {
+        let manifests = items(include_str!("../../resources/libraries.jsonl"));
+        let documents = manifests.iter().map(|manifest| {
+            let library = Library::from_json(&encode(manifest)).expect("invalid bundled library");
+            document(&library, manifest)
+        });
         Self {
             entries: items(include_str!("../../resources/entries.jsonl")),
-            libraries: items(include_str!("../../resources/libraries.jsonl")),
+            libraries: documents.collect(),
+            manifests,
             host: Vec::new(),
             index: OnceCell::new(),
             reference: OnceCell::new(),
@@ -100,6 +112,7 @@ impl Catalog {
         Self {
             entries: self.entries.clone(),
             libraries: libs,
+            manifests: self.manifests.clone(),
             host,
             index: OnceCell::new(),
             reference: OnceCell::new(),

@@ -115,11 +115,7 @@ final class ThemeRefreshTests: LoomUITestCase {
     private func snapshot(_ view: LoomView) -> Data {
         view.updateNow()
         CATransaction.flush()
-        let size = view.bounds.size
-        let ctx = CGContext(data: nil, width: Int(size.width) * 2, height: Int(size.height) * 2, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
-        ctx.scaleBy(x: 2, y: 2)
-        view.layer!.render(in: ctx)
-        return Data(bytes: ctx.data!, count: ctx.bytesPerRow * ctx.height)
+        return try! picture(of: view.layer!, view.bounds)
     }
 
     func testSwitchedScreenLooksLikeAFreshOpenInTheNewTheme() throws {

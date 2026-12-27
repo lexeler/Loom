@@ -1,0 +1,139 @@
+4c4f4f4d09001d00047365656e0573686f776e066c6f636b656405776169747305696e6e6572012b012d06696e6e657221056f757465720574657874730674657874732108706963747572657309706963747572657321056368696c64066368696c642106706172656e74076c656176696e67046e657874056e65787421076c6f636b656421046275737904706167650570616765210a746f704c656164696e67047465787405696d61676503746f70074d657373616765000004010600020203010401001812010000050502000806000506070700050706000201090101060002020901010600020306000b0106000e0100000508020009010106000201090101060002020600020306000b01060012010000050902000806000506070700050706000201090101060002020901010600020306000b01060012010000050a02000806000506070700050706000201090101060002020901010600020306000b0106000e010000050b020009010106000201090101060002020600020306000b01060012010000050c02000806000506070700050706000201090101060002020901010600020306000b0106000e010000050d020009010106000201090101060002020600020306000b01060012010000050e02000806000506070700050706000201090101060002020901010600020306000b0106000e010000050f020009010106000201090101060002020600020306000b01060012010000051002000806000506070700050706000201090101060002020901010600020306000b01060012010000051102000806000506070700050706000201090101060002020901010600020306000b01060001020001000101010112010000051202000806000506070700050706000201090101060002020901010600020306000b0106000e0100000513020009010106000201090101060002020600020306000b01060001000212010000050302000806000506070700050706000201090101060002020901010600020306000b0106000e0100000514020009010106000201090101060002020600020306000b01060001010212010000051502000806000506070700050706000201090101060002020901010600020306000b01060001010312010000051602000806000506070700050706000201090101060002020901010600020306000b0106000e0100000517020009010106000201090101060002020600020306000b01060012010000000100000101000002010000030100000401000005010000060100000701000008010000090200000a070b0100010c000100000e0200000f0001100100001101000012010000140100001601000017111100040a0003780b000378b90300b8030100020004020005180a0003c8010b0003c801b9030201001100050a0003640b000364b90303b80304ba00051900020006020005180a0003c8010b0003c801b90305b80306ba000602051a051901021100040a0003a0010b0003b401b90307b8030800020004020005180a0003500b000350b9030901040100030200051b010003000b0003c801030103051100030a0003c8010b0003c801b9030a0013000001070f000126010d01081100040a0003c8010b0003c801b9030bb8030c001100050a0003640b0003c801b9030db8030e3a0113001100040a0003640b0003c801b9030f030515000100030200051b010003000b0003c80104090a0b0c0900032100051c0a000390030b000350001100020a0003a0060b00037800000006010003000a0003a0060b0003d80402000518b90310b8031104060d0e0f100000070000
+case	a file over the page
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+over	300	280	=	true	page+[files][/tmp/a.png]
+over	310	285	=	true
+leave	=	-	page-[files][/tmp/a.png]
+case	a file over a field
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+over	100	220	=	true	page+[files][/tmp/a.png]
+drop	100	220	=	true	page![files][/tmp/a.png]drag	page-[files][/tmp/a.png]
+case	nested views
+open	app	=	-
+carry	/tmp/a.png|/tmp/b c.pdf	0	-	drag	=	-
+over	30	30	=	true	page+[files][/tmp/a.png, /tmp/b c.pdf]	outer+[files][/tmp/a.png, /tmp/b c.pdf]	inner+[files][/tmp/a.png, /tmp/b c.pdf]
+over	80	80	=	true	inner-[files][/tmp/a.png, /tmp/b c.pdf]
+over	30	30	=	true	inner+[files][/tmp/a.png, /tmp/b c.pdf]
+over	300	280	=	true	inner-[files][/tmp/a.png, /tmp/b c.pdf]	outer-[files][/tmp/a.png, /tmp/b c.pdf]
+leave	=	-	page-[files][/tmp/a.png, /tmp/b c.pdf]
+case	from one part straight to another
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+over	30	30	=	true	page+[files][/tmp/a.png]	outer+[files][/tmp/a.png]	inner+[files][/tmp/a.png]
+over	150	150	=	true	inner-[files][/tmp/a.png]	outer-[files][/tmp/a.png]	next+[files][/tmp/a.png]
+over	225	150	=	true	next-[files][/tmp/a.png]	locked+[files][/tmp/a.png]
+over	80	80	=	true	locked-[files][/tmp/a.png]	outer+[files][/tmp/a.png]
+leave	=	-	outer-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+case	a part that takes only some kinds
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+over	125	25	=	true	page+[files][/tmp/a.png]
+drop	125	25	=	true	page![files][/tmp/a.png]drag	page-[files][/tmp/a.png]
+carry		1	-		=	-
+over	125	25	=	true	page+[image][]	pictures+[image][]
+drop	125	25	=	true	pictures![image][]	pictures-[image][]	page-[image][]
+carry		0	+note	drag	=	-
+over	125	25	=	true	page+[text][]note	pictures+[text][]note	texts+[text][]note
+over	180	80	=	true	texts-[text][]note
+drop	125	25	=	true	texts![text][]notedrag	pictures-[text][]note	page-[text][]note
+carry	/tmp/a.png	1	+note	drag	=	-
+over	125	25	=	true	page+[files, image, text][/tmp/a.png]note	pictures+[files, image, text][/tmp/a.png]note	texts+[files, image, text][/tmp/a.png]note
+leave	=	-	texts-[files, image, text][/tmp/a.png]note	pictures-[files, image, text][/tmp/a.png]note	page-[files, image, text][/tmp/a.png]note
+case	let go
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+over	30	30	=	true	page+[files][/tmp/a.png]	outer+[files][/tmp/a.png]	inner+[files][/tmp/a.png]
+drop	30	30	=	true	inner![files][/tmp/a.png]drag	inner-[files][/tmp/a.png]	outer-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+carry	/tmp/a.png	0	-	drag	=	-
+over	80	80	=	true	page+[files][/tmp/a.png]	outer+[files][/tmp/a.png]
+drop	80	80	=	true	page![files][/tmp/a.png]drag	outer-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+case	let go without a move before
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+drop	30	30	=	true	inner![files][/tmp/a.png]drag
+case	carried out again
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+over	30	30	=	true	page+[files][/tmp/a.png]	outer+[files][/tmp/a.png]	inner+[files][/tmp/a.png]
+leave	=	-	inner-[files][/tmp/a.png]	outer-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+leave	=	-
+over	30	30	=	true	page+[files][/tmp/a.png]	outer+[files][/tmp/a.png]	inner+[files][/tmp/a.png]
+leave	=	-	inner-[files][/tmp/a.png]	outer-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+case	carried out over the edge
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+over	30	30	=	true	page+[files][/tmp/a.png]	outer+[files][/tmp/a.png]	inner+[files][/tmp/a.png]
+over	-1	30	=	false	inner-[files][/tmp/a.png]	outer-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+over	400	30	=	false
+leave	=	-
+case	a child over the edge of its parent
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+over	230	30	=	true	page+[files][/tmp/a.png]	parent+[files][/tmp/a.png]	child+[files][/tmp/a.png]
+over	260	70	=	true
+over	290	30	=	true	child-[files][/tmp/a.png]	parent-[files][/tmp/a.png]
+over	260	70	=	true	parent+[files][/tmp/a.png]	child+[files][/tmp/a.png]
+drop	260	70	=	true	child![files][/tmp/a.png]drag	child-[files][/tmp/a.png]	parent-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+case	a view that disappears under the drag
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+over	50	150	=	true	page+[files][/tmp/a.png]	leaving+[files][/tmp/a.png]	next+[files][/tmp/a.png]
+over	60	150	=	true
+drop	60	150	=	true	next![files][/tmp/a.png]drag	next-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+over	50	150	=	true	page+[files][/tmp/a.png]	leaving+[files][/tmp/a.png]	next+[files][/tmp/a.png]
+leave	=	-	next-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+case	a view that is taken away during the drag
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+over	50	150	=	true	page+[files][/tmp/a.png]	leaving+[files][/tmp/a.png]	next+[files][/tmp/a.png]
+set	shown	true	=	-
+over	150	150	=	true
+set	shown	false	=	-
+over	50	150	=	true
+leave	=	-	next-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+case	a view that is disabled during the drag
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+over	225	150	=	true	page+[files][/tmp/a.png]	locked+[files][/tmp/a.png]
+set	locked	true	=	-
+over	226	150	=	true	locked-[files][/tmp/a.png]
+drop	226	150	=	true	page![files][/tmp/a.png]drag	page-[files][/tmp/a.png]
+set	locked	false	=	-
+over	226	150	=	true	page+[files][/tmp/a.png]	locked+[files][/tmp/a.png]
+leave	=	-	locked-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+case	a busy view
+open	app	=	-
+carry	/tmp/a.png	0	-	drag	=	-
+set	waits	true	=	-
+over	275	150	=	false
+drop	275	150	=	true	page![files][/tmp/a.png]drag
+set	waits	false	=	-
+over	275	150	=	true	page+[files][/tmp/a.png]	busy+[files][/tmp/a.png]
+set	waits	true	=	-
+over	276	150	=	false	busy-[files][/tmp/a.png]	page-[files][/tmp/a.png]
+leave	=	-
+case	a drag with nothing
+open	app	=	-
+carry		0	-		=	-
+over	30	30	=	false
+drop	30	30	=	false
+leave	=	-
+case	a drag with an empty text
+open	app	=	-
+carry		0	+		=	-
+over	30	30	=	true	page+[text][]	outer+[text][]	inner+[text][]
+drop	30	30	=	true	inner![text][]	inner-[text][]	outer-[text][]	page-[text][]
+case	a page without the trust of the app
+open	untrusted	=	-
+carry	/tmp/a.png	0	+note	drag	=	-
+over	30	30	=	true	page+[files, text][]	outer+[files, text][]	inner+[files, text][]
+drop	30	30	=	true	inner![files, text][/tmp/a.png]notedrag	inner-[files, text][]	outer-[files, text][]	page-[files, text][]
+over	30	30	=	true	page+[files, text][]	outer+[files, text][]	inner+[files, text][]
+leave	=	-	inner-[files, text][]	outer-[files, text][]	page-[files, text][]
+case	a page with the trust of a user
+open	user	=	-
+carry	/tmp/a.png	0	+note	drag	=	-
+over	30	30	=	true	page+[files, text][]	outer+[files, text][]	inner+[files, text][]
+leave	=	-	inner-[files, text][]	outer-[files, text][]	page-[files, text][]

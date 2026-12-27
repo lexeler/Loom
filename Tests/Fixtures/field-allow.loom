@@ -1,0 +1,7 @@
+state amount = ""
+state pin = ""
+state changes = 0
+VStack {
+    TextField("Amount", text: $amount).allow("[0-9.,]").onChange { changes += 1 }.id("amount")
+    TextField("PIN", text: $pin).secure().allow("[0-9]").id("pin")
+}

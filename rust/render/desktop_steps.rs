@@ -4,24 +4,31 @@ use super::{
 };
 use loom_render::step_fills::{Label, StepFills};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StepFont {
+    System,
+    Rounded,
+    Monospaced,
+}
+
 pub(super) fn lines<'a>(
     blocks: &'a mut Vec<ShapedText>,
     paragraphs: &'a mut Paragraphs,
 ) -> impl FnMut(&str, f32, f32, Option<f64>) -> Result<Label, Error> + 'a {
     let mut line = styled_lines(blocks, paragraphs);
-    move |text, size, weight, width| line(text, size, weight, width, false)
+    move |text, size, weight, width| line(text, size, weight, width, StepFont::System)
 }
 
 fn styled_lines<'a>(
     blocks: &'a mut Vec<ShapedText>,
     paragraphs: &'a mut Paragraphs,
-) -> impl FnMut(&str, f32, f32, Option<f64>, bool) -> Result<Label, Error> + 'a {
-    move |text: &str, size, weight, width: Option<f64>, rounded: bool| -> Result<Label, Error> {
+) -> impl FnMut(&str, f32, f32, Option<f64>, StepFont) -> Result<Label, Error> + 'a {
+    move |text: &str, size, weight, width: Option<f64>, font: StepFont| -> Result<Label, Error> {
         let face = Face {
-            family: if rounded && cfg!(target_os = "macos") {
-                ".AppleSystemUIFontRounded"
-            } else {
-                ".SystemUIFont"
+            family: match font {
+                StepFont::Rounded if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
+                StepFont::Monospaced => super::desktop_text::monospaced(),
+                StepFont::System | StepFont::Rounded => ".SystemUIFont",
             },
             size,
             weight,
@@ -50,6 +57,7 @@ fn styled_lines<'a>(
                 &[span],
                 face,
                 width,
+                desktop_rows::Inset::First(0.),
                 1,
                 desktop_rows::Cut::End,
             )?;
@@ -61,6 +69,7 @@ fn styled_lines<'a>(
         let line = block.measured_line(0, false)?;
         let height = (f64::from(metrics.ascent) + f64::from(metrics.descent)).floor();
         let grid = loom_render::text::LineGrid::new(height, (height * 0.12).floor(), 0.);
+        let rounded = font == StepFont::Rounded;
         let label = Label {
             block: block.handle(),
             width: width.map_or(
@@ -91,18 +100,30 @@ pub(super) fn prepare(
 ) -> Result<(), Error> {
     let mut line = styled_lines(blocks, paragraphs);
     StepFills::prepare(steps, snapshot, |text, size, weight| {
-        line(text, size, weight, None, false)
+        line(text, size, weight, None, StepFont::System)
     })?;
     let Some(scene) = snapshot.display.drawing() else {
         return Ok(());
     };
     let secondary = super::packed(snapshot.layout.theme.token("secondary"), 1.);
     for command in &scene.commands {
+        if let loom_render::drawing::Step::Control {
+            kind: loom_render::Kind::CodeField,
+            frame,
+        } = command.step
+            && let Some(code) = scene.code_field(command.instance)
+        {
+            let drawing = StepFills::code_field(code, snapshot, frame, |text| {
+                line(text, 24., 500., None, StepFont::Monospaced)
+            })?;
+            steps.push((command.instance, drawing));
+            continue;
+        }
         if let loom_render::drawing::Step::Control { frame, .. } = command.step
             && let Some(pie) = command.pie_labels(snapshot.layout, scene)
         {
             let drawing = StepFills::pie(pie, frame, |text, size, limit| {
-                line(text, size, 700., limit, true)
+                line(text, size, 700., limit, StepFont::Rounded)
             })?;
             steps.push((command.instance, drawing));
             continue;
@@ -155,7 +176,7 @@ pub(super) fn prepare(
                     let block = ShapedText::prepare(source, face, &[span], &[row])?;
                     Ok(block.measured_line(0, false)?.width.ceil())
                 },
-                |text, size, weight| line(text, size, weight, Some(f64::INFINITY), false),
+                |text, size, weight| line(text, size, weight, Some(f64::INFINITY), StepFont::System),
             )? {
                 steps.push((command.instance, legend));
             }
@@ -168,13 +189,13 @@ pub(super) fn prepare(
             continue;
         }
         if let Some(message) = source.error_message().map_err(|_| Error::Index)? {
-            let label = line(message, 13., 400., Some((frame.width - 34.).max(1.)), false)?;
+            let label = line(message, 13., 400., Some((frame.width - 34.).max(1.)), StepFont::System)?;
             steps.push((
                 command.instance,
                 StepFills::chart_error(frame, label, secondary),
             ));
         } else if let Some(chart) = StepFills::step_chart(&source, snapshot, frame, |text, size, weight| {
-            line(text, size, weight, Some(frame.width), false)
+            line(text, size, weight, Some(frame.width), StepFont::System)
         })? {
             steps.push((command.instance, chart));
         }

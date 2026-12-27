@@ -1,0 +1,13 @@
+title "table rows"
+meta width = 200
+meta height = 200
+meta structuralAnimation = 1
+meta table = ["suppressRowMotion": true]
+state items = [1, 2, 3]
+ScrollView {
+    List(spacing: 0) {
+        for item in items key item {
+            Rect().fill("#3366cc").frame(height: 20)
+        }
+    }
+}.fillWidth().height(80)

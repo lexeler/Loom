@@ -21,13 +21,6 @@ final class SwipeScrollWheelTests: XCTestCase {
         return (view, try XCTUnwrap(view.firstScroll()))
     }
 
-    private func wheel(dy: Int32 = 0, dx: Int32 = 0, phase: Int64 = 0) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        return NSEvent(cgEvent: cg)!
-    }
-
     func testAVerticalTrackpadScrollWithSidewaysDriftScrollsTheListInsideASwipeArea() throws {
         let (view, list) = try make()
         view.scrollWheel(with: wheel(dy: -10, phase: 1), at: inside)

@@ -59,7 +59,7 @@ extension LoomScenePlugin {
     }
 
     func updateBackdrop() {
-        guard let c = container, let host = c.renderObject as? CALayer else { return }
+        guard let c = container, let host = view?.shownLayer(of: c) else { return }
         guard panelsBehind, (config.background >> 24) & 255 > 0 else {
             hostStorage.backdrop?.removeFromSuperlayer()
             hostStorage.backdrop = nil
@@ -124,6 +124,7 @@ extension LoomScenePlugin {
     }
 
     public func windowChanged(_ view: LoomView) {
+        guard !usesPageScene || !view.presentsPageScenes else { return }
         observeWindow(view.window)
         visibilityChanged()
         for extra in extras { extra.windowChanged(view) }
@@ -168,10 +169,9 @@ extension LoomScenePlugin {
     }
 
     func attachLayer(_ c: Element) {
-        guard let host = c.renderObject as? CALayer else { return }
+        guard let host = view?.shownLayer(of: c) else { return }
         if !triedMetal {
             triedMetal = true
-            renderer = Loom3D.headless ? nil : SceneRenderer()
             stats.metal = renderer != nil
             if renderer != nil { enterLive() }
             if renderer == nil && !Loom3D.headless {
@@ -333,15 +333,10 @@ extension LoomScenePlugin {
 }
 
 final class PanelTexture {
-    var surfaces: [IOSurface] = []
-    var textures: [MTLTexture] = []
+    var surfaces: [IOSurface] = [], textures: [MTLTexture] = []
     var current = -1
-    var pixelWidth = 0
-    var pixelHeight = 0
-    var scale: CGFloat = 0
-    var dirty = true
-    var animateUntil: Double = 0
-    var rasters = 0
+    var pixelWidth = 0, pixelHeight = 0, scale: CGFloat = 0
+    var dirty = true, animateUntil: Double = 0, rasters = 0
 
     var bytes: Int { pixelWidth * pixelHeight * 4 * surfaces.count }
 

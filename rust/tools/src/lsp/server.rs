@@ -1,6 +1,7 @@
 use crate::{
     Value,
     check::Environment,
+    docs::catalog,
     formatter, json,
     lsp::{
         frames::Item,
@@ -103,14 +104,28 @@ fn capabilities() -> Value {
     ])
 }
 
-use super::names::Names;
+use super::{
+    completion::{self, Data},
+    entries::Library,
+    index::Index,
+    names::Names,
+    symbols::Symbols,
+    units::Units,
+};
+use loom_compiler::libraries::Libraries;
 use std::{cell::OnceCell, rc::Rc};
 #[derive(Clone)]
 pub(super) struct Open {
     pub(super) text: Text,
     version: Option<i64>,
     names: OnceCell<Rc<Names>>,
-    pub(super) entries: OnceCell<Vec<Value>>,
+    symbols: OnceCell<Rc<(Units, Symbols)>>,
+    local: Option<Rc<Local>>,
+}
+
+pub(super) struct Local {
+    pub(super) libraries: Libraries,
+    pub(super) manifest: Value,
 }
 impl Open {
     pub(super) fn new(source: String, version: Option<i64>) -> Self {
@@ -118,20 +133,99 @@ impl Open {
             text: Text::new(source),
             version,
             names: OnceCell::new(),
-            entries: OnceCell::new(),
+            symbols: OnceCell::new(),
+            local: None,
         }
     }
     pub(super) fn names(&self) -> &Names {
         self.names
             .get_or_init(|| Rc::new(Names::new(self.text.as_str())))
     }
+    fn symbols(&self) -> &(Units, Symbols) {
+        self.symbols.get_or_init(|| {
+            let units = Units::new(self.text.as_str());
+            let symbols = Symbols::new(self.text.as_str(), &units);
+            Rc::new((units, symbols))
+        })
+    }
+}
+
+pub struct Hints {
+    pub libraries: Vec<String>,
+    pub choices: BTreeMap<String, (Vec<String>, String)>,
+}
+
+impl Default for Hints {
+    fn default() -> Self {
+        Self {
+            libraries: ["format", "text", "time", "motion", "p2d", "g3d", "audio"]
+                .map(String::from)
+                .to_vec(),
+            choices: BTreeMap::new(),
+        }
+    }
+}
+
+impl From<&Value> for Hints {
+    fn from(value: &Value) -> Self {
+        if value.as_record().is_none() {
+            return Self::default();
+        }
+        let words = |v: &Value| {
+            v.as_list()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        let choices = value.field("stringChoices").as_record().map(|record| {
+            record
+                .iter()
+                .map(|(call, v)| {
+                    let detail = v.string("detail").unwrap_or_default().to_owned();
+                    (call.to_string(), (words(v.field("values")), detail))
+                })
+                .collect()
+        });
+        Self {
+            libraries: words(value.field("libraryOrder")),
+            choices: choices.unwrap_or_default(),
+        }
+    }
+}
+
+pub struct Host {
+    pub name: String,
+    pub prelude: Option<String>,
+    pub prelude_docs: String,
+    pub prelude_path: Option<std::path::PathBuf>,
+    pub manifests: Vec<Value>,
+    pub strings: std::collections::HashMap<String, String>,
+    pub hints: Hints,
+}
+
+impl Default for Host {
+    fn default() -> Self {
+        Self {
+            name: "Loom".into(),
+            prelude: None,
+            prelude_docs: String::new(),
+            prelude_path: None,
+            manifests: Vec::new(),
+            strings: Default::default(),
+            hints: Hints::default(),
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct Server {
     pub environment: Environment,
+    host: Host,
+    prelude_error: Option<loom_compiler::CompileError>,
     initialized: bool,
-    completions: Vec<Value>,
+    completions: Vec<super::index::Item>,
+    indexes: Vec<(Option<Rc<Local>>, Rc<Index>)>,
     shutdown: bool,
     pub exit: Option<u8>,
     docs: BTreeMap<String, Rc<Open>>,
@@ -147,6 +241,23 @@ pub struct Server {
 }
 
 impl Server {
+    pub fn new(environment: Environment, host: Host) -> Self {
+        let mut server = Self {
+            environment,
+            ..Self::default()
+        };
+        match host.prelude.as_deref().map(loom_compiler::Prelude::parse) {
+            Some(Ok(prelude)) => server.environment.prelude = Some(prelude),
+            Some(Err(error)) => server.prelude_error = Some(error),
+            None => {}
+        }
+        if let (Some(source), Some(path)) = (&host.prelude, &host.prelude_path) {
+            server.bind_prelude(source.clone(), path)
+        }
+        server.host = host;
+        server
+    }
+
     pub fn has_work(&self) -> bool {
         !self.outgoing.is_empty()
             || !self.dirty.is_empty()
@@ -180,8 +291,11 @@ impl Server {
             return;
         }
         self.suspended.remove(uri);
-        self.docs
-            .insert(uri.into(), Rc::new(Open::new(text.into(), version)));
+        let mut doc = Open::new(text.into(), version);
+        doc.local = super::navigation::file(uri)
+            .and_then(|file| super::diagnostics::local(&file, &self.environment).ok()?)
+            .map(Rc::new);
+        self.docs.insert(uri.into(), Rc::new(doc));
         self.changed(uri);
     }
     fn changed(&mut self, uri: &str) {
@@ -199,6 +313,8 @@ impl Server {
     }
 
     pub fn bind_prelude(&mut self, source: String, path: &std::path::Path) {
+        self.host.prelude = Some(source.clone());
+        self.indexes.clear();
         self.prelude = Some((
             super::navigation::uri(path),
             Rc::new(Open::new(source, None)),
@@ -258,7 +374,7 @@ impl Server {
                 };
                 let editing = Rc::make_mut(&mut doc);
                 editing.names.take();
-                editing.entries.take();
+                editing.symbols.take();
                 for change in changes {
                     let Some(text) = change.string("text") else {
                         self.suspend(uri, LOST);
@@ -339,7 +455,7 @@ impl Server {
                 self.shutdown = true;
                 Value::Null
             }
-            "completionItem/resolve" => super::completion::resolve(params, &self.completions),
+            "completionItem/resolve" => resolve(params, &self.completions),
             "textDocument/completion"
             | "textDocument/signatureHelp"
             | "textDocument/hover"
@@ -363,18 +479,19 @@ impl Server {
                         return Some(error(id, -32602, "Expected a position"));
                     };
                     let offset = doc.text.offset(pos);
-                    let prelude = self.prelude.as_ref().map(|(_, p)| p.as_ref());
                     match method {
-                        "textDocument/completion" => {
-                            super::completion::complete(doc, prelude, offset, &mut self.completions)
-                        }
-                        "textDocument/signatureHelp" => {
-                            super::completion::signature(doc, prelude, offset)
-                                .unwrap_or(Value::Null)
-                        }
-                        "textDocument/hover" => {
-                            super::completion::hover(doc, prelude, offset).unwrap_or(Value::Null)
-                        }
+                        "textDocument/completion" => self.complete(uri, offset),
+                        "textDocument/signatureHelp" => self
+                            .with_data(uri, offset, |data| data.help(offset).map(|h| signature(&h)))
+                            .unwrap_or(Value::Null),
+                        "textDocument/hover" => self
+                            .with_data(uri, offset, |data| data.documentation())
+                            .map_or(Value::Null, |(at, entry)| {
+                                object([
+                                    ("range", range(&self.docs[uri].text, at.start, at.end)),
+                                    ("contents", markdown(&entry.markdown())),
+                                ])
+                            }),
                         _ => {
                             let nav = super::navigation::Navigation::new(
                                 &self.docs,
@@ -425,6 +542,86 @@ impl Server {
             _ => return Some(error(id, -32601, &format!("Unknown method {method}"))),
         };
         Some(outgoing(id, "result", result))
+    }
+
+    fn index(&mut self, local: Option<&Rc<Local>>) -> Rc<Index> {
+        let is_same = |known: &Option<Rc<Local>>| match (known, local) {
+            (Some(a), Some(b)) => a.manifest == b.manifest,
+            (None, None) => true,
+            _ => false,
+        };
+        if let Some((_, index)) = self.indexes.iter().find(|(known, _)| is_same(known)) {
+            return index.clone();
+        }
+        let mut manifests = BTreeMap::new();
+        catalog::with(|c| {
+            let own = c.manifests.iter().chain(&self.host.manifests);
+            for manifest in own.chain(local.map(|l| &l.manifest)) {
+                let library = Library::read(manifest);
+                manifests.insert(library.name.clone(), Rc::new(library));
+            }
+        });
+        let known = local.map_or(&self.environment.libraries, |l| &l.libraries);
+        manifests.retain(|name, _| known.has_library(name));
+        let index = Rc::new(Index::new(&self.host, manifests.into_values()));
+        self.indexes.push((local.cloned(), index.clone()));
+        index
+    }
+
+    fn with_data<T>(&mut self, uri: &str, offset: usize, answer: impl FnOnce(&Data<'_>) -> T) -> T {
+        let doc = self.docs[uri].clone();
+        let index = self.index(doc.local.as_ref());
+        let file = super::navigation::file(uri);
+        let resolve = |name: &str, from: Option<&str>| {
+            super::diagnostics::resolve(file.as_deref(), &self.docs, &self.environment, name, from)
+        };
+        let has_modules =
+            super::diagnostics::has_modules(file.as_deref(), doc.text.as_str(), &self.environment);
+        let (units, symbols) = doc.symbols();
+        answer(&Data {
+            source: doc.text.as_str(),
+            units,
+            symbols,
+            index: &index,
+            hints: &self.host.hints,
+            trust: self.environment.trust,
+            prelude: self.environment.prelude.as_ref(),
+            libraries: doc
+                .local
+                .as_ref()
+                .map_or(&self.environment.libraries, |l| &l.libraries),
+            modules: &self.environment.modules,
+            resolver: if has_modules { Some(&resolve) } else { None },
+            source_id: file.as_deref().and_then(std::path::Path::to_str),
+            cursor: offset,
+            byte: doc.text.byte_at(offset),
+        })
+    }
+
+    fn complete(&mut self, uri: &str, offset: usize) -> Value {
+        let doc = self.docs[uri].clone();
+        let (items, saved) = self.with_data(uri, offset, |data| {
+            let (prefix, items) = data.complete();
+            let edits = items.iter().enumerate().map(|(i, item)| {
+                let (at, text) = data.edit(item, &prefix);
+                let edit = object([
+                    ("range", range(&doc.text, at.start, at.end)),
+                    ("newText", string(&text)),
+                ]);
+                object([
+                    ("label", string(&item.label)),
+                    ("kind", Value::Int(completion_kind(item.kind))),
+                    ("detail", string(&item.detail)),
+                    ("sortText", string(&format!("{i:04}"))),
+                    ("filterText", string(&item.label)),
+                    ("data", Value::Int(i as i64)),
+                    ("textEdit", edit),
+                ])
+            });
+            (array(edits), items)
+        });
+        self.completions = saved;
+        object([("isIncomplete", Value::Bool(true)), ("items", items)])
     }
 
     fn publish_report(&mut self, source: String, found: super::diagnostics::Found, stops: bool) {
@@ -500,12 +697,78 @@ impl Server {
         } else {
             let uri = self.dirty.pop_front()?;
             let doc = self.docs.get(&uri)?;
-            let (found, stops) =
-                super::diagnostics::check(&uri, doc, &self.docs, &self.environment);
+            let (found, stops) = super::diagnostics::check(
+                &uri,
+                doc,
+                &self.docs,
+                &self.environment,
+                &self.host.strings,
+                self.prelude_error.as_ref(),
+            );
             self.publish_report(uri, found, stops)
         }
         self.outgoing.pop_front()
     }
+}
+
+fn completion_kind(kind: &str) -> i64 {
+    match kind {
+        "view" | "component" => 7,
+        "modifier" => 2,
+        "function" | "pure" | "action" | "source" | "async" | "timer" => 3,
+        "state" => 6,
+        "field" => 5,
+        "library" => 9,
+        "type" => 22,
+        "enumCase" => 20,
+        "keyword" => 14,
+        "token" => 21,
+        _ => 12,
+    }
+}
+
+fn markdown(text: &str) -> Value {
+    object([("kind", string("markdown")), ("value", string(text))])
+}
+
+fn resolve(params: &Value, saved: &[super::index::Item]) -> Value {
+    let mut out = params.clone();
+    if let Some(item) = params
+        .integer("data")
+        .and_then(|i| saved.get(usize::try_from(i).ok()?))
+        && params.string("label") == Some(&item.label)
+        && let Value::Record(record) = &mut out
+    {
+        record.set("documentation", markdown(&item.documentation()))
+    }
+    out
+}
+
+fn signature(help: &completion::Help) -> Value {
+    let entry = &help.entry;
+    let parameters = entry.parameters.iter().map(|p| {
+        let label = p.label();
+        let label = if entry.signature.contains(&label) {
+            &label
+        } else {
+            &p.name
+        };
+        let label = ("label", string(label));
+        match &p.summary {
+            Some(summary) => object([label, ("documentation", string(summary))]),
+            None => object([label]),
+        }
+    });
+    let signature = object([
+        ("label", string(&entry.signature)),
+        ("documentation", string(&entry.summary)),
+        ("parameters", array(parameters)),
+    ]);
+    object([
+        ("signatures", array([signature])),
+        ("activeSignature", Value::Int(0)),
+        ("activeParameter", Value::Int(help.active.max(0))),
+    ])
 }
 
 pub(super) fn diagnostic(range: Value, is_error: bool, text: &str) -> Value {

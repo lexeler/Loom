@@ -23,8 +23,35 @@ public enum LoomFingerReach {
             return
         }
         let holds = dragged.style.onLongPress != nil
-        let waits = isInScroll || hit { $0.scrollsContent || !holds && $0.style.onMenu != nil && !$0.style.disabled } != nil
+        let waits = isInScroll || hit { $0.scrollsContent || !holds && $0.style.onMenu != nil && $0.style.onLongPress == nil && !$0.style.disabled } != nil
         self = waits ? .dragsAfterHold : holds ? .pressesAtOnce : .dragsAtOnce
+    }
+}
+
+public enum LoomHostPointerButtons {
+    public private(set) static var pressed = 0
+
+    public static func followMouse(kind: UInt32, button: UInt32) {
+        switch kind {
+        case 1:
+            switch button {
+            case 0: pressed |= 1
+            case 1: pressed |= 2
+            case 2: pressed |= 4
+            default: break
+            }
+        case 2:
+            switch button {
+            case 0: pressed &= ~1
+            case 1: pressed &= ~2
+            case 2: pressed &= ~4
+            default: break
+            }
+        case 0 where button == 0, 4:
+            pressed = 0
+        default:
+            break
+        }
     }
 }
 

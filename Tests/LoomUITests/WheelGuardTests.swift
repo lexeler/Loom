@@ -32,13 +32,7 @@ final class WheelGuardTests: VisibleWindowTestCase {
     private static var clock: UInt64 = 2_000_000_000_000
 
     private func wheel(dx: CGFloat = 0, dy: Int32 = 0, phase: Int64, ms: UInt64) -> NSEvent {
-        let x = Int32(LoomView.isScrollInverted ? dx : -dx)
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: x, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
-        cg.timestamp = WheelGuardTests.clock + ms * 1_000_000
-        return NSEvent(cgEvent: cg)!
+        fingerWheel(dx, dy: dy, phase: phase, at: WheelGuardTests.clock + ms * 1_000_000)
     }
 
     private func swipe(_ view: LoomView, at p: CGPoint) {

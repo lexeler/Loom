@@ -1,0 +1,6 @@
+state size = 11
+state text = ""
+HStack(spacing: 8, alignment: .firstBaseline) {
+    Text("Name ›").font(size: size).id("prefix")
+    TextField("Message", text: $text).font(size: size).frame(height: size + 8).fillWidth().id("field")
+}.frame(width: 420, height: 40)

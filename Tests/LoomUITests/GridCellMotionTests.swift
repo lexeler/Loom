@@ -61,15 +61,6 @@ final class GridCellMotionTests: LoomUITestCase {
         CATransaction.flush()
     }
 
-    private func pixels(_ view: LoomView) throws -> Data {
-        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width) * 2, height: Int(size.height) * 2, bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.translateBy(x: 0, y: size.height * 2)
-        context.scaleBy(x: 2, y: -2)
-        view.renderer.root.render(in: context)
-        return try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
-    }
-
     func testABareCellAndASolidOneAreOneLayer() throws {
         let view = try make()
         for id in [0, 4] {

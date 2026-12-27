@@ -12,15 +12,16 @@ extension LoomView {
         }
     }()
 
-    func requestScroll(_ request: LoomScrollRequest) {
-        scrollRequests.append(request)
-        loomRuntimeNeedsFlush(runtime)
-    }
+    func requestScroll(_ request: LoomScrollRequest) { scrollRequests.append(request); loomRuntimeNeedsFlush(runtime) }
 
     func performScrollRequests() {
-        let requests = scrollRequests
-        scrollRequests.removeAll()
-        guard !requests.isEmpty else { return }
+        guard !scrollRequests.isEmpty else { return }
+        let requests = scrollRequests; scrollRequests.removeAll()
+        if loomRustControls, let page = rustPage, page.isLive {
+            updateNow()
+            for request in requests where !page.enqueue(request) { withSwiftScrollSync { performScroll(request) } }
+            page.sync(.scroll); page.flushPendingSync(); return
+        }
         withSwiftScrollSync {
             updateNow()
             for request in requests { performScroll(request) }
@@ -39,14 +40,12 @@ extension LoomView {
 
     func scrollAxis(_ scroll: Element, to offset: CGFloat, animated: Bool) {
         if scroll.kind == .hscroll {
-            let current = scroll.scrollOffset.x, target = scroll.clampedScrollOffset(offset)
-            if !scroll.isPager {
+            let current = scroll.scrollPosition, target = scroll.clampedScrollOffset(offset)
+            if !rustScrollSurface && !scroll.isPager {
                 if !animated { (scroll.renderObject as? ScrollLayer)?.cancelReveal() }
                 else if target != current { scroll.revealAnimationFrom = visualScrollOffset(of: scroll).x }
             }
             self.scroll(scroll, byX: target - current)
-        } else {
-            self.scroll(scroll, toOffset: offset, animated: animated)
-        }
+        } else { self.scroll(scroll, toOffset: offset, animated: animated) }
     }
 }

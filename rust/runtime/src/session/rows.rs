@@ -2,6 +2,24 @@ use super::row_edit::equal_rows;
 use super::*;
 use crate::identity::Waiting;
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct HostRows {
+    pub node: u32,
+    pub range: Range<u32>,
+    pub retained: Vec<u32>,
+}
+
+impl HostRows {
+    pub fn sparse(node: u32, mut indices: Vec<u32>) -> Option<Self> {
+        indices.sort_unstable();
+        if indices.last() == Some(&u32::MAX) || indices.windows(2).any(|pair| pair[0] == pair[1]) {
+            return None;
+        }
+        let Window { range, retained, .. } = Window::of(indices);
+        Some(Self { node, range, retained })
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Window {
     pub range: Range<u32>,
@@ -79,6 +97,7 @@ impl Window {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct List {
     pub(super) count: u32,
     pub(super) window: Window,
@@ -151,7 +170,7 @@ impl Turn<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn follow(
+    pub(super) fn follow(
         &mut self,
         list: u32,
         node: Node,
@@ -183,8 +202,9 @@ impl Turn<'_, '_> {
             Ok(waiting.claims(&turn.ids, key, turn.values()))
         };
         let mut kept = Vec::with_capacity(built);
-        let mut steady = true;
-        for row in window.indices() {
+        let mut steady = edit.is_local(before.0 as usize, count as usize);
+        let followed = if steady { built } else { 0 };
+        for row in window.indices().take(followed) {
             let Some(at) = edit.place(row as usize) else { continue };
             if changed.contains(&row) && !self.keeps_key(node, before.1, row, items, at as u32, &mut keys)? {
                 steady = false;
@@ -332,6 +352,11 @@ impl Turn<'_, '_> {
             let key = self.row(node, items, i, scope)?;
             self.state.dependencies.require_rebuild(&self.state.reads);
             let row = self.add(index, 19, Some(list), scope, Some((i, key)))?;
+            if self.hosts.leased_lists.contains(&index.0) {
+                if let Some(host) = self.hosts.environment.as_ref().and_then(|env| env.library_host.as_ref()) {
+                    host.prepare_row(index.0, self.state.instances[row as usize].identity.0, key, scope[node.locals as usize], self.values())?;
+                }
+            }
             if self.keep_row(row, scope)? {
                 continue;
             }
@@ -346,6 +371,10 @@ impl Turn<'_, '_> {
 impl Session<'_> {
     pub(crate) fn is_only_lazy_list(&self, id: InstanceId) -> bool {
         self.frame.lists.len() == 1 && self.frame.lists.contains_key(&id)
+    }
+
+    pub(crate) fn translation(&self, key: &str) -> Option<&str> {
+        self.hosts.environment.as_deref()?.translation(key)
     }
 
     pub fn lazy_rows(&self, id: InstanceId) -> Option<(u32, Range<u32>)> {
@@ -367,6 +396,23 @@ impl Session<'_> {
             .lists
             .get(&id)
             .map(|l| l.window.retained.as_slice())
+    }
+
+    pub fn lease_lists(&mut self, nodes: Vec<u32>) -> Result<()> {
+        if self.trust != crate::model::Trust::App || nodes.iter().any(|&n| self.document.tree.node(crate::model::NodeId(n)).is_none_or(|node| node.kind != 16)) {
+            return Err(Error::InvalidReference);
+        }
+        if let Some(host) = self.hosts.environment.as_ref().and_then(|env| env.library_host.as_ref()) {
+            for (at, instance) in self.instances().iter().enumerate() {
+                let Some(key) = instance.row_key else { continue };
+                if instance.kind != 19 || !nodes.contains(&instance.node.0) || self.hosts.leased_lists.contains(&instance.node.0) { continue; }
+                let locals = self.instance_locals(at as u32).ok_or(Error::InvalidReference)?;
+                let item = locals.get(locals.len().checked_sub(2).ok_or(Error::InvalidReference)?).ok_or(Error::InvalidReference)?;
+                host.prepare_row(instance.node.0, instance.identity.0, key, *item, self.values())?;
+            }
+        }
+        self.hosts.leased_lists = nodes;
+        Ok(())
     }
 
     pub fn with_row_keys<R>(

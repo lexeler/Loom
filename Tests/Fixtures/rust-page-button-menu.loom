@@ -1,0 +1,2 @@
+state picked = 0
+Rect().frame(width: 100, height: 50).onTap { picked = 1 }.onMenu { picked = 2 }.id("button")

@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::builtins;
 use crate::document::{Document, Instruction};
+use crate::journal::Moment;
 use crate::model::{ExprId, SlotId, Trust, Value};
 use crate::operations::binary;
 use crate::values::{Arena, Error, Result, Values};
@@ -19,6 +20,7 @@ mod fast;
 pub(crate) use fast::{ExprPlan, try_eval};
 #[cfg(test)]
 mod limit_tests;
+mod search;
 
 pub(crate) struct Budget {
     calls: calls::Calls,
@@ -27,6 +29,7 @@ pub(crate) struct Budget {
     enforced: bool,
     action_floor: Option<usize>,
     expression: usize,
+    copies_searched_text: bool,
 }
 
 impl Budget {
@@ -38,6 +41,7 @@ impl Budget {
             enforced: true,
             action_floor: None,
             expression: 0,
+            copies_searched_text: false,
         }
     }
 
@@ -50,6 +54,7 @@ impl Budget {
                 enforced: false,
                 action_floor: None,
                 expression: 0,
+                copies_searched_text: false,
             }
         } else {
             Self::frame()
@@ -457,6 +462,7 @@ impl Machine<'_, '_> {
         let mut stack_limit = base + 256;
         let mut frame = false;
         let mut returns = 0usize;
+        let mut tails = crate::probe::Tail::default();
         let mut pc = start;
         let mut slice = self.budget.slice();
         let mut left = slice;
@@ -610,10 +616,23 @@ impl Machine<'_, '_> {
                     v
                 }
                 Call(op, n) => {
-                    if matches!(op, 40 | IMAGE_SIZE) {
-                        self.budget.calls.external += 1;
-                    }
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
+                    if matches!(op, 3 | 40 | IMAGE_SIZE) {
+                        if op != 3 {
+                            self.budget.calls.external += 1;
+                        } else if !self.budget.copies_searched_text
+                            && matches!(code.get(pc + 1), Some(Call(11 | 74, 2)))
+                        {
+                            self.budget.consume(slice - left);
+                            let found =
+                                self.search_lowered(code, &mut pc, first..base, outer, start)?;
+                            slice = self.budget.slice();
+                            left = slice;
+                            if found {
+                                continue;
+                            }
+                        }
+                    }
                     let args = &self.stack[start..];
                     let cost = builtins::cost(self.values(), op, args)?;
                     if cost <= left {
@@ -705,9 +724,17 @@ impl Machine<'_, '_> {
                 Host(f, n) => {
                     self.budget.calls.asked += 1;
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
+                    let started = crate::journal::started();
                     let reply =
                         self.hosts
                             .pure(doc, self.arena, f, &self.stack[start..], self.trust)?;
+                    if let Some(started) = started {
+                        let nanos = started.elapsed().as_nanos() as u64;
+                        let name = doc.functions.get(f as usize).and_then(|id| doc.constants.string(*id)).ok_or(Error::InvalidReference)?;
+                        let arguments = &self.stack[start..];
+                        let values = Values { constants: &doc.constants, arena: self.arena };
+                        crate::journal::record(values, self.slots, Moment::Asked { name, arguments, value: reply, nanos })
+                    }
                     self.stack.truncate(start);
                     reply
                 }
@@ -718,6 +745,7 @@ impl Machine<'_, '_> {
                         self.stack.truncate(start);
                         Value::Null
                     } else if tail {
+                        tails.call(f);
                         code = program
                             .expressions
                             .get(f.0 as usize)
@@ -741,7 +769,10 @@ impl Machine<'_, '_> {
                         continue;
                     } else {
                         self.budget.consume(slice - left);
-                        let value = self.apply(f, start, depth + 1)?;
+                        let value = {
+                            let _probe = crate::probe::call(f);
+                            self.apply(f, start, depth + 1)?
+                        };
                         self.stack.truncate(start);
                         self.budget.instruction(1 + self.value_cost(value, true)?)?;
                         slice = self.budget.slice();
@@ -761,6 +792,7 @@ impl Machine<'_, '_> {
                         continue;
                     }
                     self.budget.consume(slice - left);
+                    let probe = crate::probe::call(f);
                     let value = self.each(
                         op,
                         f,
@@ -771,6 +803,7 @@ impl Machine<'_, '_> {
                         offset as usize,
                         depth + 1,
                     )?;
+                    drop(probe);
                     slice = self.budget.slice();
                     left = slice;
                     value

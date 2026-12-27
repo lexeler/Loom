@@ -1,0 +1,12 @@
+state items = [0, 0, 1, 2]
+state appeared = []
+state disappeared = []
+ScrollView {
+    LazyVStack {
+        for it in items key it {
+            Text("\(it)").frame(height: 60)
+                .onAppear { appeared = appeared + [it] }
+                .onDisappear { disappeared = disappeared + [it] }
+        }
+    }
+}.frame(width: 300, height: 300)

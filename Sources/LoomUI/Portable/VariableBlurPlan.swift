@@ -38,8 +38,8 @@ struct LoomDisplacementPlan: Equatable {
     let amount: CGFloat
     let blur: CGFloat
 
-    init?(_ style: ElementStyle, limit: CGFloat) {
-        guard style.displacesBackdrop, case let .record(fields) = style.backdrop else { return nil }
+    init?(_ backdrop: Value, limit: CGFloat) {
+        guard case let .record(fields) = backdrop, fields["material"]?.text == "displacement" else { return nil }
         amount = max(0, min(256, CGFloat(fields["displacement"]?.asFiniteDouble ?? 0)))
         blur = max(0, min(limit, CGFloat(fields["blur"]?.asFiniteDouble ?? 0)))
     }

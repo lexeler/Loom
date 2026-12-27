@@ -26,14 +26,6 @@ final class NativeParagraphTapTests: OneWindowTestCase {
         return view
     }
 
-    private func click(_ view: LoomView, _ p: CGPoint) {
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                           windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-        }
-    }
-
     func testPlainClicksOnNativeParagraphTextReachTheTappableContainerAndLinkClicksDoNot() throws {
         let view = try makeView()
         let text = try XCTUnwrap(view.element(id: "text"))
@@ -58,15 +50,11 @@ final class NativeParagraphTapTests: OneWindowTestCase {
         let plain = NSAttributedString(string: "Plain words then ", attributes: [.font: NSFont.systemFont(ofSize: 13)]).size().width
         let start = CGPoint(x: frame.minX + plain + 12, y: frame.midY)
         XCTAssertNotNil(view.nativeParagraphLink(at: start))
-        func event(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                               windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        }
-        view.mouseDown(with: event(.leftMouseDown, start))
-        view.mouseDragged(with: event(.leftMouseDragged, CGPoint(x: frame.minX + 6, y: start.y)))
+        view.mouseDown(with: event(view, .leftMouseDown, start))
+        view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: frame.minX + 6, y: start.y)))
         XCTAssertNotNil(view.selectedText)
-        view.mouseDragged(with: event(.leftMouseDragged, start))
-        view.mouseUp(with: event(.leftMouseUp, start))
+        view.mouseDragged(with: event(view, .leftMouseDragged, start))
+        view.mouseUp(with: event(view, .leftMouseUp, start))
         XCTAssertNil(view.selectedText)
         XCTAssertEqual(view.runtime.value(of: "links"), .int(0))
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(0))

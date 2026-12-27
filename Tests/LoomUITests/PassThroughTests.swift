@@ -110,8 +110,7 @@ final class PassThroughTests: LoomUITestCase {
             wheels += 1
             return true
         }
-        let scroll = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 10, wheel3: 0))
-        view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: scroll)))
+        view.scrollWheel(with: wheel(dx: 10))
         XCTAssertEqual(wheels, 1)
     }
 
@@ -238,13 +237,7 @@ final class PassThroughTests: LoomUITestCase {
         let actionPoint = CGPoint(x: actionFrame.midX, y: actionFrame.midY)
         let bodyPoint = CGPoint(x: panel.minX + 45, y: panel.midY)
         let outsidePoint = CGPoint(x: panel.maxX + 2, y: panel.maxY + 2)
-        func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0,
-                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        }
-
-        view.mouseDown(with: try event(.leftMouseDown, actionPoint))
+        view.mouseDown(with: event(view, .leftMouseDown, actionPoint))
         let spring = try XCTUnwrap(media.animation(forKey: key) as? CASpringAnimation)
         let target = try XCTUnwrap((spring.toValue as? NSValue)?.caTransform3DValue)
         let center = view.convertToLayer(CGPoint(x: panel.midX, y: panel.midY))
@@ -259,23 +252,23 @@ final class PassThroughTests: LoomUITestCase {
         XCTAssertNil(media.animation(forKey: LoomView.pressFollowKey))
         XCTAssertNil(outside.animation(forKey: key))
 
-        view.mouseDragged(with: try event(.leftMouseDragged, bodyPoint))
+        view.mouseDragged(with: event(view, .leftMouseDragged, bodyPoint))
         XCTAssertEqual(media.animation(forKey: key)?.isRemovedOnCompletion, false)
         XCTAssertEqual(actionLayer.animation(forKey: LoomView.pressScaleKey)?.isRemovedOnCompletion, true)
-        view.mouseDragged(with: try event(.leftMouseDragged, outsidePoint))
+        view.mouseDragged(with: event(view, .leftMouseDragged, outsidePoint))
         XCTAssertEqual(media.animation(forKey: key)?.isRemovedOnCompletion, true)
-        view.mouseDragged(with: try event(.leftMouseDragged, actionPoint))
+        view.mouseDragged(with: event(view, .leftMouseDragged, actionPoint))
         XCTAssertEqual(media.animation(forKey: key)?.isRemovedOnCompletion, false)
-        view.mouseUp(with: try event(.leftMouseUp, actionPoint))
+        view.mouseUp(with: event(view, .leftMouseUp, actionPoint))
         XCTAssertEqual(media.animation(forKey: key)?.isRemovedOnCompletion, true)
 
-        view.mouseDown(with: try event(.leftMouseDown, actionPoint))
-        view.mouseUp(with: try event(.leftMouseUp, actionPoint))
+        view.mouseDown(with: event(view, .leftMouseDown, actionPoint))
+        view.mouseUp(with: event(view, .leftMouseUp, actionPoint))
         XCTAssertEqual(view.runtime.value(of: "tapped"), .string("action"))
-        view.mouseDown(with: try event(.leftMouseDown, bodyPoint))
+        view.mouseDown(with: event(view, .leftMouseDown, bodyPoint))
         XCTAssertEqual((media.animation(forKey: LoomView.pressFollowKey) as? CABasicAnimation)?.isAdditive, true)
         XCTAssertEqual((media.animation(forKey: key) as? CABasicAnimation)?.isAdditive, false)
-        view.mouseUp(with: try event(.leftMouseUp, bodyPoint))
+        view.mouseUp(with: event(view, .leftMouseUp, bodyPoint))
         XCTAssertEqual(view.runtime.value(of: "tapped"), .string("body"))
     }
 
@@ -322,11 +315,8 @@ final class PassThroughTests: LoomUITestCase {
         XCTAssertTrue(hit(container, CGPoint(x: 20, y: 20)) === below, Self.behaviors[6])
         XCTAssertTrue(hit(container, CGPoint(x: 250, y: 180)) === below, Self.behaviors[6])
 
-        func event(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        }
-        view.mouseDown(with: event(.leftMouseDown, CGPoint(x: 150, y: 132)))
-        view.mouseUp(with: event(.leftMouseUp, CGPoint(x: 150, y: 132)))
+        view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 150, y: 132)))
+        view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 150, y: 132)))
         XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 1, Self.behaviors[6])
     }
 

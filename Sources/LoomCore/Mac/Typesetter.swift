@@ -153,6 +153,7 @@ extension LoomTypesetter {
         public let offset: Double
         private let textStart: Int
         private var letters: LetterLineBreaks?
+        private var text: NSAttributedString?
 
         public init(_ typesetter: CTTypesetter, length: Int, offset: Double = 0) {
             self.typesetter = typesetter
@@ -171,16 +172,31 @@ extension LoomTypesetter {
             offset = 0
             textStart = start
             letters = LetterLineBreaks(tail)
+            self.text = text
         }
 
         public init(_ text: NSAttributedString, offset: Double = 0) {
             self.init(CTTypesetterCreateWithAttributedString(text), length: text.length, offset: offset)
             letters = LetterLineBreaks(text)
+            self.text = text
         }
 
-        public func paragraphEndLine(_ text: NSAttributedString, from start: Int, maxWidth: CGFloat, truncation: CTLineTruncationType,
-                                     token: () -> CTLine) -> CTLine? {
-            LoomTypesetter.paragraphEndLine(text, from: start, maxWidth: maxWidth, truncation: truncation, token: token)
+        public func paragraphEndLine(from start: Int, maxWidth: CGFloat, truncation: CTLineTruncationType, token: () -> CTLine) -> CTLine? {
+            guard truncation == .end, let text else { return nil }
+            var end = 0
+            var contentsEnd = 0
+            (text.string as NSString).getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
+            guard contentsEnd < end, end < text.length else { return nil }
+            let kept = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: 0, length: contentsEnd)))
+            var overflow = text.attributes(at: contentsEnd, effectiveRange: nil)
+            overflow[.kern] = maxWidth
+            kept.append(NSAttributedString(string: "m", attributes: overflow))
+            let typesetter = CTTypesetterCreateWithAttributedString(kept)
+            func width(_ line: CTLine) -> CGFloat { CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) }
+            let paragraph = contentsEnd > start ? width(CTTypesetterCreateLine(typesetter, CFRange(location: start, length: contentsEnd - start))) : 0
+            let ellipsis = token()
+            let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: kept.length - start))
+            return CTLineCreateTruncatedLine(line, Double(min(maxWidth, ceil(paragraph + width(ellipsis)))), truncation, ellipsis) ?? ellipsis
         }
 
         public func suggestedCount(at start: Int, width: CGFloat) -> Int {
@@ -334,25 +350,6 @@ extension LoomTypesetter {
         CTLineCreateTruncatedLine(line, Double(width), truncation, token)
     }
 
-    public static func paragraphEndLine(_ text: NSAttributedString, from start: Int, maxWidth: CGFloat, truncation: CTLineTruncationType,
-                                        token: () -> CTLine) -> CTLine? {
-        guard truncation == .end else { return nil }
-        var end = 0
-        var contentsEnd = 0
-        (text.string as NSString).getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
-        guard contentsEnd < end, end < text.length else { return nil }
-        let kept = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: 0, length: contentsEnd)))
-        var overflow = text.attributes(at: contentsEnd, effectiveRange: nil)
-        overflow[.kern] = maxWidth
-        kept.append(NSAttributedString(string: "m", attributes: overflow))
-        let typesetter = CTTypesetterCreateWithAttributedString(kept)
-        func width(_ line: CTLine) -> CGFloat { CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) }
-        let paragraph = contentsEnd > start ? width(CTTypesetterCreateLine(typesetter, CFRange(location: start, length: contentsEnd - start))) : 0
-        let ellipsis = token()
-        let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: kept.length - start))
-        return CTLineCreateTruncatedLine(line, Double(min(maxWidth, ceil(paragraph + width(ellipsis)))), truncation, ellipsis) ?? ellipsis
-    }
-
     public static func lineWidth(_ line: CTLine) -> CGFloat {
         CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
     }
@@ -375,7 +372,7 @@ extension LoomTypesetter {
             cut: { CTLineCreateTruncatedLine($0, Double($1), truncation, $2) },
             last: { start in
                 func ellipsis() -> CTLine { token(.lastLine(start: start, breaker: breaker)) }
-                if endsAtHardBreak, let cut = paragraphEndLine(text, from: start, maxWidth: maxWidth, truncation: truncation, token: ellipsis) {
+                if endsAtHardBreak, let cut = breaker.paragraphEndLine(from: start, maxWidth: maxWidth, truncation: truncation, token: ellipsis) {
                     return (cut, true)
                 }
                 return truncate(breaker.rest(at: start, offset: 0), maxWidth: maxWidth, truncation: truncation, token: ellipsis)

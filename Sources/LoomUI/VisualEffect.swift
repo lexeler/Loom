@@ -337,8 +337,8 @@ final class LoomMaterial {
 }
 
 extension Renderer {
-    func applyMaterial(_ l: LoomLayer, _ e: Element) {
-        let v = e.style.backdrop
+    func applyMaterial(_ l: LoomLayer, _ s: LoomBackdropStyle) {
+        let v = s.backdrop
         guard let name = LoomSurfaceValues.field(v, "material")?.text, let material = LoomMaterialTemplates.material(name) else {
             if let m = l.surface?.material {
                 recycleMaterial(m)
@@ -385,8 +385,8 @@ extension Renderer {
         let edge = LoomMaterialEdge(v)
         let corners = edge == .template ? LoomCornerRadii.all : l.modelMaskedCorners
         if m.root.maskedCorners != corners { m.root.maskedCorners = corners }
-        m.layout(size: l.bounds.size, radius: edge == .template ? e.style.cornerRadius : l.modelCornerRadius, curve: l.animating ? l.curve : nil)
-        m.mask(edge == .layer ? nil : Renderer.maskImage(e.style.mask, theme))
+        m.layout(size: l.bounds.size, radius: edge == .template ? s.cornerRadius : l.modelCornerRadius, curve: l.animating ? l.curve : nil)
+        m.mask(edge == .layer ? nil : Renderer.maskImage(s.mask, theme))
         if edge != .template, let shape = l.mask as? LoomPathLayer {
             if shape.contentsScale != l.contentsScale { shape.contentsScale = l.contentsScale }
             m.scaledShapeMask = true

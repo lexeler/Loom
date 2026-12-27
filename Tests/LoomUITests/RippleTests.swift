@@ -243,10 +243,7 @@ final class RippleTests: LoomUITestCase {
         XCTAssertEqual(ripples(in: pressed).count, 1)
         var rows: Set<String> = []
         for step in 0..<12 {
-            let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -160, wheel2: 0, wheel3: 0))
-            wheel.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-            wheel.setIntegerValueField(.scrollWheelEventScrollPhase, value: step == 0 ? 1 : 2)
-            view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel)), at: point)
+            view.scrollWheel(with: wheel(dy: -160, phase: step == 0 ? 1 : 2), at: point)
             view.layerScrollMotion.flush()
             view.updateNow()
             guard let row = pressed.owner?.style.id, row != "row-1" else { continue }

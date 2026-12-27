@@ -1,0 +1,12 @@
+import testOffMain
+state items = [] from testOffMain.items()
+ScrollView {
+    List(spacing: __spacing__) {
+        for row in items key row.id {
+            HStack(spacing: 4) {
+                Text(row.title)
+                if row.badge != "" { Text(row.badge) }
+            }.frame(height: row.height).fillWidth().id(row.id).sticky(row.sticky)
+        }
+    }
+}__anchorMod__.fillHeight()

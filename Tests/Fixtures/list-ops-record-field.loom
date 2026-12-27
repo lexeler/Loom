@@ -1,0 +1,29 @@
+state rows = ["head": [], "pinned": [], "rest": []]
+state selected = ""
+ScrollView {
+    List(spacing: 0) {
+        for row in rows.head key row.id {
+            Text(row.title + ":" + row.next).frame(height: 50).fillWidth().id(row.id)
+        }
+        if count(rows.pinned) > 0 {
+            VStack(spacing: 0) {
+                for row in rows.pinned key row.id {
+                    let active = row.id == selected
+                    HStack(spacing: 4) {
+                        Text(row.title)
+                        if row.badge != "" { Text(row.badge) }
+                        Text(active ? "*" : row.next)
+                    }.frame(height: 70).fillWidth().id(row.id)
+                }
+            }.fillWidth()
+        }
+        for row in rows.rest key row.id {
+            let active = row.id == selected
+            HStack(spacing: 4) {
+                Text(row.title)
+                if row.badge != "" { Text(row.badge) }
+                Text(active ? "*" : row.next)
+            }.frame(height: 70).fillWidth().id(row.id)
+        }
+    }
+}.fillHeight()

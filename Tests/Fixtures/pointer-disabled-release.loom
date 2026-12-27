@@ -1,0 +1,3 @@
+state locked = false
+state sends = 0
+Button("Send") { sends += 1 }.disabled(locked).id("send")

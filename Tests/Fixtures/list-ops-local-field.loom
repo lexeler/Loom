@@ -1,0 +1,20 @@
+state rows = []
+state tapped = ""
+ScrollView {
+    List(spacing: 0) {
+        for row in rows key row.id {
+            let muted = row.muted
+            let dim = muted ? 0.5 : 1.0
+            HStack(spacing: 4) {
+                Text(row.title)
+                Text(row.date)
+                Text(row.preview)
+                Text(row.sender)
+                Text(row.badge)
+                Text(row.extra1)
+                Text(row.extra2)
+                Text(row.extra3)
+            }.opacity(dim).frame(height: 50).fillWidth().id(row.id).onTap { tapped = row.badge }
+        }
+    }
+}.fillHeight()

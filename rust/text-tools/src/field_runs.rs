@@ -61,6 +61,20 @@ impl<'a> WordPart<'a> {
             _ => false,
         }
     }
+
+    pub fn run(self, before: Option<Self>, after: Option<Self>) -> Option<WordRun> {
+        if self.is_word(before, after) {
+            Some(WordRun::Letters)
+        } else {
+            loom_strings::is_emoji(self.text).then_some(WordRun::Emoji)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WordRun {
+    Letters,
+    Emoji,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +128,7 @@ impl FieldTextRuns {
         let mut line = 0;
         let mut opens_line = true;
         let mut backwards = false;
-        let mut follows_word = false;
+        let mut followed = None;
         let mut previous = None;
         let mut parts = loom_strings::characters(text).map(WordPart::new).peekable();
         loop {
@@ -132,10 +146,10 @@ impl FieldTextRuns {
             if !is_break {
                 backwards = is_backwards(line, runs.bytes..runs.bytes + part.text.len());
             }
-            let word = part.is_word(previous, parts.peek().copied());
-            let mut starts_word = word && !follows_word;
+            let word = part.run(previous, parts.peek().copied());
+            let mut starts_word = word.is_some() && word != followed;
             previous = Some(part);
-            follows_word = word;
+            followed = word;
             let mut rest = part.text;
             while !rest.is_empty() {
                 if opens_line
@@ -221,6 +235,12 @@ impl FieldTextRuns {
             })
             .count();
         Position { run, character }
+    }
+
+    /// Начальное смещение UTF-16 и длины отдельных частей выбранного прогона.
+    pub fn run_units(&self, run: usize) -> Option<(usize, &[u8])> {
+        let start = self.starts.get(run)?;
+        Some((start.offset, &self.units[start.character..self.end(run)]))
     }
 
     pub fn offsets(&self, run: usize) -> Vec<usize> {

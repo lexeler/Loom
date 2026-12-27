@@ -1,0 +1,276 @@
+use super::*;
+use loom_runtime::model::{ActionId, ExprId, Value};
+
+fn shared(out: &mut frame::Writer, values: Values<'_>, value: Value) -> Option<()> {
+    if let Some(slot) = values.snapshot_slot(value) {
+        out.byte(9)?;
+        return out.u32(slot.0);
+    }
+    let Value::List(range) = value else { return out.value(values, value, 0) };
+    let items = values.list(range).ok()?;
+    if !items.iter().any(|&item| values.snapshot_row(item).is_some()) {
+        return out.value(values, value, 0);
+    }
+    out.byte(10)?;
+    out.count(items.len())?;
+    let mut index = 0;
+    while index < items.len() {
+        let item = items[index];
+        if let Some((slot, start)) = values.snapshot_row(item) {
+            let mut n = 1;
+            while index + n < items.len()
+                && values.snapshot_row(items[index + n]) == Some((slot, start + n))
+            {
+                n += 1;
+            }
+            out.count(n)?;
+            out.u32(slot.0)?;
+            out.count(start)?;
+            index += n;
+        } else {
+            out.count(0)?;
+            out.value(values, item, 1)?;
+            index += 1;
+        }
+    }
+    Some(())
+}
+
+fn outcome(session: &Session<'_>, before: u64) -> Option<Vec<u8>> {
+    let mut out = frame::Writer(Vec::new());
+    out.u32(session.animation_ms())?;
+    out.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
+    let start = out.0.len();
+    out.u32(0)?;
+    let mut count = 0u32;
+    for i in 0..session.state().len() {
+        let slot = SlotId(i.try_into().ok()?);
+        if session.slot_revision(slot)? > before {
+            out.u32(slot.0)?;
+            count += 1;
+        }
+    }
+    out.0[start..start + 4].copy_from_slice(&count.to_le_bytes());
+    frame::effects(&mut out, session)?;
+    Some(out.0)
+}
+
+pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
+    bytes(|| {
+        let handle = find::<PageHandle>(id)?;
+        let mut guard = handle.try_lock().ok()?;
+        let live = guard.as_mut()?;
+        packet(data, |root| {
+            let request = list(root)?;
+            let snap = live.page.snapshot().ok()?;
+            let session = snap.session;
+            let before = session.revision();
+            let mut drop_result = None;
+            let mut pointer_result = None;
+            match *request {
+                [Input::Text(mode @ ("readShared" | "listCount")), index] => {
+                    let value = *session.state().get(integer::<usize>(index)?)?;
+                    let mut out = frame::Writer(Vec::new());
+                    if mode == "listCount" {
+                        let count = match value {
+                            Value::List(range) => Value::Int(i64::from(range.count)),
+                            _ => Value::Null,
+                        };
+                        out.value(session.values(), count, 0)?;
+                    } else {
+                        shared(&mut out, session.values(), value)?;
+                    }
+                    return Some(out.0);
+                }
+                [Input::Text("read"), index] => {
+                    let mut out = frame::Writer(Vec::new());
+                    if matches!(index, Input::Null) {
+                        out.count(session.state().len())?;
+                        for &value in session.state() {
+                            out.value(session.values(), value, 0)?;
+                        }
+                    } else {
+                        out.value(
+                            session.values(),
+                            *session.state().get(integer::<usize>(index)?)?,
+                            0,
+                        )?;
+                    }
+                    return Some(out.0);
+                }
+                [Input::Text(mode @ ("eval" | "evalShared")), index, args] => {
+                    let expression = ExprId(integer(index)?);
+                    let args = list(args)?;
+                    return live
+                        .page
+                        .with_session(|s| {
+                            s.evaluate(expression, args, |values, value| {
+                                let mut out = frame::Writer(Vec::new());
+                                if mode == "evalShared" {
+                                    if let Some(slot) = values.snapshot_slot(value) {
+                                        out.0.push(9);
+                                        out.0.extend_from_slice(&slot.0.to_le_bytes());
+                                        return Ok(Some(out.0));
+                                    }
+                                }
+                                Ok(out.value(values, value, 0).map(|()| out.0))
+                            })
+                        })
+                        .ok()?;
+                }
+                [Input::Text("pointer"), event, wx, wy, mods, now] => {
+                    use loom_runtime::controls::{Point, actions::Tap, batch::{Input as Control, TimedInput}};
+                    let event = super::interaction::control(event)?;
+                    let point = match event {
+                        Control::ClickPress { point, .. } | Control::Hover { point, .. } => Some(point),
+                        Control::MovePress { .. } | Control::Release { .. } | Control::CancelPress => None,
+                        _ => return None,
+                    };
+                    if let Some(point) = point {
+                        if live.page.needs_platform_pointer(point, matches!(event, Control::ClickPress { .. })).ok()? { return None; }
+                    }
+                    let mut surface = live.surface;
+                    surface.now = number(now)?;
+                    let modifiers = integer(mods)?;
+                    let window = Point { x: number(wx)?, y: number(wy)? };
+                    let allows_focus = match event { Control::ClickPress { point, .. } => !live.page.declines_focus_at(point).ok()?, _ => false };
+                    let revision = live.page.snapshot().ok()?.revision;
+                    let (snapshot, changes) = live.page.step_inputs(&[], &[TimedInput { time: surface.now, event }], surface, &mut live.metrics,
+                        |_, local, _| Tap { local: local.unwrap_or_default(), window, modifiers }).ok()?;
+                    let changed = revision != snapshot.revision || !changes.is_empty() || live.metrics.missing;
+                    live.surface = surface;
+                    pointer_result = Some((changed, allows_focus, if let Some(at) = point { live.page.cursor_at(at, true).ok()?.unwrap_or("").to_owned() } else { String::new() }));
+                }
+                [Input::Text("drop"), Input::Text(phase), x, y, kinds, Input::List(paths), Input::Text(content), Input::Text(board)] => {
+                    use loom_runtime::controls::{Point, drops::{DropContents, DropKinds}};
+                    let point = Point { x: number(x)?, y: number(y)? };
+                    let paths = paths.iter().map(|&path| text(path).map(str::to_owned)).collect::<Option<Vec<_>>>()?;
+                    let drop = DropContents { kinds: DropKinds::from_bits(integer(kinds)?)?, files: paths, text: content.to_owned(), board: board.to_owned() };
+                    drop_result = Some(match phase {
+                        "over" => live.page.drag_over(point, &drop, live.surface, &mut live.metrics).ok()?,
+                        "land" => live.page.drop_at(point, &drop, live.surface, &mut live.metrics).ok()?,
+                        "leave" => { live.page.drag_left(&drop, live.surface, &mut live.metrics).ok()?; false }
+                        _ => return None,
+                    });
+                }
+                [Input::Text("leaseLists"), Input::List(nodes)] => {
+                    let nodes = nodes.iter().copied().map(integer).collect::<Option<Vec<u32>>>()?;
+                    live.page.with_session(|s| s.lease_lists(nodes)).ok()?;
+                    return Some(vec![1]);
+                }
+                [Input::Text("retireRows"), Input::List(nodes)] => {
+                    let nodes = nodes.iter().copied().map(integer).collect::<Option<Vec<u32>>>()?;
+                    let gone = live.library.released_rows(session, &nodes)?;
+                    let mut w = frame::Writer(Vec::new());
+                    for row in gone { w.put(&row.to_le_bytes())?; }
+                    return Some(w.0);
+                }
+                [Input::Text("render"), settings, moved] => {
+                    let scrolls = list(moved)?
+                        .iter()
+                        .map(|&entry| {
+                            let &[instance, distance] = list(entry)? else {
+                                return None;
+                            };
+                            Some(Scroll {
+                                instance: integer(instance)?,
+                                distance: number(distance)?,
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    live.page.set_host_insets(insets(settings)?).ok()?;
+                    live.page.set_looks_ahead(looks_ahead(settings));
+                    live.page.set_host_rows(host_rows(settings)?);
+                    perform(live, surface(settings)?, &[], &scrolls, Output::Advance)?;
+                }
+                [Input::Text("theme"), Input::Record(colors), backdrop] => {
+                    let (backdrop, phase) = wallpaper(backdrop)?;
+                    let colors = colors
+                        .iter()
+                        .map(|&(name, color)| {
+                            let &[r, g, b, a] = list(color)? else {
+                                return None;
+                            };
+                            Some((name, [number(r)?, number(g)?, number(b)?, number(a)?]))
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    let env = live.library.environment().with_palette(colors).ok()?;
+                    live.page.set_wallpaper(backdrop, phase);
+                    live.page
+                        .with_session(|s| s.refresh_environment(env))
+                        .ok()?;
+                }
+                [Input::Text("suspend")] => {
+                    live.page.suspend_sources();
+                    return Some(vec![1]);
+                }
+                [Input::Text("resume")] => live.page.with_session(|s| s.activate_sources()).ok()?,
+                [Input::Text("waive"), id] => {
+                    let id = integer(id)?;
+                    live.page
+                        .with_session(|s| {
+                            s.waive_timeout(id);
+                            Ok(())
+                        })
+                        .ok()?;
+                    return Some(vec![1]);
+                }
+                [Input::Text(control @ ("cancel" | "cancelAwaits"))] => {
+                    live.page
+                        .with_session(|s| {
+                            if control == "cancel" {
+                                s.cancel_timers();
+                            } else {
+                                s.cancel_awaits();
+                            }
+                            Ok(())
+                        })
+                        .ok()?;
+                    return Some(vec![1]);
+                }
+                [Input::Text("send"), time, input] => {
+                    let now = number(time)?;
+                    let ops = match *list(input)? {
+                        [Input::Int(7), _, _, _, entries] => list(entries)?
+                            .iter()
+                            .copied()
+                            .map(list_operation)
+                            .collect::<Option<Vec<_>>>()?,
+                        _ => Vec::new(),
+                    };
+                    let command = match *list(input)? {
+                        [Input::Int(9), action, args] => {
+                            Event::Action(ActionId(integer(action)?), list(args)?)
+                        }
+                        _ => event(input, &mut std::iter::once(ops.as_slice()))?,
+                    };
+                    live.page
+                        .with_session(|s| {
+                            s.step(&[Event::Clock(now)])?;
+                            if matches!(command, Event::Clock(_)) {
+                                return Ok(());
+                            }
+                            if s.effects().is_empty() {
+                                s.step(&[command])
+                            } else {
+                                s.project(|s| s.step(&[command]))
+                            }
+                        })
+                        .ok()?;
+                }
+                _ => return None,
+            }
+            let mut reply = outcome(live.page.snapshot().ok()?.session, before)?;
+            reply.extend(drop_result.map(u8::from));
+            if let Some((changed, allows_focus, cursor)) = pointer_result {
+                let mut writer = frame::Writer(reply);
+                writer.byte(changed.into())?;
+                writer.byte(allows_focus.into())?;
+                writer.string(&cursor)?;
+                return Some(writer.0)
+            }
+
+            Some(reply)
+        })
+    })
+}

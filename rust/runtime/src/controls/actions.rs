@@ -1,6 +1,6 @@
 use super::{
     Point,
-    batch::{Change, Pinch, Target},
+    batch::{Change, Controls, Pinch, Target},
     keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
     step_slider::StepSlider,
     wheel::Phase,
@@ -13,6 +13,8 @@ use crate::{
 };
 use std::ops::Range;
 
+const ON_LINK: u16 = 68;
+const LINK_HANDLER: &str = "link";
 const FLAGS: [u32; 4] = [SHIFT, COMMAND, OPTION, CONTROL];
 const NAMES: [&str; 4] = ["shift", "cmd", "option", "ctrl"];
 
@@ -69,8 +71,14 @@ enum Call {
         instance: u32,
         text: usize,
     },
+    Link {
+        instance: Option<u32>,
+        link: usize,
+    },
     Focus(SlotId, String),
     Write(SlotId, Input<'static>),
+    WriteList(SlotId, usize),
+    RunList(u32, usize),
     Run {
         instance: u32,
         property: u16,
@@ -84,6 +92,14 @@ pub struct Actions {
     reveal_ids: Vec<String>,
     swipe_reports: Vec<[(&'static str, Input<'static>); 4]>,
     arguments: Vec<Input<'static>>,
+    pub(super) links: Vec<String>,
+    pub(crate) unhandled_link: Option<String>,
+    lists: Vec<List>,
+}
+
+enum List {
+    Range([Input<'static>; 2]),
+    Ids(Vec<String>),
 }
 
 fn properties<'a>(s: &'a Session<'_>, id: u32) -> Result<&'a [EvaluatedProperty]> {
@@ -109,6 +125,21 @@ fn number(s: &Session<'_>, props: &[EvaluatedProperty], key: u16) -> Option<f64>
     property(props, key)
         .and_then(|p| s.values().double(p.value))
         .filter(|v| !v.is_nan())
+}
+
+fn link_call(s: &Session<'_>, text: u32, link: usize) -> Result<Option<Call>> {
+    let mut around = Some(text);
+    while let Some(id) = around {
+        if action(properties(s, id)?, ON_LINK).is_some() {
+            return Ok(Some(Call::Link { instance: Some(id), link }));
+        }
+        around = s.instances()[id as usize].parent.filter(|parent| *parent < id);
+    }
+    Ok(s.has_handler(LINK_HANDLER).then_some(Call::Link { instance: None, link }))
+}
+
+pub(crate) fn answers_link(session: &Session<'_>, text: u32) -> Result<bool> {
+    Ok(link_call(session, text, 0)?.is_some())
 }
 
 impl Actions {
@@ -169,6 +200,17 @@ impl Actions {
         }
     }
 
+    fn change_list(&mut self, id: u32, props: &[EvaluatedProperty], key: u16, value: List) {
+        let list = self.lists.len();
+        self.lists.push(value);
+        if let Some(slot) = property(props, key).and_then(|p| p.binding) {
+            self.calls.push(Call::WriteList(slot, list));
+        }
+        if action(props, 36).is_some() {
+            self.calls.push(Call::RunList(id, list));
+        }
+    }
+
     fn activate(
         &mut self,
         s: &Session<'_>,
@@ -222,22 +264,41 @@ impl Actions {
         Ok(())
     }
 
+    fn open_link(&mut self, s: &Session<'_>, text: u32, link: usize) -> Result<()> {
+        match link_call(s, text, link)? {
+            Some(call) => self.calls.push(call),
+            None => self.unhandled_link = self.links.get(link).cloned(),
+        }
+        Ok(())
+    }
+
+    pub(crate) fn follow_link(&mut self, session: &mut Session<'_>, instance: u32, target: String) -> Result<()> {
+        self.links = vec![target];
+        let open = Change::OpenLink { instance, link: 0 };
+        self.dispatch(session, &[], &[open], |_, _, _| Tap::default())?;
+        Ok(())
+    }
+
     fn adjust(&mut self, s: &Session<'_>, id: u32, t: Target, direction: i32) -> Result<()> {
+        if !t.control.busy && !t.control.disabled {
+            if let Some(value) = self.adjustment(s, id, t.control.kind, direction)? {
+                self.change(id, properties(s, id)?, value);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn adjustment(&self, s: &Session<'_>, id: u32, kind: Kind, direction: i32) -> Result<Option<Input<'static>>> {
         let props = properties(s, id)?;
         let current = self.current(s, props)?;
-        if t.control.busy || t.control.disabled {
-            return Ok(());
-        }
-        match t.control.kind {
+        match kind {
             Kind::Slider => {
                 let slider = Slider {
                     min: number(s, props, 31).unwrap_or(0.),
                     max: number(s, props, 32).unwrap_or(1.),
                     step: number(s, props, 128),
                 };
-                if let Some(next) = slider.adjust(current, direction) {
-                    self.change(id, props, Input::Double(next));
-                }
+                return Ok(slider.adjust(current, direction).map(Input::Double));
             }
             Kind::StepSlider => {
                 if let Some(Value::List(steps)) = property(props, 65).map(|p| p.value) {
@@ -245,13 +306,13 @@ impl Actions {
                     let index = StepSlider::index(current, count);
                     let next = StepSlider::index(index as f64 + direction as f64, count);
                     if next != index {
-                        self.change(id, props, Input::Int(next as i64));
+                        return Ok(Some(Input::Int(next as i64)));
                     }
                 }
             }
             _ => (),
         }
-        Ok(())
+        Ok(None)
     }
 
     fn collect(
@@ -266,6 +327,7 @@ impl Actions {
         self.reveal_ids.clear();
         self.swipe_reports.clear();
         self.arguments.clear();
+        self.lists.clear();
         let target = |id: u32| {
             targets
                 .get(id as usize)
@@ -372,6 +434,25 @@ impl Actions {
                 Change::Slider { instance, value } => {
                     self.change(instance, properties(s, instance)?, Double(value))
                 }
+                Change::ChartRange { instance, range } => {
+                    self.change_list(instance, properties(s, instance)?, 209, List::Range(range.map(Double)));
+                }
+                Change::ChartSeries { instance, visible } => {
+                    let props = properties(s, instance)?;
+                    let ids = crate::display::ChartSource::read(s.values(), props)?.ids()?.into_iter().enumerate();
+                    let shown = ids.filter(|(at, _)| visible[at / 64] >> (at % 64) & 1 != 0);
+                    self.change_list(instance, props, 210, List::Ids(shown.map(|(_, id)| id).collect()));
+                }
+                Change::ChartZoom { instance, x, index } => {
+                    if action(properties(s, instance)?, 212).is_some() {
+                        self.call(instance, 212, &[Double(x), Input::Int(index as i64)]);
+                    }
+                }
+                Change::ChartZoomOut { instance } => {
+                    if action(properties(s, instance)?, 213).is_some() {
+                        self.call(instance, 213, &[]);
+                    }
+                }
                 Change::Scrub {
                     instance,
                     action,
@@ -431,6 +512,7 @@ impl Actions {
                     direction,
                 } => self.adjust(s, instance, target(instance)?, direction)?,
                 Change::Hold { instance, action } => self.send(s, instance, 117, action, &[])?,
+                Change::OpenLink { instance, link } => self.open_link(s, instance, link as usize)?,
                 Change::PressHandler {
                     instance,
                     action,
@@ -556,20 +638,45 @@ impl Actions {
         &mut self,
         session: &mut Session<'_>,
         targets: &[Target],
+        controls: &mut Controls,
         change: Change,
         tap: Tap,
     ) -> Result<bool> {
         const ON_ACCESSIBILITY_PRESS: u16 = 223;
-        if let Change::Activate { instance, .. } = change
-            && session.trust() == Trust::App
-            && action(properties(session, instance)?, ON_ACCESSIBILITY_PRESS).is_some()
-        {
-            session.step(&[Event::Activate {
+        const ON_ACCESSIBILITY_ADJUST: u16 = 255;
+        let change = match change {
+            Change::Activate { instance, .. } | Change::Pick { instance, .. }
+                if session.trust() == Trust::App
+                    && action(properties(session, instance)?, ON_ACCESSIBILITY_PRESS).is_some() =>
+            {
+                session.step(&[Event::Activate {
+                    instance,
+                    property: ON_ACCESSIBILITY_PRESS,
+                }])?;
+                return Ok(true);
+            }
+            Change::Adjust {
                 instance,
-                property: ON_ACCESSIBILITY_PRESS,
-            }])?;
-            return Ok(true);
-        }
+                direction,
+            } => {
+                if action(properties(session, instance)?, ON_ACCESSIBILITY_ADJUST).is_some() {
+                    session.step(&[Event::ActivateWith {
+                        instance,
+                        property: ON_ACCESSIBILITY_ADJUST,
+                        arguments: &[Input::Bool(direction > 0)],
+                    }])?;
+                    return Ok(true);
+                }
+                let target = targets
+                    .get(instance as usize)
+                    .ok_or(Error::InvalidReference)?;
+                let Some(change) = controls.adjust(instance, target.identity, direction) else {
+                    return Ok(false);
+                };
+                change
+            }
+            change => change,
+        };
         self.dispatch(session, targets, &[change], |_, _, _| tap)
     }
 
@@ -585,11 +692,21 @@ impl Actions {
             return Ok(false);
         }
         let ids: Vec<_> = self.reveal_ids.iter().map(|id| [Input::Text(id)]).collect();
+        let links: Vec<_> = self.links.iter().map(|link| [Input::Text(link)]).collect();
         let reports: Vec<_> = self
             .swipe_reports
             .iter()
             .map(|fields| [Input::Record(fields)])
             .collect();
+        let items: Vec<_> = self
+            .lists
+            .iter()
+            .map(|list| match list {
+                List::Range(range) => range.to_vec(),
+                List::Ids(ids) => ids.iter().map(|id| Input::Text(id)).collect(),
+            })
+            .collect();
+        let lists: Vec<_> = items.iter().map(|items| [Input::List(items)]).collect();
         let events: Vec<_> = self
             .calls
             .iter()
@@ -604,7 +721,19 @@ impl Actions {
                     property: 138,
                     arguments: &ids[*text],
                 },
+                Call::Link { instance: Some(instance), link } => Event::ActivateWith {
+                    instance: *instance,
+                    property: ON_LINK,
+                    arguments: &links[*link],
+                },
+                Call::Link { instance: None, link } => Event::Handler(LINK_HANDLER, &links[*link]),
                 Call::Write(slot, value) => Event::Set(*slot, *value),
+                Call::WriteList(slot, list) => Event::Set(*slot, lists[*list][0]),
+                Call::RunList(instance, list) => Event::ActivateWith {
+                    instance: *instance,
+                    property: 36,
+                    arguments: &lists[*list],
+                },
                 Call::Focus(slot, value) => Event::Set(*slot, Input::Text(value)),
                 Call::Run {
                     instance,

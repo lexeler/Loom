@@ -402,7 +402,7 @@ pub(super) fn color_modifier(m: &Modifier) -> Result<Option<Modifier>> {
             Some("light") => light = Some(e.clone()),
             Some("dark") => dark = Some(e.clone()),
             Some("opacity" | "alpha") => opacity = Some(e.clone()),
-            Some("color") => color = Some(e.clone()),
+            Some("color" | "token") => color = Some(e.clone()),
             None if i == 0 => color = Some(e.clone()),
             _ => rest.push(a.clone()),
         }
@@ -833,7 +833,7 @@ impl Codegen<'_> {
                                         Some(m.loc),
                                     ),
                                     mutable: false,
-                                    loc: m.loc,
+                                    loc: Location::default(),
                                     declared: None,
                                 })
                                 .collect();
@@ -992,10 +992,10 @@ impl Codegen<'_> {
             let mut fields = Vec::new();
             for a in &m.args {
                 let ArgValue::Expr(e) = &a.value else {
-                    return Err(error(format!("{} takes values, not actions", m.name), Some(m.loc)));
+                    return Err(error(format!("{} takes values, not actions", m.name), a.loc.or(Some(m.loc))));
                 };
                 let Some(label) = a.label.as_deref().filter(|l| *l == "top" || *l == "bottom") else {
-                    return Err(error(format!(".{} takes top: and bottom:", m.name), Some(m.loc)));
+                    return Err(error(format!(".{} takes top: and bottom:", m.name), a.loc.or(Some(m.loc))));
                 };
                 fields.push((label.to_owned(), e.clone()));
             }
@@ -1253,7 +1253,7 @@ impl Codegen<'_> {
 }
 
 pub(super) fn modifiers_type() -> LoomType {
-    LoomType::List(Box::new(LoomType::Named("string".into())))
+    LoomType::List(LoomType::Named("string".into()).into())
 }
 
 fn event_value(key: PropKey, name: &str) -> Option<LoomType> {

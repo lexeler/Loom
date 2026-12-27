@@ -1,0 +1,6 @@
+state draft = "abc"
+state wide = 140
+state shown = true
+VStack {
+    if shown { TextField(text: $draft).secure(false).frame(width: wide, height: 36).id("draft") }
+}

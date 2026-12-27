@@ -141,7 +141,7 @@ impl GameQueries {
         let values = call.values();
         if matches!(
             name,
-            "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
+            "p2d.time" | "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
         ) {
             if let Some(sims) = self.simulations.upgrade()
                 && let Ok(mut sims) = sims.lock()
@@ -273,7 +273,7 @@ impl GameArt {
         let Some([w, h]) = picture.chunk_size() else {
             return;
         };
-        let scale = grid.backing;
+        let scale = grid.density();
         if !(scale > 0. && scale.is_finite()) {
             return;
         }

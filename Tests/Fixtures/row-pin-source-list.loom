@@ -1,0 +1,6 @@
+state rows = range(__rows__)
+ScrollView {
+    List(spacing: 0) {
+        for row in rows key row { Rect().frame(height: 50).fillWidth() }.rowHeight(50)
+    }
+}.fillWidth().fillHeight()

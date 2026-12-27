@@ -32,10 +32,6 @@ final class PerViewDragThresholdTests: LoomUITestCase {
         return shown(view)
     }
 
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint, flags: NSEvent.ModifierFlags = []) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
-
     private func press(_ view: LoomView, _ points: [CGPoint]) {
         view.mouseDown(with: event(view, .leftMouseDown, points[0]))
         for p in points.dropFirst() { view.mouseDragged(with: event(view, .leftMouseDragged, p)) }

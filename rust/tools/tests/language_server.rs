@@ -371,6 +371,21 @@ fn references_stay_in_the_folder_of_the_document() {
         .collect();
     assert_eq!(urls, [u.as_str(), u.as_str(), root.uri("b.loom").as_str()]);
 }
+#[cfg(unix)]
+#[test]
+fn a_new_file_in_a_linked_folder_finds_its_modules() {
+    let root = Folder::new(&[("parts.loom", "component Tile(a) { Text(a) }")]);
+    let linked = root.0.parent().unwrap().join("linked");
+    std::os::unix::fs::symlink(&root.0, &linked).unwrap();
+    let u = navigation::uri(&linked.join("new.loom"));
+    let mut c = Client::new();
+    c.open(&u, "import parts from \"./parts.loom\"\nparts.Tile(a: 1)");
+    assert!(c.issues()[&u].is_empty());
+    let found = c.ask("textDocument/definition", &at(&u, 1, 7));
+    let place = found.field("result");
+    assert_eq!(place.string("uri"), Some(root.uri("parts.loom").as_str()));
+    assert_eq!(span(place.field("range")), [0, 10, 0, 14]);
+}
 #[test]
 fn oversized_documents_are_refused_until_reopened() {
     let mut c = Client::new();

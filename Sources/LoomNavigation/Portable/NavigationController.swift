@@ -30,9 +30,7 @@ public final class LoomNavigationController<Screen: AnyObject> {
         insert(screen, at: 0)
     }
 
-    public func insert(_ screen: Screen, at index: Int) {
-        state.stack.insert(screen, at: index)
-    }
+    public func insert(_ screen: Screen, at index: Int) { state.stack.insert(screen, at: index) }
 
     private func forgetting(_ removed: [Screen]) -> [Screen] {
         for screen in removed { focus.forget(screen) }
@@ -45,9 +43,7 @@ public final class LoomNavigationController<Screen: AnyObject> {
     @discardableResult
     public func truncate(to count: Int) -> [Screen] { forgetting(state.stack.truncate(to: count)) }
 
-    public func push(_ screen: Screen) {
-        insert(screen, at: screens.count)
-    }
+    public func push(_ screen: Screen) { insert(screen, at: screens.count) }
 
     @discardableResult
     public func pop() -> Screen? { forgetting(state.stack.pop().map { [$0] } ?? []).first }

@@ -177,9 +177,12 @@ impl Counters {
                 .filter(|kern| kern.is_finite())
                 .unwrap_or(0.)
                 .clamp(-100., 100.) as f32;
-            let id = block.handle();
-            let height =
-                f64::from(text::loom_text_ascent(id)) + f64::from(text::loom_text_descent(id));
+            let metrics = Face {
+                flags: face.flags & !1,
+                ..face
+            }
+            .metrics()?;
+            let height = f64::from(metrics.ascent) + f64::from(metrics.descent);
             let mut used = HashMap::new();
             for glyph in roll.glyphs(now) {
                 let shaped = match glyphs.remove(glyph.text) {
@@ -254,7 +257,8 @@ mod tests {
         let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut measure).unwrap();
         let mut counters = Counters::default();
         let mut cache = Paragraphs::default();
-        for (now, turn, latin) in [(1., false, false), (2., true, true), (9., false, false)] {
+        let mut travels = 0;
+        for (now, turn, latin) in [(1., false, false), (2., true, true), (2.1, false, true), (9., false, false)] {
             let events = [PageEvent::Handler("go", &[])];
             page.step(&events[..usize::from(turn)], &[], surface(now), &mut measure).unwrap();
             let snapshot = page.snapshot().unwrap();
@@ -269,11 +273,24 @@ mod tests {
                     let whole = block.handle();
                     counters.prepare(&mut cache, &request, layer.frame, layer.frame, snapshot.layout.counter_time(), block, output)?;
                     rolls.push(output.written_lines().iter().all(|line| line.block != whole));
+                    if let (false, Some(roll)) = (cfg!(target_os = "macos"), &counters.current[&request.identity.0].roll) {
+                        let face = super::super::face(&request)?;
+                        let size = f64::from(face.size);
+                        let still = output.written_lines().iter().find(|line| line.scale == 1.).unwrap().baseline;
+                        let up = size * CAP_HEIGHT / 2.;
+                        let shown = roll.glyphs(now).filter(|glyph| glyph.pose.opacity > 0.);
+                        for (glyph, line) in shown.zip(output.written_lines()).filter(|(glyph, _)| glyph.pose.offset != 0.) {
+                            let moved = f64::from(line.baseline - still) + up - up * glyph.pose.scale;
+                            assert!((moved / glyph.pose.offset - size * 2444. / 2048.).abs() < 0.01, "{moved} {}", glyph.pose.offset);
+                            travels += 1;
+                        }
+                    }
                     Ok(())
                 })
                 .unwrap();
             counters.finish();
             assert_eq!(rolls, [latin, false, false, false, false, false], "{now}");
         }
+        assert!(cfg!(target_os = "macos") || travels > 1);
     }
 }

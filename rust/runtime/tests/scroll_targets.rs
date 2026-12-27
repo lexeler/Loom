@@ -233,6 +233,20 @@ fn far_row(name: &str, id: &str, rows: &[(&str, &[&str])]) -> Option<u32> {
 }
 
 #[test]
+fn an_absent_id_is_conclusive_only_when_the_rows_can_be_checked() {
+    let bytes = page("dest");
+    let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    assert!(session.may_have_element("cell", false).unwrap());
+    assert!(!session.may_have_element("missing", false).unwrap());
+    assert!(session.may_have_element("cell", true).unwrap());
+    assert!(!session.may_have_element("missing", true).unwrap());
+
+    let bytes = page("choice");
+    let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    assert!(session.may_have_element("row-39", false).unwrap());
+}
+
+#[test]
 fn a_row_at_the_end_of_a_long_choice_is_found() {
     for row in [39, 35, 1] {
         assert_eq!(far_row("choice", &format!("row-{row}"), &[]), Some(row));

@@ -5,7 +5,7 @@ use loom_render::{
     runtime::{Align, Size, Theme},
     text::{
         AccessHost, EvaluatedProperty, ImageItem, InstanceId, Session, TextAnswer, TextHost,
-        TextItem, Value, Values,
+        TextItem, TextLink, TextSpot, Value, Values,
     },
 };
 use std::collections::HashMap;
@@ -56,12 +56,11 @@ impl DesktopMeasurer {
         self.pictures.proof_appearance = Some(dark);
     }
 
-    fn lay(
+    fn laid<'a>(
         &mut self,
-        request: &TextRequest<'_>,
-        width: f64,
+        request: &TextRequest<'a>,
         field: Option<FieldLines>,
-    ) -> Option<(Size, Shape)> {
+    ) -> Option<desktop_rows::Laid<'a>> {
         let Self {
             paragraphs,
             pictures,
@@ -69,7 +68,7 @@ impl DesktopMeasurer {
             scale,
             ..
         } = self;
-        let laid = desktop_rows::lay(
+        desktop_rows::lay(
             paragraphs,
             request,
             theme,
@@ -77,7 +76,16 @@ impl DesktopMeasurer {
             |rows| pictures.answer_inline(rows, *scale),
             |_, _| Ok(()),
         )
-        .ok()?;
+        .ok()
+    }
+
+    fn lay(
+        &mut self,
+        request: &TextRequest<'_>,
+        width: f64,
+        field: Option<FieldLines>,
+    ) -> Option<(Size, Shape)> {
+        let laid = self.laid(request, field)?;
         if field.is_some() {
             let height = laid.rows.len().max(1) as f64 * laid.grid.advance();
             return Some((Size { width, height }, Shape {
@@ -133,6 +141,7 @@ fn place(width: f64) -> TextPlace {
         suffix: None,
         alignment: Align::Start,
         natural: false,
+        indents_from_right: false,
     }
 }
 
@@ -151,6 +160,32 @@ impl DesktopMeasurer {
         let clusters = self.paragraphs.clusters(label, face, 0., true).ok()?;
         Some(clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>().ceil())
     }
+
+    fn linked<T>(
+        &mut self,
+        spot: TextSpot,
+        session: &Session<'_>,
+        read: impl FnOnce(&desktop_rows::Laid<'_>, &TextRequest<'_>) -> Result<T, super::Error>,
+    ) -> Option<T> {
+        let item = session.instances().get(spot.instance as usize)?;
+        let place = TextPlace {
+            inner: spot.inner,
+            color: [0., 0., 0., 1.],
+            suffix: None,
+            alignment: spot.align,
+            natural: spot.natural,
+            indents_from_right: spot.indents_from_right,
+        };
+        let props = item.properties.slice(session.properties())?;
+        requested(session, spot.instance, props, spot.text, spot.spans, place, |request| {
+            if request.spans == Value::Null {
+                return None;
+            }
+            let laid = self.laid(&request, None)?;
+            read(&laid, &request).ok()
+        })
+        .ok()?
+    }
 }
 
 impl TextHost for DesktopMeasurer {
@@ -160,6 +195,10 @@ impl TextHost for DesktopMeasurer {
 
     fn segment_width(&mut self, label: &str, size: f32) -> Option<f64> {
         self.label_width(label, size, 500.)
+    }
+
+    fn weighted_width(&mut self, label: &str, size: f32, weight: &str) -> Option<f64> {
+        self.label_width(label, size, if weight == "semibold" { 600. } else { 400. })
     }
 
     fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
@@ -283,6 +322,16 @@ impl TextHost for DesktopMeasurer {
             width: width.or(height).unwrap_or_else(side),
             height: height.or(width).unwrap_or_else(side),
         }
+    }
+
+    fn text_link(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<String> {
+        let at = [spot.point.x, spot.point.y];
+        self.linked(spot, session, |laid, request| Ok(laid.link_at(request, at)?.map(str::to_owned)))?
+    }
+
+    fn link_frames(&mut self, spot: TextSpot, links: &[TextLink], session: &Session<'_>) -> Vec<Option<Frame>> {
+        self.linked(spot, session, |laid, request| laid.link_frames(request, links))
+            .unwrap_or_else(|| vec![None; links.len()])
     }
 
     fn text_broke(&mut self, element: InstanceId) -> Option<bool> {

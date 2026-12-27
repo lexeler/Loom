@@ -1,0 +1,35 @@
+{
+  "about": "One touch that goes down, back up and down again, and rests before it is lifted",
+  "page": {
+    "loom": [
+      "state rows = []",
+      "ScrollView {",
+      "    List(spacing: 0) { for item in rows key item.id { Rect().fill(item.color).frame(height: item.height).fillWidth() } }",
+      "}"
+    ],
+    "width": 300, "height": 400, "rows": 600, "heights": [30, 35, 160, 40, 45, 220, 50, 55, 60, 340, 33, 28]
+  },
+  "frames": 90,
+  "events": [
+    {"at": 0.05, "kind": "touch", "phase": "began", "by": 8},
+    {"at": 0.0667, "kind": "touch", "phase": "changed", "by": 20},
+    {"at": 0.0833, "kind": "touch", "phase": "changed", "by": 36},
+    {"at": 0.1, "kind": "touch", "phase": "changed", "by": 40},
+    {"at": 0.1167, "kind": "touch", "phase": "changed", "by": 30},
+    {"at": 0.1333, "kind": "touch", "phase": "changed", "by": 12},
+    {"at": 0.15, "kind": "touch", "phase": "changed", "by": -4},
+    {"at": 0.1667, "kind": "touch", "phase": "changed", "by": -22},
+    {"at": 0.1833, "kind": "touch", "phase": "changed", "by": -38},
+    {"at": 0.2, "kind": "touch", "phase": "changed", "by": -40},
+    {"at": 0.2167, "kind": "touch", "phase": "changed", "by": -20},
+    {"at": 0.2333, "kind": "touch", "phase": "changed", "by": -6},
+    {"at": 0.25, "kind": "touch", "phase": "changed", "by": 10},
+    {"at": 0.2667, "kind": "touch", "phase": "changed", "by": 24},
+    {"at": 0.2833, "kind": "touch", "phase": "changed", "by": 18},
+    {"at": 0.3, "kind": "touch", "phase": "changed", "by": 4},
+    {"at": 0.3167, "kind": "touch", "phase": "changed", "by": 0},
+    {"at": 0.3333, "kind": "touch", "phase": "changed", "by": 0},
+    {"at": 0.35, "kind": "touch", "phase": "changed", "by": 0},
+    {"at": 0.3667, "kind": "touch", "phase": "ended", "by": 0}
+  ]
+}

@@ -3,14 +3,140 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 from pixels import page
 from replay import prepare
 
 
 def check(swift, native):
+    replay_exit(swift, native, "successive groups", '''state phase = 0
+on change() { phase = 1 }
+on hide() { phase = 2 }
+ZStack {
+ Rect().fill("#ffffff").frame(width:156,height:76)
+ ZStack {
+  for i in (phase == 0 ? [1,2] : phase == 1 ? [3] : []) key i {
+   ZStack {
+    Rect().fill(i == 2 ? "#2255ff" : "#dd3344").frame(width:40,height:36)
+   }.transition("|fade/0.2")
+  }
+ }
+}''', [{"handle": {"name": "change", "args": []}}])
+    replay_exit(swift, native, "unseen lazy rows in successive exits", '''state phase = 0
+on change() { phase = 1 }
+on hide() { phase = 2 }
+component Row(i) {
+    if i == 5 || i == 8 {
+        HStack { Spacer() }.frame(height: 0).fillWidth()
+    } else {
+        ZStack { Rect().fill(i <= 4 ? "#3377ee" : "#dd3355").frame(width: 148, height: 16) }.transition("|fade/0.2")
+    }
+}
+ZStack {
+    Rect().fill("#ffffff").frame(width: 156, height: 76)
+    ScrollView {
+        List(spacing: 0) {
+            for i in (phase == 1 ? [5, 6] : []) key i { Row(i: i) }
+            for i in (phase == 0 ? [1] : phase == 1 ? [7] : []) key i { Row(i: i) }
+            for i in (phase == 0 ? [2, 3, 4] : phase == 1 ? [8, 9] : []) key i { Row(i: i) }
+        }
+    }.fillHeight()
+}.fillWidth().fillHeight()''', [{"handle": {"name": "change", "args": []}}])
     replay_exit(swift, native, "explicit exit", group("", '.transition("fade/0.2/linear|fade/0.2/linear")'))
     replay_exit(swift, native, "timed exit", group("meta structuralAnimation = 0.2", ""))
+    replay_exit(swift, native, "resize before the parent first appears", '''state phase = 0
+on show() { withAnimation(0.25) { phase += 1 } }
+on hide() { withAnimation(0.25) { phase = 3 } }
+
+ZStack {
+    Rect().fill("#242424").frame(width: 120, height: 60)
+    if phase > 0 {
+        ZStack {
+            if phase > 1 {
+                Rect().fill("#cc6633").frame(width: phase == 2 ? 10 : 30, height: 20)
+            }
+        }.frame(width: 80, height: 50).transition(.fade)
+    }
+}
+''', [{"handle": {"name": "show", "args": []}}] * 2)
+    replay_exit(swift, native, "timer between two frames", '''state visible = false
+on show() {
+    after(0.5) { visible = true }
+    after(5.5) { visible = false }
+}
+on hide() { visible = false }
+
+ZStack {
+    Rect().fill("#242424").frame(width: 120, height: 60)
+    if visible {
+        Rect().fill("#336699").frame(width: 50, height: 30).transition("softGrow@0.01/0.4|fade/0.2")
+    }
+}
+''', [{"handle": {"name": "show", "args": []}}, {"advance": 500}, {"advance": 5000}])
+    replay_exit(swift, native, "resizing backdrop", '''state narrow = false
+state shown = true
+on resize() { narrow = true }
+on hide() { shown = false }
+
+ZStack(alignment: .topLeading) {
+    Rect().fill("#975dee").frame(width: 150, height: 74)
+    if shown {
+        ZStack { Spacer() }.frame(width: narrow ? 64 : 130, height: 44)
+            .backdrop(material: "ultraDark").cornerRadius(10).margin(leading: 10, top: 12)
+            .animation(duration: 0.2, curve: "easeOut").transition("|fade/0.2")
+    }
+}
+''', [{"handle": {"name": "resize", "args": []}}])
+    replay_exit(swift, native, "a hosted slot in a departing group", '''state open = true
+on hide() { open = false }
+ZStack {
+    Rect().fill("#194673").frame(width: 140, height: 68)
+    if open {
+        ZStack {
+            Rect().fill("#ffffff").frame(width: 110, height: 52)
+            ZStack {
+                Media("emptySlot").frame(width: 64, height: 34).transition("springGrow@0.1|fade")
+            }.frame(width: 88, height: 42)
+        }.transition("|fade/0.2")
+    }
+}''', slots=("emptySlot",))
+    timed_panel = '''state visible = false
+on show() {
+    visible = true
+    after(5) { visible = false }
+}
+on hide() { visible = false }
+ZStack {
+    Rect().fill("#194673").frame(width: 140, height: 68)
+    if visible {
+        ZStack {
+            Rect().fill("#ffffff").frame(width: 110, height: 52)
+            Media("emptySlot").frame(width: 32, height: 32)
+        }.transition("springGrow@0.1/0.2|fade/0.2")
+    }
+}'''
+    expire = [{"handle": {"name": "show", "args": []}}, {"advance": 5000}, {"advance": 50}]
+    matched_panel = timed_panel.replace("height: 68)", 'height: 68).matchedGeometry("back")')
+    replay_exit(swift, native, "a timed panel in a matching document awaits its slot", matched_panel, expire, slots=("emptySlot",))
+    replay_exit(swift, native, "a timer removes an unsupported slot in a panel", timed_panel, expire, slots=("emptySlot",))
+    with patch.dict("os.environ", LOOM_PROOF_BENCH_PICTURES="1"):
+        replay_exit(swift, native, "timer removes a panel before the next media frame",
+                    timed_panel.replace("emptySlot", "sticker:3"), expire)
+        replay_exit(swift, native, "a match outside the panel does not suppress its timed exit",
+                    matched_panel.replace("emptySlot", "sticker:3"), expire)
+        replay_exit(swift, native, "sticker in a leaving panel", '''state shown = true
+on hide() { shown = false }
+
+ZStack {
+    Rect().fill("#294662").frame(width: 140, height: 68)
+    if shown {
+        ZStack {
+            Media("sticker:3").frame(width: 48, height: 48)
+        }.frame(width: 72, height: 56).background("#ffffff").transition("|fade/0.25")
+    }
+}
+''')
     replay_exit(swift, native, "first push", '''state visible = true
 state direction = ""
 on hide() {
@@ -46,6 +172,79 @@ ZStack(alignment: .topLeading) {
     Rect().fill("#111111").frame(width: 8, height: 8)
 }.frame(width: 160, height: 80)
 ''')
+    old = 'ZStack { Rect().fill("#cc6633").frame(width: 60, height: 40) }.transition("fade/0.2|fade/0.2")'
+    new = 'ZStack { Rect().fill("#003399").frame(width: 30, height: 60) }'
+    replay_exit(swift, native, "a new view after the one that leaves", stack(f"if visible {{ {old} }}\nif !visible {{ {new} }}"))
+    replay_exit(swift, native, "a new view before the one that leaves", stack(f"if !visible {{ {new} }}\nif visible {{ {old} }}"))
+    replay_exit(swift, native, "a new view in place of the one that leaves", stack(f"if visible {{ {old} }} else {{ {new} }}"))
+    replay_exit(swift, native, "a new view inside of a later branch", stack(f"if visible {{ {old} }}\nif true {{ if !visible {{ {new} }} }}"))
+    replay_exit(swift, native, "a new view in a branch that loses another", stack(f"if visible {{ {old} }}\nif visible {{ Rect().frame(width: 1, height: 1) }} else {{ {new} }}"))
+    replay_exit(swift, native, "a view that is no longer hidden", stack(f"if visible {{ {old} }}\n{new}.hidden(visible)"))
+    replay_exit(swift, native, "a new view that lies lower", stack(f"if visible {{ {old} }}\nif !visible {{ {new}.zIndex(-1) }}"))
+    replay_exit(swift, native, "a new view that lies higher", stack(f"if !visible {{ {new}.zIndex(1) }}\nif visible {{ {old} }}"))
+    replay_exit(swift, native, "a view that leaves with its branch", stack(f"if visible {{ if true {{ {old} }} }}\nif !visible {{ {new} }}"))
+    replay_exit(swift, native, "a new view outside of its stack", stack(f"VStack {{ if visible {{ {old} }} }}\nif !visible {{ {new} }}"))
+    replay_exit(swift, native, "a new view before its stack", stack(f"if !visible {{ {new} }}\nVStack {{ if visible {{ {old} }} }}"))
+    replay_exit(swift, native, "a view that leaves higher", stack(f"if visible {{ {old}.zIndex(2) }}\nif !visible {{ {new}.zIndex(1) }}"))
+    replay_exit(swift, native, "a view that leaves a lifted group", stack(f"Group {{ if visible {{ {old} }} }}.zIndex(3)\nif !visible {{ {new}.zIndex(1) }}"))
+    replay_exit(swift, native, "a new view between two", stack(f"if visible {{ {old} }}\nif !visible {{ {new} }}\nRect().fill(\"#33cc66\").frame(width: 80, height: 10)"))
+    faded = new + '.transition("fade/0.2|fade/0.2")'
+    replay_exit(swift, native, "a new view that fades in", stack(f"if visible {{ {old} }}\nif !visible {{ {faded} }}"))
+    replay_exit(swift, native, "a new view that fades in before", stack(f"if !visible {{ {faded} }}\nif visible {{ {old} }}"))
+    green = 'ZStack { Rect().fill("#33cc66").frame(width: 50, height: 50) }'
+    for name, second, header in (
+        ("fades in", f"if step == 1 {{ {green}.transition(\"fade/0.2|fade/0.2\") }}", ""),
+        ("is new", f"if step == 1 {{ {green}.transition(\"|fade/0.2\") }}", ""),
+        ("goes at once", f"if step == 1 {{ {green}.transition(\"fade/0.2|none\") }}", ""),
+        ("was there", f"if step < 2 {{ {green}.transition(\"|fade/0.2\") }}", ""),
+        ("was there in a group", f"if step < 2 {{ Group {{ {green} }}.transition(\"|fade/0.2\") }}", ""),
+        ("has its own fade", f"if step < 2 {{ {green}.transition(\"fade\").animation(duration: 0.2, curve: \"linear\") }}", ""),
+        ("has no transition", f"if step < 2 {{ {green} }}", ""),
+        ("leaves with the page", f"if step < 2 {{ {green} }}", "meta structuralAnimation = 0.2\n"),
+    ):
+        replay_exit(swift, native, f"two that leave, the second {name}", header + "state step = 0\non hide() { if step < 2 { step = step + 1 } }\n\nZStack {\n"
+                    + 'if step == 0 { ZStack { Rect().fill("#cc6633").frame(width: 60, height: 40) }.transition("|fade/0.2") }\n'
+                    + second + '\nif step == 2 { Rect().fill("#003399").frame(width: 30, height: 60) }\n'
+                    + '}.frame(width: 160, height: 80).background("#242424")\n', first=[{"handle": {"name": "hide", "args": []}}])
+    replay_exit(swift, native, "a new view before another in a later stack", stack(f"if visible {{ {old} }}\nVStack {{ if !visible {{ {new} }}\nRect().fill(\"#33cc66\").frame(width: 80, height: 10) }}"))
+    matched = '.matchedGeometry("mark")'
+    replay_exit(swift, native, "a new view that takes the place", stack(f"if visible {{ {old}{matched} }}\nif !visible {{ {new}{matched} }}"))
+    moved = matched + '.animation(duration: 0.2, curve: "linear")'
+    replay_exit(swift, native, "a new view that moves to the place", stack(f"if visible {{ {old}{moved} }}\nif !visible {{ {new}{moved} }}"))
+    hint = 'Rect().fill("#33cc66").frame(width: 80, height: 10)'
+    row = '.transition("|fade/0.2")'
+    replay_exit(swift, native, "a row before one that gains a view", stack(f"for i in range(visible ? 0 : 1, 3) key i {{ VStack {{ if !visible && i == 1 {{ {new} }}\n{hint} }}{row} }}"))
+    replay_exit(swift, native, "a row before one that swaps its view", stack(f"for i in range(visible ? 0 : 1, 3) key i {{ VStack {{ if visible || i != 1 {{ {hint} }} else {{ {new} }} }}{row} }}"))
+    replay_exit(swift, native, "a row after one that gains a view", stack(f"for i in range(0, visible ? 3 : 2) key i {{ VStack {{ if !visible && i == 1 {{ {new} }}\n{hint} }}{row} }}"))
+    replay_exit(swift, native, "a new row in place of the last", stack(f"for i in range(visible ? 0 : 1, visible ? 1 : 2) key i {{ ZStack {{ if i == 0 {{ {hint} }} else {{ {new} }} }}{row} }}"))
+    colored = 'ZStack { Rect().fill(i == 3 ? "#003399" : i == 1 ? "#cc6633" : "#33cc66").frame(width: 20 + i * 12, height: 60 - i * 12) }' + row
+    replay_exit(swift, native, "a row whose neighbours change places", stack(f"for i in (visible ? [0, 1, 2, 3] : [3, 0, 2]) key i {{ {colored} }}"))
+    replay_exit(swift, native, "a row before one that swaps its view and moves back", stack(f"for i in (visible ? [0, 1, 2] : [2, 1]) key i {{ VStack {{ if visible || i != 1 {{ {hint} }} else {{ {new} }} }}{row} }}"))
+    replay_exit(swift, native, "a view before a lifted group", stack(f"if visible {{ {old} }}\nGroup {{ VStack {{ {hint} }}.zIndex(2)\nVStack {{ if !visible {{ {new} }}\n{hint} }}.zIndex(1) }}.zIndex(3)"))
+    replay_exit(swift, native, "a view inside of a card with a border", stack(f"VStack {{ if visible {{ {old} }} }}.frame(width: 90, height: 44).background(\"#003399\").border(\"#33cc66\", width: 4)"))
+    sides = '.frame(width: 60, height: 40).background("#111111").border("#003399", top: 4, bottom: 4)'
+    replay_exit(swift, native, "a view inside of a border with two sides", stack(f"ZStack {{ Rect().fill(\"#33cc66\").frame(width: 9, height: 9)\nif visible {{ {old} }} }}{sides}"))
+    replay_exit(swift, native, "a view alone on a card with two sides", stack(f"ZStack {{ if visible {{ {old} }} }}{sides}"))
+    steps = "state step = 0\non hide() { if step < 2 { step = step + 1 } }\n\nZStack {\n%s\n}.frame(width: 160, height: 80).background(\"#242424\")\n"
+    twice = [{"handle": {"name": "hide", "args": []}}, {"advance": 50}]
+    replay_exit(swift, native, "a view of the row before a row that leaves", steps % ("for i in (step < 2 ? [0, 1, 2, 3] : [0, 2, 3]) key i { VStack { "
+                + f"if step == 2 && i == 2 {{ {new} }}\n{hint}\nif step == 0 && i == 0 {{ {old} }} }}{row} }}"), first=twice)
+    replay_exit(swift, native, "a view alone in its stack", steps % f"VStack {{ if step == 0 {{ {old} }} }}\nif step == 2 {{ {new} }}", first=twice)
+    replay_exit(swift, native, "a row whose neighbours change places later", "state step = 0\non hide() { if step < 2 { step = step + 1 } }\n\nZStack {\n"
+                + f"for i in (step == 0 ? [0, 1, 2, 3] : step == 1 ? [0, 2, 3] : [3, 0, 2]) key i {{ {colored} }}\n"
+                + '}.frame(width: 160, height: 80).background("#242424")\n', first=[{"handle": {"name": "hide", "args": []}}])
+    replay_exit(swift, native, "a row before one that gains a view later", "state step = 0\non hide() { if step < 2 { step = step + 1 } }\n\nZStack {\n"
+                + f"for i in range(step > 0 ? 1 : 0, 3) key i {{ VStack {{ if step == 2 && i == 1 {{ {new} }}\n{hint} }}{row} }}\n"
+                + '}.frame(width: 160, height: 80).background("#242424")\n', first=[{"handle": {"name": "hide", "args": []}}])
+    replay_exit(swift, native, "a new view after two that leave from two stacks",
+                stack(f"VStack {{ if visible {{ {old} }} }}\nVStack {{ if visible {{ {green}{row} }} }}\nif !visible {{ {new} }}"))
+    replay_exit(swift, native, "a new view between two that leave from two stacks",
+                stack(f"VStack {{ if visible {{ {old} }} }}\nif !visible {{ {new} }}\nVStack {{ if visible {{ {green}{row} }} }}"))
+    replay_exit(swift, native, "a new branch in place of the one that leaves", stack(f"if visible {{ {old} }} else if true {{ {new} }}"))
+
+
+def stack(body):
+    return "state visible = true\non hide() { visible = false }\n\nZStack {\n" + body + "\n}.frame(width: 160, height: 80).background(\"#242424\")\n"
 
 
 def group(header, transition):
@@ -65,7 +264,7 @@ ZStack {
 '''
 
 
-def replay_exit(swift, native, name, body, first=()):
+def replay_exit(swift, native, name, body, first=(), slots=()):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         source = root / "exit.loom"
@@ -83,7 +282,7 @@ def replay_exit(swift, native, name, body, first=()):
         results = page(row, swift, native, 60, root)
         for scale in ("1", "2"):
             frame = results[scale]
-            if (frame["status"] != "equal" or frame.get("unboundMedia")
+            if (frame["status"] != "equal" or tuple(frame.get("unboundMedia", [])) != slots
                     or frame["nonuniformFrames"] != frame["steps"] or frame["steps"] < 7):
                 raise ValueError(f"{name} at {scale}x: {frame}")
 

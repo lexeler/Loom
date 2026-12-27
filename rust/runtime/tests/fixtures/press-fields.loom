@@ -1,0 +1,41 @@
+state log = ""
+state word = ""
+state names = ["text", "search", "tokens", "code", "entry", "time", "color"]
+
+VStack(spacing: 0, alignment: .leading) {
+    for i in range(0, 14) key i {
+        HStack(spacing: 0) {
+            if i % 7 == 0 {
+                TextField("", text: $word).disabled(i > 6).frame(width: 120, height: 20).id("inner-text-\(i)")
+                    .hoverColor("#0000ff").pressColor("#ffff00")
+            }
+            if i % 7 == 1 {
+                SearchField("", text: $word).disabled(i > 6).frame(width: 120, height: 20).id("inner-search-\(i)")
+                    .hoverColor("#0000ff").pressColor("#ffff00")
+            }
+            if i % 7 == 2 {
+                TokenField("", text: $word, tokens: []).disabled(i > 6).frame(width: 120, height: 20)
+            }
+            if i % 7 == 3 {
+                CodeField(count: 2, code: $word).disabled(i > 6).frame(width: 120, height: 20)
+            }
+            if i % 7 == 4 {
+                KeyEntry(text: word).disabled(i > 6).frame(width: 120, height: 20)
+            }
+            if i % 7 == 5 {
+                TimePicker(time: ["hours": 9, "minutes": 30]).disabled(i > 6).frame(width: 120, height: 20)
+            }
+            if i % 7 == 6 {
+                ColorPicker(color: "#2481cc").disabled(i > 6).frame(width: 120, height: 20)
+            }
+            Spacer()
+        }
+        .frame(width: 300, height: 20).id((i > 6 ? "shut-" : "") + names[i % 7]).hoverColor("#ff0000").pressColor("#00ff00")
+        .onTap { log = log + " tap(\(x),\(y))" }
+        .onDoubleTap { log = log + " twice(\(x),\(y))" }
+        .onLongPress { log = log + " hold" }
+        .onPress { log = log + " press(\(pressed),\(x),\(y))" }
+    }
+    Text(log).lineLimit(1).frame(width: 300, height: 20).id("log")
+}
+.frame(width: 300, height: 300, alignment: .topLeading)

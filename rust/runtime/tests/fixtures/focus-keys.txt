@@ -1,0 +1,435 @@
+4c4f4f4d040029000668696464656e0c706172656e7448696464656e04706167650f6e65696768626f757248696464656e026f6e0772656d6f766564046c65667406616363657074036f776e05696e6e6572067461707065640566726f6e74046261636b04776964650573686f7274096e65696768626f75720864697361626c65640670617373656406746f67676c6504676f6e65066c6561766573046c61737406416363657074066d656469756d0a616363656e745465787406616363656e740c706f696e74696e6748616e64034f776e05496e6e6572065461707065640546726f6e74044261636b04576964650553686f7274094e65696768626f75720844697361626c65640650617373656404476f6e65064c6561766573044c6173740007010102010303000401050106010701000701010001010101010201010302010505000100020101060f010408000104090001040a0001040b0001040c0001040d0001040e0001040f000104100001041100010412000104130001041400020415000006050104160022030002000005171b0003020007000d2303001900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003c8010b0003283000050801000300020000051c1b0003020007000e2303011900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003c8010b0003282901003000050901020300020000051d1b0003020007000d2303021900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003c8010b0003283000050a01040300050000051e0a0003c8010b0003282303033000050b00010002010003102901010205060300020000051f1b0003020007000d2303041900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003c8010b0003283000050c0108030002000005201b0003020007000d2303051900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003c8010b0003283000050d010a1e0004c000021e01020a0003d8040b00032802090b030002000005211b0003020007000d2303061900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003d0050b0003283000050e010d030002000005221b0003020007000d2303071900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003c8010b0003283000050f010f1b0000020e10030002000005231b0003020007000e2303081900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003c8010b000328290103300005100112030002000005241b0003020007000f2303091900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b160004000000000000e03f0a0003c8010b0003283a0002300005110114030002000005251b0003020007000e23030a1900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003c8010b000328fe000130000512011608000325020424030b3000051300030002000005261b0003020007000d23030c1900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003c8010b000328300005140119130000011a0f0001260104011b030002000005271b0003020007000e23030d1900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003c8010b00032829010630000515011d030002000005281b0003020007000d23030e1900031a1a00051812000519040003180500030c1100051a130003105100040ad7a3703d0aef3fb500051b0a0003c8010b00032830000516011f000001010003100c0103070c11131517181c1e202100000700
+case Tab goes over every control and Space presses it
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key space | own | 147.0 59.0 106.0 26.0 | own
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key space | inner | 93.0 87.0 106.0 26.0 | inner
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key space | tapped | 201.0 87.0 106.0 26.0 | tapped
+key tab | front | 47.0 115.0 306.0 26.0 | -
+key space | front | 47.0 115.0 306.0 26.0 | front
+key tab | wide | 17.0 143.0 366.0 26.0 | -
+key space | wide | 17.0 143.0 366.0 26.0 | wide
+key tab | neighbour | 147.0 171.0 106.0 26.0 | -
+key space | neighbour | 147.0 171.0 106.0 26.0 | neighbour
+key tab | toggle | 175.0 255.0 50.0 30.0 | -
+key space | toggle | 175.0 255.0 50.0 30.0 | toggle
+key tab | gone | 147.0 287.0 106.0 26.0 | -
+key space | gone | 147.0 287.0 106.0 26.0 | gone
+key tab | leaves | 147.0 315.0 106.0 26.0 | -
+key space | - | - | leaves
+key tab | accept | 147.0 45.0 106.0 26.0 | -
+key space | accept | 147.0 45.0 106.0 26.0 | accept
+key tab | own | 147.0 73.0 106.0 26.0 | -
+key space | own | 147.0 73.0 106.0 26.0 | own
+case Shift+Tab goes back over every control and Return presses it
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key return | last | 147.0 343.0 106.0 26.0 | last
+key shift+tab | leaves | 147.0 315.0 106.0 26.0 | -
+key return | - | - | leaves
+key shift+tab | last | 147.0 329.0 106.0 26.0 | -
+key return | last | 147.0 329.0 106.0 26.0 | last
+key shift+tab | gone | 147.0 301.0 106.0 26.0 | -
+key return | gone | 147.0 301.0 106.0 26.0 | gone
+key shift+tab | toggle | 175.0 269.0 50.0 30.0 | -
+key return | toggle | 175.0 269.0 50.0 30.0 | toggle
+key shift+tab | neighbour | 147.0 185.0 106.0 26.0 | -
+key return | neighbour | 147.0 185.0 106.0 26.0 | neighbour
+key shift+tab | wide | 17.0 157.0 366.0 26.0 | -
+key return | wide | 17.0 157.0 366.0 26.0 | wide
+key shift+tab | front | 47.0 129.0 306.0 26.0 | -
+key return | front | 47.0 129.0 306.0 26.0 | front
+key shift+tab | tapped | 201.0 101.0 106.0 26.0 | -
+key return | tapped | 201.0 101.0 106.0 26.0 | tapped
+key shift+tab | inner | 93.0 101.0 106.0 26.0 | -
+key return | inner | 93.0 101.0 106.0 26.0 | inner
+key shift+tab | own | 147.0 73.0 106.0 26.0 | -
+key return | own | 147.0 73.0 106.0 26.0 | own
+key shift+tab | accept | 147.0 45.0 106.0 26.0 | -
+key return | accept | 147.0 45.0 106.0 26.0 | accept
+case Enter presses every control
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key enter | accept | 147.0 31.0 106.0 26.0 | accept
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key enter | own | 147.0 59.0 106.0 26.0 | own
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key enter | inner | 93.0 87.0 106.0 26.0 | inner
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key enter | tapped | 201.0 87.0 106.0 26.0 | tapped
+key tab | front | 47.0 115.0 306.0 26.0 | -
+key enter | front | 47.0 115.0 306.0 26.0 | front
+key tab | wide | 17.0 143.0 366.0 26.0 | -
+key enter | wide | 17.0 143.0 366.0 26.0 | wide
+key tab | neighbour | 147.0 171.0 106.0 26.0 | -
+key enter | neighbour | 147.0 171.0 106.0 26.0 | neighbour
+key tab | toggle | 175.0 255.0 50.0 30.0 | -
+key enter | toggle | 175.0 255.0 50.0 30.0 | toggle
+key tab | gone | 147.0 287.0 106.0 26.0 | -
+key enter | gone | 147.0 287.0 106.0 26.0 | gone
+key tab | leaves | 147.0 315.0 106.0 26.0 | -
+key enter | - | - | leaves
+key tab | accept | 147.0 45.0 106.0 26.0 | -
+key enter | accept | 147.0 45.0 106.0 26.0 | accept
+case keys without a focus press nothing
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+case Tab and Shift+Tab go around the ends of the page
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+case hidden itself: the keys
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key space | own | 147.0 59.0 106.0 26.0 | own
+set hidden true | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+set hidden false | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+case hidden itself: Tab
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+set hidden true | - | - | -
+key tab | accept | 147.0 45.0 106.0 26.0 | -
+key space | accept | 147.0 45.0 106.0 26.0 | accept
+set hidden false | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key space | own | 147.0 59.0 106.0 26.0 | own
+case hidden itself: Shift+Tab
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+set hidden true | - | - | -
+key shift+tab | last | 147.0 329.0 106.0 26.0 | -
+key return | last | 147.0 329.0 106.0 26.0 | last
+set hidden false | last | 147.0 343.0 106.0 26.0 | -
+key return | last | 147.0 343.0 106.0 26.0 | last
+key shift+tab | leaves | 147.0 315.0 106.0 26.0 | -
+key return | - | - | leaves
+case in a hidden parent: the keys
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key space | inner | 93.0 87.0 106.0 26.0 | inner
+set parentHidden true | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+set parentHidden false | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+case in a hidden parent: Tab
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+set parentHidden true | - | - | -
+key tab | accept | 147.0 45.0 106.0 26.0 | -
+key space | accept | 147.0 45.0 106.0 26.0 | accept
+set parentHidden false | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key space | own | 147.0 59.0 106.0 26.0 | own
+case in a hidden parent: Shift+Tab
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+set parentHidden true | - | - | -
+key shift+tab | last | 147.0 329.0 106.0 26.0 | -
+key return | last | 147.0 329.0 106.0 26.0 | last
+set parentHidden false | last | 147.0 343.0 106.0 26.0 | -
+key return | last | 147.0 343.0 106.0 26.0 | last
+key shift+tab | leaves | 147.0 315.0 106.0 26.0 | -
+key return | - | - | leaves
+case on a page that is turned: the keys
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key tab | front | 47.0 115.0 306.0 26.0 | -
+key space | front | 47.0 115.0 306.0 26.0 | front
+set page 1 | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+set page 0 | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+case on a page that is turned: Tab
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key tab | front | 47.0 115.0 306.0 26.0 | -
+set page 1 | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+set page 0 | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key space | own | 147.0 59.0 106.0 26.0 | own
+case on a page that is turned: Shift+Tab
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key tab | front | 47.0 115.0 306.0 26.0 | -
+set page 1 | - | - | -
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key return | last | 147.0 343.0 106.0 26.0 | last
+set page 0 | last | 147.0 343.0 106.0 26.0 | -
+key return | last | 147.0 343.0 106.0 26.0 | last
+key shift+tab | leaves | 147.0 315.0 106.0 26.0 | -
+key return | - | - | leaves
+case on the next page that is turned back: the keys
+set page 1 | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key tab | back | 47.0 115.0 306.0 26.0 | -
+key space | back | 47.0 115.0 306.0 26.0 | back
+set page 0 | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+set page 1 | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+case on the next page that is turned back: Tab
+set page 1 | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key tab | back | 47.0 115.0 306.0 26.0 | -
+set page 0 | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+set page 1 | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key space | own | 147.0 59.0 106.0 26.0 | own
+case on the next page that is turned back: Shift+Tab
+set page 1 | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key tab | back | 47.0 115.0 306.0 26.0 | -
+set page 0 | - | - | -
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key return | last | 147.0 343.0 106.0 26.0 | last
+set page 1 | last | 147.0 343.0 106.0 26.0 | -
+key return | last | 147.0 343.0 106.0 26.0 | last
+key shift+tab | leaves | 147.0 315.0 106.0 26.0 | -
+key return | - | - | leaves
+case in an alternative that no longer fits: the keys
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key tab | front | 47.0 115.0 306.0 26.0 | -
+key tab | wide | 17.0 143.0 366.0 26.0 | -
+key space | wide | 17.0 143.0 366.0 26.0 | wide
+width 320 | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+width 400 | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+case in an alternative that no longer fits: Tab
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key tab | front | 47.0 115.0 306.0 26.0 | -
+key tab | wide | 17.0 143.0 366.0 26.0 | -
+width 320 | - | - | -
+key tab | accept | 107.0 31.0 106.0 26.0 | -
+key space | accept | 107.0 31.0 106.0 26.0 | accept
+width 400 | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key space | own | 147.0 59.0 106.0 26.0 | own
+case in an alternative that no longer fits: Shift+Tab
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key tab | front | 47.0 115.0 306.0 26.0 | -
+key tab | wide | 17.0 143.0 366.0 26.0 | -
+width 320 | - | - | -
+key shift+tab | last | 107.0 343.0 106.0 26.0 | -
+key return | last | 107.0 343.0 106.0 26.0 | last
+width 400 | last | 147.0 343.0 106.0 26.0 | -
+key return | last | 147.0 343.0 106.0 26.0 | last
+key shift+tab | leaves | 147.0 315.0 106.0 26.0 | -
+key return | - | - | leaves
+case in the short alternative when the wide one fits again: the keys
+width 320 | - | - | -
+key tab | accept | 107.0 31.0 106.0 26.0 | -
+key tab | own | 107.0 59.0 106.0 26.0 | -
+key tab | inner | 53.0 87.0 106.0 26.0 | -
+key tab | tapped | 161.0 87.0 106.0 26.0 | -
+key tab | front | 7.0 115.0 306.0 26.0 | -
+key tab | short | 107.0 143.0 106.0 26.0 | -
+key space | short | 107.0 143.0 106.0 26.0 | short
+width 400 | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+width 320 | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+key tab | accept | 107.0 31.0 106.0 26.0 | -
+key space | accept | 107.0 31.0 106.0 26.0 | accept
+case in the short alternative when the wide one fits again: Tab
+width 320 | - | - | -
+key tab | accept | 107.0 31.0 106.0 26.0 | -
+key tab | own | 107.0 59.0 106.0 26.0 | -
+key tab | inner | 53.0 87.0 106.0 26.0 | -
+key tab | tapped | 161.0 87.0 106.0 26.0 | -
+key tab | front | 7.0 115.0 306.0 26.0 | -
+key tab | short | 107.0 143.0 106.0 26.0 | -
+width 400 | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+width 320 | accept | 107.0 31.0 106.0 26.0 | -
+key space | accept | 107.0 31.0 106.0 26.0 | accept
+key tab | own | 107.0 59.0 106.0 26.0 | -
+key space | own | 107.0 59.0 106.0 26.0 | own
+case in the short alternative when the wide one fits again: Shift+Tab
+width 320 | - | - | -
+key tab | accept | 107.0 31.0 106.0 26.0 | -
+key tab | own | 107.0 59.0 106.0 26.0 | -
+key tab | inner | 53.0 87.0 106.0 26.0 | -
+key tab | tapped | 161.0 87.0 106.0 26.0 | -
+key tab | front | 7.0 115.0 306.0 26.0 | -
+key tab | short | 107.0 143.0 106.0 26.0 | -
+width 400 | - | - | -
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key return | last | 147.0 343.0 106.0 26.0 | last
+width 320 | last | 107.0 343.0 106.0 26.0 | -
+key return | last | 107.0 343.0 106.0 26.0 | last
+key shift+tab | leaves | 107.0 315.0 106.0 26.0 | -
+key return | - | - | leaves
+case removed: the keys
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key shift+tab | leaves | 147.0 315.0 106.0 26.0 | -
+key shift+tab | gone | 147.0 287.0 106.0 26.0 | -
+key space | gone | 147.0 287.0 106.0 26.0 | gone
+set removed true | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+set removed false | - | - | -
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key space | last | 147.0 343.0 106.0 26.0 | last
+case removed: Tab
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key shift+tab | leaves | 147.0 315.0 106.0 26.0 | -
+key shift+tab | gone | 147.0 287.0 106.0 26.0 | -
+set removed true | - | - | -
+key tab | accept | 147.0 45.0 106.0 26.0 | -
+key space | accept | 147.0 45.0 106.0 26.0 | accept
+set removed false | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key space | own | 147.0 59.0 106.0 26.0 | own
+case removed: Shift+Tab
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key shift+tab | leaves | 147.0 315.0 106.0 26.0 | -
+key shift+tab | gone | 147.0 287.0 106.0 26.0 | -
+set removed true | - | - | -
+key shift+tab | last | 147.0 329.0 106.0 26.0 | -
+key return | last | 147.0 329.0 106.0 26.0 | last
+set removed false | last | 147.0 343.0 106.0 26.0 | -
+key return | last | 147.0 343.0 106.0 26.0 | last
+key shift+tab | leaves | 147.0 315.0 106.0 26.0 | -
+key return | - | - | leaves
+case hidden by its own press
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key shift+tab | leaves | 147.0 315.0 106.0 26.0 | -
+key space | - | - | leaves
+key space | - | - | -
+key return | - | - | -
+key enter | - | - | -
+set left false | - | - | -
+key space | - | - | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
+case another control is hidden
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key tab | front | 47.0 115.0 306.0 26.0 | -
+key tab | wide | 17.0 143.0 366.0 26.0 | -
+set neighbourHidden true | wide | 17.0 157.0 366.0 26.0 | -
+key space | wide | 17.0 157.0 366.0 26.0 | wide
+key tab | toggle | 175.0 241.0 50.0 30.0 | -
+key space | toggle | 175.0 241.0 50.0 30.0 | toggle
+key shift+tab | wide | 17.0 157.0 366.0 26.0 | -
+key space | wide | 17.0 157.0 366.0 26.0 | wide
+set neighbourHidden false | wide | 17.0 143.0 366.0 26.0 | -
+key space | wide | 17.0 143.0 366.0 26.0 | wide
+key tab | neighbour | 147.0 171.0 106.0 26.0 | -
+key space | neighbour | 147.0 171.0 106.0 26.0 | neighbour
+case hidden before Tab
+set hidden true | - | - | -
+set parentHidden true | - | - | -
+set removed true | - | - | -
+key tab | accept | 147.0 73.0 106.0 26.0 | -
+key space | accept | 147.0 73.0 106.0 26.0 | accept
+key tab | front | 47.0 101.0 306.0 26.0 | -
+key space | front | 47.0 101.0 306.0 26.0 | front
+key tab | wide | 17.0 129.0 366.0 26.0 | -
+key space | wide | 17.0 129.0 366.0 26.0 | wide
+key tab | neighbour | 147.0 157.0 106.0 26.0 | -
+key space | neighbour | 147.0 157.0 106.0 26.0 | neighbour
+key tab | toggle | 175.0 241.0 50.0 30.0 | -
+key space | toggle | 175.0 241.0 50.0 30.0 | toggle
+key tab | leaves | 147.0 273.0 106.0 26.0 | -
+key space | - | - | leaves
+key tab | accept | 147.0 87.0 106.0 26.0 | -
+key space | accept | 147.0 87.0 106.0 26.0 | accept
+key tab | front | 47.0 115.0 306.0 26.0 | -
+key space | front | 47.0 115.0 306.0 26.0 | front
+case the same alternative still fits
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key tab | own | 147.0 59.0 106.0 26.0 | -
+key tab | inner | 93.0 87.0 106.0 26.0 | -
+key tab | tapped | 201.0 87.0 106.0 26.0 | -
+key tab | front | 47.0 115.0 306.0 26.0 | -
+key tab | wide | 17.0 143.0 366.0 26.0 | -
+width 380 | wide | 7.0 143.0 366.0 26.0 | -
+key space | wide | 7.0 143.0 366.0 26.0 | wide
+key return | wide | 7.0 143.0 366.0 26.0 | wide
+key enter | wide | 7.0 143.0 366.0 26.0 | wide

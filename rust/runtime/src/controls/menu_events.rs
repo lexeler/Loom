@@ -154,7 +154,7 @@ pub struct WindowCandidate {
     pub can_become_main: bool,
 }
 impl WindowCandidate {
-    fn eligible(self) -> bool {
+    pub fn eligible(self) -> bool {
         !self.is_self && self.visible && self.can_become_main
     }
 }
@@ -192,9 +192,12 @@ pub struct KeepOpen {
 }
 
 impl KeepOpen {
+    pub fn last_match<T>(owners: &[T], matches: impl Fn(&T) -> bool) -> Option<usize> {
+        owners.iter().rposition(matches)
+    }
     pub fn arm(&mut self, owners: &[u64], matches: impl Fn(u64) -> bool) {
-        if let Some(id) = owners.iter().rev().copied().find(|id| matches(*id)) {
-            self.owner = Some(id);
+        if let Some(index) = Self::last_match(owners, |id| matches(*id)) {
+            self.owner = Some(owners[index]);
         }
     }
     pub fn consume(&mut self, id: u64) -> bool {

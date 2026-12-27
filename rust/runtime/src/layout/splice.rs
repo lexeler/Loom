@@ -349,6 +349,7 @@ impl PageLayout {
                         self.children.extend_from_slice(&kept_rows[k..]);
                         self.children.extend_from_slice(&fresh_rows[f..]);
                     }
+                    self.part_children(list);
                     self.layout.tree.replace_list_children(list, &self.children, &fresh_rows);
                 }
                 if let Some((count, _)) = session.lazy_rows(self.identity(list)) {

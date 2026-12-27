@@ -38,11 +38,7 @@ final class FlingTextTests: VisibleWindowTestCase {
     }
 
     private func wheel(_ view: LoomView, _ dy: Int32, phase: Int64) throws {
-        let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0))
-        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        event.timestamp = CGEventTimestamp(clock * 1e9)
-        view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: event)), at: CGPoint(x: 100, y: 100))
+        view.scrollWheel(with: LoomUITests.wheel(dy: dy, phase: phase, at: clock), at: CGPoint(x: 100, y: 100))
         advance(view)
     }
 

@@ -263,3 +263,23 @@ VStack {
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
 }
+
+#[test]
+fn a_repeated_timer_fires_on_the_millisecond_it_is_due() {
+    let dir = std::env::temp_dir().join(format!("loom-repeated-timer-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ticks.loom");
+    let page = "state ticks = 0\non start() { every(0.01) { ticks += 1 } }\nText(ticks)\n";
+    fs::write(&path, page).unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "at once" { handle("start") advance(60) expect(ticks == 6) }
+test "in steps" { handle("start") advance(50) expect(ticks == 5) advance(9.5) expect(ticks == 5) advance(0.5) expect(ticks == 6) }
+test "long" { handle("start") advance(40000) expect(ticks == 4000) }
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "3 passed, 0 failed");
+    fs::remove_dir_all(dir).unwrap();
+}

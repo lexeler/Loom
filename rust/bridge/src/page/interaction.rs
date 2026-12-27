@@ -9,7 +9,7 @@ use loom_runtime::{
     session::Input,
 };
 
-fn scalar(value: Input<'_>) -> Option<f64> {
+pub(super) fn scalar(value: Input<'_>) -> Option<f64> {
     let n = number(value)?;
     n.is_finite().then_some(n)
 }
@@ -33,7 +33,7 @@ fn optional_point(v: Input<'_>) -> Option<Option<Point>> {
     }
 }
 
-fn control(v: Input<'_>) -> Option<Control<'_>> {
+pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
     Some(match list(v)? {
         &[Input::Int(0), x, y, clicks] => Control::ClickPress {
             point: point(x, y)?,
@@ -77,6 +77,8 @@ fn control(v: Input<'_>) -> Option<Control<'_>> {
             threshold: scalar(threshold)?.max(0.),
         },
         &[Input::Int(7)] => Control::CancelPress,
+        &[Input::Int(9), Input::Bool(rolls)] => Control::RollsWheel(rolls),
+        &[Input::Int(10)] => Control::WheelFrame,
         &[Input::Int(8), x, y, clicks] => Control::DoubleTap {
             point: point(x, y)?,
             clicks: integer(clicks)?,
@@ -153,6 +155,10 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                 w.u32(instance.unwrap_or(u32::MAX))?;
             }
             if changed {
+                super::selection::check(&mut live.selection, &snap, &live.metrics);
+            }
+            live.select_text(&events, modifiers, &mut w)?;
+            if changed {
                 live.page.ensure_display().ok()?;
                 w.put(&frame::encode(live.page.snapshot().ok()?)?)?;
             }
@@ -170,21 +176,34 @@ pub(crate) fn accessibility_action(
 ) -> super::LoomBridgeAnswer {
     use loom_runtime::page::AccessAction;
     bytes(|| {
-        let action = match action {
-            0 => AccessAction::Press,
-            1 => AccessAction::Increment,
-            2 => AccessAction::Decrement,
-            _ => return None,
-        };
-        let tap = packet(data?, |root| {
-            let &[x, y, wx, wy] = list(root)? else {
-                return None;
-            };
-            Some(Tap {
-                local: point(x, y)?,
-                window: point(wx, wy)?,
-                modifiers: 0,
-            })
+        let (action, tap) = packet(data?, |root| match (action, list(root)?) {
+            (0..=2, &[x, y, wx, wy]) => {
+                let action = match action {
+                    0 => AccessAction::Press,
+                    1 => AccessAction::Increment,
+                    _ => AccessAction::Decrement,
+                };
+                let tap = Tap {
+                    local: point(x, y)?,
+                    window: point(wx, wy)?,
+                    modifiers: 0,
+                };
+                Some((action, tap))
+            }
+            (3..=7, &[index]) => {
+                let action = match (action, integer(index)?) {
+                    (3, index) => AccessAction::Named(index),
+                    (4, place) => AccessAction::Swipe(place),
+                    (5, 0) => AccessAction::MoveBack,
+                    (5, 1) => AccessAction::MoveForward,
+                    (6, index) => AccessAction::Link(index),
+                    (7, index) => AccessAction::Segment(index),
+                    _ => return None,
+                };
+                Some((action, Tap::default()))
+            }
+            (8, &[percent]) => Some((AccessAction::ScrollTo(scalar(percent)?), Tap::default())),
+            _ => None,
         })?;
         let handle = find::<PageHandle>(id)?;
         let mut guard = handle.try_lock().ok()?;
@@ -194,8 +213,13 @@ pub(crate) fn accessibility_action(
             .accessibility_action(revision, row, action, tap, &mut live.metrics)
         {
             Ok(true) if !live.metrics.missing => {
+                if live.page.take_unhandled_link().is_some() {
+                    return None;
+                }
                 live.page.ensure_display().ok()?;
-                frame::encode(live.page.snapshot().ok()?)
+                let snap = live.page.snapshot().ok()?;
+                super::selection::check(&mut live.selection, &snap, &live.metrics);
+                frame::encode(snap)
             }
             Ok(false) => None,
             _ => {
@@ -204,4 +228,107 @@ pub(crate) fn accessibility_action(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::page::{Output, accessibility, motion_tests::test_page, perform};
+    use loom_runtime::access::Role;
+
+    fn open(source: &str) -> u64 {
+        let id = test_page(source);
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let mut surface = live.surface;
+        surface.viewport = loom_runtime::layout::box_model::Size { width: 200., height: 100. };
+        surface.accessibility = true;
+        surface.reduces_motion = true;
+        perform(live, surface, &[], &[], Output::Advance).unwrap();
+        id
+    }
+
+    fn act(id: u64, action: u32, values: &[f64]) -> bool {
+        let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
+        let mut packet = b"LPI1\x06".to_vec();
+        packet.extend((values.len() as u32).to_le_bytes());
+        for value in values {
+            packet.push(4);
+            packet.extend(value.to_le_bytes());
+        }
+        let answer = accessibility_action(id, revision, 0, action, Some(&packet));
+        if answer.state == crate::REFUSED {
+            return false;
+        }
+        assert_eq!(answer.state, crate::DONE);
+        assert!(find::<Vec<u8>>(answer.id).unwrap().starts_with(b"LPF1"));
+        crate::free(answer.id)
+    }
+
+    #[test]
+    fn scroll_bar_packets_report_page_size_and_accept_a_percentage() {
+        let id = open("ScrollView(.horizontal) { Rect().frame(width: 600, height: 50) }.frame(width: 200, height: 100)");
+        let check = |percent| {
+            let answer = accessibility(id);
+            let bytes = find::<Vec<u8>>(answer.id).unwrap();
+            assert!(bytes.starts_with(b"LPX1"));
+            assert_eq!(bytes[36], 16);
+            let mut end = 44f64.to_le_bytes().to_vec();
+            end.push(1);
+            assert!(bytes.ends_with(&end), "{:?}", &bytes[bytes.len() - end.len()..]);
+            assert!(crate::free(answer.id));
+            crate::with_page_snapshot(id, |s| {
+                assert_eq!(s.access.len(), 1);
+                let position = s.access[0].scroll_bar(s.layout).unwrap();
+                assert_eq!((position.viewport, position.furthest), (200., 400.));
+                assert_eq!(s.access[0].number, Some(percent));
+            }).unwrap();
+        };
+        check(0.);
+        assert!(act(id, 1, &[0.; 4]));
+        check(44.);
+        assert!(act(id, 2, &[0.; 4]));
+        check(0.);
+        assert!(act(id, 8, &[25.5]));
+        check(26.);
+        for bad in [&[][..], &[1., 2.], &[f64::NAN], &[f64::INFINITY]] {
+            assert!(!act(id, 8, bad));
+        }
+        check(26.);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn only_scrollable_views_without_an_explicit_role_add_a_bar() {
+        let id = open(r#"
+            state page = 0
+            VStack {
+                ScrollView { Rect().frame(height: 40) }.frame(height: 100)
+                ScrollView { Rect().frame(height: 600) }.frame(height: 100).accessibility(role: "group")
+                ScrollView { Rect().frame(height: 600) }.frame(height: 100).accessibility(role: "none")
+                Pager(selection: $page) { Rect(); Rect() }.frame(width: 200, height: 100)
+            }
+        "#);
+        crate::with_page_snapshot(id, |s| {
+            assert_eq!(s.access.len(), 1);
+            assert_eq!(s.access[0].role, Role::Group);
+        }).unwrap();
+        assert!(!act(id, 8, &[50.]));
+        assert!(crate::free(id));
+
+        let id = open(r#"
+            ScrollView { Rect().frame(width: 100, height: 600).accessibility(role: "image") }
+                .frame(width: 200, height: 100).accessibility("List", help: "Read").disabled(true)
+        "#);
+        crate::with_page_snapshot(id, |s| {
+            let bar = &s.access[0];
+            assert_eq!((bar.role, bar.label.as_str(), bar.help.as_str()), (Role::ScrollBar, "List", "Read"));
+            assert!(!bar.enabled);
+            assert_eq!(s.access[1].role, Role::Image);
+        }).unwrap();
+        assert!(!act(id, 1, &[0.; 4]));
+        assert!(!act(id, 8, &[50.]));
+        assert!(crate::free(id));
+    }
 }

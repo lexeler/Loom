@@ -5,6 +5,7 @@ use crate::host::{
 };
 use crate::wire::{Val, val_from_runtime, with_inputs};
 use loom_runtime::{
+    access::offered_actions,
     controls::{
         Point,
         actions::Tap,
@@ -541,7 +542,7 @@ pub fn generate_actions(page: &LoadedPage, seed: u64, count: usize) -> (usize, V
                 },
                 3 => Action::AccessAct {
                     pick: rng.usize(32),
-                    kind: rng.usize(3) as u8,
+                    kind: rng.usize(32) as u8,
                 },
                 _ => {
                     if rng.bool() {
@@ -628,6 +629,8 @@ fn open_live<'a>(
         },
         now: 0.0,
         reduces_motion: false,
+        reduces_transparency: false,
+        inactive: false,
         grid: Grid {
             factor: 1.0,
             backing: 1.0,
@@ -2018,18 +2021,18 @@ impl<'a> LiveRun<'a> {
             }
             Action::AccessAct { pick, kind } => {
                 let target = self.page.snapshot().ok().and_then(|snap| {
-                    let count = snap.access.len();
-                    if count == 0 {
-                        None
-                    } else {
-                        Some((snap.revision, (*pick % count) as u32))
-                    }
+                    let row = *pick % snap.access.len().max(1);
+                    let instance = snap.access.get(row)?.instance;
+                    let offered = offered_actions(snap.session, snap.layout, instance).ok()?;
+                    let chosen = offered.get(usize::from(kind / 4) % offered.len().max(1)).map(|offered| offered.action);
+                    Some((snap.revision, row as u32, chosen))
                 });
-                if let Some((rev, row)) = target {
-                    let act = match kind % 3 {
-                        0 => AccessAction::Press,
-                        1 => AccessAction::Increment,
-                        _ => AccessAction::Decrement,
+                if let Some((rev, row, offered)) = target {
+                    let act = match (kind % 4, offered) {
+                        (0, _) => AccessAction::Press,
+                        (1, _) => AccessAction::Increment,
+                        (2, _) => AccessAction::Decrement,
+                        (_, offered) => offered.unwrap_or(AccessAction::Named(0)),
                     };
                     let tap = Tap {
                         local: Point { x: 4.0, y: 4.0 },

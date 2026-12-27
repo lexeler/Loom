@@ -217,7 +217,7 @@ def damaged():
 def batches(rows):
     batch = []
     for row in rows:
-        batch.append(row.strip())
+        batch.append(row.rstrip(b"\r\n"))
         if len(batch)==128:
             compare(batch)
             batch = []

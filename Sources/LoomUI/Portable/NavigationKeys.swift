@@ -1,5 +1,6 @@
 @_exported import enum LoomNavigation.HandlerPriority
 @_exported import enum LoomNavigation.KeyHandlerResult
+import CLoomBridge
 import LoomCore
 
 enum NavigationKey: UInt16 {
@@ -15,17 +16,21 @@ enum NavigationKey: UInt16 {
 }
 
 struct NavigationKeyRoute: Equatable {
-    private let plan: LoomRecord
+    private let consumes: Bool, forwards: Bool, pops: Bool
 
     init(locked: Bool, covered: Bool, depth: Int) {
-        plan = ContainerLayout.evaluate("navigationKey", [.bool(locked), .bool(covered), .int(depth)])
+        if loomRustControls {
+            let key = loom_nav_key(locked, covered, depth)
+            (consumes, forwards, pops) = (key.consumes, key.forwards, key.pops)
+            return
+        }
+        let plan = ContainerLayout.evaluate("navigationKey", [.bool(locked), .bool(covered), .int(depth)])
+        consumes = plan["consume"] == .bool(true)
+        forwards = plan["forward"] == .bool(true)
+        pops = plan["pop"] == .bool(true)
     }
 
-    private func says(_ step: String) -> Bool { plan[step] == .bool(true) }
-
-    private var early: KeyHandlerResult? {
-        says("consume") ? .invoked : says("forward") ? .invokeNext : nil
-    }
+    private var early: KeyHandlerResult? { consumes ? .invoked : forwards ? .invokeNext : nil }
 
     func back(_ action: () -> KeyHandlerResult, goBack: () -> Void) -> KeyHandlerResult {
         if let early { return early }
@@ -35,9 +40,7 @@ struct NavigationKeyRoute: Equatable {
         return says("pop") ? .invoked : .rejected
     }
 
-    func next(_ action: () -> KeyHandlerResult) -> KeyHandlerResult {
-        early ?? action()
-    }
+    func next(_ action: () -> KeyHandlerResult) -> KeyHandlerResult { early ?? action() }
 
     static func embedded(_ result: KeyHandlerResult, depth: Int, goBack: () -> Void) -> KeyHandlerResult {
         guard result == .rejected, depth > 1 else { return result }

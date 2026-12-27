@@ -8,12 +8,7 @@ import tempfile
 from pixels import page
 
 
-def check(swift, native):
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        source = root / "ink-origin.loom"
-        bundle = root / "bundle"
-        source.write_text('''import text
+INK = '''import text
 
 func origin(value) {
     let font = ["size": 200]
@@ -29,7 +24,25 @@ ZStack {
         Text(spans: [["text": glyph]]).font(size: 200).lineLimit(1).pixelSnap(false).offset(x: at[0], y: at[1])
     }.frame(width: 256, height: 256)
 }
+'''
+
+
+def check(swift, native):
+    render(swift, native, INK)
+    render(swift, native, '''ZStack {
+    Rect().fill("#ffffff").frame(width: 160, height: 120)
+    HStack { Text("first"); Text("next") }
+        .frame(width: 120, height: 40).replicate(count: 3, rotation: 30, delay: 0.1)
+}
 ''')
+
+
+def render(swift, native, body):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        source = root / "ink-origin.loom"
+        bundle = root / "bundle"
+        source.write_text(body)
         subprocess.run([swift, "prepare", source, bundle], check=True)
         hosts = root / "hosts"
         hosts.touch()

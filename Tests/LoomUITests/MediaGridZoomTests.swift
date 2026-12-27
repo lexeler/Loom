@@ -284,20 +284,6 @@ final class MediaGridZoomTests: LoomUITestCase {
         XCTAssertTrue(geometryKeys(photo).isEmpty)
     }
 
-    private func pixels(_ view: LoomView) throws -> Data {
-        let w = Int(view.bounds.width) * 2
-        let h = Int(view.bounds.height) * 2
-        let context = try XCTUnwrap(CGContext(
-            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.translateBy(x: 0, y: CGFloat(h))
-        context.scaleBy(x: 2, y: -2)
-        view.renderer.root.render(in: context)
-        return try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
-    }
-
     private func makeView(_ source: String, state: [String: Value] = [:], width: CGFloat = 360, height: CGFloat = 360, dark: Bool = false) throws -> LoomView {
         let doc = try LoomCompiler.compile(source)
         let view = LoomView(

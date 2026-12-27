@@ -7,6 +7,8 @@ pub use driver::{handles, run};
 pub mod cost;
 pub mod docs;
 pub mod fixture;
+pub mod fuzz;
+pub mod inspector;
 pub use loom_compiler::formatter;
 pub mod lsp;
 pub mod repair;

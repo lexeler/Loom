@@ -1,0 +1,11 @@
+ScrollView {
+    List(spacing: 0) {
+        for i in range(500) {
+            if i == 400 {
+                Text("Pending").frame(height: 40).cursor("pointingHand").busy(true)
+            } else {
+                Rect().frame(height: 40)
+            }
+        }
+    }
+}

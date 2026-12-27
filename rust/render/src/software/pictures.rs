@@ -1,0 +1,132 @@
+use super::{
+    Affine, Area, CornerClip, Edges, Error, Frame, PaintError, Painter, PictureLayer, integral,
+};
+use crate::{
+    list::{Command, Picture, frame_ok},
+    runtime::{DisplayLayer, Pose, layer_pose},
+};
+pub use loom_pixels::Image as Bitmap;
+
+pub trait PictureSource {
+    fn pixels(
+        &self,
+        handle: u32,
+        draw: &mut dyn FnMut(Bitmap<'_>) -> Result<(), PaintError>,
+    ) -> Result<(), PaintError>;
+}
+
+impl Painter<'_> {
+    pub(super) fn placed_picture(
+        &self,
+        image: &mut PictureLayer,
+        layer: &DisplayLayer,
+        frame: Frame,
+        radius: f64,
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        use PaintError::Unsupported;
+        if self.pictures.is_none() {
+            return Err(Unsupported("picture"));
+        }
+        let resources = self.runtime.resources;
+        if let Some(layout) = resources.layout() {
+            if layer_pose(layout, layer) != Pose::default() {
+                return Err(Unsupported("transformed picture"));
+            }
+            if crate::clip::fractional_layer(layout, layer.element, frame, self.scale) {
+                return Err(Unsupported("picture between pixels"));
+            }
+        }
+        let mut picture = if let Some(list) = resources.placed_picture(layer)? {
+            list.validate()?;
+            match list.commands {
+                [Command::Picture(index)] => list.pictures[*index as usize],
+                [] => return Err(Unsupported("missing picture")),
+                _ => return Err(Unsupported("complex picture placement")),
+            }
+        } else {
+            let mut picture = resources.picture(layer, frame)?;
+            picture.shape.frame = frame;
+            picture.shape.radii = [radius.max(0.) as f32; 4];
+            picture
+        };
+        picture.opacity *= layer.opacity as f32;
+        if !picture.valid() {
+            return Err(Error::Geometry.into());
+        }
+        self.picture(image, picture, clip)
+    }
+
+    pub(super) fn picture(
+        &self,
+        image: &mut PictureLayer,
+        picture: Picture,
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        use PaintError::Unsupported;
+        let source = self.pictures.ok_or(Unsupported("picture"))?;
+        if self.transformed {
+            return Err(Unsupported("transformed picture"));
+        }
+        let shape = picture.shape;
+        let radius = shape.radii[0];
+        if shape.radii != [radius; 4] || radius != 0. && shape.smooth {
+            return Err(Unsupported("picture corners"));
+        }
+        if picture.tint.is_some() {
+            return Err(Unsupported("tinted picture"));
+        }
+        let bounds = Edges::frame(shape.frame).device(self.scale, true);
+        let rect = Edges::frame(picture.image).device(self.scale, true);
+        if !frame_ok(bounds.points(1.)) || !frame_ok(rect.points(1.)) {
+            return Err(Error::Geometry.into());
+        }
+        let visible = clip.intersect(bounds).intersect(rect);
+        if visible.positive() && !integral(visible) {
+            return Err(Unsupported("picture between pixels"));
+        }
+        let mut supplied = false;
+        source.pixels(picture.handle, &mut |pixels| {
+            if std::mem::replace(&mut supplied, true) {
+                return Err(Unsupported("multiple picture frames"));
+            }
+            if pixels.size().into_iter().any(|side| side > 512) {
+                return Err(Unsupported("picture reduction"));
+            }
+            if !visible.positive() || picture.opacity == 0. {
+                return Ok(());
+            }
+            let area = Area {
+                columns: visible.left as i64..visible.right as i64,
+                rows: visible.top as i64..visible.bottom as i64,
+            };
+            let place = [rect.left, rect.top, rect.right, rect.bottom].map(|v| v as f32);
+            let draw = |layer: &mut PictureLayer| {
+                layer
+                    .ink()
+                    .canvas_mut()
+                    .draw_bilinear(pixels, &area, place, picture.opacity)
+            };
+            if radius == 0. {
+                draw(image);
+            } else {
+                let mut rounded = PictureLayer::covering(visible.points(1.))?;
+                draw(&mut rounded);
+                rounded.keep_corners(
+                    CornerClip {
+                        frame: bounds.intersect(rect).points(1.),
+                        radius: f64::from(radius) * self.scale,
+                        corners: [true; 4],
+                    },
+                    Affine::IDENTITY,
+                )?;
+                image.composite(&rounded, 1.)?;
+            }
+            Ok(())
+        })?;
+        if !supplied {
+            return Err(Unsupported("missing picture"));
+        }
+        Ok(())
+    }
+}

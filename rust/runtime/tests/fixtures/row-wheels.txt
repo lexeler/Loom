@@ -1,0 +1,123 @@
+4c4f4f4d09000b00036c6f67012c03726f7708747261696c696e67026964057469746c650364656c0644656c657465076c656164696e670a746f704c656164696e67020104020506000101050000020501000200060000050206000601000201090101060000050206000201000000010000010d1100050a0003a0060b000378300005038a0300890008000601080105070508001100030a0003640b000378f30002001100020a0003640b0003780000000201000300f3000201021100040a0003640b000378f30002030402001100030a0003640b000378eb0301001100040a0003640b000378eb03013a0002001100040a0003640b000378eb0301030402001100020a0003640b0003780001000101000300070103040506070800000201000300020005090200091100030a0003640b000378f30002000200010200050a020a0b0c0000070000
+ 0.0 13.126953125;Delete 38.961002349853516 15.513671875
+case a view that swallows the wheel
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 25 90 0 -20 |  | -68.0
+lift |  | -68.0
+wait 1 |  | -68.0
+notch 25 90 0 -40 |  | -68.0
+wait 1 |  | -68.0
+case a child of a view that swallows the wheel
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 75 90 0 -20 |  | -68.0
+lift |  | -68.0
+wait 1 |  | -68.0
+notch 75 90 0 -40 |  | -68.0
+wait 1 |  | -68.0
+case a busy view that swallows the wheel
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 125 90 0 -20 |  | -68.0
+lift |  | -67.0
+wait 1 |  | -0.0
+case a view that answers the wheel
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 175 90 0 -20 | -20, | -68.0
+wheel 175 90 0 -20 | -20,-20, | -68.0
+lift | -20,-20,0, | -68.0
+wait 1 | -20,-20,0, | -68.0
+notch 175 90 0 -40 | -20,-20,0,-1, | -68.0
+wait 1 | -20,-20,0,-1, | -68.0
+case a disabled view that answers the wheel
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 225 90 0 -20 |  | -68.0
+lift |  | -67.0
+wait 1 |  | -0.0
+case a busy view that answers the wheel
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 275 90 0 -20 |  | -68.0
+lift |  | -67.0
+wait 1 |  | -0.0
+case a plain view
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 325 90 0 -20 |  | -68.0
+lift |  | -67.0
+wait 1 |  | -0.0
+case a plain view and a mouse wheel
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+notch 325 90 0 -40 |  | -68.0
+wait 1 |  | -0.0
+case a view on the row that swallows the wheel
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 25 30 0 -20 |  | -68.0
+lift |  | -68.0
+wait 1 |  | -68.0
+notch 25 30 0 40 |  | -68.0
+wait 1 |  | -68.0
+case the row itself
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 200 30 0 20 |  | -68.0
+lift |  | -67.0
+wait 1 |  | -0.0
+case more sideways than down
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 25 90 -30 -20 |  | -68.0
+lift |  | -68.0
+wait 1 |  | -68.0
+wheel 325 90 -30 -20 |  | -68.0
+lift |  | -68.0
+wait 1 |  | -68.0
+case a click after a wheel that closes
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 325 90 0 -20 |  | -
+click 380 30 | del, | -67.0
+wait 1 | del, | -0.0
+case a click after a wheel that is swallowed
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -60 0 |  | -120.0
+lift |  | -120.0
+wait 1 |  | -68.0
+wheel 25 90 0 -20 |  | -
+click 380 30 | del, | -68.0
+wait 1 | del, | -0.0
+case down while the row is moved
+wheel 200 30 -60 0 |  | -60.0
+wheel 200 30 -10 -30 |  | -70.0
+wheel 200 30 -10 0 |  | -80.0
+lift |  | -80.0
+wait 1 |  | -68.0

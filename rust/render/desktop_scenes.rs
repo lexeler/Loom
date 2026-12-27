@@ -54,6 +54,17 @@ pub(super) struct DesktopScenes {
     generation: u64,
 }
 
+impl NativePage {
+    pub fn proof_with_model(name: &str, data: &[u8]) -> Result<Self, String> {
+        use loom_render::scene_pictures::{ModelLibrary, Trust};
+        let model = ModelLibrary::default().asset(name, None, Some(data), Trust::App)
+            .map_err(|error| format!("model {name}: {error:?}"))?;
+        let mut page = Self { empty_secret_host: true, ..Self::default() };
+        page.scenes.frames.models.push((name.to_owned(), model));
+        Ok(page)
+    }
+}
+
 impl DesktopScenes {
     pub fn generation(&self) -> u64 {
         self.generation
@@ -72,7 +83,7 @@ impl DesktopScenes {
         effects: &mut Vec<SceneEffect>,
         missing: &mut Option<String>,
     ) -> Result<(), Error> {
-        let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.backing;
+        let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.density();
         self.frames.glyph_mask = Some(glyph_mask);
         self.frames.glyph_atlas = Some(glyph_atlas);
         let missing = std::cell::RefCell::new(missing);

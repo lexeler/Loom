@@ -45,6 +45,15 @@ impl FieldActions {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Unit {
+    Selection,
+    Character,
+    Word,
+    Line,
+    Paragraph,
+}
+
 pub fn key_name(selector: &str) -> Option<&'static str> {
     Some(match selector {
         "moveUp:" => "up",
@@ -83,6 +92,8 @@ pub trait TextGeometry {
 pub struct Editing {
     pub windows: bool,
     pub mac: bool,
+    pub field: bool,
+    pub secure: bool,
     pub clipboard: Clipboard,
     words: WordMap,
     upstream: Option<usize>,
@@ -188,7 +199,8 @@ impl Editing {
                 0_f64.max(next.min(start - distance))
             };
         }
-        self.goal = Some(point);
+        let leaves = !(0. ..metrics.used_height).contains(&next);
+        self.goal = (!self.field || !leaves).then_some(point);
         geometry.closest(point)
     }
 
@@ -208,8 +220,8 @@ impl Editing {
                 return Ok(self.vertical(
                     edit,
                     geometry,
-                    name.ends_with("Down"),
-                    name.starts_with("page"),
+                    matches!(name, "Down" | "pageDown"),
+                    matches!(name, "pageUp" | "pageDown"),
                     extending,
                 ));
             }
@@ -228,6 +240,8 @@ impl Editing {
                     edit.before(rules, at)?
                 }
             }
+            "WordLeft" | "WordBackward" if self.secure => 0,
+            "WordRight" | "WordForward" if self.secure => edit.length(),
             "WordLeft" | "WordRight" | "WordForward" | "WordBackward" => {
                 let visual = matches!(name, "WordLeft" | "WordRight");
                 let forward = matches!(name, "WordRight" | "WordForward")
@@ -241,7 +255,16 @@ impl Editing {
                     "ToEndOfLine" => true,
                     _ => (name == "ToRightEndOfLine") != geometry.right_to_left(at),
                 };
-                let line = geometry.line(caret);
+                let range = edit.selection();
+                let line = if self.field && !extending && !range.is_empty() {
+                    let index = if end { range.end } else { range.start };
+                    geometry.line(Caret {
+                        index,
+                        upstream: caret.upstream && caret.index == index,
+                    })
+                } else {
+                    geometry.line(caret)
+                };
                 if !end {
                     line.start
                 } else if line.is_empty() || line.end > edit.length() {
@@ -363,7 +386,9 @@ impl Editing {
                 if !permissions.editable {
                     return Ok(Answer::Pass);
                 }
-                edit.unmark(rules)?;
+                if !self.field {
+                    edit.unmark(rules)?;
+                }
                 edit.end_group();
                 match selector {
                     "undo:" if edit.revertible() => edit.undo(),
@@ -378,76 +403,67 @@ impl Editing {
             | "insertTab:"
             | "insertTabIgnoringFieldEditor:" => {
                 if permissions.editable {
-                    edit.replace(
-                        rules,
-                        if selector.starts_with("insertTab") {
-                            "\t"
-                        } else {
-                            "\n"
-                        },
-                        EditKind::Typing,
-                    )?;
+                    let tab = matches!(selector, "insertTab:" | "insertTabIgnoringFieldEditor:");
+                    edit.replace(rules, if tab { "\t" } else { "\n" }, EditKind::Typing)?;
                 }
             }
-            "delete:"
-            | "deleteBackward:"
-            | "deleteBackwardByDecomposingPreviousCharacter:"
-            | "deleteForward:"
-            | "deleteWordBackward:"
-            | "deleteWordForward:"
-            | "deleteToBeginningOfLine:"
-            | "deleteToEndOfLine:"
-            | "deleteToBeginningOfParagraph:"
-            | "deleteToEndOfParagraph:" => {
-                let only_selected = selector == "delete:";
+            _ => {
+                let (unit, backward) = match selector {
+                    "delete:" => (Unit::Selection, false),
+                    "deleteBackward:" => (Unit::Character, true),
+                    "deleteBackwardByDecomposingPreviousCharacter:" => (Unit::Character, true),
+                    "deleteForward:" => (Unit::Character, false),
+                    "deleteWordBackward:" => (Unit::Word, true),
+                    "deleteWordForward:" => (Unit::Word, false),
+                    "deleteToBeginningOfLine:" => (Unit::Line, true),
+                    "deleteToEndOfLine:" => (Unit::Line, false),
+                    "deleteToBeginningOfParagraph:" => (Unit::Paragraph, true),
+                    "deleteToEndOfParagraph:" => (Unit::Paragraph, false),
+                    _ => return Ok(Answer::Pass),
+                };
+                let (kind, unused) = match unit {
+                    Unit::Selection => (EditKind::Other, Answer::Pass),
+                    _ => (EditKind::Deleting, Answer::Handled),
+                };
                 if !permissions.editable {
-                    return Ok(if only_selected {
-                        Answer::Pass
-                    } else {
-                        Answer::Handled
-                    });
+                    return Ok(unused);
                 }
                 let was_marked = edit.marked().is_some();
+                if self.field && was_marked && backward {
+                    edit.cancel();
+                    self.reset_selection();
+                    return Ok(Answer::Handled);
+                }
                 edit.unmark(rules)?;
                 let mut range = edit.selection();
                 if range.is_empty() {
-                    if only_selected {
-                        return Ok(if was_marked {
-                            Answer::Handled
-                        } else {
-                            Answer::Pass
-                        });
-                    }
-                    let at = edit.caret();
-                    let edge = if selector.starts_with("deleteBackward") {
-                        edit.erased_before(rules, at)?
+                    let (at, secure) = (edit.caret(), self.secure);
+                    let mut to = |name| self.target(edit, rules, ctx.geometry, name, false);
+                    let edge = match (unit, backward) {
+                        (Unit::Selection, _) if was_marked => return Ok(Answer::Handled),
+                        (Unit::Selection, _) => return Ok(unused),
+                        (Unit::Character, true) if secure => edit.before(rules, at)?,
+                        (Unit::Character, true) => edit.erased_before(rules, at)?,
+                        (Unit::Character, false) => to("Forward")?.index,
+                        (Unit::Word, true) => to("WordBackward")?.index,
+                        (Unit::Word, false) => to("WordForward")?.index,
+                        (Unit::Line, true) => to("ToBeginningOfLine")?.index,
+                        (Unit::Line, false) => to("ToEndOfLine")?.index,
+                        (Unit::Paragraph, true) => to("ToBeginningOfParagraph")?.index,
+                        (Unit::Paragraph, false) => to("ToEndOfParagraph")?.index,
+                    };
+                    let edge = if unit == Unit::Word && !self.mac && !secure {
+                        self.words.deletion_edge(at, edge)
                     } else {
-                        let target = self
-                            .target(edit, rules, ctx.geometry, &base[6..], false)?
-                            .index;
-                        if selector.starts_with("deleteWord") && !self.mac {
-                            self.words.deletion_edge(at, target)
-                        } else {
-                            target
-                        }
+                        edge
                     };
                     if edge == at {
                         return Ok(Answer::Handled);
                     }
                     range = at.min(edge)..at.max(edge);
                 }
-                edit.replace_range(
-                    rules,
-                    Some(range),
-                    "",
-                    if only_selected {
-                        EditKind::Other
-                    } else {
-                        EditKind::Deleting
-                    },
-                )?;
+                edit.replace_range(rules, Some(range), "", kind)?;
             }
-            _ => return Ok(Answer::Pass),
         }
         self.reset_selection();
         Ok(Answer::Handled)

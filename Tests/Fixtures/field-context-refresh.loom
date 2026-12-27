@@ -1,0 +1,7 @@
+state taps = 0
+ScrollView {
+    VStack {
+        Button("Top") { taps += 1 }
+        Rect().frame(width: 100, height: 600)
+    }
+}.id("scroll")

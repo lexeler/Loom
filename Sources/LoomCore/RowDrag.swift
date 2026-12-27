@@ -1,36 +1,31 @@
+import CLoomBridge
 import Foundation
 
 open class RowDrag {
-    public enum Fate {
-        case goesOn
-        case reverts
-        case ends
-    }
-
-    public let loop: Element
-    public let row: Element
-    public let container: Element
+    public enum Fate: UInt8 { case goesOn, reverts, ends }
+    public let loop: Element, row: Element, container: Element
     public var drag: ReorderDrag
     public var cancelHold: (() -> Void)?
     private var nextScroll: DispatchWorkItem? { willSet { nextScroll?.cancel() } }
     private let runtime: LoomRuntime
-    private var order: [Int]?
-    private var slots: [CGRect] = []
+    private var order: [Int]?, slots: [CGRect] = []
 
     public init?(_ loop: Element, _ row: Element, in runtime: LoomRuntime, down: CGPoint, slot: CGRect) {
         guard let container = row.layoutChildren.first?.layoutParent, let index = loop.reorderIndex(of: row), let range = loop.movableRange(around: index) else { return nil }
         (self.loop, self.row, self.container, self.runtime) = (loop, row, container, runtime)
         drag = ReorderDrag(from: index, range: range, down: down, row: slot, horizontal: container.rowLineIsHorizontal, hold: loop.style.hold,
-                           grid: loop.isLazyGrid || container.kind == .grid && row.layoutChildren.count == 1, lazy: loop.isLazy)
+                           grid: loomRustControls ? loom_row_grid(loop.isLazyGrid, container.kind == .grid, row.layoutChildren.count) : loop.isLazyGrid || container.kind == .grid && row.layoutChildren.count == 1, lazy: loop.isLazy)
     }
 
     deinit { nextScroll?.cancel() }
 
     public var isCurrent: Bool {
-        row.parent === loop && loop.reorderIndex(of: row) == drag.hole && loop.displayOrder == order && loop.topmostParent === runtime.root
+        if loomRustControls { return loom_row_current(row.parent === loop, loop.reorderIndex(of: row) ?? -1, drag.hole, loop.displayOrder == order, loop.topmostParent === runtime.root) }
+        return row.parent === loop && loop.reorderIndex(of: row) == drag.hole && loop.displayOrder == order && loop.topmostParent === runtime.root
     }
 
     public func fate(isBusy: Bool) -> Fate {
+        if loomRustControls { return Fate(rawValue: loom_row_fate(isBusy, isCurrent, drag.phase.rawValue)) ?? .goesOn }
         if isBusy, !drag.isLanding { return .reverts }
         return drag.isActive && !isCurrent ? .ends : .goesOn
     }
@@ -76,7 +71,7 @@ open class RowDrag {
 
     public func finish(emit: Bool) {
         nextScroll = nil
-        let moves = emit && drag.hasMoved && isCurrent
+        let moves = loomRustControls ? loom_row_emit(emit, drag.from, drag.hole, isCurrent) : emit && drag.hasMoved && isCurrent
         runtime.releaseDisplayOrder()
         if moves { runtime.performMove(loop, from: drag.from, to: drag.hole) }
     }

@@ -1,5 +1,5 @@
 use super::field::{FieldError, Grapheme};
-use loom_text_tools::WordPart;
+use loom_text_tools::{WordPart, WordRun};
 use std::{borrow::Cow, ops::Range};
 
 pub trait Characters {
@@ -95,6 +95,7 @@ enum WordKind {
 struct WordCluster {
     start: usize,
     kind: WordKind,
+    run: Option<WordRun>,
     word_body: bool,
     split: bool,
 }
@@ -122,9 +123,10 @@ impl WordMap {
                 letter: g.letter,
                 number: g.number,
             });
+            let run = part.run(prior, after);
             let kind = if g.newline {
                 WordKind::Newline
-            } else if part.is_word(prior, after) {
+            } else if run == Some(WordRun::Letters) {
                 WordKind::Word
             } else if g.whitespace {
                 WordKind::Space
@@ -134,6 +136,7 @@ impl WordMap {
             self.clusters.push(WordCluster {
                 start: self.units,
                 kind,
+                run,
                 word_body: g.letter || g.number || s == "_",
                 split: false,
             });
@@ -162,20 +165,20 @@ impl WordMap {
         if !forward && self.unit(i) < snapped_offset {
             i += 1;
         }
-        for words in [false, true] {
-            while let Some(g) = if forward {
-                self.clusters.get(i)
+        let mut run = None;
+        while let Some(g) = if forward {
+            self.clusters.get(i)
+        } else {
+            i.checked_sub(1).and_then(|i| self.clusters.get(i))
+        } {
+            if run.is_some() && g.run != run {
+                break;
+            }
+            run = g.run;
+            if forward {
+                i += 1;
             } else {
-                i.checked_sub(1).and_then(|i| self.clusters.get(i))
-            } {
-                if (g.kind == WordKind::Word) != words {
-                    break;
-                }
-                if forward {
-                    i += 1;
-                } else {
-                    i -= 1;
-                }
+                i -= 1;
             }
         }
         self.unit(i)

@@ -18,25 +18,9 @@ final class TooltipTests: LoomUITestCase {
         return view
     }
 
-    private static let stack = """
-    state rows = []
-    state hide = 0
-    ScrollView {
-        VStack(spacing: 0) {
-            for r in rows key r { Text("\\(r)").frame(height: 50).fillWidth().hidden(r == hide).tooltip("row \\(r)") }
-        }
-    }
-    """
+    private static var stack: String { get throws { try fixture("tooltip-stack") } }
 
-    private static let list = """
-    state rows = []
-    state hide = 0
-    ScrollView {
-        List(spacing: 0) {
-            for r in rows key r { Text("\\(r)").frame(height: 50).fillWidth().hidden(r == hide).tooltip("row \\(r)") }
-        }
-    }
-    """
+    private static var list: String { get throws { try fixture("tooltip-list") } }
 
     private func region(_ view: LoomView, _ text: String) -> CGRect? {
         view.tooltipRegions.first { $0.text == text }?.rect
@@ -119,7 +103,7 @@ final class TooltipTests: LoomUITestCase {
     }
 
     func testRegionsCoverOnlyTheVisibleRows() throws {
-        for source in [Self.stack, Self.list] {
+        for source in try [Self.stack, Self.list] {
             let view = try makeView(source)
             XCTAssertTrue(view.hasTooltips)
             XCTAssertEqual(region(view, "row 3"), CGRect(x: 0, y: 100, width: 300, height: 50))
@@ -130,7 +114,7 @@ final class TooltipTests: LoomUITestCase {
     }
 
     func testRegionFollowsAScrolledKeyedChild() throws {
-        for source in [Self.stack, Self.list] {
+        for source in try [Self.stack, Self.list] {
             let view = try makeView(source)
             let scroll = try XCTUnwrap(view.firstScroll())
             view.scroll(scroll, by: 120)
@@ -164,7 +148,7 @@ final class TooltipTests: LoomUITestCase {
     }
 
     func testRegionsFollowRemovalAndHiding() throws {
-        for source in [Self.stack, Self.list] {
+        for source in try [Self.stack, Self.list] {
             let view = try makeView(source)
             view.runtime.set("hide", .int(2))
             view.updateNow()
@@ -179,7 +163,7 @@ final class TooltipTests: LoomUITestCase {
     }
 
     func testSparseTooltipCountFollowsRowLifetimeAndTextChanges() throws {
-        let source = Self.list.replacingOccurrences(of: #".tooltip("row \(r)")"#, with: #".tooltip(r == active ? "active" : "")"#)
+        let source = try Self.list.replacingOccurrences(of: #".tooltip("row \(r)")"#, with: #".tooltip(r == active ? "active" : "")"#)
         let view = try makeView("state active = 1\n" + source, rows: 1_000)
         let scroll = try XCTUnwrap(view.firstScroll())
         XCTAssertEqual(view.runtime.realizedTooltipCount, 1)
@@ -219,8 +203,7 @@ final class TooltipTests: LoomUITestCase {
         let view = try makeView(Self.list)
         let scroll = try XCTUnwrap(view.firstScroll())
         let tags = view.tooltipTags
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -20, wheel2: 0, wheel3: 0))
-        view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: cg)), at: CGPoint(x: 100, y: 100))
+        view.scrollWheel(with: wheel(dy: -20), at: CGPoint(x: 100, y: 100))
         XCTAssertEqual(scroll.scrollOffset.y, 20)
         view.runtime.set("hide", .int(3))
         view.updateNow()

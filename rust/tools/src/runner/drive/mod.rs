@@ -1,15 +1,17 @@
 mod command;
+pub mod inspector;
 mod report;
-mod validation;
-use super::{Environment, Screen, prepare, registry, values::export};
+pub(super) mod validation;
+use super::{Environment, Screen, compiled, prepare, values::export};
 use crate::{
     Record, Value, files, json,
     protocol::{Fields, encode, object},
     scenario::{Scenario, Scenarios},
 };
 pub use command::survey::command as survey;
+pub use inspector::command as inspect;
 pub use command::{Request, command, run};
-use loom_compiler::{NodeKind, Options, PropKey};
+use loom_compiler::{NodeKind, PropKey};
 use std::{
     io::{BufRead, Read, Write},
     path::Path,
@@ -51,22 +53,10 @@ fn with_prepared<T>(
 ) -> Result<T, String> {
     let source =
         String::from_utf8(files::bytes(file, 1 << 20, false)?).map_err(|_| "invalid UTF-8")?;
+    let (compiled, libraries) = compiled(file, &source, env, false)?;
     let root = files::module_root(file);
     let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
-    let libraries = registry(file, env)?;
-    let options = Options {
-        libraries: &libraries,
-        trust: env.trust,
-        prelude: env.prelude.as_ref(),
-        resolver: Some(&resolve),
-        source_id: file.to_str(),
-        lints: false,
-        pixels: false,
-    };
-    let doc = files::compile_file(source.trim_start_matches('\u{feff}'), &options, false)
-        .map_err(|e| e.to_string())?
-        .document;
-    let mut prepared = prepare(doc, &libraries, env, Default::default())?;
+    let mut prepared = prepare(compiled.document, &libraries, env, Default::default())?;
     prepared.sites = crate::check::locations(
         file,
         source.trim_start_matches('\u{feff}'),

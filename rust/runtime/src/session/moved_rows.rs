@@ -86,3 +86,11 @@ impl Session<'_> {
         std::mem::take(&mut self.frame.moved).rows.into_iter().map(|row| row.1).collect()
     }
 }
+
+impl Session<'_> {
+    pub fn bound_lists(&self, slot: SlotId, field: Option<&str>) -> Result<Vec<u32>> {
+        self.state().get(slot.0 as usize).ok_or(Error::InvalidReference)?;
+        let value = self.frame.list_of(self.values(), slot, field)?;
+        Ok(self.frame.lists.iter().filter(|(id, list)| Some(list.items) == value && !self.frame.orders.contains_key(id)).map(|(_, list)| list.instance).collect())
+    }
+}

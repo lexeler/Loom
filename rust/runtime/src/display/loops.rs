@@ -1,0 +1,99 @@
+use super::keyframes::{Channel, Playing};
+use super::motion::Turn;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopPart {
+    Turn,
+    Fade,
+    Line,
+}
+
+impl LoopPart {
+    fn code(self, channel: Channel) -> Option<u8> {
+        Some(match (self, channel) {
+            (Self::Fade, Channel::Opacity) => 0,
+            (Self::Turn, Channel::Scale) => 1,
+            (Self::Turn, Channel::ScaleX) => 2,
+            (Self::Turn, Channel::ScaleY) => 3,
+            (Self::Turn, Channel::Rotation) => 4,
+            (Self::Turn, Channel::X) => 5,
+            (Self::Turn, Channel::Y) => 6,
+            (Self::Line, Channel::StrokeStart) => 7,
+            (Self::Line, Channel::StrokeEnd) => 8,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct Movement {
+    playing: Playing,
+    is_mirrored: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Loop {
+    movement: Arc<Movement>,
+    lag: f64,
+}
+
+impl PartialEq for Loop {
+    fn eq(&self, other: &Self) -> bool {
+        self.lag == other.lag
+            && (Arc::ptr_eq(&self.movement, &other.movement)
+                || self.movement.is_mirrored == other.movement.is_mirrored && self.movement.playing.goes_as(&other.movement.playing))
+    }
+}
+
+impl Loop {
+    pub(super) fn of(playing: &Playing, turn: Turn, has_line: bool, is_mirrored: bool, lag: f64, was: Option<Self>, begins: bool) -> Option<Self> {
+        if !playing.source.repeats_plainly() {
+            return None;
+        }
+        let has = |wanted: &[Channel]| playing.has(|channel| wanted.contains(&channel));
+        let one_axis = has(&[Channel::ScaleX, Channel::ScaleY]);
+        let is_drawn = |channel| {
+            has_line && LoopPart::Line.code(channel).is_some()
+                || LoopPart::Fade.code(channel).is_some()
+                || LoopPart::Turn.code(channel).is_some()
+        };
+        let [across, down] = turn.scale;
+        let turns = turn.angle != 0.0 || has(&[Channel::Rotation]);
+        let stays_even = !turns || across == down && !one_axis;
+        let is_plain = across > 0.0 && down > 0.0 && stays_even && !(one_axis && has(&[Channel::Scale]));
+        if !is_plain || playing.has(|channel| !is_drawn(channel)) {
+            return None;
+        }
+        let movement = was.map(|was| was.movement).filter(|was| was.is_mirrored == is_mirrored && was.playing.goes_as(playing));
+        let movement = movement.or_else(|| begins.then(|| Arc::new(Movement { playing: playing.clone(), is_mirrored })))?;
+        Some(Self { movement, lag })
+    }
+
+    pub(super) fn later(&self, by: f64) -> Self {
+        Self { lag: self.lag + by, ..self.clone() }
+    }
+
+    pub fn has(&self, part: LoopPart) -> bool {
+        self.movement.playing.has(|channel| part.code(channel).is_some())
+    }
+
+    pub fn rows(&self, part: LoopPart) -> Vec<[f64; 7]> {
+        let mut rows = Vec::new();
+        for (channel, values, segments) in self.movement.playing.source.tracks() {
+            let Some(code) = part.code(channel) else { continue };
+            let by = match channel {
+                Channel::Rotation => std::f64::consts::PI / 180.0,
+                Channel::X if self.movement.is_mirrored => -1.0,
+                _ => 1.0,
+            };
+            let [start, duration, reverses, repeats] = self.movement.playing.timing();
+            rows.push([7.0, f64::from(code), values.len() as f64, start + self.lag, duration, reverses, repeats]);
+            rows.extend(values.iter().zip(segments.keys()).enumerate().map(|(index, (&value, &key))| {
+                let [a, b, c, d] = segments.curve(index).unwrap_or([0.0, 0.0, 1.0, 1.0]);
+                [8.0, key, value * by, a, b, c, d]
+            }));
+        }
+        rows
+    }
+}

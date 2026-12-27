@@ -1,0 +1,5 @@
+state rows = []
+state picked = -1
+ScrollView { List { for item in rows key item.id {
+    HStack { Text(item.body) }.frame(height: 40).fillWidth().onTap { picked = item.id }.id("r\(item.id)")
+} } }

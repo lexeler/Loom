@@ -5,28 +5,12 @@ import XCTest
 @testable import LoomUI
 
 final class ListScrollTests: XCTestCase {
-    static let source = """
-    state items = []
-    ScrollView {
-        VStack(spacing: 0) {
-            Rect().fill("#cc3366").frame(height: 30).fillWidth()
-            List(spacing: SPACING) {
-                for item in items key item.id {
-                    if item.h > 0 {
-                        Rect().fill(item.c).frame(height: item.h).fillWidth()
-                    }
-                }
-            }
-        }
-    }
-    """
-
     func value(_ heights: [(Int, Double)]) -> Value {
         .list(heights.map { .record(["id": .int($0.0), "c": .string($0.0 % 2 == 0 ? "#3366cc" : "#66cc33"), "h": .double($0.1)]) })
     }
 
     func make(_ rows: [(Int, Double)], spacing: Int) throws -> (LoomView, NSWindow) {
-        let source = ListScrollTests.source.replacingOccurrences(of: "SPACING", with: String(spacing))
+        let source = try Self.fixture("list-scroll-variable-heights").replacingOccurrences(of: "SPACING", with: String(spacing))
         let view = try loomView(source, width: 400, height: 600, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.runtime.set("items", value(rows))
@@ -150,17 +134,7 @@ final class ListScrollTests: XCTestCase {
     }
 
     func testLayerBackedListKeepsIndividualTextLayers() throws {
-        let source = """
-        ScrollView {
-            List {
-                for title in ["First", "Second"] key title {
-                    VStack {
-                        Text(title).id(title)
-                    }.frame(height: 40).fillWidth().background("card")
-                }
-            }
-        }
-        """
+        let source = try Self.fixture("list-scroll-painted-text")
         let document = try LoomCompiler.compile(source)
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 240, height: 100), rendersInitially: false)
         view.preferLayerBackedListRendering()

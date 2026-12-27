@@ -1,3 +1,5 @@
+mod answers;
+pub(crate) use answers::Answers;
 mod counters;
 mod cube;
 pub(crate) use cube::Cubes;
@@ -22,6 +24,8 @@ pub(crate) mod pointer_tilt;
 mod voice_blob;
 pub mod glass_wave;
 mod fire_timer;
+mod code_digits;
+pub use code_digits::{CodeFieldDigit, CodeFieldSample};
 mod color_picker;
 mod radial;
 pub use radial::PlacedIcon;
@@ -31,7 +35,7 @@ pub use morphology::{AlphaFilter, Morphology};
 mod ink;
 pub use ink::{InkPlan, InkStep};
 mod backdrop;
-pub use backdrop::{BackdropFilter, Fade};
+pub use backdrop::{BackdropFilter, Cover, Fade};
 pub use effects::Replicas;
 mod pie;
 pub use pie::PieLabels;
@@ -50,11 +54,14 @@ pub use flight::FlightGroup;
 mod effects;
 mod element_transition;
 pub(crate) use element_transition::Entrances;
-pub use element_transition::{Departure, ExitGroups, ExitSample};
-pub use keyframes::ExitOpacity;
-pub use motion::ExitColor;
+pub use element_transition::{Departure, ExitGroups, ExitPlacementSample, ExitSample, ExitShadowSample, ExitSource};
+pub use keyframes::{ExitOpacity, ExitScale};
+pub(crate) use element_transition::Partings;
+pub use motion::{ExitColor, ExitSlides, Slid};
 pub use voice_blob::LeavingWave;
 mod keyframes;
+mod loops;
+pub use loops::{Loop, LoopPart};
 mod letters;
 pub use letters::ShownLetters;
 mod rect_mask;
@@ -66,6 +73,9 @@ pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
+mod scroll_path;
+pub(crate) use scroll_path::PathShift;
+pub use scroll_path::ScrollPath;
 pub(crate) use scene::sprite::Note as SpriteNote;
 pub(crate) use scene::physics::events::{Heard as PhysicsHeard, advance as advance_physics};
 mod linear_bar;
@@ -90,18 +100,20 @@ mod shimmer;
 mod space;
 mod theme;
 mod defaults;
+mod depth;
 mod naps;
 pub(crate) use naps::Naps;
 pub(crate) use defaults::Defaults;
 mod timing;
 mod update;
+mod view_clock;
 mod wallpaper;
 
 pub use affine::Affine;
 pub use effects::{Shape, Shades, Cap, Join, MaskKind, Mixing};
 pub(crate) use effects::Effects;
 pub use motion::{Shown, ShownShadow, Stage, Tone, Turn};
-pub(crate) use motion::Movers;
+pub(crate) use motion::{FRAME, Movers};
 pub(crate) use list::{Reach, crossing};
 pub use list::{Display, DisplayLayer, Grid, Op};
 pub use paint::{Paint, Pose};
@@ -127,6 +139,14 @@ impl crate::layout::page::PageLayout {
 
     pub fn vector_trim(&self, element: u32) -> Option<[f64; 2]> {
         self.movers.shown(element).and_then(|shown| shown.trim)
-            .or_else(|| self.effects.get(&element)?.line.trim)
+            .or_else(|| self.effects.get(&element)?.line().trim)
+    }
+
+    pub fn moving_corners(&self, element: u32) -> Option<([f64; 4], bool)> {
+        let motion::Radii { values, smooth } = match self.matching.arriving_corners(element) {
+            Some(corners) => corners,
+            None => self.movers.shown(element)?.corners(),
+        };
+        Some((values, smooth))
     }
 }

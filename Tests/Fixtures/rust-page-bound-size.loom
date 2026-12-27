@@ -1,0 +1,8 @@
+state revision = 0
+state seen = 0
+state size = nil
+VStack(spacing: 0) {
+    Rect().fill(.accent).frame(width: 64 + revision * 12, height: 24).geometry($size).id("action").onTap { revision = revision + 1 }.accessibilityLabel("Apply")
+    Rect().fill(.red).frame(width: size?.width ?? 1, height: 16)
+    Rect().fill(.green).frame(width: 10 + seen, height: 16)
+}.onChange(of: revision) { seen = seen + 1 }

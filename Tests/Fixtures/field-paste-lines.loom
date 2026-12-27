@@ -1,0 +1,8 @@
+state name = ""
+state pin = ""
+state note = ""
+VStack {
+    TextField("Name", text: $name).id("name")
+    TextField("PIN", text: $pin).secure().allow("[0-9]").id("pin")
+    TextField("Note", text: $note).lineLimit(3).id("note")
+}

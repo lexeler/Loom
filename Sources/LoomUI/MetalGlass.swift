@@ -1745,10 +1745,10 @@ final class LoomMetalGlassPipelines {
 }
 
 extension Renderer {
-    static func metalGlassLook(_ v: Value, _ e: Element, theme: LoomTheme, keyWindow: Bool, pressed: Bool) -> MetalGlassLook {
-        let spec = glassPolicy(v, e, theme: theme)
+    static func metalGlassLook(_ v: Value, radius: CGFloat, theme: LoomTheme, keyWindow: Bool, pressed: Bool) -> MetalGlassLook {
+        let spec = glassPolicy(v, radius: radius, theme: theme)
         let tint = spec.tint(glassTint(spec, theme: theme).flatMap(LoomTheme.srgbComponents)) { LoomGlassSetup.baseTint?(theme, $0).flatMap(LoomTheme.srgbComponents) }
-        return MetalGlassLook(spec, keyWindow: keyWindow, interacting: pressed && LoomGlassTouch.isInteractive(e), tint: tint)
+        return MetalGlassLook(spec, keyWindow: keyWindow, interacting: pressed, tint: tint)
     }
 
     func metalGlassContainer(_ e: Element) -> (Element, LoomLayer)? {
@@ -1756,17 +1756,17 @@ extension Renderer {
         return (x, l)
     }
 
-    func applyMetalGlass(_ l: LoomLayer, _ e: Element, _ v: Value) {
+    func applyMetalGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, _ e: Element?, _ v: Value) {
         let surface = l.surfaceIfNeeded()
         let glass = surface.metalGlass ?? LoomMetalGlass(layer: l)
         surface.metalGlass = glass
         glass.layer = l
         let key = LoomMetalGlass.stills ? LoomMetalGlass.stillKey : metalGlassKeyWindow
-        glass.look = Renderer.metalGlassLook(v, e, theme: theme, keyWindow: key, pressed: l.pressTransform != nil)
-        glass.path = glassOutline(l, e)
+        glass.look = Renderer.metalGlassLook(v, radius: s.cornerRadius, theme: theme, keyWindow: key, pressed: l.pressTransform != nil && LoomGlassTouchPlan.isInteractive(s.backdrop))
+        glass.path = glassOutline(l, s.pathData)
         let target: LoomMetalGlassGroup
         let owner: CALayer
-        if let (container, cl) = metalGlassContainer(e) {
+        if let e, let (container, cl) = metalGlassContainer(e) {
             let cs = cl.surfaceIfNeeded()
             let spacing = max(0, container.style.glassGroup)
             if cs.metalGlassGroup == nil || cs.metalGlassGroup?.spacing != spacing {

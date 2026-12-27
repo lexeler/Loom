@@ -5,6 +5,11 @@ use crate::{
 pub use loom_runtime::controls::field_capture::empty_host_slot;
 pub use loom_runtime::{
     access::AccessHost,
+    controls::{
+        Point,
+        actions::Tap,
+        batch::{Input as PageInput, TimedInput},
+    },
     display::{Display, DisplayLayer, FlightGroup, Grid, Op, Pose, Rgba, Speck, Theme},
     layout::page::PageLayout,
     layout::style::Align,
@@ -42,6 +47,10 @@ pub trait Bindings {
             }
         }
         Ok(shape)
+    }
+
+    fn grouped_media(&self) -> &[(u64, crate::hosted_exit::MediaFrame)] {
+        &[]
     }
 
     fn departing_pictures(&self) -> &[(bool, Picture)] {
@@ -90,6 +99,9 @@ pub trait Bindings {
     ) -> Result<&[TextLine], Error> {
         Err(Error::Resource)
     }
+    fn letters(&self, _instance: u32, _copy: u8) -> Result<crate::page_text::ShownLetters<'_>, Error> {
+        Err(Error::Resource)
+    }
     fn text_clip(&self, _layer: &DisplayLayer) -> Result<Option<crate::Frame>, Error> {
         Ok(None)
     }
@@ -99,11 +111,14 @@ pub trait Bindings {
     fn text_spoilers(&self, _layer: &DisplayLayer) -> Result<&[crate::Frame], Error> {
         Ok(&[])
     }
-    fn text_quote(&self, _layer: &DisplayLayer) -> Result<Option<crate::page_text::QuoteBox>, Error> {
-        Ok(None)
+    fn text_quotes(&self, _layer: &DisplayLayer) -> Result<&[crate::page_text::QuoteBox], Error> {
+        Ok(&[])
     }
     fn attachments(&self, _layer: &DisplayLayer) -> Result<&[Picture], Error> {
         Ok(&[])
+    }
+    fn search_shift(&self, _layer: &DisplayLayer) -> Result<f64, Error> {
+        Ok(0.)
     }
     fn text_icons(&self, _layer: &DisplayLayer) -> Result<&[crate::search_icon::IconMark], Error> {
         Ok(&[])

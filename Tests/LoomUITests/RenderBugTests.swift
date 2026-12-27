@@ -327,15 +327,7 @@ final class RenderBugTests: XCTestCase {
     }
 
     func white(in layer: CALayer) -> Int {
-        let scale = 2
-        let w = Int(layer.bounds.width) * scale, h = Int(layer.bounds.height) * scale
-        guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
-        ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
-        layer.render(in: ctx)
-        guard let data = ctx.data else { return 0 }
-        let p = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
-        var n = 0
-        for i in 0..<(w * h) where p[i * 4] > 230 && p[i * 4 + 1] > 230 && p[i * 4 + 2] > 230 && p[i * 4 + 3] > 230 { n += 1 }
-        return n
+        let p = [UInt8]((try? picture(of: layer, layer.bounds)) ?? Data())
+        return stride(from: 0, to: p.count, by: 4).filter { i in (0 ..< 4).allSatisfy { p[i + $0] > 230 } }.count
     }
 }

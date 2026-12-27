@@ -111,16 +111,7 @@ final class ListOpsTests: XCTestCase {
 
     func testContiguousSplicesKeepRetainedRowsAndSequentialIndices() throws {
         let initial = (0..<1_000).map(Value.int)
-        let view = try makeView("""
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row, i in rows key row {
-                    Text("\\(row):\\(i)").frame(height: 44)
-                }
-            }
-        }
-        """, initial: ["rows": .list(initial)])
+        let view = try makeView(Self.fixture("list-ops-contiguous"), initial: ["rows": .list(initial)])
         let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
         let retained = try XCTUnwrap(fe.lazyRows?[5])
         let reinserted = try XCTUnwrap(fe.lazyRows?[0])
@@ -205,19 +196,7 @@ final class ListOpsTests: XCTestCase {
     func testOpsVsFullSetEquivalenceLazyAndAnchored() throws {
         for (anchor, spacing) in [("", 0), ("", 4), ("bottom", 0)] {
             let anchorMod = anchor.isEmpty ? "" : ".anchor(.bottom)"
-            let src = """
-            state items = []
-            ScrollView {
-                List(spacing: \(spacing)) {
-                    for row in items key row.id {
-                        HStack(spacing: 4) {
-                            Text(row.title)
-                            if row.badge != "" { Text(row.badge) }
-                        }.frame(height: row.height).fillWidth().id(row.id).sticky(row.sticky)
-                    }
-                }
-            }\(anchorMod).fillHeight()
-            """
+            let src = try Self.fixture("list-ops-anchored").replacingOccurrences(of: "__anchorMod__", with: String(describing: anchorMod)).replacingOccurrences(of: "__spacing__", with: String(describing: spacing))
             var rng = SimpleRNG(state: 0x1234ABCD ^ UInt64(spacing * 17 + anchor.count))
             var nextId = 1
             func makeItem(_ sortKey: Int) -> Item {
@@ -302,37 +281,7 @@ final class ListOpsTests: XCTestCase {
     }
 
     func testOpsVsFullSetRecordFieldAndEager() throws {
-        let src = """
-        state rows = ["head": [], "pinned": [], "rest": []]
-        state selected = ""
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows.head key row.id {
-                    Text(row.title + ":" + row.next).frame(height: 50).fillWidth().id(row.id)
-                }
-                if count(rows.pinned) > 0 {
-                    VStack(spacing: 0) {
-                        for row in rows.pinned key row.id {
-                            let active = row.id == selected
-                            HStack(spacing: 4) {
-                                Text(row.title)
-                                if row.badge != "" { Text(row.badge) }
-                                Text(active ? "*" : row.next)
-                            }.frame(height: 70).fillWidth().id(row.id)
-                        }
-                    }.fillWidth()
-                }
-                for row in rows.rest key row.id {
-                    let active = row.id == selected
-                    HStack(spacing: 4) {
-                        Text(row.title)
-                        if row.badge != "" { Text(row.badge) }
-                        Text(active ? "*" : row.next)
-                    }.frame(height: 70).fillWidth().id(row.id)
-                }
-            }
-        }.fillHeight()
-        """
+        let src = try Self.fixture("list-ops-record-field")
 
         func makeRec(_ id: String, title: String, badge: String, next: String) -> Value {
             .record(["id": .string(id), "title": .string(title), "badge": .string(badge), "next": .string(next)])
@@ -417,28 +366,7 @@ final class ListOpsTests: XCTestCase {
     }
 
     func testFieldLevelLocalDirtinessE208() throws {
-        let src = """
-        state rows = []
-        state tapped = ""
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    let muted = row.muted
-                    let dim = muted ? 0.5 : 1.0
-                    HStack(spacing: 4) {
-                        Text(row.title)
-                        Text(row.date)
-                        Text(row.preview)
-                        Text(row.sender)
-                        Text(row.badge)
-                        Text(row.extra1)
-                        Text(row.extra2)
-                        Text(row.extra3)
-                    }.opacity(dim).frame(height: 50).fillWidth().id(row.id).onTap { tapped = row.badge }
-                }
-            }
-        }.fillHeight()
-        """
+        let src = try Self.fixture("list-ops-local-field")
         let initial: [Value] = (0..<20).map { i in
             .record([
                 "id": .string("r\(i)"),
@@ -475,16 +403,7 @@ final class ListOpsTests: XCTestCase {
     }
 
     func testUnhintedKeyedOpsAt5000() throws {
-        let src = """
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    Text(row.title + ":" + row.badge).frame(height: 44).fillWidth().id(row.id)
-                }
-            }
-        }.fillHeight()
-        """
+        let src = try Self.fixture("list-ops-unhinted")
         var expected: [Value] = (0..<5000).map { i in
             .record(["id": .string("u\(i)"), "title": .string("User \(i)"), "badge": .string("")])
         }
@@ -510,16 +429,7 @@ final class ListOpsTests: XCTestCase {
     }
 
     func testInterleavedOpsAndFullSetBeforeFlush() throws {
-        let src = """
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    Text(row.title).frame(height: 40).fillWidth().id(row.id)
-                }
-            }
-        }.fillHeight()
-        """
+        let src = try Self.fixture("list-ops-interleaved")
         func rec(_ i: Int, _ t: String) -> Value { .record(["id": .string("r\(i)"), "title": .string(t)]) }
         let initial = [rec(0, "a"), rec(1, "b"), rec(2, "c")]
         let view = try makeView(src, initial: ["rows": .list(initial)])
@@ -541,16 +451,7 @@ final class ListOpsTests: XCTestCase {
     }
 
     func testScrollBetweenOpsAndFlushRealizesConsistentRows() throws {
-        let src = """
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    Text(row.title).frame(height: 40).fillWidth().id(row.id)
-                }
-            }
-        }.fillHeight()
-        """
+        let src = try Self.fixture("list-ops-realize")
         func rec(_ i: Int) -> Value { .record(["id": .string("r\(i)"), "title": .string("t\(i)")]) }
         var current = (0..<300).map { $0 }
         let opsView = try makeView(src, initial: ["rows": .list(current.map(rec))])
@@ -681,20 +582,7 @@ final class ListOpsTests: XCTestCase {
         let bgQueue = DispatchQueue(label: "loom.test.offmain.direct")
         for (anchor, spacing) in [("", 0), ("", 4), ("bottom", 0)] {
             let anchorMod = anchor.isEmpty ? "" : ".anchor(.bottom)"
-            let src = """
-            import testOffMain
-            state items = [] from testOffMain.items()
-            ScrollView {
-                List(spacing: \(spacing)) {
-                    for row in items key row.id {
-                        HStack(spacing: 4) {
-                            Text(row.title)
-                            if row.badge != "" { Text(row.badge) }
-                        }.frame(height: row.height).fillWidth().id(row.id).sticky(row.sticky)
-                    }
-                }
-            }\(anchorMod).fillHeight()
-            """
+            let src = try Self.fixture("list-ops-off-main-anchored").replacingOccurrences(of: "__anchorMod__", with: String(describing: anchorMod)).replacingOccurrences(of: "__spacing__", with: String(describing: spacing))
             let decl = LoomLibrary(name: "testOffMain", summary: "", functions: [
                 LoomFunction("items", kind: .source, summary: ""),
             ])
@@ -840,19 +728,7 @@ final class ListOpsTests: XCTestCase {
         forceOffMain()
 
         let bgQueue = DispatchQueue(label: "loom.test.offmain.grid")
-        let src = """
-        state data = ["header": "H0", "editing": false, "items": []]
-        VStack(spacing: 0) {
-            Text(data.header).frame(height: 24).id("hdr")
-            ScrollView {
-                LazyGrid(columns: 3, spacing: 4) {
-                    for row in data.items key row.meta.id {
-                        Text(row.title + (data.editing ? "*" : "")).frame(height: row.header ? 28 : 64).fillWidth().id(row.meta.id).section(row.header)
-                    }
-                }
-            }.fillHeight()
-        }.fillHeight()
-        """
+        let src = try Self.fixture("list-ops-off-main-grid")
         let doc = try LoomCompiler.compile(src)
         XCTAssertEqual(doc.keyedListSlots.map(\.keyPath), [["meta", "id"]])
 

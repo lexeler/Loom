@@ -1,0 +1,15 @@
+state hovers = 0
+state pointer = false
+state rich = false
+state pick = false
+state act = false
+VStack(alignment: .leading) {
+    Rect().frame(width: 20, height: 20).hoverColor(hovers > 0 ? "#00ff00" : "none")
+    Rect().frame(width: 20, height: 20).hoverColor(hovers > 1 ? "#00ff00" : "none")
+    Rect().frame(width: 20, height: 20).cursor(pointer ? "pointingHand" : "")
+    Text("**bold**").markdown(rich)
+    Text("pick").selectable(pick)
+    if act {
+        Text("go").onTextAction { emit("go", id) }
+    }
+}

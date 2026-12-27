@@ -1,0 +1,2 @@
+state seen = []
+Rect().frame(width: 400, height: 300).onDrop { seen = files }

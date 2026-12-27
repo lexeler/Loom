@@ -5,32 +5,29 @@ struct LoomScrollIndex {
     private struct Found { weak var element: Element? }
     private var found: [String: Found] = [:]
     private var missing: Set<String> = []
-    private var generation = -1
-
+    private var generation = -1, firstGeneration = -1
     private weak var cachedFirst: Element?
-    private var firstGeneration = -1
+    var live: ((String?) -> Element?)?
 
     mutating func reset() { self = LoomScrollIndex() }
 
     mutating func first(in runtime: LoomRuntime) -> Element? {
+        if let live { return live(nil) }
         if firstGeneration == runtime.scrollTargetGeneration { return cachedFirst }
         var followsLayout = false
         let scroll = Self.find(in: runtime.root, id: nil, followsLayout: &followsLayout)
-        cachedFirst = scroll
-        firstGeneration = followsLayout ? -1 : runtime.scrollTargetGeneration
+        cachedFirst = scroll; firstGeneration = followsLayout ? -1 : runtime.scrollTargetGeneration
         return scroll
     }
 
     mutating func scroll(id: String, in runtime: LoomRuntime, committed: Bool) -> Element? {
+        if let live { return live(id) }
         if generation != runtime.scrollTargetGeneration {
-            found.removeAll(keepingCapacity: true)
-            missing.removeAll(keepingCapacity: true)
+            found.removeAll(keepingCapacity: true); missing.removeAll(keepingCapacity: true)
             generation = runtime.scrollTargetGeneration
         } else if let known = found[id] {
             if let element = known.element, element.style.id == id { return element }
-        } else if missing.contains(id) {
-            return nil
-        }
+        } else if missing.contains(id) { return nil }
         var followsLayout = false
         let scroll = Self.find(in: runtime.root, id: id, followsLayout: &followsLayout)
         if followsLayout { return scroll }
@@ -50,8 +47,7 @@ struct LoomScrollIndex {
 
 extension LoomView {
     public func firstScroll() -> Element? {
-        prepareScrollLookup()
-        return scrollIndex.first(in: runtime)
+        prepareScrollLookup(); return scrollIndex.first(in: runtime)
     }
 
     @discardableResult

@@ -1,0 +1,11 @@
+state n = 400
+ScrollView {
+    List(spacing: 3) {
+        for i in range(n) {
+            HStack(spacing: 6) {
+                Rect().frame(width: 20, height: 10 + (i % 5) * 9).fill(.accent)
+                Text("Row \(i)")
+            }.padding(h: 8, v: 2).onTap { n = n }
+        }
+    }.padding(top: 13, bottom: 5)
+}

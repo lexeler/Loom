@@ -62,8 +62,33 @@ impl Slides {
         grid: Grid,
         display: &mut Display,
     ) -> bool {
+        self.advance(page, stage);
+        self.paint(page, stage, viewport, grid, display)
+    }
+
+    pub fn display_rows(
+        &mut self,
+        page: &mut PageLayout,
+        session: &mut crate::session::Session<'_>,
+        host: &mut impl super::page::TextHost,
+        stage: Stage,
+        viewport: Size,
+        grid: Grid,
+        display: &mut Display,
+    ) -> crate::values::Result<bool> {
+        if self.advance(page, stage)
+            && page.lists.iter().any(|&rows| page.layout.tree.host_kind(rows) == Some(Kind::HList))
+        {
+            page.show_rows(session, host, viewport)?;
+        }
+        Ok(self.paint(page, stage, viewport, grid, display))
+    }
+
+    fn advance(&mut self, page: &mut PageLayout, stage: Stage) -> bool {
+        let mut moved = false;
         for (id, slide) in &mut self.strips {
             let Some(e) = page.live(*id) else { continue };
+            let is_away = slide.is_some() && page.is_out_of_sight(e);
             let tree = &mut page.layout.tree;
             let node = tree.n(e);
             if node.kind != Kind::HScroll || tree.scroll(e).is_none() {
@@ -93,8 +118,10 @@ impl Slides {
                 let target = if pager { rest } else { active.target };
                 let position = active
                     .position(stage.time, target)
-                    .filter(|_| !stage.reduces_motion);
-                state.offset.x = clamped(position.unwrap_or(target), end);
+                    .filter(|_| !stage.reduces_motion && !is_away);
+                let offset = clamped(position.unwrap_or(target), end);
+                moved |= !pager && offset != state.offset.x;
+                state.offset.x = offset;
                 if pager {
                     state.pager_offset = if rtl {
                         state.offset.x - rest
@@ -110,6 +137,17 @@ impl Slides {
                 state.pager_keep = -1;
             }
         }
+        moved
+    }
+
+    fn paint(
+        &mut self,
+        page: &mut PageLayout,
+        stage: Stage,
+        viewport: Size,
+        grid: Grid,
+        display: &mut Display,
+    ) -> bool {
         let changed = page.display_at(stage, viewport, grid, display);
         if changed {
             if display.flat_dirty
@@ -145,6 +183,8 @@ impl Slides {
                     }
                 }
             }
+            let unseen = active.into_iter().filter(|(id, _)| page.live(*id).is_some_and(|e| page.layout.tree.scroll(e).is_some()));
+            self.strips.extend(unseen.map(|(id, slide)| (id, Some(slide))));
         }
         changed
     }

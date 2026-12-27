@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 
 final class PagerTests: OneWindowTestCase {
     static let source = """
@@ -42,13 +42,7 @@ final class PagerTests: OneWindowTestCase {
     static var clock: UInt64 = 1_000_000_000_000
 
     func wheel(finger: CGFloat = 0, dy: Int32 = 0, phase: Int64, momentum: Int64 = 0, ms: UInt64) -> NSEvent {
-        let dx = Int32(LoomView.isScrollInverted ? finger : -finger)
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        cg.timestamp = PagerTests.clock + ms * 1_000_000
-        return NSEvent(cgEvent: cg)!
+        fingerWheel(finger, dy: dy, phase: phase, momentum: momentum, at: PagerTests.clock + ms * 1_000_000)
     }
 
     let inside = CGPoint(x: 200, y: 180)
@@ -108,38 +102,31 @@ final class PagerTests: OneWindowTestCase {
             Button("After") {}.id("after")
         }
         """)
-        let window = try XCTUnwrap(window)
         let before = try element(view, "before")
         let first = try element(view, "first")
         let second = try element(view, "second")
         let after = try element(view, "after")
         let pager = try element(view, "pager")
-        func key(_ code: UInt16, _ characters: String, flags: NSEvent.ModifierFlags = []) throws {
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                isARepeat: false, keyCode: code))
-            view.keyDown(with: event)
-        }
 
         view.focus(before)
-        try key(48, "\t")
+        XCTAssertTrue(view.automationKey("tab"))
         XCTAssertTrue(view.focused === first)
-        try key(48, "\t")
+        XCTAssertTrue(view.automationKey("tab"))
         XCTAssertTrue(view.focused === after)
         XCTAssertEqual(pager.scrollOffset.x, 0)
-        try key(48, "\t", flags: .shift)
+        XCTAssertTrue(view.automationKey("shift+tab"))
         XCTAssertTrue(view.focused === first)
 
         view.runtime.set("page", .int(1))
         view.updateNow()
-        try key(36, "\r")
+        XCTAssertTrue(view.automationKey("return"))
         XCTAssertEqual(view.runtime.value(of: "used"), .string(""))
         view.focus(before)
-        try key(48, "\t")
+        XCTAssertTrue(view.automationKey("tab"))
         XCTAssertTrue(view.focused === second)
-        try key(36, "\r")
+        XCTAssertTrue(view.automationKey("return"))
         XCTAssertEqual(view.runtime.value(of: "used"), .string("second"))
-        try key(48, "\t")
+        XCTAssertTrue(view.automationKey("tab"))
         XCTAssertTrue(view.focused === after)
     }
 
@@ -717,10 +704,7 @@ final class PagerTests: OneWindowTestCase {
             prepare(view)
             view.updateNow()
             LoomLayerTransaction.flush()
-            let context = try XCTUnwrap(CGContext(data: nil, width: 800, height: 660, bitsPerComponent: 8, bytesPerRow: 3200, space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue))
-            context.scaleBy(x: 2, y: 2)
-            view.layer?.render(in: context)
-            return Data(bytes: try XCTUnwrap(context.data), count: 3200 * 660)
+            return try picture(of: XCTUnwrap(view.layer), view.bounds)
         }
         let dark = try pixels { $0.theme = .dark; $0.updateNow(); $0.runtime.set("page", .int(1)) }
         let expected = try pixels { $0.runtime.set("page", .int(1)); $0.updateNow(); $0.theme = .dark }

@@ -24,6 +24,10 @@ impl<'a> Image<'a> {
         holds.then_some(Self { width, height, bytes_per_row, pixels })
     }
 
+    pub fn size(&self) -> [usize; 2] {
+        [self.width, self.height]
+    }
+
     pub(crate) fn row(&self, y: usize) -> &'a [Level] {
         self.pixels[y * self.bytes_per_row..][..self.width * 4].as_chunks().0
     }

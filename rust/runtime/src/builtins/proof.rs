@@ -1489,7 +1489,7 @@ fn utf16_lengths_and_markers_cross_block_edges() {
 #[test]
 fn all_unicode_scalars_match_swift_properties() {
     let mut properties = vec![0u8; 0x110000];
-    for row in include_str!("emoji-properties.tsv").lines() {
+    for row in include_str!("../../../strings/unicode/emoji-properties.tsv").lines() {
         let mut columns = row.split('\t');
         let start: usize = columns.next().unwrap().parse().unwrap();
         let end: usize = columns.next().unwrap().parse().unwrap();

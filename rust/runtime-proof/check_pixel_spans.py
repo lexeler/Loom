@@ -21,6 +21,11 @@ VStack {
         Span(status).color(.secondary)
     }.font(size: 13).lineLimit(1).lineBreak(.middle)
     Text(spans: [nil, "A", ["text": nil], ["text": 42], true, ["text": "Z", "design": "app"]])
+    VStack {
+        Text { Span("a "); Span("pill").pill("#ffcc00"); Span(" here") }.font(size: 13)
+        Text { Span("pill").pill("#ffcc00"); Span(" large") }.font(size: 21)
+        Text { Span("pill").pill("#ffcc00") }.font(size: 13).lineHeight(1.6)
+    }.color("#101010").background("#ffffff")
 }
 ''')
         bundle = root / "bundles/0"

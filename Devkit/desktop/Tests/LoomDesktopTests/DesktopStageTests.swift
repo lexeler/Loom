@@ -777,10 +777,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let root = try startList()
         let holder = try XCTUnwrap(Desktop.holder(of: "second"))
         XCTAssertTrue(holder === root.document.surface as? Screen)
-        let p = try holder.tapPoint("second")
-        for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), 0, 1, 0) }
-        settle()
-        XCTAssertEqual(navigation.controller.barTitle, "second")
+        try openSecond()
         XCTAssertTrue(Desktop.holder(of: "nothing.has.this.name") === stage.screen)
     }
 
@@ -1100,11 +1097,15 @@ final class DesktopStageTests: LayerWindowTestCase {
         on key(name, modifiers, repeated) { emit("got", name, repeated) }
         SearchField("Find", text: $query).id("field").frame(width: 200, height: 40)
         """, keys: ["down"])
-        let screen = try XCTUnwrap(view.surface as? Screen)
-        let field = try XCTUnwrap(screen.painter.field)
+        _ = try compose(in: view)
+        return view
+    }
+
+    private func compose(in view: LoomView) throws -> (screen: Screen, session: UInt32) {
+        let screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.painter.field)
         screen.edit(1, session: field.session, range: nil, text: "に", selected: nil)
         XCTAssertNotNil(field.edit.marked)
-        return view
+        return (screen, field.session)
     }
 
     func testHeldDownStaysWithTheFieldAfterComposition() throws {
@@ -1137,13 +1138,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         """, keys: ["down", "enter"])
         var heard: [String] = []
         view.onEmit = { name, args in heard.append(args.first?.text ?? name) }
-        let screen = try XCTUnwrap(view.surface as? Screen)
-        let field = try XCTUnwrap(screen.painter.field)
-        screen.edit(1, session: field.session, range: nil, text: "に", selected: nil)
-        XCTAssertNotNil(field.edit.marked)
+        let (screen, session) = try compose(in: view)
         try press("down")
         XCTAssertEqual(heard, [])
-        screen.edit(2, session: field.session, range: nil, text: "", selected: nil)
+        screen.edit(2, session: session, range: nil, text: "", selected: nil)
         let rect = view.rect(of: try XCTUnwrap(view.element(id: "field")))
         for kind: UInt32 in 1...2 { mouse(kind, Float(rect.midX), Float(rect.midY), 1, 1, 0) }
         XCTAssertTrue(stage.screen.showsMenu)
@@ -3471,6 +3469,15 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func kept(_ texts: [UInt32]) -> Int { texts.filter { loom_text_ascent($0) > 0 }.count }
 
+    private func finishesRolling(_ word: Element, of view: LoomView, on screen: Screen, _ order: String) {
+        XCTAssertTrue(isRolling(word, on: screen), order)
+        view.isHidden = true
+        draw(after: 0.02)
+        XCTAssertTrue(isRolling(word, on: screen), order)
+        settle()
+        XCTAssertFalse(isRolling(word, on: screen), order)
+    }
+
     private func isRolling(_ word: Element, on screen: Screen) -> Bool { screen.painter.look(word).changes?.roll?.isRunning(at: screen.painter.time) == true }
 
     func testASecretInAPresentedElementRollsBeforeItIsForgotten() throws {
@@ -3498,12 +3505,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         for order in [LoomHostView.Order.above, .below] {
             let (view, screen, word) = try presentedCounter("Text(\"\").secretText(\"code\")", order)
             let old = try texts(of: view, showing: "a1234", settle), next = try texts(of: view, showing: "a1734") { draw(after: 0.02) }
-            XCTAssertTrue(isRolling(word, on: screen), "\(order)")
-            view.isHidden = true
-            draw(after: 0.02)
-            XCTAssertTrue(isRolling(word, on: screen), "\(order)")
-            settle()
-            XCTAssertFalse(isRolling(word, on: screen), "\(order)")
+            finishesRolling(word, of: view, on: screen, "\(order)")
             XCTAssertEqual(kept(old), 0, "\(order)")
             let last = try texts(of: view, showing: "a1834", settle)
             XCTAssertEqual(kept(next), 0, "\(order)")
@@ -3519,12 +3521,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             let (view, screen, word) = try presentedCounter("Text(open)", order)
             view.runtime.set("open", .string("a1734"))
             draw(after: 0.02)
-            XCTAssertTrue(isRolling(word, on: screen), "\(order)")
-            view.isHidden = true
-            draw(after: 0.02)
-            XCTAssertTrue(isRolling(word, on: screen), "\(order)")
-            settle()
-            XCTAssertFalse(isRolling(word, on: screen), "\(order)")
+            finishesRolling(word, of: view, on: screen, "\(order)")
         }
     }
 
@@ -4550,6 +4547,60 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual([view.runtime.value(of: "name")?.asString, editor.string], ["a", "bc"])
     }
 
+    private func typeWhileOpening(_ text: String, draft: String = "", enter: Bool = false, opened: Bool, clicks: Int = 1) throws -> [String] {
+        let old = try typedEditor().editor, new = LoomTypesetEditor()
+        let page = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
+        window.root.addSubview(page)
+        new.attach(to: page)
+        defer { [old, new].forEach { $0.detach() } }
+        old.setAttributedText(NSAttributedString(string: draft, attributes: old.typingAttributes))
+        old.select(NSRange(location: draft.utf16.count, length: 0))
+        settle()
+        var holds: [LoomTypingHold] = []
+        for letter in text {
+            if holds.count < clicks { holds.append(LoomTypingHold()) }
+            typeText(0, session: Screen.nextSession() - 1, text: String(letter))
+        }
+        if enter { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "enter"))), 0) }
+        XCTAssertEqual([old.string, new.string], [draft, ""])
+        if clicks > 1 { holds[0].end(opened: false) }
+        XCTAssertEqual([old.string, new.string], [draft, ""])
+        if opened { window.makeFirstResponder(page) }
+        holds.last?.end(opened: opened)
+        return [old.string, new.string]
+    }
+
+    func testLettersAndEnterTypedWhileAChatOpensGoToThatChatInOrder() throws {
+        XCTAssertEqual(try typeWhileOpening("abc", enter: true, opened: true), ["", "abc\n"])
+    }
+
+    func testADraftStaysAsItIsWhenEnterIsTypedWhileAnotherChatOpens() throws {
+        XCTAssertEqual(try typeWhileOpening("x", draft: "q", enter: true, opened: true), ["q", "x\n"])
+    }
+
+    func testAChatThatDoesNotOpenLeavesTheLettersAndDropsEnter() throws {
+        XCTAssertEqual(try typeWhileOpening("ab", draft: "q", enter: true, opened: false), ["qab", ""])
+    }
+
+    func testTheLastOfTwoChatsClickedInARowGetsTheLetters() throws {
+        XCTAssertEqual(try typeWhileOpening("abc", opened: true, clicks: 2), ["", "abc"])
+    }
+
+    func testAnOpeningThatNeverEndsGivesTheKeysBackAndACompositionNeverWaits() throws {
+        let typed = try typedEditor(), hold = LoomTypingHold(limit: 0.05)
+        defer { typed.editor.detach() }
+        typeText(0, session: typed.session, text: "ab")
+        XCTAssertEqual(typed.editor.string, "")
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        XCTAssertEqual(typed.editor.string, "ab")
+        let next = LoomTypingHold()
+        typeText(1, session: typed.session, text: "ni")
+        settle()
+        typeText(0, session: typed.session, text: "你")
+        XCTAssertEqual(typed.editor.string, "ab你")
+        withExtendedLifetime(hold) { next.end(opened: false) }
+    }
+
     func testACompositionThatTheProgramEndsStartsANewInputSession() throws {
         let typed = try typedEditor(), editor = typed.editor
         var session = typed.session
@@ -4686,7 +4737,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let place = view.rect(of: hosted), link = try XCTUnwrap(screen.type.links(hosted).first).frame
         let middle = CGPoint(x: place.minX + link.midX, y: place.minY + link.midY)
         XCTAssertNil(view.nativeParagraphLink(at: middle))
-        view.nativeParagraphText = label
+        view.nativeParagraphText = LoomCoreTextBackend.Label("caf\u{e9} \u{1F600} open it", font: LoomFont.systemFont(ofSize: 20), color: .black)
         XCTAssertEqual(view.nativeParagraphLink(at: middle)?.target, "loom:open")
         XCTAssertEqual(try XCTUnwrap(view.nativeParagraphLink(at: middle)).frame.midX, middle.x, accuracy: 0.5)
         XCTAssertEqual(view.nativeParagraphWordRange(at: middle), NSRange(location: 8, length: 4))

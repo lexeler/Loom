@@ -2,9 +2,18 @@ import Foundation
 import LoomCore
 
 public extension LoomView {
+    internal func visualStyle(ofElement id: String) -> ElementStyle? {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let style = rustPage?.style(of: id) { return style }
+        #endif
+        return element(id: id)?.style
+    }
+
     func element(id: String) -> Element? {
         #if os(macOS) && !LOOM_PORTABLE
-        wakeSwiftLayout()
+        if let field = rustPage?.inputField(id: id) { return field }
+        if !id.isEmpty, rustPage?.excludesElement(id) == true { return nil }
+        if LoomSwiftTrial.enabled { prepareInput() } else { wakeSwiftLayout() }
         #endif
         return element(id: id, within: runtime.root)
     }

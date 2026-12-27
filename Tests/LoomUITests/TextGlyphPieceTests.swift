@@ -22,14 +22,7 @@ final class TextGlyphPieceTests: XCTestCase {
         view.updateNow()
         TextRasterizer.shared.waitForPending()
         view.updateNow()
-        let width = Int(440 * scale), height = Int(90 * scale)
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        let ctx = try XCTUnwrap(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        ctx.translateBy(x: 0, y: CGFloat(height))
-        ctx.scaleBy(x: scale, y: -scale)
-        try XCTUnwrap(view.layer).render(in: ctx)
-        return pixels
+        return [UInt8](try picture(of: XCTUnwrap(view.layer), view.bounds, scale: scale))
     }
 
     private func source(_ f: (text: String, font: String, record: String, width: Int, lines: Int), pieces: Bool) -> String {

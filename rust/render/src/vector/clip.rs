@@ -5,7 +5,12 @@ use super::{
 pub(super) enum Plan {
     Empty,
     Rect(Frame),
-    Cut { outline: usize, placement: Affine },
+    Cut {
+        outline: usize,
+        placement: Affine,
+        fill: usize,
+        opacity: f64,
+    },
 }
 
 fn union(a: Option<Frame>, b: Option<Frame>) -> Option<Frame> {
@@ -105,20 +110,18 @@ impl<'a> Clips<'a> {
             && outer.x + outer.width + 0.01 >= area.x + area.width
             && outer.y + outer.height + 0.01 >= area.y + area.height)
     }
-    pub fn plan(&mut self, index: usize, target: Affine, tinted: bool) -> Result<Plan, Error> {
-        let node = self.source.nodes[index];
-        let clip = self.source.clips[node.clip as usize];
-        let indices = clip.start as usize..clip.end as usize;
-        if indices.is_empty() {
-            return Ok(Plan::Empty);
+    fn placement(&mut self, index: usize, target: Affine) -> Result<Option<Affine>, Error> {
+        let clip = self.source.clips[self.source.nodes[index].clip as usize];
+        if clip.start == clip.end {
+            return Ok(None);
         }
         let mut placement = affine(self.source, clip.transform);
         if !clip.is_user_space {
             let Some(frame) = self.object(index, Affine::IDENTITY, 0)? else {
-                return Ok(Plan::Empty);
+                return Ok(None);
             };
             if frame.width <= 0. || frame.height <= 0. {
-                return Ok(Plan::Empty);
+                return Ok(None);
             }
             placement = placement.then(Affine {
                 a: frame.width,
@@ -128,7 +131,60 @@ impl<'a> Clips<'a> {
                 ..Affine::IDENTITY
             });
         }
-        placement = placement.then(target);
+        Ok(Some(placement.then(target)))
+    }
+
+    fn contains(&mut self, index: usize, placement: Affine, area: Frame) -> Result<bool, Error> {
+        let clip = self.source.clips[self.source.nodes[index].clip as usize];
+        for i in clip.start as usize..clip.end as usize {
+            let at = affine(self.source, self.source.clip_nodes[i].transform).then(placement);
+            if self.covers(i, true, at, area)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn covering_fill(
+        &mut self,
+        mut index: usize,
+        mut at: Affine,
+        area: Frame,
+    ) -> Result<Option<(usize, f64)>, Error> {
+        let mut node = self.source.nodes[index];
+        let mut opacity = 1.;
+        while node.is_group {
+            index += 1;
+            if node.effect >= 0
+                || index == node.end as usize
+                || self.source.nodes[index].end != node.end
+            {
+                return Ok(None);
+            }
+            opacity *= f64::from(node.opacity);
+            node = self.source.nodes[index];
+            at = affine(self.source, node.transform).then(at);
+            if node.clip >= 0 {
+                let Some(place) = self.placement(index, at)? else {
+                    return Ok(None);
+                };
+                if !self.contains(index, place, area)? {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok((node.stroke == VectorPaint::None
+            && node.fill != VectorPaint::None
+            && self.covers(index, false, at, area)?)
+            .then_some((index, opacity)))
+    }
+
+    pub fn plan(&mut self, index: usize, target: Affine, tinted: bool) -> Result<Plan, Error> {
+        let Some(placement) = self.placement(index, target)? else {
+            return Ok(Plan::Empty);
+        };
+        let clip = self.source.clips[self.source.nodes[index].clip as usize];
+        let indices = clip.start as usize..clip.end as usize;
         let mut area = None;
         for i in indices.clone() {
             let at = affine(self.source, self.source.clip_nodes[i].transform).then(placement);
@@ -149,12 +205,9 @@ impl<'a> Clips<'a> {
         let outline = indices.start;
         if indices.len() == 1
             && self.source.clip_nodes[outline].verb_count > 5
-            && !node.is_group
-            && node.stroke == VectorPaint::None
-            && node.fill != VectorPaint::None
-            && self.covers(index, false, target, area)?
+            && let Some((fill, opacity)) = self.covering_fill(index, target, area)?
         {
-            if let VectorPaint::Gradient(g) = node.fill
+            if let VectorPaint::Gradient(g) = self.source.nodes[fill].fill
                 && (!tinted
                     || self.source.gradients[g as usize]
                         .stops
@@ -165,13 +218,15 @@ impl<'a> Clips<'a> {
             }
             let placement =
                 affine(self.source, self.source.clip_nodes[outline].transform).then(placement);
-            return Ok(Plan::Cut { outline, placement });
+            return Ok(Plan::Cut {
+                outline,
+                placement,
+                fill,
+                opacity,
+            });
         }
-        for i in indices {
-            let at = affine(self.source, self.source.clip_nodes[i].transform).then(placement);
-            if self.covers(i, true, at, area)? {
-                return Ok(Plan::Rect(area));
-            }
+        if self.contains(index, placement, area)? {
+            return Ok(Plan::Rect(area));
         }
         Err(Error::Effect)
     }

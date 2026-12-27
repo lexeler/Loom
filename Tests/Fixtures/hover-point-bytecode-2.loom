@@ -1,0 +1,2 @@
+state n = 0
+Text("a").onHover { n = hovering ? x : 0 }

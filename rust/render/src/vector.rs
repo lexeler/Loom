@@ -127,7 +127,7 @@ impl<'a> VectorDrawing<'a> {
             if i == source.nodes.len() {
                 break;
             }
-            let &(_, parent, opacity, _) = stack.last().ok_or(Error::Group)?;
+            let &(_, parent, mut opacity, _) = stack.last().ok_or(Error::Group)?;
             let mut node = source.nodes[i];
             let mut transform = affine(source, node.transform).then(parent);
             let mut groups = [None; 2];
@@ -145,7 +145,15 @@ impl<'a> VectorDrawing<'a> {
                         });
                         result.layers.push(crate::list::Layer::Clip(bounds));
                     }
-                    clip::Plan::Cut { outline, placement } => {
+                    clip::Plan::Cut {
+                        outline,
+                        placement,
+                        fill,
+                        opacity: fade,
+                    } => {
+                        i = fill;
+                        node = source.nodes[i];
+                        opacity *= fade;
                         let shape = source.clip_nodes[outline];
                         node.verb_start = shape.verb_start;
                         node.verb_count = shape.verb_count;

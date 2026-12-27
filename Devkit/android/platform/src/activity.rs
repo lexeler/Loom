@@ -26,13 +26,15 @@ struct Host {
 
 static HOST: OnceLock<Host> = OnceLock::new();
 static MEMORY_ASKED: AtomicBool = AtomicBool::new(false);
-static APPEARANCE_HEARD: Mutex<Option<extern "C" fn(bool)>> = Mutex::new(None);
-static SURROUNDINGS: Mutex<Surroundings> = Mutex::new(Surroundings { insets: [0; 4], dark: false });
+static SURROUNDINGS: Mutex<Surroundings> = Mutex::new(Surroundings { insets: [0; 4], system_dark: false, chrome_dark: false });
+static SYSTEM_OBSERVER: Mutex<Option<extern "C" fn()>> = Mutex::new(None);
+static CHROME_SET: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Surroundings {
     insets: [i32; 4],
-    pub dark: bool,
+    system_dark: bool,
+    pub chrome_dark: bool,
 }
 
 impl Surroundings {
@@ -84,19 +86,32 @@ fn keep(env: &Env<'_>, state: &JIntArray<'_>) -> jni::errors::Result<()> {
     let mut values = [0; 5];
     state.get_region(env, 0, &mut values)?;
     let [left, top, right, bottom, dark] = values;
-    let next = Surroundings { insets: [left, top, right, bottom], dark: dark != 0 };
-    let last = std::mem::replace(&mut *SURROUNDINGS.lock().unwrap_or_else(PoisonError::into_inner), next);
-    if last.dark != next.dark {
-        tell_appearance();
+    let system_dark = dark != 0;
+    let mut guard = SURROUNDINGS.lock().unwrap_or_else(PoisonError::into_inner);
+    let previous = *guard;
+    let chrome_dark = if CHROME_SET.load(Ordering::Acquire) { guard.chrome_dark } else { system_dark };
+    let next = Surroundings { insets: [left, top, right, bottom], system_dark, chrome_dark };
+    *guard = next;
+    drop(guard);
+    if previous.system_dark != system_dark {
+        if let Some(changed) = *SYSTEM_OBSERVER.lock().unwrap_or_else(PoisonError::into_inner) {
+            changed();
+        }
     }
     Ok(())
 }
 
-fn tell_appearance() {
-    let heard = APPEARANCE_HEARD.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(changed) = *heard {
-        changed(surroundings().dark);
-    }
+fn chrome_is_dark(color: u32) -> bool {
+    let channel = |shift: u32| ((color >> shift) & 0xff) as f32 / 255.;
+    let (r, g, b) = (channel(24), channel(16), channel(8));
+    0.299 * r + 0.587 * g + 0.114 * b <= 0.5
+}
+
+fn set_chrome_color(color: u32) {
+    with_activity(|env, activity| {
+        env.call_method(activity, jni_str!("setChromeColor"), jni_sig!("(I)V"), &[JValue::Int(color as i32)])?;
+        Ok(())
+    });
 }
 
 extern "system" fn native_host_changed<'local>(mut env: EnvUnowned<'local>, _class: JClass<'local>, state: JIntArray<'local>) {
@@ -205,9 +220,29 @@ pub fn show_keyboard(visible: bool) {
 }
 
 #[ffi_export]
-pub fn loom_android_appearance(changed: extern "C" fn(bool)) {
-    *APPEARANCE_HEARD.lock().unwrap_or_else(PoisonError::into_inner) = Some(changed);
-    tell_appearance();
+pub fn loom_android_dark() -> bool {
+    surroundings().system_dark
+}
+
+#[ffi_export]
+pub fn loom_android_chrome(color: u32) {
+    let chrome_dark = chrome_is_dark(color);
+    let changed = {
+        let mut guard = SURROUNDINGS.lock().unwrap_or_else(PoisonError::into_inner);
+        let changed = guard.chrome_dark != chrome_dark;
+        guard.chrome_dark = chrome_dark;
+        CHROME_SET.store(true, Ordering::Release);
+        changed
+    };
+    set_chrome_color(color);
+    if changed {
+        wake();
+    }
+}
+
+#[ffi_export]
+pub fn loom_android_observe_system(changed: extern "C" fn()) {
+    *SYSTEM_OBSERVER.lock().unwrap_or_else(PoisonError::into_inner) = Some(changed);
 }
 
 #[ffi_export]

@@ -1,0 +1,311 @@
+//! The layers of a group that move or mix what its children drew.
+
+use super::{Painter, PaintError, corners};
+use crate::{
+    Frame,
+    geometry::{Affine, Edges},
+    list::{Command, Cutout, Error},
+    picture_layer::PictureLayer,
+};
+use loom_pixels::{Area, Blur, Image, blur, floats, bytes, polygon_coverage};
+
+impl Painter<'_> {
+    /// `Layer::Transform`: the children are drawn upright into a layer of
+    /// their own, and the layer is laid on the picture through the matrix,
+    /// sampled bilinearly, with the edge of the layer smoothed. The matrix is
+    /// in points, so its shift is scaled; what the matrix throws out of `clip`
+    /// is cut. A matrix that cannot be inverted shows nothing.
+    pub(super) fn turned(
+        &self,
+        image: &mut PictureLayer,
+        t: Affine,
+        children: &[Command],
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        if children.is_empty() || !clip.positive() {
+            return self.draw(image, children, Edges::default());
+        }
+        let device = Affine {
+            tx: t.tx * self.scale,
+            ty: t.ty * self.scale,
+            ..t
+        };
+        if !device.is_finite() {
+            return Err(Error::Geometry.into());
+        }
+        let (content, whole) = self.isolated(image, children)?;
+        let area = content.area().clone();
+        let (width, height) = (
+            (area.columns.end - area.columns.start) as usize,
+            (area.rows.end - area.rows.start) as usize,
+        );
+        let pixels = Image::new(content.bgra(), width, height, width * 4).ok_or(Error::Geometry)?;
+        let mut turned = image.empty();
+        let frame = Frame {
+            x: whole.left,
+            y: whole.top,
+            width: whole.right - whole.left,
+            height: whole.bottom - whole.top,
+        };
+        turned.draw_pixels(pixels, frame, device, false, None, None)?;
+        if clip.intersect(whole) != whole {
+            let coverage = polygon_coverage(&[corners(clip.intersect(whole))], false, turned.area());
+            turned.ink().canvas_mut().keep(&coverage);
+        }
+        image.composite(&turned, 1.)?;
+        Ok(())
+    }
+
+    /// The children drawn upright into a blank layer of the picture's size,
+    /// with the edges of the whole layer.
+    pub(super) fn isolated(&self, image: &PictureLayer, children: &[Command]) -> Result<(PictureLayer, Edges), PaintError> {
+        let mut content = image.empty();
+        let area = content.area().clone();
+        let whole = Edges {
+            left: area.columns.start as f64,
+            top: area.rows.start as f64,
+            right: area.columns.end as f64,
+            bottom: area.rows.end as f64,
+        };
+        self.draw(&mut content, children, whole)?;
+        Ok((content, whole))
+    }
+
+    /// `Layer::Blur`: what the children drew is blurred as a whole by a
+    /// Gaussian of `sigma` points and then cut by the clip. Nothing beyond the
+    /// picture is blurred in, and the edges of the picture are clear.
+    pub(super) fn blurred(
+        &self,
+        image: &mut PictureLayer,
+        sigma: f32,
+        children: &[Command],
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        if sigma <= 0. || children.is_empty() || !clip.positive() {
+            return self.draw(image, children, if sigma <= 0. { clip } else { Edges::default() });
+        }
+        let (content, whole) = self.isolated(image, children)?;
+        let area = content.area().clone();
+        let (width, height) = (
+            (area.columns.end - area.columns.start) as usize,
+            (area.rows.end - area.rows.start) as usize,
+        );
+        let mut pixels = floats(content.bgra(), width, height, width * 4).ok_or(Error::Geometry)?;
+        let look = Blur {
+            radius: sigma,
+            radius_y: sigma,
+            within: None,
+            extends_edges: false,
+            linear_light: false,
+            size: [width as f64 / self.scale, height as f64 / self.scale],
+            scale: self.scale,
+        };
+        if !blur(&mut pixels, width, height, &look) {
+            return Err(Error::Geometry.into());
+        }
+        let blurred = bytes(&pixels);
+        let source = Image::new(&blurred, width, height, width * 4).ok_or(Error::Geometry)?;
+        let mut shown = image.empty();
+        let frame = Frame {
+            x: whole.left,
+            y: whole.top,
+            width: whole.right - whole.left,
+            height: whole.bottom - whole.top,
+        };
+        shown.draw_pixels(source, frame, Affine::IDENTITY, true, None, None)?;
+        if clip.intersect(whole) != whole {
+            let coverage = polygon_coverage(&[corners(clip.intersect(whole))], false, shown.area());
+            shown.ink().canvas_mut().keep(&coverage);
+        }
+        image.composite(&shown, 1.)?;
+        Ok(())
+    }
+
+    /// Lays a layer drawn for the whole picture on it, cut by the clip.
+    fn lay(&self, image: &mut PictureLayer, mut shown: PictureLayer, whole: Edges, clip: Edges) -> Result<(), PaintError> {
+        if clip.intersect(whole) != whole {
+            let coverage = polygon_coverage(&[corners(clip.intersect(whole))], false, shown.area());
+            shown.ink().canvas_mut().keep(&coverage);
+        }
+        image.composite(&shown, 1.)?;
+        Ok(())
+    }
+
+    /// `Layer::Mask`: the children before `content` are the body, the ones
+    /// from it on draw the stencil; the body keeps the alpha of the stencil.
+    pub(super) fn masked(
+        &self,
+        image: &mut PictureLayer,
+        content: u32,
+        children: &[Command],
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        let (body, stencil) = children.split_at((content as usize).min(children.len()));
+        if children.is_empty() || !clip.positive() {
+            return self.draw(image, children, Edges::default());
+        }
+        let (mut shown, whole) = self.isolated(image, body)?;
+        let (mask, _) = self.isolated(image, stencil)?;
+        shown.keep_alpha(&mask)?;
+        self.lay(image, shown, whole, clip)
+    }
+
+    /// `Layer::CrossFade`: the children before `before` are the old picture,
+    /// the rest the new one, mixed by `progress`. At the ends only one is drawn.
+    pub(super) fn crossed(
+        &self,
+        image: &mut PictureLayer,
+        before: u32,
+        progress: f32,
+        children: &[Command],
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        let (old, new) = children.split_at((before as usize).min(children.len()));
+        if progress == 0. {
+            return self.draw(image, old, clip);
+        }
+        if progress == 1. {
+            return self.draw(image, new, clip);
+        }
+        if children.is_empty() || !clip.positive() {
+            return self.draw(image, children, Edges::default());
+        }
+        let (previous, whole) = self.isolated(image, old)?;
+        let (mut shown, _) = self.isolated(image, new)?;
+        shown.cross(&previous, progress)?;
+        self.lay(image, shown, whole, clip)
+    }
+
+    /// `Layer::ContentShadow`: under what the children drew lies its own
+    /// shape, in `color`, moved by `offset` points and blurred by a Gaussian of
+    /// `sigma` points.
+    pub(super) fn shaded(
+        &self,
+        image: &mut PictureLayer,
+        offset: [f32; 2],
+        sigma: f32,
+        color: u32,
+        children: &[Command],
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        if children.is_empty() || !clip.positive() {
+            return self.draw(image, children, Edges::default());
+        }
+        let (content, whole) = self.isolated(image, children)?;
+        let area = content.area().clone();
+        let (width, height) = (
+            (area.columns.end - area.columns.start) as usize,
+            (area.rows.end - area.rows.start) as usize,
+        );
+        let [r, g, b, a] = color.to_be_bytes().map(|v| f32::from(v) / 255.);
+        let mut pixels = floats(content.bgra(), width, height, width * 4).ok_or(Error::Geometry)?;
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let alpha = pixel[3] * a;
+            *pixel = [b * alpha, g * alpha, r * alpha, alpha];
+        }
+        if sigma > 0. {
+            let look = Blur {
+                radius: sigma,
+                radius_y: sigma,
+                within: None,
+                extends_edges: false,
+                linear_light: false,
+                size: [width as f64 / self.scale, height as f64 / self.scale],
+                scale: self.scale,
+            };
+            if !blur(&mut pixels, width, height, &look) {
+                return Err(Error::Geometry.into());
+            }
+        }
+        let shade = bytes(&pixels);
+        let source = Image::new(&shade, width, height, width * 4).ok_or(Error::Geometry)?;
+        let moved = Affine {
+            tx: f64::from(offset[0]) * self.scale,
+            ty: f64::from(offset[1]) * self.scale,
+            ..Affine::IDENTITY
+        };
+        let frame = Frame {
+            x: whole.left,
+            y: whole.top,
+            width: whole.right - whole.left,
+            height: whole.bottom - whole.top,
+        };
+        let mut shown = image.empty();
+        shown.draw_pixels(source, frame, moved, false, None, None)?;
+        shown.composite(&content, 1.)?;
+        self.lay(image, shown, whole, clip)
+    }
+
+    /// `Layer::Cut`: inside `bounds` (a pixel wider on each side) the children
+    /// are drawn on a clear layer and combined with what is already there.
+    /// `DestinationOut` takes the shape of the children out of the picture,
+    /// `SourceOut` leaves only what the children draw where the picture was
+    /// clear, and `Copy` takes the shape out and draws the children in its
+    /// place. Outside of the bounds, or of `clip`, nothing changes.
+    pub(super) fn cut(
+        &self,
+        image: &mut PictureLayer,
+        bounds: Frame,
+        mode: Cutout,
+        children: &[Command],
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        let region = Edges::frame(bounds).device(self.scale, false);
+        let region = Edges {
+            left: region.left - 1.,
+            top: region.top - 1.,
+            right: region.right + 1.,
+            bottom: region.bottom + 1.,
+        };
+        let whole = {
+            let area = image.area();
+            Edges {
+                left: area.columns.start as f64,
+                top: area.rows.start as f64,
+                right: area.columns.end as f64,
+                bottom: area.rows.end as f64,
+            }
+        };
+        let part = region.intersect(clip).intersect(whole);
+        if children.is_empty() || !part.positive() {
+            return self.draw(image, children, Edges::default());
+        }
+        let (layer, _) = self.isolated(image, children)?;
+        let area = image.area().clone();
+        let width = (area.columns.end - area.columns.start) as usize;
+        let height = (area.rows.end - area.rows.start) as usize;
+        let mut out = image.bgra().to_vec();
+        let drawn = layer.bgra();
+        let scaled = |value: u8, by: u8| ((u32::from(value) * u32::from(255 - by) + 127) / 255) as u8;
+        for y in part.top as i64..part.bottom as i64 {
+            for x in part.left as i64..part.right as i64 {
+                let at = ((y - area.rows.start) as usize * width + (x - area.columns.start) as usize) * 4;
+                let (under, over) = (&image.bgra()[at..at + 4], &drawn[at..at + 4]);
+                for channel in 0..4 {
+                    out[at + channel] = match mode {
+                        Cutout::SourceOut => scaled(over[channel], under[3]),
+                        Cutout::DestinationOut | Cutout::Copy => scaled(under[channel], over[3]),
+                    };
+                }
+            }
+        }
+        let pixels = Image::new(&out, width, height, width * 4).ok_or(Error::Geometry)?;
+        let mut made = image.empty();
+        let frame = Frame {
+            x: whole.left,
+            y: whole.top,
+            width: whole.right - whole.left,
+            height: whole.bottom - whole.top,
+        };
+        made.draw_pixels(pixels, frame, Affine::IDENTITY, true, None, None)?;
+        let replaced = Area {
+            columns: part.left as i64..part.right as i64,
+            rows: part.top as i64..part.bottom as i64,
+        };
+        image.ink().canvas_mut().replace(&replaced, made.ink().canvas());
+        if matches!(mode, Cutout::Copy) {
+            self.draw(image, children, part)?;
+        }
+        Ok(())
+    }
+}

@@ -7,6 +7,7 @@ import shutil
 import statistics
 import struct
 import subprocess
+import tempfile
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Make one minute of synthetic stereo sound in every format, decode it with Swift and Rust in turns on one core, print the medians.")
@@ -34,6 +35,8 @@ subprocess.run([swiftc, *flags, "-I", out, *sorted((sources / "LoomAudioPayload"
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "audio_bench"], env=env, check=True)
 
 rate, frames = 44100, 44100 * args.seconds
+sounds = out / f"sounds-{frames}"
+sounds.mkdir(exist_ok=True)
 
 
 def tone(rng):
@@ -71,6 +74,15 @@ def write_wave(path, channels):
     path.write_bytes(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, rate, rate * 4, 4, 16) + b"data" + struct.pack("<I", len(data)) + data)
 
 
+def cache_sound(path, generate):
+    if path.exists():
+        return
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        staged = Path(directory) / path.name
+        generate(staged)
+        staged.replace(path)
+
+
 formats = {
     "WAV 16 bit": ("wav", ["-c:a", "pcm_s16le"]),
     "AIFF 16 bit": ("aiff", ["-c:a", "pcm_s16be"]),
@@ -84,15 +96,13 @@ formats = {
 }
 files = {}
 for signal, make in (("tones", tone), ("noise", noise), ("speech-like", speech), ("silence", silence)):
-    source = out / f"{signal}.wav"
-    if not source.exists():
-        write_wave(source, make(random.Random(360)))
+    source = sounds / f"{signal}.wav"
+    cache_sound(source, lambda path: write_wave(path, make(random.Random(360))))
     for name, (extension, codec) in formats.items():
         if args.only and not re.search(args.only, f"{name} {signal}"):
             continue
-        target = out / f"{signal}-{name.replace(' ', '-')}.{extension}"
-        if not target.exists():
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", source, *codec, target], check=True)
+        target = sounds / f"{signal}-{name.replace(' ', '-')}.{extension}"
+        cache_sound(target, lambda path: subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", source, *codec, path], check=True))
         files[(name, signal)] = target
 
 

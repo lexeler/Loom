@@ -1,5 +1,6 @@
 mod below;
 mod flat;
+mod glyphs;
 mod lens;
 pub(super) mod panel;
 mod sprite;
@@ -9,6 +10,7 @@ mod stretch;
 pub(super) use below::{mix_below, paint_below};
 pub(in crate::desktop) use below::{Look, Place, Texels};
 pub(super) use flat::{cut_corners, flatten};
+pub use glyphs::with_glyphs;
 use still::EDGE_CELLS;
 use super::{Contours, Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
@@ -23,7 +25,7 @@ use crate::desktop::{
     turn::{MAX_CLIPS, Placement, Turned},
     window::loom_host_redraw,
 };
-use gpui::{BgraImage, Bounds, CornerCurve, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, UNSMOOTHED_GLYPH, point, px, rgba};
+use gpui::{BgraImage, Bounds, CornerCurve, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
 use safer_ffi::prelude::*;
 use std::{
     array::from_fn,
@@ -515,16 +517,7 @@ impl Group {
                                 group.add(item.clip, bounds, Part::Quad(bounds, Corners::default(), Ink::Solid(color), 0., color));
                             }
                             Mark::Glyph { origin, font_id, glyph_id, size, color, is_emoji } => {
-                                let params = RenderGlyphParams {
-                                    font_id,
-                                    glyph_id,
-                                    font_size: size,
-                                    subpixel_variant: point(0, 0),
-                                    scale_factor: 1.,
-                                    is_emoji,
-                                    subpixel_rendering: false,
-                                    dilation: UNSMOOTHED_GLYPH,
-                                };
+                                let params = glyphs::parameters(font_id, glyph_id, size, is_emoji);
                                 let (side, [x, y]) = (f32::from(size), origin);
                                 group.add(item.clip, rect(x - side, y - 1.5 * side, 3. * side, 2.5 * side), Part::Glyph { origin, params, color, zooms: *zooms });
                             }
@@ -981,7 +974,7 @@ impl Group {
                 Part::Glyph { origin, params, color, .. } => {
                     let mut params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
                     let is_emoji = params.is_emoji;
-                    let mut at = [origin[0] - left, origin[1] - top].map(|v| (v * resolution).round() as i32);
+                    let mut at = glyphs::panel_spot(*origin, [left, top], resolution);
                     if is_sharp {
                         let (spot, variant) = text::device_spot(*origin, params.font_size, is_emoji, resolution);
                         params.subpixel_variant.x = variant;

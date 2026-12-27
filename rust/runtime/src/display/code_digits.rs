@@ -1,0 +1,100 @@
+use crate::controls::{
+    characters::Characters,
+    code_entry::CodeEntry,
+    field::Grapheme,
+};
+use loom_motion::{CodeDigitCells, CodeDigitPose};
+use std::borrow::Cow;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CodeFieldDigit {
+    pub cell: usize,
+    pub digit: u8,
+    pub pose: CodeDigitPose,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodeFieldSample {
+    pub count: u8,
+    pub outlined: Option<usize>,
+    pub disabled: bool,
+    pub digits: Vec<CodeFieldDigit>,
+}
+
+#[derive(Default)]
+pub(crate) struct CodeDigits {
+    pub(crate) drawn: bool,
+    pub(crate) instance: u32,
+    entry: CodeEntry,
+    cells: CodeDigitCells,
+    pub(crate) sample: CodeFieldSample,
+}
+
+struct DecimalCharacters;
+
+fn decimal_value(ch: char) -> Option<u8> {
+    if let Some(d) = ch.to_digit(10) {
+        return Some(d as u8);
+    }
+    let code = ch as u32;
+    for base in [0xFF10, 0x0660, 0x06F0, 0x0966] {
+        if (base..base + 10).contains(&code) {
+            return Some((code - base) as u8);
+        }
+    }
+    None
+}
+
+impl Characters for DecimalCharacters {
+    fn non_ascii(&self, text: &str) -> Option<Cow<'_, [Grapheme]>> {
+        Some(Cow::Owned(
+            text.chars()
+                .map(|ch| {
+                    let decimal = decimal_value(ch);
+                    Grapheme {
+                        bytes: ch.len_utf8(),
+                        number: decimal.is_some() || ch.is_numeric(),
+                        decimal,
+                        ..Default::default()
+                    }
+                })
+                .collect(),
+        ))
+    }
+}
+
+impl CodeDigits {
+    pub(crate) fn update(
+        &mut self,
+        instance: u32,
+        count: u8,
+        text: &str,
+        caret: Option<usize>,
+        focused: bool,
+        disabled: bool,
+        time: f64,
+    ) -> bool {
+        self.drawn = true;
+        self.instance = instance;
+        let _ = self.entry.resize(i32::from(count));
+        let _ = self.entry.show(&DecimalCharacters, text);
+        self.entry.focused = caret.map(|offset| self.entry.cell(offset));
+        self.cells.show(self.entry.cells(), time);
+        self.sample.count = count;
+        self.sample.outlined = self.entry.outlined(focused, disabled);
+        self.sample.disabled = disabled;
+        self.sample.digits.clear();
+        for cell in 0..usize::from(count) {
+            for digit in self.cells.digits(cell, time) {
+                if digit.pose.opacity > 0.0 {
+                    self.sample.digits.push(CodeFieldDigit {
+                        cell,
+                        digit: digit.digit,
+                        pose: digit.pose,
+                    });
+                }
+            }
+        }
+        self.cells.is_moving(time)
+    }
+}

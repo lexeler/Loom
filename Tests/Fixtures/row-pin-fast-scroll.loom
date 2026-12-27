@@ -1,0 +1,6 @@
+state log = []
+state days = [0, 1]
+on rowPinHeld(id, held, away) { log = log + ["\(id) \(held) \(away)"] }
+ZStack(alignment: .topLeading) {
+    for day in days key day { Rect().frame(height: 20).fillWidth().rowPin(id: "d\(day)", from: day * 10, to: day * 10 + 9, line: 0).id("d\(day)") }
+}.fillWidth().fillHeight()

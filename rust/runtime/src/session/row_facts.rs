@@ -203,7 +203,8 @@ enum HeaderStep {
     },
 }
 
-struct HeaderPlan {
+pub(super) struct HeaderPlan {
+    sticky_nodes: Vec<u32>,
     steps: Vec<HeaderStep>,
     links: Vec<u32>,
     roots: Range<usize>,
@@ -213,8 +214,11 @@ struct HeaderPlan {
 }
 
 impl HeaderPlan {
-    fn compile(doc: &Document<'_>, children: &[NodeId], item_local: Option<u8>) -> Result<Self> {
+    fn compile(doc: &Document<'_>, values: Values<'_>, list: &Node) -> Result<Self> {
+        let item_local = Some(list.locals);
+        let children = list.children.slice(&doc.tree.children).ok_or(Error::InvalidReference)?;
         let mut plan = Self {
+            sticky_nodes: Vec::new(),
             steps: Vec::new(),
             links: Vec::new(),
             roots: 0..0,
@@ -225,6 +229,7 @@ impl HeaderPlan {
         let mut root_ids = Vec::with_capacity(children.len());
         let mut any = false;
         for &child in children {
+            sticky_nodes(doc, values, child, &mut plan.sticky_nodes, 0)?;
             let (step, headed) = plan.compile_node(doc, child, item_local, 0)?;
             root_ids.push(step);
             any |= headed;
@@ -490,6 +495,7 @@ impl Turn<'_, '_> {
             }
             FastExpr::ItemField(field, fallback) => {
                 if let Value::Record(rec_id) = row.item {
+                    let _probe = crate::probe::evaluation(fallback);
                     self.budget.charge(2)?;
                     return self.state.arena.lookup_record_field(
                         &self.doc.constants,
@@ -507,6 +513,7 @@ impl Turn<'_, '_> {
                 expr,
             } => {
                 if let Value::Record(rec_id) = row.item {
+                    let _probe = crate::probe::evaluation(expr);
                     let val =
                         self.state
                             .arena
@@ -533,6 +540,7 @@ impl Turn<'_, '_> {
                         .list(list_range)?
                         .get((row.index - 1) as usize)
                 {
+                    let _probe = crate::probe::evaluation(expr);
                     if let Some((eq, extra)) = self.state.arena.compare_lazy_field_eq(
                         &self.doc.constants,
                         cur_rec,
@@ -1172,7 +1180,9 @@ impl Turn<'_, '_> {
                     backing.input_pos_for_sorted(dpos).map(Some)
                 }
             };
-            if let Some(day_in_pos) = day_in_pos {
+            if let Some(day_in_pos) = day_in_pos
+                && backing.data.snapshot.as_ref().is_none_or(|s| s.prepare(key_in_pos, day_in_pos))
+            {
                 return self.run_fast_lazy_facts(
                     base,
                     rows,
@@ -1524,22 +1534,15 @@ impl Session<'_> {
             key_prop,
             Some(PropertyValue::Expression(_) | PropertyValue::Constant(_))
         );
-        let children = node
-            .children
-            .slice(&self.document.tree.children)
-            .ok_or(Error::InvalidReference)?
-            .to_vec();
-        let mut facts = RowFacts::default();
-        for &child in &children {
-            sticky_nodes(
-                &self.document,
-                self.values(),
-                child,
-                &mut facts.sticky_nodes,
-                0,
-            )?;
-        }
-        let header_plan = HeaderPlan::compile(&self.document, &children, item_local)?;
+        let header_plan = match self.plans.headers.get(&instance.node) {
+            Some(plan) => plan.clone(),
+            None => {
+                let plan = std::sync::Arc::new(HeaderPlan::compile(&self.document, self.values(), &node)?);
+                self.plans.headers.insert(instance.node, plan.clone());
+                plan
+            }
+        };
+        let mut facts = RowFacts { sticky_nodes: header_plan.sticky_nodes.clone(), ..Default::default() };
         let mut ties = header_plan.ties;
         for expr in [Some(key_plan), height].into_iter().flatten() {
             ties.add(expr);
@@ -1689,6 +1692,9 @@ impl Session<'_> {
             Some(edit) => edit.start as u32..(edit.new_end as u32 + 1).min(count),
             None => 0..count,
         };
+        if edit.is_none() && known.keys.is_empty() {
+            facts.keys = std::mem::take(&mut known.keys);
+        }
         facts.keys.reserve_exact(rows.len());
         if height.is_some() {
             facts.heights.reserve_exact(rows.len());

@@ -20,8 +20,8 @@ extension LoomLayerCopy {
         LoomElementCapturePlan.filtersAlpha(layer) { ($0 as? LoomLayer)?.surface?.morphology != nil }
     }
 
-    convenience init?(_ layer: CALayer, presentation: Bool, limit: LoomLayerCopyLimit? = nil) {
-        self.init(layer, limit: limit) { LoomCapturedProperties($0, presentation: presentation) }
+    convenience init?(_ layer: CALayer, presentation: Bool, limit: LoomLayerCopyLimit? = nil, drawsMissingContents: Bool = true) {
+        self.init(layer, limit: limit) { LoomCapturedProperties($0, presentation: presentation, drawsMissingContents: drawsMissingContents) }
     }
 
     func make() -> CALayer {
@@ -36,7 +36,7 @@ struct LoomCapturedProperties {
     private var blend: Any?
     #endif
 
-    init?(_ layer: CALayer, presentation: Bool) {
+    init?(_ layer: CALayer, presentation: Bool, drawsMissingContents: Bool = true) {
         guard let classified = LoomCaptureNodePolicy.classify(
             isSkippedLayer: layer is CAReplicatorLayer || layer is CAEmitterLayer || layer is CAMetalLayer || layer is CATransformLayer,
             isShapeLayer: layer is CAShapeLayer,
@@ -61,7 +61,7 @@ struct LoomCapturedProperties {
                         let type = CFGetTypeID($0 as AnyObject)
                         return type == CGImage.typeID || type == IOSurfaceGetTypeID()
                     },
-                    draw: { Self.drawn(layer) },
+                    draw: { drawsMissingContents ? Self.drawn(layer) : nil },
                     fallback: {
                         #if (DEBUG || LOOM_BENCH) && os(macOS)
                         return (layer as? TextLayer)?.gpuiText?.picture

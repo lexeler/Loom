@@ -5,7 +5,7 @@ use super::{
     layer, soft, stage,
 };
 use gpui::{Bounds, Pixels, Point, px};
-use loom_render::drawing::{Swap, SwapMove, SwapPart, SwapPose};
+use loom_render::drawing::{Command, Step, Swap, SwapMove, SwapPart, SwapPose};
 use std::{collections::HashMap, ops::Range, rc::Rc};
 
 #[derive(Clone)]
@@ -34,12 +34,28 @@ struct Part {
 #[derive(Default)]
 pub(super) struct Marks {
     pub depth: usize,
-    found: Vec<(usize, usize, usize)>,
+    pub found: Vec<(usize, usize, usize)>,
 }
 
 impl Marks {
     pub(super) fn note(&mut self, at: usize) {
         self.found.push((at, self.depth, count()));
+    }
+
+    pub(super) fn spans(&self, from: usize, commands: &[Command], range: &Range<usize>) -> Vec<(usize, Range<usize>)> {
+        let mut spans = Vec::new();
+        let found = self.found.get(from..).unwrap_or_default();
+        let first = found.partition_point(|mark| mark.0 < range.start);
+        let last = found.partition_point(|mark| mark.0 <= range.end);
+        for pair in found[first..(last + 1).min(found.len())].windows(2) {
+            let (&(at, depth, first), &(_, next, last)) = (&pair[0], &pair[1]);
+            let closes = |command: &Command| matches!(command.step, Step::Group { end, .. } if end as usize == at);
+            let owner = if next < depth { commands[..at].iter().rposition(closes) } else { Some(at) };
+            if let Some(owner) = owner.filter(|owner| first < last && range.contains(owner)) {
+                spans.push((owner, first..last));
+            }
+        }
+        spans
     }
 
     fn parts<'a>(&self, from: usize, start: usize, parts: impl Iterator<Item = &'a SwapPart>) -> Option<Rc<[Part]>> {
@@ -68,11 +84,18 @@ struct Kept {
 
 #[derive(Default)]
 pub(super) struct Groups {
-    kept: HashMap<u64, Kept>,
+    kept: HashMap<(u64, bool), Kept>,
+}
+
+pub(super) struct Card {
+    pub shape: super::BoxShape,
+    pub scale: f64,
+    pub alpha: f64,
 }
 
 pub(super) struct Drawn {
     id: u64,
+    bent: bool,
     turn: u32,
     origin: [f64; 2],
     bounds: super::Frame,
@@ -117,8 +140,8 @@ pub(super) fn copied(items: Range<usize>) -> Option<Rc<Recorded>> {
 }
 
 impl Groups {
-    fn old(&self, swap: &Swap) -> Option<&Picture> {
-        let kept = self.kept.get(&swap.id)?;
+    fn old(&self, swap: &Swap, bent: bool) -> Option<&Picture> {
+        let kept = self.kept.get(&(swap.id, bent))?;
         if kept.turn == swap.turn {
             kept.old.as_ref()
         } else {
@@ -126,8 +149,8 @@ impl Groups {
         }
     }
 
-    fn is_new(&self, swap: &Swap) -> bool {
-        self.kept.get(&swap.id).is_some_and(|kept| kept.turn != swap.turn)
+    fn is_new(&self, swap: &Swap, bent: bool) -> bool {
+        self.kept.get(&(swap.id, bent)).is_some_and(|kept| kept.turn != swap.turn)
     }
 
     pub(super) fn commit(&mut self, frame: Option<Rc<Recorded>>, drawn: Vec<Drawn>) {
@@ -167,7 +190,7 @@ impl Groups {
                 }
             };
             self.kept.insert(
-                swap.id,
+                (swap.id, swap.bent),
                 Kept {
                     turn: swap.turn,
                     now,
@@ -400,12 +423,12 @@ pub(super) fn draw<'a>(
     origin: [f64; 2],
     bounds: super::Frame,
     turn: impl Fn([f64; 2]) -> [f64; 2],
-    card: Option<super::BoxShape>,
+    card: Option<Card>,
     mut body: impl FnMut(&mut Batch<'_>, [f64; 2], f64, f64) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let old = swap
         .motion
-        .and_then(|_| batch.former.and_then(|groups| groups.old(swap)).cloned());
+        .and_then(|_| batch.former.and_then(|groups| groups.old(swap, batch.bending.is_some())).cloned());
     let start = count();
     let marked = batch.marks.found.len();
     let keep = |now: Side,
@@ -415,6 +438,7 @@ pub(super) fn draw<'a>(
                 batch: &mut Batch<'_>| {
         batch.swapped.push(Drawn {
             id: swap.id,
+            bent: batch.bending.is_some(),
             turn: swap.turn,
             origin,
             bounds,
@@ -484,7 +508,7 @@ pub(super) fn draw<'a>(
     };
     let parts = batch.marks.parts(marked, start, pieces);
     let settled = batch.marks.found.len();
-    let is_new = batch.former.is_some_and(|groups| groups.is_new(swap));
+    let is_new = batch.former.is_some_and(|groups| groups.is_new(swap, batch.bending.is_some()));
     #[cfg(feature = "capture")]
     if is_new && swap.snapshot.is_some() && !old.unbound.is_empty() {
         batch.swapped_media.extend(old.unbound.iter().cloned());
@@ -502,7 +526,7 @@ pub(super) fn draw<'a>(
             return old.paint(batch, origin, [0.; 2], 1.);
         }
         if let Some(card) = card {
-            let frame = card.frame;
+            let frame = card.shape.frame;
             let shift = [-frame.x, -frame.y];
             let snapshot = if progress < 0.5 {
                 let picture = super::resources::DecodedPicture::create();
@@ -578,7 +602,7 @@ pub(super) fn draw<'a>(
 
 fn flip(
     batch: &mut Batch<'_>,
-    shape: super::BoxShape,
+    Card { shape, scale: zoom, alpha }: Card,
     progress: f64,
     face: impl FnOnce(&mut Batch<'_>, f64) -> Result<(), Error>,
 ) -> Result<(), Error> {
@@ -589,7 +613,7 @@ fn flip(
     let angle = (progress - if progress < 0.5 { 0. } else { 1. }) * std::f64::consts::PI;
     let scale = 1. - wave * 0.1;
     let width = angle.cos() * scale;
-    let p = angle.sin() / 650.;
+    let p = angle.sin() / (650. * zoom);
     let hw = bounds.width * 0.5;
     let hh = bounds.height * 0.5;
     let r = 1. - p * hw;
@@ -600,7 +624,7 @@ fn flip(
         .sqrt()
         .min(4000. / bounds.width.max(bounds.height))
         / device;
-    let size = ((stretch * 4.).ceil() / 4.).max(0.25).min(max_size);
+    let size = (((stretch * zoom * 4.).ceil() / 4.).max(0.25) / zoom).min(max_size);
     if !size.is_finite() || size <= 0. || !soft::loom_turn_begin() {
         return Err(Error::Effect);
     }
@@ -622,7 +646,7 @@ fn flip(
                     color,
                     ..Default::default()
                 },
-                1.,
+                alpha,
             )
         })
     });
@@ -644,6 +668,7 @@ fn flip(
 mod tests {
     use super::*;
     use super::super::super::Fill;
+    use loom_render::drawing::Shell;
     use gpui::{point, size};
 
     #[test]
@@ -692,6 +717,7 @@ mod tests {
             id: 7,
             turn: 1,
             base: [0., 0.],
+            shell: Shell { frame: bounds, radii: [0.; 4], smooth: false },
             size: [40., 40.],
             motion: None,
             snapshot: Some((bounds, false)),
@@ -755,6 +781,7 @@ mod tests {
             id: 9,
             turn: 1,
             base: [0., 0.],
+            shell: Shell { frame: bounds, radii: [0.; 4], smooth: false },
             size: [40., 40.],
             motion: None,
             snapshot: Some((bounds, false)),
@@ -818,6 +845,7 @@ mod tests {
             id: 11,
             turn: 1,
             base: [0., 0.],
+            shell: Shell { frame: old_bounds, radii: [0.; 4], smooth: false },
             size: [40., 30.],
             motion: None,
             snapshot: Some((old_bounds, false)),

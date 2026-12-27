@@ -4,7 +4,7 @@ use crate::{
     runtime::{Display, DisplayLayer, Op},
 };
 use loom_runtime::{
-    display::{Command, Scene, Step},
+    display::{Command, Effect, Scene, Step},
     layout::tree::Kind,
 };
 
@@ -97,13 +97,14 @@ pub(crate) fn visit_text(
         return Err(Error::Limit);
     }
     let fields = FieldLabels::read(scene, display)?;
-    for &Command {
-        element,
-        instance,
-        step,
-    } in &scene.commands
-    {
+    let mut end_of_copy = 0;
+    let mut copied = None;
+    for (at, &Command { element, instance, step }) in scene.commands.iter().enumerate() {
         let (frame, op) = match step {
+            Step::Group { effect: Effect::Replica { .. }, end } => {
+                end_of_copy = end_of_copy.max(end as usize);
+                continue;
+            }
             Step::Content(op @ Op::Text { frame, .. }) => (frame, op),
             Step::Control {
                 kind: Kind::TextField | Kind::SearchField | Kind::TokenField,
@@ -114,6 +115,9 @@ pub(crate) fn visit_text(
             },
             _ => continue,
         };
+        if at < end_of_copy && !copied.get_or_insert_with(std::collections::HashSet::new).insert((instance, element)) {
+            continue;
+        }
         let layer = DisplayLayer {
             element,
             instance,

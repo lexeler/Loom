@@ -90,10 +90,12 @@ impl Turn<'_, '_> {
             return None;
         }
         let mark = self.state.arena.mark();
+        let recorded = crate::journal::count();
         let mut budget = std::mem::replace(&mut self.budget, Budget::for_trust(self.trust));
         self.budget.swap_calls(&mut budget);
         let update = self.update(tree, &written).ok().flatten();
         if update.is_none() {
+            crate::journal::keep(recorded);
             self.state.arena.rewind(mark);
             self.budget.swap_calls(&mut budget);
             self.budget = budget;

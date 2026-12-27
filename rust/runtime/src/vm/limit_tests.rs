@@ -1,9 +1,10 @@
 use super::*;
 use crate::{
     document::{Instruction::*, Program},
+    environment::{Answer, Environment, Fact},
     host::Hosts,
     model::{Node, NodeId, NodeTable, Property, PropertyValue, StringId, TableRange},
-    session::Session,
+    session::{Input, Session},
 };
 
 const READ: Instruction = Slot(SlotId(0));
@@ -217,4 +218,143 @@ fn work_and_time_end_at_the_same_instruction() {
     assert_eq!(run(action(), 399), (None, 399));
     assert_eq!(run(action(), 400), (None, 400));
     assert_eq!(run(action(), 401), (Some(Error::Limit("action work")), 401));
+}
+
+fn search(
+    arena: &mut Arena,
+    slots: &[Value],
+    code: Vec<Instruction>,
+    budget: &mut Budget,
+    facts: &[Fact<'_>],
+) -> (Result<Value>, Vec<SlotId>) {
+    let doc = page(vec![code]);
+    let mut hosts = Hosts::resolve(&doc, &[]).unwrap();
+    if !facts.is_empty() {
+        hosts.environment = Some(Box::new(Environment::new(&[], facts).unwrap()));
+    }
+    let mut reads = vec![];
+    let value = Machine {
+        document: &doc,
+        arena,
+        trust: Trust::App,
+        hosts: &hosts,
+        slots,
+        budget,
+        reads: &mut reads,
+        stack: &mut vec![],
+    }
+    .eval(ExprId(0), &slots[1..]);
+    (value, reads)
+}
+
+const STATIONS: &str = "The Station is near. The Station is near. The Station is near.";
+const SEARCHES: [(&str, &str, i64, bool); 7] = [
+    ("Meeting at the STATION", "station", 15, false),
+    ("Meeting at the STATION", "tram", -1, false),
+    ("МОСКВА, Рядом", "ряд", 8, false),
+    ("Новый Чай", "чай", 6, false),
+    (STATIONS, "r. the", 18, false),
+    (STATIONS, "is near. the station is near. the", 12, false),
+    ("Ein Café", "café", 4, true),
+];
+
+#[test]
+fn a_search_in_lowered_text_needs_no_lowered_copy() {
+    for (text, part, place, is_copied) in SEARCHES {
+        let mut arena = Arena::default();
+        let slots = [text, part].map(|text| arena.push_text(text).unwrap());
+        for (call, answer) in [(11, Value::Bool(place >= 0)), (74, Value::Int(place))] {
+            for (read, part) in [(2, Slot(SlotId(1))), (1, Local(0)), (1, Push(slots[1]))] {
+                let used = arena.used_bytes();
+                let code = vec![READ, Call(3, 1), part, Call(call, 2)];
+                let (found, reads) = search(&mut arena, &slots, code, &mut Budget::frame(), &[]);
+                assert_eq!(found, Ok(answer), "{text}");
+                assert_eq!(reads, [SlotId(0), SlotId(1)][..read], "{text}");
+                assert_eq!(arena.used_bytes() > used, is_copied, "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_search_in_lowered_text_ends_at_the_same_instruction() {
+    for (text, part, _, _) in SEARCHES {
+        let mut arena = Arena::default();
+        let slots = [text, part].map(|text| arena.push_text(text).unwrap());
+        let (one, two) = (text.len() >> 5, part.len() >> 5);
+        let steps = [1, 1, one, 1, 1, one + two];
+        for work in 0..=steps.iter().sum() {
+            let mut budget = Budget {
+                work,
+                ..Budget::frame()
+            };
+            let code = vec![READ, Call(3, 1), Slot(SlotId(1)), Call(11, 2)];
+            let (found, reads) = search(&mut arena, &slots, code, &mut budget, &[]);
+            let mut left = work;
+            let mut done = 0;
+            while done < steps.len() && steps[done] <= left {
+                left -= steps[done];
+                done += 1;
+            }
+            assert_eq!(found.is_ok(), done == steps.len(), "{text} {work}");
+            assert_eq!(budget.work, left, "{text} {work}");
+            assert_eq!(reads.len(), [0, 1, 1, 1, 2, 2, 2][done], "{text} {work}");
+        }
+    }
+}
+
+#[test]
+fn a_search_that_the_host_may_answer_still_counts_as_a_call_to_it() {
+    let mut arena = Arena::default();
+    let slots = ["At the STATION", "station"].map(|text| arena.push_text(text).unwrap());
+    let fact = Fact {
+        opcode: 11,
+        arguments: &[],
+        answer: Answer::Value(Input::Null),
+    };
+    for (facts, asked) in [(&[][..], 0), (&[fact], 1)] {
+        let mut budget = Budget::frame();
+        let code = vec![READ, Call(3, 1), Slot(SlotId(1)), Call(11, 2)];
+        let (found, _) = search(&mut arena, &slots, code, &mut budget, facts);
+        assert_eq!(found, Ok(Value::Bool(true)));
+        assert_eq!(budget.calls.external, asked);
+    }
+}
+
+#[test]
+fn a_search_counts_the_bytes_of_the_text_as_it_is() {
+    let mut arena = Arena::default();
+    let text = "İ".to_string() + &"a".repeat(29);
+    let slots = [text.as_str(), "a"].map(|text| arena.push_text(text).unwrap());
+    for (work, left, answer) in [
+        (3, 0, Err(Error::Limit("frame work"))),
+        (4, 0, Ok(Value::Bool(true))),
+    ] {
+        let mut budget = Budget {
+            work,
+            ..Budget::frame()
+        };
+        let code = vec![READ, Call(3, 1), Slot(SlotId(1)), Call(11, 2)];
+        let (found, _) = search(&mut arena, &slots, code, &mut budget, &[]);
+        assert_eq!((found, budget.work), (answer, left));
+    }
+}
+
+#[test]
+fn only_the_query_ends_the_searches_without_a_copy_for_the_rest_of_a_build() {
+    let mut arena = Arena::default();
+    let mut budget = Budget::frame();
+    for (text, part, is_copied) in [
+        ("Ⓜ\u{200d}👩", "👩", true),
+        ("Ein Café", "ein", false),
+        ("Ein Café", "é", true),
+        ("Ein Café", "ein", true),
+    ] {
+        let slots = [text, part].map(|text| arena.push_text(text).unwrap());
+        let used = arena.used_bytes();
+        let code = vec![READ, Call(3, 1), Slot(SlotId(1)), Call(11, 2)];
+        let (found, _) = search(&mut arena, &slots, code, &mut budget, &[]);
+        assert_eq!(found, Ok(Value::Bool(true)), "{text} {part}");
+        assert_eq!(arena.used_bytes() > used, is_copied, "{text} {part}");
+    }
 }

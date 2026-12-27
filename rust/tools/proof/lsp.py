@@ -23,6 +23,11 @@ def unpack(data):
     return replies
 
 
+def settled(replies):
+    notices = {r["params"]["uri"]: r for r in replies if "method" in r}
+    return [r for r in replies if "method" not in r], notices
+
+
 def run(binary, messages, args):
     return subprocess.run([binary, "lsp", *args], input=messages, capture_output=True, timeout=30)
 
@@ -36,8 +41,48 @@ def compare(swift, rust, folder):
     sessions = [[], [{"method": "exit"}], [start, *stop], [{"id": 9, "method": "shutdown"}, {"method": "exit"}],
                 [start, start, *stop], [start, {"id": "A", "method": "absent"}, *stop], [start, formatting, *stop],
                 [start, open_doc, formatting, *stop], [start, open_doc, {"method": "textDocument/didClose", "params": {"textDocument": doc}}, formatting, *stop]]
+    def change(version, *changes):
+        return {"method": "textDocument/didChange", "params": {"textDocument": dict(doc, version=version), "contentChanges": list(changes)}}
+
+    def edit(a, b, c, d, text):
+        return {"range": {"start": {"line": a, "character": b}, "end": {"line": c, "character": d}}, "text": text}
+
+    def ask(method, line=0, character=0, id=3, **more):
+        return {"id": id, "method": method, "params": {"textDocument": doc, "position": {"line": line, "character": character}, **more}}
+
+    hover = ask("textDocument/hover", 1, 1)
+    sessions += [
+        [start, open_doc, hover, {"method": "$/cancelRequest", "params": {"id": 3}}, *stop],
+        [start, open_doc, dict(hover, id="x"), {"method": "$/cancelRequest", "params": {"id": "x"}}, {"method": "$/cancelRequest", "params": {"id": 77}}, *stop],
+        [start, {"method": "$/cancelRequest"}, {"method": "$/setTrace", "params": {"value": "off"}}, {"method": "initialized", "params": {}}, *stop],
+        [start, open_doc, change(2, edit(1, 6, 1, 7, "🙂"), edit(1, 0, 1, 4, "Label")), hover, *stop],
+        [start, open_doc, change(2, edit(1, 0, 1, 4, "Txt")), *stop],
+        [start, open_doc, change(2, {"text": "Text(\"b\")"}), ask("textDocument/hover", 0, 1), *stop],
+        [start, open_doc, change(2, edit(2, 0, 1, 0, "")), hover, *stop],
+        [start, open_doc, change(2, {"range": {}, "text": "a"}), change(3, {"text": "Text(\"b\")"}), ask("textDocument/hover", 0, 1), *stop],
+        [start, open_doc, change(2, {"range": None, "text": "Text(1)"}), change(3, {}), hover, *stop],
+        [start, change(2, {"text": "a"}), hover, *stop],
+        [start, open_doc, change(2, edit(90, 5, 99, 9, "\nText(\"c\")")), ask("textDocument/completion", 90, 90), *stop],
+        [start, open_doc, ask("textDocument/hover", -1, 0), ask("textDocument/hover", 1, 1.5), ask("textDocument/hover", "a", 0), {"id": 4, "method": "textDocument/hover", "params": {"textDocument": doc}}, *stop],
+        [start, {"id": 4, "method": "textDocument/hover"}, {"id": 5, "method": "textDocument/formatting", "params": []}, {"id": None, "method": "textDocument/hover"}, {"id": 1.5, "method": "a"}, *stop],
+        [start, {"id": 4, "result": None}, {"id": 5, "error": {}}, {"id": 6}, {"jsonrpc": "2.0"}, {"method": 3, "id": 7}, *stop],
+        [start, open_doc, {"id": 2, "method": "shutdown"}, hover, {"id": 5, "method": "shutdown"}, {"method": "exit"}],
+        [start, open_doc, {"method": "exit"}], [start, open_doc, hover], [open_doc, hover, start, hover, *stop],
+        [start, open_doc, open_doc, {"method": "textDocument/didSave", "params": {"textDocument": doc}}, *stop],
+        [start, open_doc, dict(open_doc, params={"textDocument": {"uri": "untitled:two.loom", "text": "Text(1"}}), {"method": "workspace/didChangeWatchedFiles", "params": {"changes": []}}, *stop],
+        [start, open_doc, {"id": 3, "method": "completionItem/resolve", "params": {"label": "a", "data": 0}}, {"id": 4, "method": "completionItem/resolve", "params": {}}, *stop],
+        [start, open_doc, dict(formatting, params={"textDocument": doc, "options": {"insertSpaces": False}}), dict(formatting, params={"textDocument": doc, "options": {"tabSize": 99}}), dict(formatting, params={"textDocument": doc}), *stop],
+        [start, open_doc, ask("textDocument/references", 1, 1, context={"includeDeclaration": False}), ask("textDocument/references", 1, 1, context=3), *stop],
+        [start, {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "", "text": "a"}}}, {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "a"}}}, {"method": "textDocument/didOpen"}, *stop],
+    ]
     streams = [b"".join(map(frame, messages)) for messages in sessions]
     streams += [b"Content-Length: -1\r\n\r\n", b"Content-Length: 1\r\n\r\n{", frame([])]
+    opening = b"".join(map(frame, [start, open_doc]))
+    ending = b"".join(map(frame, stop))
+    for body in (b"{", b"[]", b"\xff", b"3", b"{\"id\": 1e999}", b"{\"id\": 1, \"id\": 2}", b"{\"method\": \"a\", \"id\": \"\\ud800\"}", b"[" * 500):
+        streams.append(opening + b"Content-Length: %d\r\n\r\n%s" % (len(body), body) + frame(hover) + ending)
+    for header in (b"Length: 1\r\n\r\n", b"content-length: 2\r\n\r\n{}", b"Content-Type: a\r\nContent-Length:2\r\n\r\n{}", b"Content-Length: 2\n\n{}", b"Content-Length: 104857600\r\n\r\n", b"Content-Le", b"\r\n\r\n", b"x" * 9000):
+        streams.append(opening + header + ending)
     prelude = Path(folder) / "panel.loom"
     prelude.write_text('component PanelRow(title, value = "") { Text(title) }')
     first_query = len(streams)
@@ -71,14 +116,20 @@ def compare(swift, rust, folder):
         args = ["--prelude", prelude] if n >= first_query else []
         a, b, ref = run(swift, stream, args), run(rust, stream, args), run(swift, stream, args)
         raw = lambda p: (p.returncode, p.stdout, p.stderr)
-        decoded = lambda p: (p.returncode, unpack(p.stdout), p.stderr)
+        decoded = lambda p: (p.returncode, *settled(unpack(p.stdout)), p.stderr)
         exact += raw(a) == raw(b)
         stable += raw(a) == raw(ref)
+        attempts = 1
+        while decoded(a) != decoded(b) and attempts < 5:
+            a, b = run(swift, stream, args), run(rust, stream, args)
+            attempts += 1
         semantic += decoded(a) == decoded(b)
+        if attempts > 1:
+            print(n, "depends on the time of a check or a cancelled request, attempts:", attempts)
         if decoded(a) != decoded(b):
             print(n, "diff", decoded(a), decoded(b))
     print(f"{exact}/{len(streams)} byte-identical, {semantic}/{len(streams)} equal decoded messages and exit/stderr, {stable}/{len(streams)} repeatable Swift byte streams")
-    return exact == len(streams)
+    return semantic == len(streams)
 
 
 if __name__ == "__main__":

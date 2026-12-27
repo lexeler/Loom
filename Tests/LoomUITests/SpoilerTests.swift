@@ -13,11 +13,8 @@ final class SpoilerTests: XCTestCase {
     }
 
     func click(_ view: LoomView, _ p: CGPoint) {
-        func event(_ type: NSEvent.EventType) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        }
-        view.mouseDown(with: event(.leftMouseDown))
-        view.mouseUp(with: event(.leftMouseUp))
+        view.mouseDown(with: event(view, .leftMouseDown, p, at: 0))
+        view.mouseUp(with: event(view, .leftMouseUp, p, at: 0))
     }
 
     func testResizeDuringRevealKeepsDustAndFadingGlyphsTogether() throws {

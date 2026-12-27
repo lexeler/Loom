@@ -24,16 +24,6 @@ private final class FakeInput: LoomNativeTextInput {
 }
 
 final class LazyTextFieldTests: LoomUITestCase {
-    private let source = """
-    state a = "hello"
-    state b = ""
-    VStack {
-        Text("x")
-        TextField("first", text: $a).id("a").frame(height: 16).onTap { emit("submit", "a") }
-        TextField("second", text: $b).id("b").frame(height: 16)
-    }
-    """
-
     private var previews: [String] = []
 
     private func context(lazy: Bool) -> LoomUIContext {
@@ -53,7 +43,7 @@ final class LazyTextFieldTests: LoomUITestCase {
     }
 
     func makeView(lazy: Bool = true) throws -> (LoomView, NSWindow) {
-        let doc = try LoomCompiler.compile(source)
+        let doc = try LoomCompiler.compile(Self.fixture("lazy-fields"))
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         let view = LoomView(document: doc, context: context(lazy: lazy), frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         window.contentView = view
@@ -171,13 +161,7 @@ final class LazyTextFieldTests: LoomUITestCase {
 
     func testPreviewUpdatesWhenForegroundColorChanges() throws {
         FakeInput.created = 0
-        let colored = """
-        state a = "150"
-        state bad = false
-        VStack {
-            TextField("amount", text: $a).id("a").color(bad ? "red" : "text").frame(height: 16)
-        }
-        """
+        let colored = try Self.fixture("lazy-fields-color")
         let doc = try LoomCompiler.compile(colored)
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         var seen: [ColorRef?] = []

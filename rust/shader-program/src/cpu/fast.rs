@@ -39,6 +39,7 @@ enum FastOp {
     Branch,
     Jump,
     Fallback,
+    Sample,
     Return,
 }
 
@@ -474,6 +475,11 @@ pub(super) fn compile(code: &[Op], entry: &Frame, num_regs: usize) -> Option<Arc
     if !compile_range(code, entry.body.clone(), num_regs, entry.result..entry.result + entry.width, &mut out) {
         return None;
     }
+    for step in &mut out {
+        if step.op == FastOp::Fallback && matches!(code[step.a as usize], Op::Sample(..)) {
+            step.op = FastOp::Sample
+        }
+    }
     Some(out.into())
 }
 
@@ -485,13 +491,13 @@ fn run_fallback<const N: usize>(
     entry_end: usize,
     frames: &[Frame],
     r: &mut [Lanes<N>],
+    active: u32,
     sample: &mut Sampler<'_>,
 ) -> bool {
-    let full = u32::MAX >> (32 - N);
-    let mut flow = Flow::new(full);
+    let mut flow = Flow::new(active);
     let after = range.end;
     run(code, code, range, frames, r, &mut flow, sample);
-    if flow.active == full {
+    if flow.active == active {
         return true;
     }
     if flow.active != 0 && after < entry_end {
@@ -507,9 +513,9 @@ pub(super) fn run_fast<const N: usize>(
     entry_end: usize,
     frames: &[Frame],
     r: &mut [Lanes<N>],
+    active: u32,
     sample: &mut Sampler<'_>,
 ) {
-    let full = u32::MAX >> (32 - N);
     let mut pc = 0usize;
     let len = fast.len();
     while pc < len {
@@ -667,11 +673,11 @@ pub(super) fn run_fast<const N: usize>(
                 });
             }
             FastOp::Branch => {
-                let bits = flags(r[a]);
+                let bits = flags(r[a]) & active;
                 if bits == 0 {
                     pc = b;
-                } else if bits != full {
-                    if !run_fallback(code, (s.d as usize)..dst, entry_end, frames, r, sample) {
+                } else if bits != active {
+                    if !run_fallback(code, (s.d as usize)..dst, entry_end, frames, r, active, sample) {
                         return;
                     }
                     pc = c;
@@ -679,8 +685,13 @@ pub(super) fn run_fast<const N: usize>(
             }
             FastOp::Jump => pc = dst,
             FastOp::Fallback => {
-                if !run_fallback(code, a..b, entry_end, frames, r, sample) {
+                if !run_fallback(code, a..b, entry_end, frames, r, active, sample) {
                     return;
+                }
+            }
+            FastOp::Sample => {
+                if let Op::Sample(tex, dst, uv, lod) = code[a] {
+                    read_texture(r, (tex, dst, uv, lod), active, sample)
                 }
             }
             FastOp::Return => return,

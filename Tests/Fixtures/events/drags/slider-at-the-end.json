@@ -1,0 +1,16 @@
+[
+{"calls":[],"name":"open","places":{"fill":[[20,47],[50,8]],"track":[[70,47],[150,8]]},"state":["level = 0.25"]},
+{"calls":[],"name":"1 move","places":{"fill":[[20,47],[50,8]],"track":[[70,47],[150,8]]},"state":["level = 0.25"]},
+{"calls":[],"name":"2 down","places":{"fill":[[20,47],[50,8]],"track":[[70,47],[150,8]]},"state":["level = 0.25"]},
+{"calls":[],"name":"3 drag","places":{"fill":[[20,47],[54,8]],"track":[[74,47],[146,8]]},"state":["level = 0.25"]},
+{"calls":[],"name":"4 drag","places":{"fill":[[20,47],[76,8]],"track":[[96,47],[124,8]]},"state":["level = 0.25"]},
+{"calls":[],"name":"5 drag","places":{"fill":[[20,47],[120,8]],"track":[[140,47],[80,8]]},"state":["level = 0.25"]},
+{"calls":[],"name":"6 drag","places":{"fill":[[20,47],[168,8]],"track":[[188,47],[32,8]]},"state":["level = 0.25"]},
+{"calls":[],"name":"7 drag","places":{"fill":[[20,47],[200,8]]},"state":["level = 0.25"]},
+{"calls":[],"name":"8 drag","places":{"fill":[[20,47],[130,8]],"track":[[150,47],[70,8]]},"state":["level = 0.25"]},
+{"calls":[],"name":"9 drag","places":{"fill":[[20,47],[40,8]],"track":[[60,47],[160,8]]},"state":["level = 0.25"]},
+{"calls":[],"name":"10 drag","places":{"track":[[20,47],[200,8]]},"state":["level = 0.25"]},
+{"calls":[],"name":"11 drag","places":{"fill":[[20,47],[81,8]],"track":[[101,47],[119,8]]},"state":["level = 0.25"]},
+{"calls":["level(0.405)"],"name":"12 up","places":{"fill":[[20,47],[81,8]],"track":[[101,47],[119,8]]},"state":["level = 0.405"]},
+{"calls":["level(0.405)"],"name":"rest","places":{"fill":[[20,47],[81,8]],"track":[[101,47],[119,8]]},"state":["level = 0.405"]}
+]

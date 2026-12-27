@@ -1,0 +1,11 @@
+state log = []
+state locked = false
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 100, height: 100).disabled(locked)
+        .onDropHover { log = log + [hovering ? "card in" : "card out"] }.onDrop { log = log + ["card drop"] }
+    Rect().frame(width: 100, height: 100).margin(leading: 100)
+        .onDropHover { log = log + [hovering ? "sign in" : "sign out"] }
+    Rect().frame(width: 100, height: 100).margin(leading: 200).dropKinds("text")
+        .onDrop { log = log + ["note drop"] }
+}.frame(width: 400, height: 300)
+    .onDropHover { log = log + [hovering ? "page in" : "page out"] }.onDrop { log = log + ["page drop"] }

@@ -235,6 +235,7 @@ impl Identities {
         ids.known.reserve(total);
         let mut left = STATE_BYTES;
         for range in ranges {
+            let first = ids.known.len() as u32;
             for (off, i) in prior[range.start as usize..range.end as usize].iter().enumerate() {
                 let row = match i.row_key {
                     Some(key) => {
@@ -245,7 +246,10 @@ impl Identities {
                     None => None,
                 };
                 ids.known.push(Known {
-                    parent: i.parent.map(|p| (p, prior[p as usize].identity)),
+                    parent: i.parent.map(|p| {
+                        let at = p.checked_sub(range.start).map_or(0, |inside| first + inside);
+                        (at, prior[p as usize].identity)
+                    }),
                     node: i.node,
                     row,
                     identity: i.identity,
@@ -258,6 +262,10 @@ impl Identities {
 
     pub(crate) fn next(&self) -> u64 {
         self.next
+    }
+
+    pub(crate) fn advance(&mut self, next: u64) {
+        self.next = next;
     }
 
     fn row(&self, known: &Known) -> Option<&[u8]> {

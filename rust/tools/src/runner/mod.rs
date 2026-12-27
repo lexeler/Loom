@@ -1,11 +1,17 @@
 pub mod ast;
+pub mod bench;
+pub mod budget;
 mod commands;
 pub mod contracts;
 pub mod drive;
+pub mod profile;
+pub mod run;
 pub mod expression;
 mod lookup;
 mod mocks;
+pub mod preview;
 mod screen;
+pub mod shot;
 pub mod strings;
 mod values;
 mod viewport;
@@ -119,6 +125,7 @@ struct Prepared<'a> {
     bytes: Vec<u8>,
     registry: &'a Libraries,
     trust: loom_compiler::Trust,
+    journal: Option<std::rc::Rc<run::Log>>,
 }
 
 impl Prepared<'_> {
@@ -270,6 +277,44 @@ pub fn run(
     Ok(report)
 }
 
+fn compiled<'a>(
+    file: &Path,
+    source: &str,
+    env: &'a Environment,
+    symbols: bool,
+) -> Result<(loom_compiler::Compiled, std::borrow::Cow<'a, Libraries>), String> {
+    let libraries = registry(file, env)?;
+    let compiled = compiled_with(file, source, env, &libraries, symbols)?;
+    Ok((compiled, libraries))
+}
+
+fn compiled_with(
+    file: &Path,
+    source: &str,
+    env: &Environment,
+    libraries: &Libraries,
+    symbols: bool,
+) -> Result<loom_compiler::Compiled, String> {
+    let root = files::module_root(file);
+    let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
+    let options = Options {
+        libraries,
+        trust: env.trust,
+        prelude: env.prelude.as_ref(),
+        resolver: Some(&resolve),
+        source_id: file.to_str(),
+        lints: false,
+        pixels: false,
+    };
+    let source = source.trim_start_matches('\u{feff}');
+    let compiled = if symbols {
+        files::compile_symbols(file, source, &options)
+    } else {
+        files::compile_file(source, &options, false)
+    };
+    compiled.map_err(|e| e.to_string())
+}
+
 fn registry<'a>(
     screen: &Path,
     env: &'a Environment,
@@ -329,6 +374,7 @@ fn prepare<'a>(
         functions,
         registry,
         trust: env.trust,
+        journal: None,
     })
 }
 pub mod graph;

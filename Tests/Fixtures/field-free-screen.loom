@@ -1,0 +1,2 @@
+state on = false
+VStack { Text("x"); Toggle(isOn: $on); Button("A") { on.toggle() } }

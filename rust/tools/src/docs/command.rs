@@ -7,7 +7,7 @@ use crate::{
 use loom_compiler::libraries::Library;
 use std::collections::BTreeMap;
 
-fn document(lib: &Library, manifest: &Value) -> Value {
+pub(super) fn document(lib: &Library, manifest: &Value) -> Value {
     let functions = lib
         .functions
         .iter()

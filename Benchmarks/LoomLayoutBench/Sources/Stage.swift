@@ -95,9 +95,7 @@ public final class Stage: SceneStage {
         _ = view.runtime.applyListOps(slot, operations)
     }
 
-    public func count(_ slot: String) -> Int {
-        view.runtime.value(of: slot)?.asList?.count ?? 0
-    }
+    public func count(_ slot: String) -> Int { view.listCount(of: slot) ?? 0 }
 
     public func wheel(_ dy: Double, dx: Double, phase: Int64, at point: CGPoint) {
         guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(dy), wheel2: Int32(dx), wheel3: 0) else { return }

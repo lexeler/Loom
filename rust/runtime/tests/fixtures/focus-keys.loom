@@ -1,0 +1,33 @@
+state hidden = false
+state parentHidden = false
+state page = 0
+state neighbourHidden = false
+state on = false
+state removed = false
+state left = false
+
+VStack(spacing: 8) {
+    Button("Accept") { emit("accept") }.frame(width: 100, height: 20).id("accept")
+    Button("Own") { emit("own") }.frame(width: 100, height: 20).hidden(hidden).id("own")
+    HStack(spacing: 8) {
+        Button("Inner") { emit("inner") }.frame(width: 100, height: 20).id("inner")
+        Text("Tapped").frame(width: 100, height: 20).onTap { emit("tapped") }.id("tapped")
+    }.hidden(parentHidden)
+    Pager(selection: page) {
+        Button("Front") { emit("front") }.frame(width: 100, height: 20).id("front")
+        Button("Back") { emit("back") }.frame(width: 100, height: 20).id("back")
+    }.frame(width: 300, height: 20)
+    ViewThatFits {
+        Button("Wide") { emit("wide") }.frame(width: 360, height: 20).id("wide")
+        Button("Short") { emit("short") }.frame(width: 100, height: 20).id("short")
+    }
+    Button("Neighbour") { emit("neighbour") }.frame(width: 100, height: 20).hidden(neighbourHidden).id("neighbour")
+    Button("Disabled") { emit("disabled") }.frame(width: 100, height: 20).disabled(true).id("disabled")
+    Button("Passed") { emit("passed") }.frame(width: 100, height: 20).focusable(false).id("passed")
+    Toggle(isOn: $on).onChange { emit("toggle") }.id("toggle")
+    if !removed {
+        Button("Gone") { emit("gone") }.frame(width: 100, height: 20).id("gone")
+    }
+    Button("Leaves") { emit("leaves"); left = true }.frame(width: 100, height: 20).hidden(left).id("leaves")
+    Button("Last") { emit("last") }.frame(width: 100, height: 20).id("last")
+}

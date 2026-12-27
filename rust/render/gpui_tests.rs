@@ -530,6 +530,36 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
 }
 
 #[test]
+fn a_picture_that_is_still_read_leaves_its_place_empty_and_is_painted_when_it_has_come() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::media::reset();
+    let path = std::env::temp_dir().join("loom-awaited-picture.png");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255])).save(&path).unwrap();
+    let id = media::loom_image_open(char_p::new(path.to_string_lossy().into_owned()).as_ref());
+    let frame = loom_render::Frame { x: 8., y: 6., width: 8., height: 8. };
+    let pictures = [Picture {
+        handle: id,
+        time: 0.,
+        shape: BoxShape { frame, ..Default::default() },
+        image: frame,
+        tint: None,
+        opacity: 1.,
+        grows: 0.,
+    }];
+    let list = DisplayList { commands: &[Command::Picture(0)], pictures: &pictures, ..Default::default() };
+    let surface = Surface { width: 40., height: 30., scale: 1., effects: false };
+    let revision = Revision { session: 1, display: 1, resources: 0 };
+    let mut presenter = Presenter::default();
+    assert_eq!(presenter.update(surface, revision, list), Ok(Damage::Full));
+    let mut painted = false;
+    media::tests::wait_until(|| {
+        painted |= presenter.update(surface, revision, list).is_ok_and(|damage| damage != Damage::None);
+        painted && presenter.update(surface, revision, list) == Ok(Damage::None)
+    });
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn idle_skips_validation_and_failed_builds_preserve_the_last_frame() {
     let mut presenter = Presenter::default();
     let fixture = Fixture::read(PAINT);
@@ -1161,7 +1191,7 @@ mod hosted_tests;
 mod vector_tests;
 
 #[path = "page_tests.rs"]
-mod page_tests;
+pub(super) mod page_tests;
 
 #[test]
 fn retained_text_pieces_reassemble_the_original_line() {

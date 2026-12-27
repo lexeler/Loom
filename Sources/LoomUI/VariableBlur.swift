@@ -53,8 +53,7 @@ extension LoomVariableBlur {
 }
 
 extension Renderer {
-    func applyVariableBlur(_ l: LoomLayer, _ e: Element) {
-        let v = e.style.backdrop
+    func applyVariableBlur(_ l: LoomLayer, _ v: Value) {
         guard LoomVariableBlurPlan.isVariableBlur(material: LoomSurfaceValues.field(v, "material")?.text) else {
             if let current = l.surface?.variableBlur {
                 current.layer.removeFromSuperlayer()
@@ -81,8 +80,8 @@ extension Renderer {
 }
 
 extension Renderer {
-    func applyDisplacement(_ l: LoomLayer, _ e: Element) {
-        guard let plan = LoomDisplacementPlan(e.style, limit: limits.blur) else {
+    func applyDisplacement(_ l: LoomLayer, _ backdrop: Value) {
+        guard let plan = LoomDisplacementPlan(backdrop, limit: limits.blur) else {
             removeDisplacement(l)
             return
         }

@@ -131,6 +131,7 @@ impl Fixture {
             choices: &[],
             scale: 1.,
             focus_order: &[],
+            focus_left_out: &[],
             root: 0,
             tree: HitTree {
                 nodes: &mut self.nodes,
@@ -219,10 +220,47 @@ fn old_view_before_new_on_move() {
 #[test]
 fn missing_leave_location_uses_last_point() {
     let mut f = Fixture::default();
+    assert_eq!(f.events(&[(1, 1, 2, false)], false), ["a in 1 2"]);
+    f.nodes[0].children = TableRange { start: 1, count: 2 };
+    assert_eq!(f.events(&[(0, 0, 0, false)], false), ["a out 1 2"]);
+}
+
+#[test]
+fn a_view_hears_where_the_pointer_left_it() {
+    let mut f = Fixture::default();
     assert_eq!(
-        f.events(&[(1, 1, 2, false), (0, 0, 0, false)], false),
-        ["a in 1 2", "a out 1 2"]
+        f.events(
+            &[(1, 1, 2, false), (2, 3, 4, false), (0, 5, -6, false)],
+            false
+        ),
+        ["a in 1 2", "a out 33 4", "b in 3 4", "b out -55 -6"]
     );
+    for hidden in [false, true] {
+        (f.nodes[1].frame.y, f.nodes[1].hidden) = (0., false);
+        assert_eq!(f.events(&[(1, 1, 2, false)], false), ["a in 1 2"]);
+        (f.nodes[1].frame.y, f.nodes[1].hidden) = (-40., hidden);
+        assert_eq!(f.events(&[(1, 1, 2, true)], false), ["a out 1 42"]);
+    }
+}
+
+#[test]
+fn a_view_that_is_left_for_the_scroll_bar_hears_its_last_point() {
+    let mut f = Fixture::default();
+    f.nodes[0].frame.width = 150.;
+    f.targets[0].scroll = Some(super::scroll::ScrollPosition {
+        value: 0.,
+        furthest: 90.,
+        viewport: 30.,
+        page_length: 6.,
+        horizontal: false,
+        sticks_to_bottom: false,
+    });
+    for (beside, left) in [(5, "a out 95 2"), (25, "a out 1 2")] {
+        assert_eq!(
+            f.events(&[(1, 1, 2, false), (4, beside, 2, false)], false),
+            ["a in 1 2", left]
+        );
+    }
 }
 
 #[test]
@@ -685,4 +723,61 @@ fn swipe_drag_reports_start_relative_moves_and_cancellation_in_row_coordinates()
             ("cancelled", -15., -0.5, -960.)
         ]
     );
+}
+
+#[test]
+fn pressing_a_scroll_bar_stops_the_glide_and_leaves_the_row_behind_it() {
+    use super::{scroll::ScrollPosition, stretch::Motion};
+    let mut f = Fixture::default();
+    f.targets[0].scroll = Some(ScrollPosition {
+        value: 0.,
+        furthest: 90.,
+        viewport: 30.,
+        page_length: 6.,
+        horizontal: false,
+        sticks_to_bottom: false,
+    });
+    f.targets[3].on_press = Some(ActionId(4));
+    f.targets[3].on_double_tap = Some(ActionId(5));
+    let mut scene = f.scene();
+    let mut c = Controls::default();
+    let point = Point { x: 110., y: 10. };
+    let hover = Input::Hover {
+        point,
+        leave_local: None,
+        content_changed: false,
+    };
+    let left = Change::Hover {
+        instance: 3,
+        action: ActionId(3),
+        inside: false,
+        local: None,
+    };
+    let glide = Input::ScrollMotion {
+        instance: 0,
+        motion: Motion::Glide(300.),
+        bounces: true,
+    };
+    let mut run = |event| {
+        let changes = c.batch(&mut scene, &[TimedInput { time: 1., event }]).to_vec();
+        (changes, c.settling().count())
+    };
+    assert_eq!(run(hover).0.len(), 1);
+    assert_eq!(run(glide).1, 1);
+    let (changes, gliding) = run(Input::Press { point });
+    assert!(matches!(changes[..], [Change::Scroll { offset: 0., .. }, last] if last == left));
+    assert_eq!(gliding, 0);
+    let begin = Input::PressHandlerBegin {
+        point,
+        replacing: false,
+    };
+    let release = Input::Release {
+        point,
+        window_local: None,
+        cancelled: false,
+    };
+    let twice = Input::DoubleTap { point, clicks: 2 };
+    for event in [begin, hover, twice, release, twice] {
+        assert!(run(event).0.is_empty());
+    }
 }

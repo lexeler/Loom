@@ -1,14 +1,37 @@
 use super::*;
 use loom_raster_3d::{MaterialPoint, MaterialShader};
 use loom_shader_program::{Input, Kind, Machine};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 const LANES: usize = 8;
 
 pub(super) struct Executor {
-    machine: Mutex<Machine<1>>,
-    wide: Mutex<Machine<LANES>>,
+    single: Machines<1>,
+    wide: Machines<LANES>,
     cost: f64,
+}
+
+struct Machines<const N: usize> {
+    first: Machine<N>,
+    idle: Mutex<Vec<Machine<N>>>,
+}
+impl<const N: usize> Machines<N> {
+    fn new(first: Machine<N>) -> Self {
+        Self {
+            first,
+            idle: Mutex::default(),
+        }
+    }
+    fn idle(&self) -> MutexGuard<'_, Vec<Machine<N>>> {
+        self.idle.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn lend<T>(&self, work: impl FnOnce(&mut Machine<N>) -> T) -> T {
+        let idle = self.idle().pop();
+        let mut machine = idle.unwrap_or_else(|| self.first.clone());
+        let result = work(&mut machine);
+        self.idle().push(machine);
+        result
+    }
 }
 
 pub(crate) struct MaterialProgram {
@@ -25,8 +48,8 @@ impl MaterialProgram {
             let machine = Machine::<1>::new(&program).ok()?;
             let executor = Arc::new(Executor {
                 cost: machine.cost() + 30.,
-                machine: Mutex::new(machine),
-                wide: Mutex::new(Machine::new(&program).ok()?),
+                single: Machines::new(machine),
+                wide: Machines::new(Machine::new(&program).ok()?),
             });
             programs.materials.insert(name.to_owned(), executor.clone());
             executor
@@ -158,25 +181,25 @@ impl MaterialShader for BoundMaterial {
         self.executor.cost
     }
     fn shade(&self, p: MaterialPoint) -> V4 {
-        let machine = &self.executor.machine;
-        let mut machine = machine.lock().unwrap_or_else(|e| e.into_inner());
-        self.set_up(&mut machine);
-        self.run(&mut machine, &[p]).map(|c| c[0])
+        self.executor.single.lend(|machine| {
+            self.set_up(machine);
+            self.run(machine, &[p]).map(|c| c[0])
+        })
     }
     fn shade_all(&self, points: &[MaterialPoint], colors: &mut [V4]) {
         if let [p] = points {
             colors[0] = self.shade(*p);
             return;
         }
-        let machine = &self.executor.wide;
-        let mut machine = machine.lock().unwrap_or_else(|e| e.into_inner());
-        self.set_up(&mut machine);
-        for (points, colors) in points.chunks(LANES).zip(colors.chunks_mut(LANES)) {
-            let found = self.run(&mut machine, points);
-            for (i, color) in colors.iter_mut().enumerate() {
-                *color = found.map(|c| c[i]);
+        self.executor.wide.lend(|machine| {
+            self.set_up(machine);
+            for (points, colors) in points.chunks(LANES).zip(colors.chunks_mut(LANES)) {
+                let found = self.run(machine, points);
+                for (i, color) in colors.iter_mut().enumerate() {
+                    *color = found.map(|c| c[i]);
+                }
             }
-        }
+        });
     }
 }
 
@@ -201,8 +224,8 @@ fn bound(source: &str, name: &str) -> BoundMaterial {
     BoundMaterial {
         executor: Arc::new(Executor {
             cost: machine.cost(),
-            machine: Mutex::new(machine),
-            wide: Mutex::new(Machine::new(&program).unwrap()),
+            single: Machines::new(machine),
+            wide: Machines::new(Machine::new(&program).unwrap()),
         }),
         light: [0.4, 0.8, 0.4, 1.],
         viewport: [640., 400.],
@@ -213,6 +236,22 @@ fn bound(source: &str, name: &str) -> BoundMaterial {
         eye: [0., 3., 9.],
         local_eye: [0., 3., 9.],
     }
+}
+
+#[test]
+fn threads_shade_one_material_at_the_same_time() {
+    let source = "LOOM_MATERIAL(flat) { return half4(half3(surface.color.rgb), 1); }";
+    let material = bound(source, "flat");
+    let machines = &material.executor.wide;
+    let everyone = std::sync::Barrier::new(3);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| machines.lend(|_| everyone.wait()));
+        }
+    });
+    assert_eq!(machines.idle().len(), 3);
+    machines.lend(|_| assert_eq!(machines.idle().len(), 2));
+    assert_eq!(machines.idle().len(), 3);
 }
 
 #[test]

@@ -188,17 +188,7 @@ final class NativeFollowTests: LoomUITestCase {
     }
 
     func testStaticAncestorOpacityDimsHostedNativesAndTheMediaContainer() throws {
-        let view = try makeView(#"""
-        state dim = false
-        ScrollView {
-            List(spacing: 0) {
-                for r in range(3) key r {
-                    VStack(spacing: 0) { Media("row:\(r)").frame(height: 50).fillWidth().id("m\(r)") }
-                        .fillWidth().opacity(dim ? 0.5 : 1).id("row\(r)")
-                }
-            }
-        }.opacity(dim ? 0.4 : 1).id("feed")
-        """#)
+        let view = try makeView(Self.fixture("native-scroll-ancestor-opacity"))
         XCTAssertTrue(natives(view).allSatisfy { $0.layer?.opacity == 1 })
         view.runtime.set("dim", .bool(true))
         view.updateNow()
@@ -212,16 +202,7 @@ final class NativeFollowTests: LoomUITestCase {
     }
 
     func testNativesInAMediaContainerAppearAndLeaveWithTheirOwnerTransition() throws {
-        let view = try makeView(#"""
-        state rows = [1, 2]
-        ScrollView {
-            List(spacing: 0) {
-                for r in rows key r {
-                    Media("row:\(r)").frame(height: 50).fillWidth().transition("fade/0.5|fade/0.5").animation(duration: 0.5).id("m\(r)")
-                }
-            }
-        }
-        """#)
+        let view = try makeView(Self.fixture("native-row-owner-transition"))
         let before = natives(view)
         XCTAssertEqual(before.count, 2)
         XCTAssertTrue(before.allSatisfy { $0.layer?.animation(forKey: "loom.appearOpacity") == nil })
@@ -337,17 +318,7 @@ final class NativeFollowTests: LoomUITestCase {
     }
 
     func testFollowedOpacityIsResetWhenAViewLeavesAndIsNotAppliedWithoutTheFlag() throws {
-        let source = #"""
-        state dim = false
-        state rows = [1, 2]
-        ScrollView {
-            List(spacing: 0) {
-                for r in rows key r {
-                    VStack(spacing: 0) { Media("row:\(r)").frame(height: 50).fillWidth().id("m\(r)") }.fillWidth().opacity(dim ? 0.5 : 1).id("row\(r)")
-                }
-            }
-        }
-        """#
+        let source = try Self.fixture("native-row-opacity-reset")
         let view = try makeView(source)
         view.runtime.set("dim", .bool(true))
         view.updateNow()
@@ -448,14 +419,7 @@ final class NativeFollowTests: LoomUITestCase {
     }
 
     func testNativesScrolledOutOfTheViewportDoNotRunTheirExit() throws {
-        let view = try makeView(#"""
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for r in rows key r { Media("row:\(r)").frame(height: 50).fillWidth().transition("fade/0.5|fade/0.5").animation(duration: 0.5).id("m\(r)") }
-            }
-        }
-        """#)
+        let view = try makeView(Self.fixture("native-scrolled-native-exit"))
         view.runtime.set("rows", .list((1...60).map { .int($0) }))
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())

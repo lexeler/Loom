@@ -1,0 +1,24 @@
+state seen = true
+state gap = 0
+state pace = 1.0
+VStack(spacing: 0) {
+    ZStack(alignment: .topLeading) {
+        Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, repeat: true, curve: "linear").beginTime(3).id("held")
+        Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, repeat: true, curve: "linear").speed(0.5).id("half")
+        ZStack {
+            Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, repeat: true, curve: "linear").id("inside")
+        }.speed(pace)
+    }.frame(width: 200, height: 20).opacity(seen ? 1 : 0)
+    ScrollView {
+        VStack(spacing: 0) {
+            Rect().frame(width: 10, height: gap)
+            ZStack(alignment: .topLeading) {
+                Rect().frame(width: 10, height: 10).background("#0000ff").keyframes(x: [0, 100], duration: 2, repeat: true, curve: "linear").beginTime(3).id("low")
+                Rect().frame(width: 10, height: 10).background("#0000ff").keyframes(x: [0, 100], duration: 2, repeat: true, curve: "linear").speed(0.5).id("lower")
+            }.frame(width: 200, height: 20).cornerRadius(4).clip()
+        }
+    }.frame(width: 300, height: 200)
+}
+on see(n) { seen = n > 0 }
+on away(n) { gap = n }
+on run(n) { pace = n / 100.0 }

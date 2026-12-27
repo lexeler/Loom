@@ -27,13 +27,17 @@ pub(crate) const MEDIA: u32 = 5;
 pub(crate) const CONTROL: u32 = 6;
 pub(crate) const SLOT_CHUNK: u32 = 7;
 pub(crate) const TEXT_BATCH: u32 = 8;
+pub(crate) const SLOT_SNAPSHOT: u32 = 9;
+pub(crate) const BASELINE: u32 = 10;
+pub(crate) const ROW_PREPARE: u32 = 11;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
 const COPY_SHIFT: u32 = 24;
 const TEXT_KEY: u16 = 0;
 const INK_KEY: u16 = 18;
+const DIRECTION_KEY: u16 = 257;
 const VALUE_KEY: u16 = 30;
-const KEYFRAMES_KEY: u16 = 72;
+pub(super) const KEYFRAMES_KEY: u16 = 72;
 const POSITION_KEY: u16 = 193;
 const OWN_TEXT: [u16; 5] = [TEXT_KEY, 37, 67, 125, 244];
 
@@ -478,7 +482,7 @@ pub(crate) fn answer(request: u64, bytes: Option<&[u8]>) -> bool {
 }
 
 pub(crate) fn append_element(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
-    append_rows(page, instance, None, None, bytes)
+    append_rows(page, instance, None, None, false, bytes)
 }
 
 pub(crate) fn append_text_measure(
@@ -565,7 +569,12 @@ pub(crate) fn shown_element_into(
     let letters = page.layout.letters(page.layout.element(instance as usize)?)?;
     let color = if copy == 0 { None } else { Some(&*letters.color.as_ref()?.0) };
     bytes.clear();
-    append_rows(page.session, instance, Some((&letters.text, color)), None, bytes)
+    append_rows(page.session, instance, Some((&letters.text, color)), None, turned(page, instance), bytes)
+}
+
+fn turned(page: &Snapshot<'_, '_>, instance: u32) -> bool {
+    let is_text = page.session.instances().get(instance as usize).is_some_and(|i| i.kind == Kind::Text as u8);
+    is_text && page.layout.element(instance as usize).is_some_and(|e| page.layout.indents_from_right(e))
 }
 
 pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
@@ -583,7 +592,7 @@ pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut V
         _ => None,
     };
     bytes.clear();
-    append_rows(page.session, instance, None, moved, bytes)
+    append_rows(page.session, instance, None, moved, turned(page, instance), bytes)
 }
 
 fn append_rows(
@@ -591,6 +600,7 @@ fn append_rows(
     instance: u32,
     letters: Option<(&str, Option<&str>)>,
     moved: Option<(u16, Value)>,
+    turned: bool,
     bytes: &mut Vec<u8>,
 ) -> Option<()> {
     let replaced = |key: u16| {
@@ -614,11 +624,14 @@ fn append_rows(
             let mut count = 0u32;
             let mut count_pos = 0usize;
             if own {
+                let is_text = item.kind == Kind::Text as u8;
                 w.byte(item.kind)?;
                 count_pos = w.0.len();
                 w.u32(0)?;
                 for p in slice {
-                    if p.action.is_none() && !replaced(p.key) && !(is_drawn_still && p.key == KEYFRAMES_KEY) {
+                    if p.action.is_none() && !replaced(p.key) && !(is_text && p.key == DIRECTION_KEY)
+                        && !(is_drawn_still && p.key == KEYFRAMES_KEY)
+                    {
                         count = count.checked_add(1)?;
                         w.put(&p.key.to_le_bytes())?;
                         w.value(page.values(), p.value, 0)?;
@@ -629,6 +642,12 @@ fn append_rows(
                     w.put(&key.to_le_bytes())?;
                     w.byte(5)?;
                     w.string(text)?;
+                }
+                if turned {
+                    count = count.checked_add(1)?;
+                    w.put(&DIRECTION_KEY.to_le_bytes())?;
+                    w.byte(5)?;
+                    w.string("rightToLeft")?;
                 }
                 if let Some((key, value)) = moved {
                     count = count.checked_add(1)?;
@@ -808,6 +827,31 @@ pub(crate) mod tests {
         assert_eq!(REFUSED.load(Ordering::Relaxed), 1);
         assert!(!answer(u64::MAX, Some(b"")));
         assert!(ANSWERS.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn segment_children_recheck_the_label_slot_and_live_identity() {
+        use super::super::{SpokenItem, motion_tests, spoken_segment};
+        use crate::with_page_snapshot;
+        let document = motion_tests::test_document(r#"Segments(titles: ["Chats", "Files"], selected: 1, fit: true).frame(width: 180, height: 32)"#);
+        let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(1, native));
+        assert_eq!(page.state, crate::DONE);
+        let id = page.id;
+        let (instance, identity) = with_page_snapshot(id, |s| {
+            let (i, e) = s.session.instances().iter().enumerate()
+                .find(|(_, n)| n.kind == loom_runtime::layout::tree::Kind::Segments as u8).unwrap();
+            (i as u32, e.identity.0)
+        }).unwrap();
+        let item = |identity| SpokenItem { page: id, identity, instance, focused: false, linked: false };
+        let a = spoken_segment(item(identity), 0, "Chats").unwrap();
+        let b = spoken_segment(item(identity), 1, "Files").unwrap();
+        assert!(a.present && a.press && !a.selected && b.selected);
+        assert!(a.frame.width > 0. && b.frame.x > a.frame.x);
+        assert!(spoken_segment(item(identity), 1, "Chats").is_none());
+        assert!(spoken_segment(item(identity), 2, "Files").is_none());
+        assert!(spoken_segment(item(identity ^ 1), 0, "Chats").is_none());
+        assert!(crate::free(id));
+        assert!(spoken_segment(item(identity), 1, "Files").is_none());
     }
 
     #[test]
@@ -1223,5 +1267,38 @@ pub(crate) mod tests {
         assert_eq!(out, None);
         assert_eq!(buf, b"hello");
         assert!(ANSWERS.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_text_of_a_right_to_left_page_says_its_direction_to_the_host() {
+        use loom_compiler::{Options, Trust, libraries::Libraries};
+        let source = r#"VStack { Text("Hi") Text("Hi").layoutDirection(.leftToRight) }"#;
+        let options = Options {
+            trust: Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let says = |flags: u8| {
+            let mut surface = opening();
+            let at = surface.windows(9).position(|word| word == [3, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+            surface[at + 1] = flags;
+            let page = super::super::open_hosted(Some(&document), 2, Some(&surface), Asker::new(1, native));
+            assert_eq!(page.state, crate::DONE);
+            let said = [1, 2].map(|instance| {
+                let row = super::super::element(page.id, instance);
+                let bytes = crate::find::<Vec<u8>>(row.id).unwrap();
+                assert!(crate::free(row.id));
+                bytes.windows(11).any(|word| word == b"rightToLeft")
+            });
+            assert!(crate::free(page.id));
+            said
+        };
+        assert_eq!(says(0), [false, false]);
+        assert_eq!(says(2), [true, false]);
     }
 }

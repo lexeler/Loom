@@ -1,0 +1,5 @@
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 36, height: 36).rowPin(from: 2, to: 12, line: 10, edge: .bottom, top: 3, bottom: 7).id("photo")
+    Rect().frame(height: 30).fillWidth().rowPin(from: 0, to: 39).id("date")
+    Rect().frame(height: 24).fillWidth().rowPin(from: 1, to: 39, level: 1).id("topic")
+}.fillWidth().fillHeight()

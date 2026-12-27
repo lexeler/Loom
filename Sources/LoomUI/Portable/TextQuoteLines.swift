@@ -2,13 +2,13 @@ import Foundation
 import LoomCore
 
 extension TextSystem {
-    static func quotedLines(_ breaker: LoomTypesetter.Breaker, text: LoomCoreTextBackend.Label, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: LoomCoreTextBackend.Style, font: FontSpec, theme: LoomTheme) -> (lines: [LoomShapedLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, boxes: [TextQuote], source: LoomShapedLine?) {
+    static func quotedLines(_ breaker: LoomTypesetter.Breaker, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: LoomCoreTextBackend.Style, font: FontSpec, theme: LoomTheme) -> (lines: [LoomShapedLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, boxes: [TextQuote], source: LoomShapedLine?) {
         let headers = quoteHeaderLines(quotes, font: font, theme: theme)
         let lift = attrs.font.map { LoomTextBaseline.lift($0, lineHeight: lineHeight, spacing: spacing) } ?? 0
         let mode: LoomLineTruncation = truncation == 1 ? .middle : (truncation == 2 ? .start : .end)
         let layout = TextQuoteLayout(breaker, length: breaker.length, width: width, limit: limit, quotes: quotes, headerWidths: headers.map { $0?.width },
                                      lineHeight: lineHeight, spacing: spacing, lift: lift, clips: truncation == Int(TextKey.clip)) { start, original, room in
-            breaker.paragraphEndLine(text.paragraphSource, from: start, maxWidth: room, truncation: mode) { attrs.truncationToken }.map { ($0, true) }
+            breaker.paragraphEndLine(from: start, maxWidth: room, truncation: mode) { attrs.truncationToken }.map { ($0, true) }
                 ?? LoomTypesetter.truncate(original, maxWidth: room, truncation: mode) { attrs.truncationToken }
         }
         let boxes = layout.boxes.map { rect in

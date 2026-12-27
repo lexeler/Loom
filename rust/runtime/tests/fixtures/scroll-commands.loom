@@ -1,0 +1,13 @@
+import scroll
+
+on top() { scroll.to("list", "top", false) }
+on bottom() { scroll.to("list", "bottom", false) }
+on jump(y) { scroll.toOffset("list", y, false) }
+on fly(y) { scroll.toOffset("list", y) }
+on by(y) { scroll.by("list", y) }
+on slide(x) { scroll.toOffset("strip", x) }
+
+VStack(spacing: 0) {
+    ScrollView { Rect().frame(height: 600) }.id("list").frame(width: 200, height: 200)
+    ScrollView(.horizontal) { Rect().frame(width: 600, height: 40) }.id("strip").frame(width: 200, height: 40)
+}

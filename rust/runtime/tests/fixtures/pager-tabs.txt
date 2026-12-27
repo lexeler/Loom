@@ -1,0 +1,114 @@
+crc32 502d6bc6
+TE9PTQYAGQAEcGFnZQVncm91cAhzZWxlY3RlZAZsb2NrZWQFY2FsbHMKdGFicy5pdGVtLgZjaGFuZ2UHcHJldmlldwZzZWxlY3QGcmVwZWF0BGp1bXAKdG9wTGVhZGluZwp0YWJzLml0ZW1zBHRhYnMIaW5maW5pdHkEbGlzdAcjMDBmZjAwByMwMDAwZmYFcGFnZXIKdGFiUHJldmlldwl0YWJTZWxlY3QJdGFiUmVwZWF0CHRhYkdyb3VwDXRhYkdyb3VwU3RhdGUCAQMCFxgABAEDAAIIAAMABAEFBgAADAECAAUAAwoCAAADhAIGAgYABAAFBgIACQEBBgABAQIDAAUHAgALAgICAAwBAwQABQECAAIBCwMEAAUIAgACAQsDBAAFCQIAAgELAwIBAAwBAwMABQoCAAsCAwAFCwIACwIGAgEDBAABBQEBAwYBAQMHAwEDCAAAAAABCQEBAwoDAQMLAAAAAAEJDBEABQoAA4QCCwADUGkBAWcAAwgwAQIAEAACJwAGAwMAAwIDBCgBAAEAAgAEAgAFDDAABQ0KAAOgBgsAA2ABAQIABAIABQwwAAUOCgADoAYLAANgAQIRAAILAANQDQAFDwAQAAInAAYUAwADAgMEAwYDCAMKAwwDDgMQAxIDFAMWAxgDGgMcAx4DIAMiAyQDJigBAAEEDQABAQADAAEFDAABMAAFEAEGEQADEQAFEQ0ABQ8PAAUPABEAAxEABRINAAUPDwAFDwAeAAjAAAIlAgAKAAOgBgsAA5ADMAAFEzoBAyQDAMIDAQMHCAkAAAEBAAMAAgMKCwQUAgIVAgMWAQQLAQUACAEFDgUCAA==
+selected page tab locked x0,x1,x2 listY calls
+slow return
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false -60,340,340 0 page:0.15:false
+0 0 0 false -90,310,310 0 page:0.225:false
+0 0 0 false -90,310,310 0 page:0:true
+0 0 0 false 0,400,400 0
+fast flick
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false -60,340,340 0 page:0.15:false
+0 0 0 false -90,310,310 0 page:0.225:false
+1 1 1 false -90,310,710 0 change:1 page:1:true
+1 1 1 false -400,0,400 0
+turn past the threshold
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false -120,280,280 0 page:0.3:false
+0 0 0 false -180,220,220 0 page:0.45:false
+1 1 1 false -180,220,620 0 change:1 page:1:true
+1 1 1 false -400,0,400 0
+catch the glide
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false -120,280,280 0 page:0.3:false
+0 0 0 false -180,220,220 0 page:0.45:false
+1 1 1 false -180,220,620 0 change:1 page:1:true
+1 1 1 false -299.851263,100.148737,500.148737 0
+1 1 1 false -291.303362,108.696638,508.696638 0 page:0.728258:false
+1 1 1 false -256.303362,143.696638,543.696638 0 page:0.640758:false
+1 1 1 false -221.303362,178.696638,578.696638 0 page:0.553258:false
+0 0 0 false -221.5,178.5,178.5 0 change:0 page:0:true
+0 0 0 false 0,400,400 0
+sideways wheel
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+tab during a turn
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false -120,280,280 0 page:0.3:false
+0 0 0 false -180,220,220 0 page:0.45:false
+1 1 1 false -180,220,620 0 change:1 page:1:true
+1 1 1 false -299.851263,100.148737,500.148737 0 preview:2:true
+2 2 2 false 73.696638,73.696638,473.696638 0 select:2:false preview:-1:true
+2 2 2 false -400,-400,0 0
+tab during a programmatic turn
+0 0 0 false 0,400,400 0
+1 1 1 false 0,400,800 0 jump:1
+1 1 1 false -217.911386,182.088614,582.088614 0 preview:2:true
+2 2 2 false 133.993888,133.993888,533.993888 0 select:2:false preview:-1:true
+2 2 2 false -400,-400,0 0
+page selects a tab
+0 0 0 false 0,400,400 0
+1 1 1 false 0,400,800 0 jump:1
+1 1 1 false -400,0,400 0
+1 1 1 false -400,0,400 0 preview:1:true
+1 1 1 false -400,0,400 0 repeat:1 preview:-1:true
+1 1 1 false -400,0,400 0 preview:0:true
+0 0 0 false -400,0,0 0 select:0:false preview:-1:true
+0 0 0 false 0,400,400 0
+right to left
+0 0 0 false 0,-400,-400 0
+0 0 0 false 0,-400,-400 0
+0 0 0 false 0,-400,-400 0
+0 0 0 false 120,-280,-280 0 page:0.3:false
+0 0 0 false 180,-220,-220 0 page:0.45:false
+1 1 1 false 180,-220,-620 0 change:1 page:1:true
+1 1 1 false 400,0,-400 0
+1 1 1 false 400,0,-400 0 preview:2:true
+2 2 2 false 0,0,-400 0 select:2:false preview:-1:true
+2 2 2 false 400,400,0 0
+first and last pages
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 0
+2 2 2 false 0,0,400 0 jump:2
+2 2 2 false -400,-400,0 0
+2 2 2 false -400,-400,0 0
+2 2 2 false -400,-400,0 0
+2 2 2 false -400,-400,0 0
+2 2 2 false -400,-400,0 0
+2 2 2 false -400,-400,0 0
+2 2 2 false -400,-400,0 0
+list in the first page
+0 0 0 false 0,400,400 0
+0 0 0 false 0,400,400 80
+0 0 0 false 0,400,400 80
+0 0 0 false 0,400,400 80
+0 0 0 false 0,400,400 80
+0 0 0 false -120,280,280 80 page:0.3:false
+0 0 0 false -180,220,220 80 page:0.45:false
+1 1 1 false -180,220,620 80 change:1 page:1:true
+1 1 1 false -400,0,400 80
+disabled pager
+0 0 0 true 0,400,400 0
+0 0 0 true 0,400,400 0
+0 0 0 true 0,400,400 0
+0 0 0 true 0,400,400 0
+0 0 0 true 0,400,400 0
+0 0 0 true 0,400,400 0
+0 0 0 true 0,400,400 0

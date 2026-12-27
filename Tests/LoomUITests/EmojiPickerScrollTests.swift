@@ -82,17 +82,6 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         return out
     }
 
-    private func pixels(_ view: LoomView) throws -> Data {
-        let scale: CGFloat = 2
-        let size = view.bounds.size
-        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.translateBy(x: 0, y: size.height * scale)
-        context.scaleBy(x: scale, y: -scale)
-        view.renderer.root.render(in: context)
-        return try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
-    }
-
     private func finishPrefetch(_ view: LoomView) {
         let deadline = Date(timeIntervalSinceNow: 10)
         while view.hasPendingPrefetch, Date() < deadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005)) }

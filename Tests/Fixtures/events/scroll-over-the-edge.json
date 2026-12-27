@@ -1,0 +1,36 @@
+{
+  "about": "A list that was scrolled is pulled over its first row and let go",
+  "page": {
+    "loom": [
+      "state rows = []",
+      "ScrollView {",
+      "    List(spacing: 0) { for item in rows key item.id { Rect().fill(item.color).frame(height: item.height).fillWidth() } }",
+      "}"
+    ],
+    "width": 300, "height": 400, "rows": 600, "heights": [30, 35, 160, 40, 45, 220, 50, 55, 60, 340, 33, 28]
+  },
+  "frames": 180,
+  "events": [
+    {"at": 0.05, "kind": "wheel", "by": 60},
+    {"at": 0.0667, "kind": "wheel", "by": 60},
+    {"at": 0.0833, "kind": "wheel", "by": 60},
+    {"at": 0.1, "kind": "wheel", "by": 60},
+    {"at": 0.1167, "kind": "wheel", "by": 60},
+    {"at": 0.1333, "kind": "wheel", "by": 60},
+    {"at": 0.3333, "kind": "touch", "phase": "began", "by": -60},
+    {"at": 0.35, "kind": "touch", "phase": "changed", "by": -60},
+    {"at": 0.3667, "kind": "touch", "phase": "changed", "by": -60},
+    {"at": 0.3833, "kind": "touch", "phase": "changed", "by": -60},
+    {"at": 0.4, "kind": "touch", "phase": "changed", "by": -60},
+    {"at": 0.4167, "kind": "touch", "phase": "changed", "by": -60},
+    {"at": 0.4333, "kind": "touch", "phase": "changed", "by": -60},
+    {"at": 0.45, "kind": "touch", "phase": "changed", "by": -6},
+    {"at": 0.4667, "kind": "touch", "phase": "changed", "by": -20},
+    {"at": 0.4833, "kind": "touch", "phase": "changed", "by": -34},
+    {"at": 0.5, "kind": "touch", "phase": "changed", "by": -40},
+    {"at": 0.5167, "kind": "touch", "phase": "changed", "by": -36},
+    {"at": 0.5333, "kind": "touch", "phase": "changed", "by": -20},
+    {"at": 0.55, "kind": "touch", "phase": "changed", "by": -8},
+    {"at": 0.5667, "kind": "touch", "phase": "ended", "by": 0}
+  ]
+}

@@ -1,0 +1,2 @@
+state rows = []
+ScrollView { List(spacing: 6) { for item in rows key item.id { Text(item.body).frame(height: 40).id("r\(item.id)") } } }

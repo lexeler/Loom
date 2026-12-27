@@ -15,9 +15,7 @@ final class EngineLeakTests: XCTestCase {
             let view = LoomView(document: try LoomCompiler.compile(HorizontalScrollViewTests.source(count: 20, reveal: "t9")), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
             window.contentView = view
             view.updateNow()
-            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -20, wheel2: 0, wheel3: 0)!
-            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: 1)
-            view.scrollWheel(with: NSEvent(cgEvent: cg)!, at: CGPoint(x: 150, y: 330))
+            view.scrollWheel(with: wheel(dy: -20, phase: 1), at: CGPoint(x: 150, y: 330))
             view.runtime.root.forEachDescendant { if $0.kind == .hscroll { weakStrip = $0 } }
             XCTAssertNotEqual(weakStrip?.scrollOffset.x ?? 0, 0)
             weakView = view
@@ -41,11 +39,7 @@ final class EngineLeakTests: XCTestCase {
             view.updateNow()
             if let p0 = view.element(id: "p0") { view.scroll(p0, toOffset: 100, animated: false) }
             for (finger, phase, ms) in [(CGFloat(-60), Int64(1), UInt64(0)), (-60, 2, 16), (-60, 2, 32), (-60, 2, 48), (0, 4, 600)] {
-                let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: Int32(LoomView.isScrollInverted ? finger : -finger), wheel3: 0)!
-                cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-                cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-                cg.timestamp = 1_000_000_000_000 + ms * 1_000_000
-                view.scrollWheel(with: NSEvent(cgEvent: cg)!, at: CGPoint(x: 200, y: 180))
+                view.scrollWheel(with: fingerWheel(finger, phase: phase, at: 1_000_000_000_000 + ms * 1_000_000), at: CGPoint(x: 200, y: 180))
             }
             XCTAssertEqual(view.runtime.value(of: "page"), .int(1))
             weakView = view

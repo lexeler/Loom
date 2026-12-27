@@ -28,6 +28,9 @@ mod symbol;
 #[cfg(feature = "desktop")]
 #[path = "../../../../rust/render/named_pictures.rs"]
 pub mod named_pictures;
+#[cfg(feature = "desktop")]
+#[path = "../../../../rust/render/media_players.rs"]
+pub mod media_players;
 pub use hosted::{MAX_SIDE, loom_image_push, show_snapshot};
 #[cfg(target_os = "linux")]
 pub use hosted::{MAX_PAGE_SIDE, show_page};
@@ -997,6 +1000,10 @@ fn read<T: Default>(id: u32, f: impl FnOnce(&Media) -> T) -> T {
     STORE.with_borrow(|s| s.items.get(id.wrapping_sub(1) as usize).map_or_else(T::default, f))
 }
 
+pub fn awaits_pixels(id: u32) -> bool {
+    read(id, |m| !m.failed && m.pixels.is_none())
+}
+
 #[ffi_export]
 pub fn loom_image_state(id: u32) -> u32 {
     read(id, |m| if m.failed { 2 } else { u32::from(m.handle != 0 || m.pixels.is_some()) })
@@ -1076,15 +1083,22 @@ pub fn loom_image_paint(
     opacity: f32,
     grows: f32,
 ) -> bool {
-    let shown = [iw, ih].map(|side| side * stage::scale());
-    let data = STORE.with_borrow_mut(|s| {
+    let data = image_data(id, time, iw, ih, tint, grows, stage::scale());
+    let Some(data) = data else { return false };
+    stage::image(Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: opacity.clamp(0., 1.), data });
+    true
+}
+
+pub(super) fn image_data(id: u32, time: f64, iw: f32, ih: f32, tint: u32, grows: f32, scale: f32) -> Option<Arc<RenderImage>> {
+    let shown = [iw, ih].map(|side| side * scale);
+    STORE.with_borrow_mut(|s| {
         let index = id.wrapping_sub(1);
         let media = s.items.get_mut(index as usize)?;
         if media.handle == 0 && media.pixels.is_none() {
             media.expects = [0, 1].map(|axis| media.expects[axis].max(shown[axis] * grows));
             return None;
         }
-        media.show(iw, ih, stage::scale());
+        media.show(iw, ih, scale);
         let tick = playback_tick(time, media.duration);
         if media.needs(tick) {
             if media.frames == 1 && !media.extent.scales {
@@ -1125,10 +1139,7 @@ pub fn loom_image_paint(
         }
         media.prepared.insert(tint, image.clone());
         Some(image)
-    });
-    let Some(data) = data else { return false };
-    stage::image(Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: opacity.clamp(0., 1.), data });
-    true
+    })
 }
 
 fn seen(tint: u32) -> u32 {

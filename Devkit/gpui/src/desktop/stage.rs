@@ -1325,8 +1325,14 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
         let fill = s.fill(color);
         let edges = Edges::all(px(finite(border).max(0.)));
         let radii = corners(a, b, c, d);
+        s.filled_quad(bounds, radii, fill, edges, rgba(border_color).into(), clip, curve, blend);
+    });
+}
+
+impl Stage {
+    fn filled_quad(&mut self, bounds: Bounds<Pixels>, radii: Corners<Pixels>, fill: Fill, edges: Edges<Pixels>, border: Hsla, clip: Bounds<Pixels>, curve: CornerCurve, blend: Option<Blend>) {
         let fill = match blend {
-            Some(blend) if s.blend(blend, bounds, radii, fill, clip, curve) => {
+            Some(blend) if self.blend(blend, bounds, radii, fill, clip, curve) => {
                 if edges == Edges::default() {
                     return;
                 }
@@ -1334,9 +1340,9 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
             }
             _ => fill,
         };
-        let shape = Shape::Quad(bounds, radii, fill, edges, rgba(border_color).into());
-        s.frame.items.push(Item { clip, shape, curve });
-    });
+        let shape = Shape::Quad(bounds, radii, fill, edges, border);
+        self.frame.items.push(Item { clip, shape, curve });
+    }
 }
 
 #[ffi_export]
@@ -1644,6 +1650,32 @@ fn outline(s: &mut Stage, style: PathStyleKey) -> Option<Outline> {
         s.long_paths.insert(key, CachedPath::new(&outline));
     }
     Some(outline)
+}
+
+impl Stage {
+    fn outline_at(&mut self, old: &Outline, by: Point<Pixels>) -> Option<Outline> {
+        let Contours { style, steps, dash, .. } = &*old.contours;
+        let (x, y) = (f32::from(by.x), f32::from(by.y));
+        self.steps.clear();
+        self.steps.extend(steps.iter().map(|step| match *step {
+            Step::Move(a, b) => Step::Move(a + x, b + y),
+            Step::Line(a, b) => Step::Line(a + x, b + y),
+            Step::Cubic([a, b, c, d, e, f]) => Step::Cubic([a + x, b + y, c + x, d + y, e + x, f + y]),
+            Step::Close => Step::Close,
+        }));
+        self.dash.clone_from(dash);
+        outline(self, *style)
+    }
+
+    fn placed_path(&mut self, old: &Outline, fill: &Fill, by: Point<Pixels>, stops: &[Stop]) -> Option<Shape> {
+        let path = if by == Point::default() { old.clone() } else { self.outline_at(old, by)? };
+        self.layers.record(self.keeps_steps(&path.area), self.frame.items.len(), &path.contours);
+        replay::moved(&Shape::Path(path, *fill), Point::default(), |start, len| {
+            let at = self.frame.stops.len() as u32;
+            self.frame.stops.extend_from_slice(&stops[start as usize..start as usize + len as usize]);
+            at
+        })
+    }
 }
 
 #[ffi_export]

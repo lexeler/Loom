@@ -8,8 +8,10 @@ public enum LoomGlassPressAnswer {
 }
 
 public enum LoomGlassTouchPlan {
-    public static func isInteractive(_ e: Element) -> Bool {
-        guard case let .record(backdrop) = e.style.backdrop, backdrop["material"]?.text == "glass" else { return false }
+    public static func isInteractive(_ e: Element) -> Bool { isInteractive(e.style.backdrop) }
+
+    package static func isInteractive(_ value: Value) -> Bool {
+        guard case let .record(backdrop) = value, backdrop["material"]?.text == "glass" else { return false }
         return backdrop["interactive"]?.isTruthy == true
     }
 

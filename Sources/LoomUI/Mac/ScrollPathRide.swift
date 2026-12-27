@@ -1,8 +1,11 @@
 import Foundation
 import LoomCore
 
+extension LoomScrollPaths: LoomPageScene { var usesPageScene: Bool { loomRustControls } }
+
 extension LoomView {
     func scrollPathFollowers() -> (elements: [(element: Element, path: LoomScrollPath)], contents: [LoomScrollPathContent]) {
+        if loomRustControls, let page = rustPage, page.isLive { return ([], page.hostedPaths) }
         var contents: [LoomScrollPathContent] = []
         runtime.root.forEachDescendant { element in
             guard element.kind == .media, let content = (element.renderObject as? LoomLayer)?.hosted as? LoomScrollPathContent else { return }
@@ -17,18 +20,15 @@ extension LoomView {
     }
 }
 
-extension CALayer {
-    var scrollPathTransform: LoomTransform3D { LoomTransform3D(transform) }
-}
+extension CALayer { var scrollPathTransform: LoomTransform3D { LoomTransform3D(transform) } }
 
 struct LoomScrollPathRide {
-    private let glide: LoomGlidePath?
-    private let offset: CGFloat
+    private let glide: LoomGlidePath?, offset: CGFloat
     let stepped: Bool
 
     init(_ scroll: Element, in view: LoomView) {
-        (glide, offset) = (view.glidePath(of: scroll), scroll.scrollOffset.y)
-        stepped = glide != nil && (scroll.renderObject as? ScrollLayer)?.glideTrack != nil
+        (glide, offset) = (view.glidePath(of: scroll), loomRustControls ? scroll.scrollPosition : scroll.scrollOffset.y)
+        stepped = !view.rustScrollSurface && glide != nil && (scroll.renderObject as? ScrollLayer)?.glideTrack != nil
     }
 
     func track(of path: LoomScrollPath) -> LoomScrollPath.Track? {

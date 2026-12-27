@@ -6,18 +6,8 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class MultilineTextFieldTests: LoomUITestCase {
-    private let source = """
-    state draft = ""
-    state sent = ""
-    VStack(spacing: 0) {
-        TextField("Message", text: $draft).lineLimit(lines).fillWidth().onTap { sent = draft; draft = "" }.id("composer")
-        TextField("Name", text: $draft).fillWidth().id("plain")
-        Spacer()
-    }
-    """
-
     private func make(lines: Int, source: String? = nil) throws -> LoomView {
-        let doc = try LoomCompiler.compile("state lines = \(lines)\n" + (source ?? self.source))
+        let doc = try LoomCompiler.compile("state lines = \(lines)\n" + (source ?? Self.fixture("composer-edit")))
         let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 320, height: 400))
         keepWindow(view, deferred: true)
         view.updateNow()
@@ -109,18 +99,7 @@ final class MultilineTextFieldTests: LoomUITestCase {
 
     func testContentTypeReachesTheNativeField() throws {
         guard #available(macOS 11.0, *) else { return }
-        let view = try make(lines: 1, source: """
-        state user = ""
-        state pass = ""
-        state code = ""
-        state kind = "password"
-        VStack {
-            TextField("Email", text: $user).contentType("username").id("user")
-            TextField("Password", text: $pass).secure().contentType(kind).id("pass")
-            TextField("Code", text: $code).contentType("oneTimeCode").id("code")
-            TextField("Other", text: $code).contentType("street").id("other")
-        }
-        """)
+        let view = try make(lines: 1, source: Self.fixture("field-content-types"))
         func type(_ id: String) throws -> NSTextContentType? { try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: id)))).contentType }
         XCTAssertEqual(try type("user"), .username)
         XCTAssertEqual(try type("pass"), .password)
@@ -132,15 +111,7 @@ final class MultilineTextFieldTests: LoomUITestCase {
     }
 
     func testTypingPastingAndComposingKeepToAllow() throws {
-        let view = try make(lines: 1, source: """
-        state amount = ""
-        state pin = ""
-        state changes = 0
-        VStack {
-            TextField("Amount", text: $amount).allow("[0-9.,]").onChange { changes += 1 }.id("amount")
-            TextField("PIN", text: $pin).secure().allow("[0-9]").id("pin")
-        }
-        """)
+        let view = try make(lines: 1, source: Self.fixture("field-allow"))
         let amount = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "amount"))))
         XCTAssertTrue(view.window?.makeFirstResponder(amount) == true)
         var editor = try XCTUnwrap(amount.currentEditor() as? NSTextView)
@@ -181,11 +152,7 @@ final class MultilineTextFieldTests: LoomUITestCase {
     }
 
     func testSubmitReplacementDoesNotEchoAnEditOrMoveAnUnchangedSelection() throws {
-        let view = try make(lines: 1, source: """
-        state draft = "start"
-        state changes = 0
-        TextField("Title", text: $draft).onChange { changes += 1 }.onTap { draft = "next" }.id("title")
-        """)
+        let view = try make(lines: 1, source: Self.fixture("field-submit"))
         XCTAssertTrue(view.focusField(id: "title"))
         let field = try XCTUnwrap(view.textInputResponder(id: "title") as? NSTextField)
         let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
@@ -200,32 +167,15 @@ final class MultilineTextFieldTests: LoomUITestCase {
 
     func testTestRunnerSeesTheHeight() throws {
         let dir = try temporaryFolder()
-        try ("state lines = 3\n" + source).write(to: dir.appendingPathComponent("composer.loom"), atomically: true, encoding: .utf8)
-        try """
-        test "grows to three lines" {
-            expect(element("composer").frame.height == 28)
-            type("composer", "a\\nb")
-            expect(element("composer").frame.height > 28)
-            type("composer", "\\nc\\nd\\ne")
-            expect(element("composer").frame.height < 80)
-            focus("composer")
-            key("return")
-            expect(state("sent") == "a\\nb\\nc\\nd\\ne" && element("composer").frame.height == 28)
-        }
-        """.write(to: dir.appendingPathComponent("composer.test.loom"), atomically: true, encoding: .utf8)
+        try ("state lines = 3\n" + Self.fixture("composer-edit")).write(to: dir.appendingPathComponent("composer.loom"), atomically: true, encoding: .utf8)
+        try Self.fixture("composer-height.test").write(to: dir.appendingPathComponent("composer.test.loom"), atomically: true, encoding: .utf8)
         let report = try LoomDeveloperTools().test(dir.appendingPathComponent("composer.test.loom"))
         XCTAssertEqual(report.failed, 0, report.tests.compactMap(\.error).joined(separator: "\n"))
         XCTAssertEqual(report.passed, 1)
     }
 
     func testTypingInAFieldWithoutABindingRunsOnChange() throws {
-        let view = try make(lines: 1, source: """
-        state seen = ""
-        VStack {
-            TextField("Name").fillWidth().onChange { seen = newValue }.id("free")
-            Spacer()
-        }
-        """)
+        let view = try make(lines: 1, source: Self.fixture("unbound-field-change"))
         let field = try XCTUnwrap(view.subviews.compactMap { $0 as? NSTextField }.first)
         view.window?.makeFirstResponder(field)
         let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
@@ -236,16 +186,7 @@ final class MultilineTextFieldTests: LoomUITestCase {
     }
 
     func testLineBreaksPastedIntoAOneLineFieldBecomeSpaces() throws {
-        let view = try make(lines: 1, source: """
-        state name = ""
-        state pin = ""
-        state note = ""
-        VStack {
-            TextField("Name", text: $name).id("name")
-            TextField("PIN", text: $pin).secure().allow("[0-9]").id("pin")
-            TextField("Note", text: $note).lineLimit(3).id("note")
-        }
-        """)
+        let view = try make(lines: 1, source: Self.fixture("field-paste-lines"))
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
         func paste(_ text: String, into id: String) throws {

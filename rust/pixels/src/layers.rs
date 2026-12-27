@@ -154,6 +154,22 @@ impl Canvas {
         self.change_with(picture.area(), 4, |state, row, first, line| picture.paint(state, row, first, line));
     }
 
+    pub fn draw_bilinear(&mut self, image: Image, area: &Area, [l, t, r, b]: [f32; 4], opacity: f32) {
+        let area = self.whole().shared(area);
+        if area.is_empty() || !(r > l && b > t && opacity > 0.0) {
+            return;
+        }
+        let sx = 1.0 / ((r - l) / image.width as f32);
+        let sy = 1.0 / ((b - t) / image.height as f32);
+        let shift = [-l * sx, -t * sy];
+        if ![sx, sy, shift[0], shift[1], opacity].into_iter().all(f32::is_finite) || sx == 0.0 || sy == 0.0 {
+            return;
+        }
+        let plan =
+            crate::bilinear::Bilinear::new(area.columns.clone(), area.rows.clone(), image.size(), [sx, sy], shift);
+        self.change_with(&area, 4, |lines, y, _, out| plan.paint(lines, y, |row| image.row(row), out, opacity, None));
+    }
+
     pub fn draw_gradient(&mut self, gradient: &Gradient, area: &Area, inverse: &Place, round: &Round) {
         let table = ramp(gradient.colors, gradient.places);
         if !(gradient.size[0] > 0.0 && gradient.size[1] > 0.0) || table.is_empty() {

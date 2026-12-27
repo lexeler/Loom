@@ -6,6 +6,7 @@ use crate::display::crossing;
 use crate::session::Session;
 
 const AHEAD: f64 = 480.;
+const LIST_AHEAD: f64 = 220.;
 const BEHIND: f64 = 96.;
 const PART_OF_VIEW: f64 = 0.5;
 
@@ -21,7 +22,12 @@ impl PageLayout {
         if node.kind != Kind::Scroll || distance == 0. {
             return;
         }
-        let ahead = AHEAD.min(node.frame.height * PART_OF_VIEW);
+        let limit = if self.lists.iter().any(|&rows| self.is_inside(rows, scroll) && !self.is_left_out(rows, true)) {
+            LIST_AHEAD
+        } else {
+            AHEAD
+        };
+        let ahead = limit.min(node.frame.height * PART_OF_VIEW);
         let behind = BEHIND.min(ahead);
         let sides = if distance > 0. { [behind, ahead] } else { [ahead, behind] };
         self.overscan = Some(Overscan { scroll, sides });
@@ -38,13 +44,13 @@ impl PageLayout {
     }
 
     pub fn slides_freely(&self, session: &Session<'_>, scroll: u32, viewport: Size) -> Option<(Vec<u32>, [f64; 2])> {
-        let over = self.overscan.filter(|over| over.scroll == scroll)?;
+        let sides = self.overscan.filter(|over| over.scroll == scroll).map_or([0.; 2], |over| over.sides);
         let tree = &self.layout.tree;
         let offset = tree.offset(scroll).y;
         let left = tree.max_offset(scroll) - offset;
         let mut range = [
-            if offset <= over.sides[0] { f64::NEG_INFINITY } else { -over.sides[0] },
-            if left <= over.sides[1] { f64::INFINITY } else { over.sides[1] },
+            if offset <= sides[0] { f64::NEG_INFINITY } else { -sides[0] },
+            if left <= sides[1] { f64::INFINITY } else { sides[1] },
         ];
         let mut pinned = Vec::new();
         for &rows in &self.lists {
@@ -75,19 +81,74 @@ impl PageLayout {
         (range[0] <= range[1]).then_some((pinned, range))
     }
 
-    pub fn first_whole_row(&self, scroll: u32) -> Option<(u32, usize, f64)> {
+    pub fn pin_rows(&self, scroll: u32) -> Option<(crate::identity::InstanceId, f64, &super::rows::Rows)> {
+        self.lists.iter().find_map(|&list| {
+            if !self.is_inside(list, scroll) || self.is_left_out(list, true) { return None; }
+            let seen = self.window(list, Size::default())?;
+            let rows = self.layout.tree.rows(list);
+            (seen.scroll == Some(scroll) && !seen.across && seen.length.is_finite() && rows.heights.len() == rows.offsets.len())
+                .then(|| (self.identity(list), super::window::position(&self.layout.tree, scroll) - seen.top, rows))
+        })
+    }
+
+    pub fn can_follow_row_moves(&self, list: u32) -> bool {
+        self.is_left_out(list, true) || self.window(list, Size::default()).is_some_and(|w| !w.across && w.scroll.is_some())
+    }
+
+    pub fn visible_row_place(&self, list: u32, index: usize) -> Option<(f64, f64, crate::model::Frame)> {
+        if self.is_left_out(list, true) { return None }
+        let window = self.window(list, Size::default())?;
+        if window.across || window.scroll.is_none() { return None }
+        let table = self.layout.tree.rows(list);
+        let top = *table.offsets.get(index)? - window.top;
+        let height = super::rows::known(*table.heights.get(index)?, table.resolved_estimate());
+        (height > 0. && top < window.length && top + height > 0.).then_some((top, super::window::position(&self.layout.tree, window.scroll?), self.frame_in_page(window.scroll?)))
+    }
+
+    pub fn visible_rows(&self, scroll: u32, slide: f64) -> Option<(u32, std::ops::Range<usize>)> {
         self.lists.iter().find_map(|&rows| {
             if !self.is_inside(rows, scroll) || self.is_left_out(rows, true) {
                 return None;
             }
             let seen = self.window(rows, Size::default())?;
-            if seen.scroll != Some(scroll) || seen.across {
+            if seen.scroll != Some(scroll) || seen.across || !seen.length.is_finite() {
                 return None;
             }
-            let offsets = &self.layout.tree.rows(rows).offsets;
-            let row = offsets.partition_point(|&offset| offset < seen.top);
-            let place = offsets.get(row)? - seen.top;
-            (place < seen.length).then_some((self.node(rows), row, place))
+            let table = self.layout.tree.rows(rows);
+            let top = seen.top + slide;
+            let mut first = table.index_at(top)?;
+            let end = table.offsets.partition_point(|&offset| offset < top + seen.length);
+            let height = super::rows::known(*table.heights.get(first)?, table.resolved_estimate());
+            if table.offsets[first] + height <= top {
+                first += 1;
+            }
+            Some((self.node(rows), first.min(end)..end))
+        })
+    }
+
+    pub fn row_in_view(&self, scroll: u32) -> Option<(u32, usize, f64)> {
+        let lists = || {
+            self.lists.iter().filter_map(|&rows| {
+                if !self.is_inside(rows, scroll) || self.is_left_out(rows, true) {
+                    return None;
+                }
+                let seen = self.window(rows, Size::default())?;
+                let state = self.layout.tree.rows(rows);
+                let next = state.offsets.partition_point(|&offset| offset < seen.top);
+                (seen.scroll == Some(scroll) && !seen.across).then_some((rows, state, seen, next))
+            })
+        };
+        let whole = lists().find_map(|(rows, state, seen, next)| {
+            let place = state.offsets.get(next)? - seen.top;
+            (place < seen.length).then_some((self.node(rows), next, place))
+        });
+        whole.or_else(|| {
+            let above = lists().filter_map(|(rows, state, seen, next)| {
+                let ends = next == state.count() && state.valid && state.total - seen.top < seen.length;
+                let (row, y) = if ends { (next, state.total) } else { (next.checked_sub(1)?, state.offsets[next - 1]) };
+                Some((self.node(rows), row, y - seen.top))
+            });
+            above.max_by(|a, b| a.2.total_cmp(&b.2))
         })
     }
 

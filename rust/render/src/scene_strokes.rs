@@ -272,8 +272,9 @@ impl PathAnchors {
                 let Some(node) = tree.nodes.get(command.element as usize) else {
                     return step;
                 };
-                if !grid.backing.is_finite()
-                    || grid.backing <= 0.
+                let scale = grid.density();
+                if !scale.is_finite()
+                    || scale <= 0.
                     || !tree.style(command.element).has(flag::FRACTIONAL)
                 {
                     return step;
@@ -302,7 +303,6 @@ impl PathAnchors {
                     }
                 }
                 if translated_parent {
-                    let scale = grid.backing;
                     let anchor = Edges {
                         left: x,
                         right: x,

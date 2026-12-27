@@ -8,6 +8,7 @@ use crate::{
 };
 use loom_compiler::libraries::Libraries;
 use std::{
+    cmp::Ordering,
     collections::BTreeMap,
     fs,
     io::Write,
@@ -15,12 +16,19 @@ use std::{
 };
 
 pub(crate) fn pretty(value: &Value) -> String {
-    fn write(out: &mut String, value: &Value, depth: usize) {
+    pretty_with(value, encode, |_, _| Ordering::Equal)
+}
+
+type Leaf = fn(&Value) -> String;
+type Order = fn(&str, &str) -> Ordering;
+
+pub(crate) fn pretty_with(value: &Value, leaf: Leaf, order: Order) -> String {
+    fn write(out: &mut String, value: &Value, depth: usize, leaf: Leaf, order: Order) {
         let (start, end) = match value {
             Value::Record(_) => ('{', '}'),
             Value::List(_) => ('[', ']'),
             _ => {
-                out.push_str(&encode(value));
+                out.push_str(&leaf(value));
                 return;
             }
         };
@@ -35,10 +43,12 @@ pub(crate) fn pretty(value: &Value) -> String {
                 out.push_str(&quote(k));
                 out.push_str(" : ");
             }
-            write(out, v, depth + 2);
+            write(out, v, depth + 2, leaf, order);
         };
         if let Some(record) = value.as_record() {
-            for (i, (k, v)) in record.iter().enumerate() {
+            let mut fields = record.iter().collect::<Vec<_>>();
+            fields.sort_by(|a, b| order(a.0, b.0));
+            for (i, (k, v)) in fields.into_iter().enumerate() {
                 entry(i, Some(k), v)
             }
         } else if let Some(list) = value.as_list() {
@@ -51,7 +61,7 @@ pub(crate) fn pretty(value: &Value) -> String {
         out.push(end)
     }
     let mut out = String::new();
-    write(&mut out, value, 0);
+    write(&mut out, value, 0, leaf, order);
     out
 }
 

@@ -1,7 +1,42 @@
+import Foundation
 import LoomCore
 
+package protocol LoomPageScene: LoomViewPlugin {
+    var usesPageScene: Bool { get }
+}
+
+package protocol LoomPage2D: LoomPageScene { var pagePhysicsEvents: [Value] { get } }
+package protocol LoomPage3D: LoomPageScene {
+    func sceneModel(_ name: String, _ complete: @escaping (Data?) -> Void)
+}
+
 extension LoomView {
+    package func sceneCall(_ name: String, _ args: [Value], _ action: Bool) -> Value? {
+        presentsPageScenes ? (rustPage?.sceneCall(name, args, action) ?? .null) : nil
+    }
+    package func sceneKey(_ method: String, _ event: LoomInputEvent, down: Bool) -> Bool {
+        let code = Value.int(Int(event.keyCode)), up = method == "p2d.keys" && runtime.hasHandler("keyUp")
+        let key = runtime.document.handlers.first { $0.name == "key" }
+        if down {
+            let name = Value.string(LoomPlugins.keyName(event))
+            let driven = sceneCall(method, [code, name, .bool(event.isARepeat), .bool(key != nil || up)], !event.isARepeat) == .bool(true)
+            guard key != nil, !event.isARepeat else { return driven }
+            if handleTaking("key", [name, .bool(true)], directInput: routesShortcutKeys) || driven { return true }
+            _ = sceneCall(method, [code, .bool(false)], false)
+            return false
+        }
+        guard case let .string(name)? = sceneCall(method, [code], true) else { return false }
+        if up { _ = handle("keyUp", [.string(name)]) }
+        if (key?.parameters ?? 0) >= 2 { _ = handle("key", [.string(name), .bool(false)]) }
+        return true
+    }
+    package func scenePointer(_ phase: UInt32, _ point: CGPoint) -> [Value]? { rustPage?.scenePointer(phase, point) }
+    package var pageSceneTime: Double { rustPage?.sceneTime ?? 0 }
+    var canPresentSceneEffects: Bool { effectBudget == nil || !runtime.document.uses(.particles, .physics, .game, .scene3d) && !runtime.document.nodes.contains { $0.kind == .particles } }
+    package var presentsPageScenes: Bool { LoomRustPage.isOn && rustPage?.hasFailed != true && canPresentSceneEffects }
     public var contentLayer: LoomPluginLayer { content }
+
+    public func shownLayer(of element: Element) -> LoomPluginLayer? { rustPage?.place(of: element) ?? element.renderObject as? LoomPluginLayer }
 
     func attachPlugins() {
         if !plugins.isEmpty {

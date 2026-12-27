@@ -246,7 +246,7 @@ impl TabGroup {
             geometry: Geometry {
                 width: self.size[0],
                 height: self.size[1],
-                scale: grid.backing,
+                scale: grid.density(),
                 rtl: page.layout.right_to_left,
                 overlap: self.overlap,
             },
@@ -638,7 +638,7 @@ impl PageLayout {
         let glass = self
             .effects
             .get(&tabs.group)
-            .and_then(|effects| effects.glass)
+            .and_then(|effects| effects.glass())
             .filter(|glass| glass.lens);
         let frame = Frame {
             x: shown.frame.x + x,

@@ -1,0 +1,11 @@
+state data = ["header": "H0", "editing": false, "items": []]
+VStack(spacing: 0) {
+    Text(data.header).frame(height: 24).id("hdr")
+    ScrollView {
+        LazyGrid(columns: 3, spacing: 4) {
+            for row in data.items key row.meta.id {
+                Text(row.title + (data.editing ? "*" : "")).frame(height: row.header ? 28 : 64).fillWidth().id(row.meta.id).section(row.header)
+            }
+        }
+    }.fillHeight()
+}.fillHeight()

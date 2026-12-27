@@ -1,0 +1,5 @@
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 32, height: 32).margin(leading: 20, top: 20).onTap { taps += 1 }.id("close")
+    Rect().frame(width: 32, height: 32).margin(leading: 100, top: 20).onTap { taps += 1 }.focusable(false).id("swatch")
+    Rect().frame(width: 32, height: 32).margin(leading: 160, top: 20).onTap { taps += 1 }.id("eyedropper")
+}

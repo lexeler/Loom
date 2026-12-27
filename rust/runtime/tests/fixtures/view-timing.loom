@@ -1,0 +1,29 @@
+state on = false
+state pace = 1.0
+state hold = 0.0
+state moment = 0.0
+state late = false
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, repeat: true, curve: "linear").speed(0.5).id("slow")
+    Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, repeat: true, curve: "linear").speed(pace).id("paced")
+    Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, delay: 0.1, curve: "linear").beginTime(0.4).id("held")
+    Rect().frame(width: on ? 50 : 10, height: 10).background("#ff0000").animation(duration: 1, curve: "linear").beginTime(hold).id("wide")
+    Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, curve: "linear").speed(500).id("fastest")
+    ZStack(alignment: .topLeading) {
+        Rect().frame(width: 10, height: 10).background("#ff0000").offset(x: on ? 40 : 0).rotation(on ? 90 : 0).animation(duration: 1, curve: "linear").id("inside")
+        Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, curve: "linear").speed(2).id("twice")
+        Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, curve: "linear").timeOffset(moment).id("shifted")
+        Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: late ? [0, 100] : [], duration: 2, curve: "linear", settle: 0.5).id("late")
+    }.speed(pace)
+    ZStack(alignment: .topLeading) {
+        Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 4, curve: "linear").speed(2).id("inner")
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 4, curve: "linear").id("deep")
+        }.speed(0.5)
+    }.speed(1.5).timeOffset(moment)
+}
+on turn(n) { on = n > 0 }
+on run(n) { pace = n / 100.0 }
+on wait(n) { hold = n / 100.0 }
+on shift(n) { moment = n / 100.0 }
+on start(n) { late = n > 0 }

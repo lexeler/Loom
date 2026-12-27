@@ -1,0 +1,8 @@
+state rows = []
+ScrollView {
+    List(spacing: 0) {
+        for row in rows key row.id {
+            Text(row.title + ":" + row.badge).frame(height: 44).fillWidth().id(row.id)
+        }
+    }
+}.fillHeight()

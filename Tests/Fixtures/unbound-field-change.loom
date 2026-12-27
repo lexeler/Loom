@@ -1,0 +1,5 @@
+state seen = ""
+VStack {
+    TextField("Name").fillWidth().onChange { seen = newValue }.id("free")
+    Spacer()
+}

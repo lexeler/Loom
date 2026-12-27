@@ -1,10 +1,11 @@
 use crate::{
-    access::{AccessHost, AccessNode},
+    access::{self, AccessHost, AccessNode},
     binary::DecodeProfile,
     controls::{
         Point,
         actions::{Actions, Tap},
-        batch::{Change, Controls, TimedInput},
+        batch::{CapturedInstances, Change, Controls, TimedInput},
+        drops::{DropContents, DropShield, DropTargets, accepts, lands},
         page::ControlPage,
     },
     display::{Display, Grid},
@@ -14,8 +15,8 @@ use crate::{
         flights::{Moment, Turn},
         page::{PageLayout, TextHost},
     },
-    model::{SlotId, Trust},
-    session::{Event, Input, OpenError, Session},
+    model::{Frame, SlotId, Trust},
+    session::{Event, HostRows, Input, OpenError, Session},
     values::{Error, Result},
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -29,6 +30,8 @@ pub struct Surface {
     pub viewport: Size,
     pub now: f64,
     pub reduces_motion: bool,
+    pub reduces_transparency: bool,
+    pub inactive: bool,
     pub grid: Grid,
     pub dark: bool,
     pub right_to_left: bool,
@@ -61,11 +64,18 @@ pub struct Scroll {
     pub distance: f64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AccessAction {
     Press,
     Increment,
     Decrement,
+    Named(u32),
+    Swipe(u32),
+    Link(u32),
+    Segment(u32),
+    ScrollTo(f64),
+    MoveBack,
+    MoveForward,
 }
 
 pub struct Snapshot<'s, 'doc> {
@@ -86,7 +96,18 @@ struct Interaction {
     controls: Controls,
     actions: Actions,
     view: ControlPage,
+    drops: DropTargets,
+    text_action_hover: crate::controls::text_actions::TextActionHover,
     revision: u64,
+}
+
+impl Drop for Page<'_> {
+    fn drop(&mut self) {
+        if self.session.has_lazy_rows() {
+            self.session.release_row_buffers();
+            self.layout.release_row_buffers();
+        }
+    }
 }
 
 pub struct Page<'doc> {
@@ -102,7 +123,9 @@ pub struct Page<'doc> {
     resources: u64,
     revision: u64,
     failed: bool,
-    inset: bool,
+    retries: bool,
+    host_changed: bool,
+    host_timers: bool,
     looks_ahead: bool,
     media: Option<MediaTime>,
 }
@@ -130,10 +153,12 @@ impl MediaTime {
 
 #[derive(Default)]
 struct OpenConfig {
+    deferred: bool,
     scene_only: bool,
     skip_exits: bool,
     native_loops: bool,
     host_insets: Option<[f64; 2]>,
+    host_rows: Vec<HostRows>,
     wallpaper: Option<(crate::display::HostWallpaper, i64)>,
 }
 
@@ -246,6 +271,7 @@ impl<'doc> Page<'doc> {
             environment,
             surface,
             host_insets,
+            Vec::new(),
             wallpaper,
             host,
         )
@@ -261,7 +287,29 @@ impl<'doc> Page<'doc> {
         environment: crate::environment::Environment<'doc>,
         surface: Surface,
         host_insets: Option<[f64; 2]>,
+        host_rows: Vec<HostRows>,
         wallpaper: (crate::display::HostWallpaper, i64),
+        host: &mut (impl TextHost + AccessHost),
+    ) -> std::result::Result<Self, OpenError> {
+        Self::prepare_hosted(
+            bytes, trust, initial, streamed, bindings, environment, surface, host_insets, host_rows, wallpaper,
+            false, host,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_hosted(
+        bytes: &[u8],
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        streamed: Option<crate::session::StreamedSlots<'_>>,
+        bindings: &[crate::host::NamedBinding<'_, 'doc>],
+        environment: crate::environment::Environment<'doc>,
+        surface: Surface,
+        host_insets: Option<[f64; 2]>,
+        host_rows: Vec<HostRows>,
+        wallpaper: (crate::display::HostWallpaper, i64),
+        deferred: bool,
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
         Self::open_owned_configured(
@@ -276,7 +324,9 @@ impl<'doc> Page<'doc> {
                 scene_only: true,
                 skip_exits: true,
                 native_loops: true,
+                deferred,
                 host_insets,
+                host_rows,
                 wallpaper: Some(wallpaper),
             },
             host,
@@ -299,13 +349,14 @@ impl<'doc> Page<'doc> {
         catch_unwind(AssertUnwindSafe(|| {
             let session = if trust == Trust::App {
                 let document = cached(bytes, DecodeProfile::Bundled).map_err(OpenError::Decode)?;
-                Session::open_with_environment_and_chunks(
+                Session::create(
                     document,
                     trust,
                     initial,
                     streamed,
                     bindings,
-                    environment,
+                    !config.deferred,
+                    Some(Box::new(environment)),
                 )
                 .map_err(OpenError::Runtime)?
             } else {
@@ -349,12 +400,16 @@ impl<'doc> Page<'doc> {
         display.skip_field_labels = facts.skip_field_labels;
         let reads_media = facts.reads_media;
         let mut layout = PageLayout::default();
+        if session.has_lazy_rows() {
+            layout.reuse_row_buffers();
+        }
         if config.native_loops {
             layout.set_native_loops(true);
         }
         if config.host_insets.is_some() {
             layout.set_host_insets(config.host_insets);
         }
+        layout.set_host_rows(config.host_rows);
         if let Some((backdrop, phase)) = config.wallpaper {
             layout.set_wallpaper(backdrop, phase);
         }
@@ -374,12 +429,34 @@ impl<'doc> Page<'doc> {
             resources: 0,
             revision: 0,
             failed: false,
-            inset: false,
+            retries: false,
+            host_changed: config.deferred,
+            host_timers: config.deferred,
             looks_ahead: false,
         };
+        if config.deferred {
+            if page.session.trust() != Trust::App { page.session.suspend_sources(); }
+            return Ok(page);
+        }
         catch_unwind(AssertUnwindSafe(|| page.present(surface, host, false)))
             .unwrap_or(Err(Error::PageFault))?;
         Ok(page)
+    }
+
+    pub fn with_session<T>(
+        &mut self,
+        run: impl FnOnce(&mut Session<'doc>) -> Result<T>,
+    ) -> Result<T> {
+        if self.failed {
+            return Err(Error::PageFault);
+        }
+        let before = self.session.revision();
+        let answer = catch_unwind(AssertUnwindSafe(|| run(&mut self.session)));
+        self.host_changed |= self.session.revision() != before;
+        answer.unwrap_or_else(|_| {
+            self.failed = true;
+            Err(Error::PageFault)
+        })
     }
 
     pub fn set_native_loops(&mut self) {
@@ -420,8 +497,12 @@ impl<'doc> Page<'doc> {
         if insets.is_some_and(|all| all.iter().any(|n| !(0.0..=1e7).contains(n))) {
             return Err(Error::InvalidReference);
         }
-        self.inset = self.layout.set_host_insets(insets) || self.inset;
+        self.host_changed |= self.layout.set_host_insets(insets);
         Ok(())
+    }
+
+    pub fn set_host_rows(&mut self, rows: Vec<HostRows>) {
+        self.host_changed |= self.layout.set_host_rows(rows);
     }
 
     pub fn set_looks_ahead(&mut self, on: bool) {
@@ -432,37 +513,75 @@ impl<'doc> Page<'doc> {
         self.layout.set_wallpaper(wallpaper, phase);
     }
 
+    pub fn set_timer_wall(&mut self, wall: Option<f64>) {
+        self.display.set_timer_wall(wall);
+    }
+
+    pub fn request_scroll(&mut self, request: crate::layout::request::ScrollRequest) {
+        self.layout.scroll_to(request);
+    }
+
     pub fn slide_targets(&mut self) -> Vec<(u32, f64)> {
         self.slides.targets(&mut self.layout)
     }
 
     pub fn motion_schedule(&self) -> (bool, f64) {
         let wake = self.display.drawing().and_then(|s| s.wake);
-        let immediate = self.layout.content_moving()
+        let immediate = self.layout.charts.waits()
+            || self.layout.content_moving()
             || self.slides.moving()
             || self.layout.is_moving()
             || self.layout.awaits_rows()
             || self.layout.has_entrances()
             || self.layout.asks_for_more()
+            || self.layout.answers.is_due
             || self
                 .interaction
                 .as_ref()
                 .is_some_and(|i| i.controls.steps_move(self.surface.now))
-            || self
-                .display
-                .drawing()
-                .is_some_and(|s| s.physics_worlds().is_some())
-            || self.session.has_scene()
+            || self.session.scene_moving()
+            || self.display.drawing().is_some_and(|s| s.host_physics_moving())
             || wake.is_some_and(|delay| delay <= 0.0);
         let due = [
-            self.session.next_deadline(),
-            wake.filter(|&delay| delay > 0.0)
-                .map(|delay| self.surface.now + delay),
+            if self.host_timers { None } else { self.session.next_deadline() },
+            self.display.drawing().and_then(|s| s.next(self.surface.now)),
         ]
         .into_iter()
         .flatten()
         .fold(f64::INFINITY, f64::min);
         (immediate, due)
+    }
+
+    pub fn spoken_frame(
+        &mut self,
+        instance: u32,
+        identity: crate::identity::InstanceId,
+        slide: (u32, f64),
+        viewport: crate::model::Frame,
+        clipped: bool,
+    ) -> Result<Option<crate::model::Frame>> {
+        self.sync_controls()?;
+        Ok(self.interaction.as_ref().and_then(|state| {
+            state.view.spoken_frame(instance, identity, slide, viewport, clipped)
+        }))
+    }
+
+    pub fn spoken_chart_step(&mut self, instance: u32, index: usize) -> Result<Option<access::SpokenChartChange>> {
+        if !access::can_adjust_chart(&self.session, instance)? {
+            return Ok(None);
+        }
+        self.layout.spoken_chart_step(&self.session, instance, index)
+    }
+
+    pub fn spoken_nodes(&mut self, host: &impl AccessHost) -> Result<Vec<AccessNode>> {
+        self.access_rows(host, false)
+    }
+
+    fn access_rows(&mut self, host: &impl AccessHost, scroll_bars: bool) -> Result<Vec<AccessNode>> {
+        let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
+        let mut nodes = self.layout.access_rows(&self.session, host, focus, scroll_bars)?;
+        self.layout.mark_focus(&mut nodes, focus, host.spoken());
+        Ok(nodes)
     }
 
     pub fn snapshot(&self) -> Result<Snapshot<'_, 'doc>> {
@@ -472,7 +591,7 @@ impl<'doc> Page<'doc> {
         Ok(Snapshot {
             session_id: self.session_id,
             seconds: self.surface.now,
-            moves_on: self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now)) || self.display.drawing().is_some_and(|s| s.wake.is_some()),
+            moves_on: self.layout.charts.waits() || self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.layout.answers.is_due || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now)) || self.display.drawing().is_some_and(|s| s.wake.is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -491,18 +610,27 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Snapshot<'_, 'doc>> {
         if self.failed {
-            return Err(Error::PageFault);
+            if !std::mem::take(&mut self.retries) {
+                return Err(Error::PageFault);
+            }
+            self.failed = false;
+            self.host_changed = true;
         }
         match catch_unwind(AssertUnwindSafe(|| {
             self.advance(events, scrolls, surface, host)
         })) {
-            Ok(result) => result?,
+            Ok(result) => {
+                if self.failed {
+                    self.settle(&result);
+                }
+                result?;
+            }
             Err(_) => {
                 self.failed = true;
                 return Err(Error::PageFault);
             }
         }
-        if self.interaction.as_ref().is_some_and(|i| i.controls.holds_steps()) {
+        if self.layout.charts.waits() || self.interaction.as_ref().is_some_and(|i| i.controls.follows_frames()) {
             let report = TimedInput {
                 time: surface.now,
                 event: crate::controls::batch::Input::ReportSteps,
@@ -552,12 +680,7 @@ impl<'doc> Page<'doc> {
                 .map(|state| state.controls.capture_instances(self.session.instances()));
             update(&mut self.session)?;
             self.pager_turns.clear();
-            self.present(surface, host, true)?;
-            if let (Some(state), Some(captured)) = (&mut self.interaction, captured) {
-                state
-                    .controls
-                    .rebind_instances(captured, self.session.instances());
-            }
+            self.present_with_field(surface, host, true, None, captured)?;
             Ok(())
         })) {
             Ok(result) => result?,
@@ -566,6 +689,7 @@ impl<'doc> Page<'doc> {
                 return Err(Error::PageFault);
             }
         }
+        self.leave_unseen_focus(host)?;
         self.snapshot()
     }
 
@@ -583,25 +707,26 @@ impl<'doc> Page<'doc> {
         let Some(node) = self.access.get(row as usize) else {
             return Ok(false);
         };
-        if revision != self.revision || !node.enabled {
+        let on_control = matches!(
+            action,
+            AccessAction::Press | AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_) | AccessAction::Link(_) | AccessAction::Segment(_)
+        );
+        if revision != self.revision || on_control && !node.enabled {
             return Ok(false);
         }
         let instance = node.instance;
-        let change = match action {
-            AccessAction::Press => Change::Activate {
-                instance,
-                local: Some(tap.local),
-            },
-            AccessAction::Increment => Change::Adjust {
-                instance,
-                direction: 1,
-            },
-            AccessAction::Decrement => Change::Adjust {
-                instance,
-                direction: -1,
-            },
-        };
         let result = catch_unwind(AssertUnwindSafe(|| {
+            let node = &self.access[row as usize];
+            let link = match action {
+                AccessAction::Press => node.link.clone(),
+                AccessAction::Link(index) => {
+                    let links = access::text_links(&self.session, &self.layout, node)?;
+                    let Some(link) = links.into_iter().nth(index as usize) else { return Ok(false) };
+                    Some(link.target)
+                }
+                AccessAction::Segment(index) if !self.layout.has_segment(node.element, index as usize) => return Ok(false),
+                _ => None,
+            };
             let state = self.interaction.get_or_insert_with(Box::default);
             if state.revision != self.revision {
                 state.view.sync(&self.session, &mut self.layout)?;
@@ -612,42 +737,61 @@ impl<'doc> Page<'doc> {
                 .targets
                 .get(instance as usize)
                 .ok_or(Error::InvalidReference)?;
-            if target.control.disabled || target.control.busy {
+            if on_control && target.control.disabled || target.control.busy {
                 return Ok(false);
             }
-            let change = match change {
-                Change::Adjust { direction, .. } => {
-                    let id = target.identity;
-                    match state.controls.adjust(instance, id, direction) {
-                        Some(change) => change,
-                        None => return Ok(false),
-                    }
-                }
-                change => change,
-            };
             let captured = state.controls.capture_instances(self.session.instances());
-            if !state.actions.dispatch_accessibility(
-                &mut self.session,
-                scene.targets,
-                change,
-                tap,
-            )? {
+            let mut dispatch = |change| {
+                state.actions.dispatch_accessibility(
+                    &mut self.session,
+                    scene.targets,
+                    &mut state.controls,
+                    change,
+                    tap,
+                )
+            };
+            let performed = match action {
+                _ if node.role == access::Role::ScrollBar => Ok(target.scroll.is_some_and(|position| {
+                    access::turn(&self.session, &mut self.layout, node.element, position, action)
+                })),
+                _ if let Some(target) = link => state.actions.follow_link(&mut self.session, instance, target).map(|()| true),
+                AccessAction::Press => dispatch(Change::Activate {
+                    instance,
+                    local: Some(tap.local),
+                }),
+                AccessAction::Increment => dispatch(Change::Adjust {
+                    instance,
+                    direction: 1,
+                }),
+                AccessAction::Decrement => dispatch(Change::Adjust {
+                    instance,
+                    direction: -1,
+                }),
+                AccessAction::Segment(index) => dispatch(Change::Pick {
+                    instance,
+                    index: index as usize,
+                }),
+                AccessAction::Link(_) | AccessAction::ScrollTo(_) => Ok(false),
+                AccessAction::Named(_)
+                | AccessAction::Swipe(_)
+                | AccessAction::MoveBack
+                | AccessAction::MoveForward => access::perform(&mut self.session, &mut self.layout, instance, action),
+            }?;
+            if !performed {
                 return Ok(false);
             }
             if self.display.show_thumbs(state.controls.thumbs(self.surface.now)) {
                 self.layout.redraw();
             }
             self.pager_turns.clear();
-            self.present(self.surface, host, false)?;
-            if let Some(state) = &mut self.interaction {
-                state
-                    .controls
-                    .rebind_instances(captured, self.session.instances());
-            }
+            self.present_with_field(self.surface, host, false, None, Some(captured))?;
             Ok(true)
         }))
         .unwrap_or(Err(Error::PageFault));
-        self.failed = result.is_err();
+        self.settle(&result);
+        if matches!(result, Ok(true)) {
+            self.leave_unseen_focus(host)?;
+        }
         result
     }
 
@@ -670,7 +814,10 @@ impl<'doc> Page<'doc> {
             return Err(Error::InvalidReference);
         }
         self.step(events, &[], surface, host)?;
-        self.control(inputs, surface, host, tap)?;
+        self.layout.answers.is_paused = true;
+        let controlled = self.control(inputs, surface, host, tap);
+        self.layout.answers.is_paused = false;
+        controlled?;
         let changes = self
             .interaction
             .as_ref()
@@ -680,12 +827,167 @@ impl<'doc> Page<'doc> {
         Ok((self.snapshot()?, changes))
     }
 
+    pub fn text_point(&mut self, point: Point, instance: u32) -> Option<Point> {
+        self.sync_controls().ok()?;
+        let scene = self.interaction.as_mut()?.view.scene()?;
+        crate::controls::hit::HitWalk::default().local_point(&scene.tree, scene.root, instance, point)
+    }
+
     pub fn takes_click(&mut self, point: Point, paints_background: bool) -> Result<bool> {
         self.sync_controls()?;
         Ok(self
             .interaction
             .as_mut()
             .is_some_and(|state| state.view.takes_click(point, paints_background)))
+    }
+
+    pub fn scroll_instance(&self, name: Option<&str>) -> Option<u32> {
+        let root = self.layout.root();
+        if self.failed || root == crate::layout::tree::NIL {
+            return None;
+        }
+        let e = match name {
+            None => self.layout.first_scroll(root)?,
+            Some(name) => self.layout.find(&self.session, name).ok()??,
+        };
+        if self.layout.layout.tree.n(e).kind != crate::layout::tree::Kind::Scroll {
+            return None;
+        }
+        self.layout.instance(e)
+    }
+
+    pub fn reveal_ready(&mut self, name: &str) -> bool {
+        !self.failed && !name.is_empty() && (self.named_instance(name).is_some()
+            || self.layout.matching_row(&mut self.session, name, None).ok().flatten().is_some())
+    }
+
+    pub fn named_instance(&self, name: &str) -> Option<u32> {
+        let element = self.layout.find(&self.session, name).ok()??;
+        self.layout.instance(element)
+    }
+
+    pub fn position_pins(&mut self, pins: std::collections::HashMap<crate::identity::InstanceId, f64>) -> Result<()> {
+        if pins.len() > crate::values::COLLECTION_LIMIT || pins.values().any(|shift| !shift.is_finite()) { return Err(Error::InvalidReference) }
+        self.sync_controls()?;
+        self.interaction.as_mut().ok_or(Error::PageFault)?.view.position_pins(&self.session, &self.layout, pins)
+    }
+
+    pub fn original_pin_frame(&mut self, at: u32) -> Result<Frame> {
+        self.sync_controls()?;
+        self.interaction.as_ref().and_then(|state| state.view.original_pin_frame(&self.session, at)).ok_or(Error::InvalidReference)
+    }
+
+    pub fn control_frame(&mut self, instance: u32) -> Result<crate::model::Frame> {
+        self.sync_controls()?;
+        let state = self.interaction.as_ref().ok_or(Error::PageFault)?;
+        state.view.translated_frame(instance).ok_or(Error::PageFault)
+    }
+
+    pub fn context_hit(&mut self, point: Point, text_menu: bool) -> Result<Option<crate::controls::hit::Hit>> {
+        if text_menu && self.text_hit(point)?.is_some() {
+            return Ok(None);
+        }
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        Ok(state.controls.menu_hit(&scene, point).filter(|h| {
+            scene.targets[h.instance as usize].control.kind != crate::controls::widgets::Kind::Segments
+        }))
+    }
+
+    pub fn needs_platform_pointer(&mut self, point: Point, press: bool) -> Result<bool> {
+        use crate::{controls::{hit::HitWalk, widgets::Kind}, model::Value};
+        self.sync_controls()?;
+        let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = interaction.view.scene().ok_or(Error::PageFault)?;
+        let values = self.session.values();
+        let mut walk = HitWalk::default();
+        if press && scene.bar_at(&mut walk, point).is_some() { return Ok(true) }
+        Ok(walk.first(&scene.tree, scene.root, point, |hit| {
+            let at = hit.instance as usize;
+            let t = &scene.targets[at];
+            if t.is_picker || t.on_text_action.is_some() || t.is_cursor_field || t.scrub_hover ||
+               !matches!(t.control.kind, Kind::Other | Kind::Button) { return true }
+            if press && (t.on_drag.is_some() || t.control.long_press.is_some() || t.checks_window || t.on_magnify.is_some() || t.on_rotate.is_some()) { return true }
+            let instance = &self.session.instances()[at];
+            let props = instance.properties.slice(self.session.properties()).unwrap_or_default();
+            if t.state_content || t.hover_color || press && t.control.interactive() && (t.press_feedback || !props.iter().any(|p| p.key == 116)) { return true }
+            if press && props.iter().any(|p| p.key == 114 && p.action.is_some() || p.key == 288 && (p.value == Value::Null || values.truth(p.value).unwrap_or(false))) { return true }
+            if !t.is_text { return false }
+            let rich = |attribute| ["link", "action", "spoiler"].iter().any(|key| values.lookup(attribute, key).ok().is_some_and(|v| values.truth(v).unwrap_or(false)));
+            props.iter().any(|p| match p.key {
+                56 => values.truth(p.value).unwrap_or(false),
+                125 | 1 => match p.value {
+                    Value::Spans(id) => values.spans(id).map_or(true, |s| s.runs.iter().any(|r| rich(r.attributes))),
+                    Value::List(id) => values.list(id).map_or(true, |s| s.iter().any(|&run| rich(run))),
+                    _ => false,
+                },
+                _ => false,
+            })
+        }).is_some())
+    }
+
+    pub fn control_hit(&mut self, point: Point) -> Result<Option<crate::controls::hit::Hit>> {
+        self.hit_where(point, |_, control| control.interactive() && !control.busy)
+    }
+
+    pub fn wheel_blocked(&mut self, point: Point, paging: bool) -> Result<bool> {
+        if paging {
+            return Ok(false);
+        }
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        Ok(scene.targets.get(scene.root as usize).is_some_and(|t| t.swallows_in_tree)
+            && state.controls.wheel_blocked(&scene, point))
+    }
+
+    pub fn wheel_hit(&mut self, point: Option<Point>, horizontal: bool, bounce: bool) -> Result<Option<u32>> {
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        let matches = |index: usize, elastic: bool| {
+            let target = &scene.targets[index];
+            let policy = &target.scroll_policy;
+            target.scroll.is_some_and(|s| s.horizontal == horizontal && !(horizontal && policy.pager)
+                && if elastic { policy.elastic_start || policy.elastic_end } else { s.furthest > 0. })
+        };
+        let Some(point) = point else {
+            return Ok(scene.tree.nodes.iter().enumerate().position(|(i,n)| !n.hidden && matches(i,false)).map(|i| i as u32));
+        };
+        let mut walk = crate::controls::hit::HitWalk::default();
+        for elastic in [false, true] {
+            if elastic && !bounce { break; }
+            if let Some(hit) = walk.first(&scene.tree, scene.root, point, |hit| matches(hit.instance as usize, elastic)) {
+                return Ok(Some(hit.instance));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn text_hit(&mut self, point: Point) -> Result<Option<crate::controls::hit::Hit>> {
+        use crate::layout::tree::Kind;
+        self.hit_where(point, |kind, _| matches!(Kind::from_code(kind), Some(Kind::Text)))
+    }
+
+    fn hit_where(
+        &mut self,
+        point: Point,
+        accepts: impl Fn(u8, crate::controls::widgets::Control) -> bool,
+    ) -> Result<Option<crate::controls::hit::Hit>> {
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        let mut walk = crate::controls::hit::HitWalk::default();
+        Ok(walk.first(&scene.tree, scene.root, point, |hit| {
+            let at = hit.instance as usize;
+            accepts(self.session.instances()[at].kind, scene.targets[at].control)
+        }))
+    }
+
+    pub fn read_accessibility(&mut self) -> Result<Vec<AccessNode>> {
+        let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
+        self.layout.access(&self.session, &access::Unattended, focus)
     }
 
     pub fn foreground_hit(&mut self, point: Point) -> Result<bool> {
@@ -750,16 +1052,566 @@ impl<'doc> Page<'doc> {
             .and_then(|state| state.view.tooltip_for_identity(identity)))
     }
 
+    pub fn allow_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<Option<&str>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.allow_for_identity(id)))
+    }
+
+    pub fn sync_field_allow(
+        &mut self,
+        id: crate::identity::InstanceId,
+        edit: &mut crate::controls::field::TextEdit,
+    ) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.sync_field_allow(id, edit)))
+    }
+
+    pub fn allows_field_text(
+        &mut self,
+        id: crate::identity::InstanceId,
+        text: &str,
+    ) -> Result<bool> {
+        let pattern = self.allow_for_identity(id)?.unwrap_or("");
+        Ok(crate::controls::filter::allows(pattern, text))
+    }
+
+    pub fn content_type_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<Option<crate::controls::batch::TextContentType>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.content_type_for_identity(id)))
+    }
+
+    pub fn has_declines_focus(&mut self) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.has_declines_focus()))
+    }
+
+    pub fn declines_focus_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.declines_focus_for_identity(id)))
+    }
+
+    pub fn declines_focus_at(&mut self, point: Point) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .is_some_and(|state| state.view.declines_focus_at(point)))
+    }
+
     pub fn tooltip_regions(
         &mut self,
         clip: crate::model::Frame,
+    ) -> Result<Vec<crate::controls::tooltip::TooltipRegion>> {
+        self.slid_tooltip_regions(clip, None)
+    }
+
+    pub fn slid_tooltip_regions(
+        &mut self,
+        clip: crate::model::Frame,
+        slide: Option<(u32, f64)>,
     ) -> Result<Vec<crate::controls::tooltip::TooltipRegion>> {
         self.sync_controls()?;
         Ok(self
             .interaction
             .as_ref()
-            .map(|state| state.view.tooltip_regions(clip))
+            .map(|state| state.view.slid_tooltip_regions(clip, slide))
             .unwrap_or_default())
+    }
+
+    pub fn has_text_action(&mut self) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.has_text_actions()))
+    }
+
+    pub fn has_selectable_text(&mut self) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.has_selectable_text()))
+    }
+
+    pub fn selectable_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<Option<crate::controls::batch::TextSelectionMode>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.selectable_for_identity(id)))
+    }
+
+    pub fn selectable_text_at(
+        &mut self,
+        point: Point,
+    ) -> Result<Option<crate::controls::batch::SelectableTextTarget>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .and_then(|state| state.view.selectable_text_at(point)))
+    }
+
+    pub fn move_disabled_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.move_disabled_for_identity(id)))
+    }
+
+    pub fn is_movable_row_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.is_movable_row_for_identity(id)))
+    }
+
+    pub fn movable_range_for_loop(
+        &mut self,
+        loop_id: crate::identity::InstanceId,
+        index: usize,
+        reach: usize,
+    ) -> Result<Option<std::ops::RangeInclusive<usize>>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.movable_range_for_loop(loop_id, index, reach)))
+    }
+
+    pub fn has_look_handlers(&mut self) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.has_look_handlers()))
+    }
+
+    pub fn look_handler_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<Option<crate::model::ActionId>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.look_handler_for_identity(id)))
+    }
+
+    pub fn look_target_at(
+        &mut self,
+        point: Point,
+    ) -> Result<Option<crate::controls::batch::LookTarget>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .and_then(|state| state.view.look_target_at(point)))
+    }
+
+    pub fn perform_look(
+        &mut self,
+        id: crate::identity::InstanceId,
+        look: crate::controls::pointer_lock::Look,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        if self.failed {
+            return Err(Error::PageFault);
+        }
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
+            self.sync_controls()?;
+            let Some((instance, disabled, busy, _action)) = self
+                .interaction
+                .as_ref()
+                .and_then(|state| state.view.look_target_state(id))
+            else {
+                return Ok(false);
+            };
+            if look.locked && (disabled || busy) {
+                return Ok(false);
+            }
+            let captured = self
+                .interaction
+                .as_ref()
+                .map(|state| state.controls.capture_instances(self.session.instances()));
+            let before = self.session.revision();
+            let args = [
+                Input::Double(look.dx),
+                Input::Double(look.dy),
+                Input::Bool(look.locked),
+            ];
+            self.session.step(&[Event::ActivateWith {
+                instance,
+                property: crate::controls::pointer_lock::ON_LOOK,
+                arguments: &args,
+            }])?;
+            if self.session.revision() != before {
+                self.pager_turns.clear();
+                self.present_with_field(self.surface, host, false, None, captured)?;
+            }
+            Ok(true)
+        }))
+        .unwrap_or(Err(Error::PageFault));
+        self.settle(&result);
+        if matches!(result, Ok(true)) {
+            self.leave_unseen_focus(host)?;
+        }
+        result
+    }
+
+    pub fn text_action_handler(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<Option<crate::controls::text_actions::TextActionHandler>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.text_action_handler(id)))
+    }
+
+    pub fn text_action_target_at(
+        &mut self,
+        point: Point,
+    ) -> Result<Option<crate::controls::text_actions::TextActionTarget>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .and_then(|state| state.view.text_action_target_at(point)))
+    }
+
+    pub fn hovered_text_action(&self) -> Option<&crate::controls::text_actions::TextActionHit> {
+        self.interaction
+            .as_ref()
+            .and_then(|state| state.text_action_hover.current())
+    }
+
+    pub fn perform_text_action(
+        &mut self,
+        hit: &crate::controls::text_actions::TextActionHit,
+        phase: &str,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        if self.failed {
+            return Err(Error::PageFault);
+        }
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
+            self.sync_controls()?;
+            let Some((disabled, busy, handler)) = self
+                .interaction
+                .as_ref()
+                .and_then(|state| state.view.text_action_target_state(hit.target))
+            else {
+                return Ok(false);
+            };
+            if phase != "exit" && (disabled || busy) {
+                return Ok(false);
+            }
+            let captured = self
+                .interaction
+                .as_ref()
+                .map(|state| state.controls.capture_instances(self.session.instances()));
+            let before = self.session.revision();
+            hit.payload.with_input(|payload| {
+                let args = [
+                    Input::Text(phase),
+                    Input::Text(hit.id.as_str()),
+                    payload,
+                    Input::Double(hit.frame.x),
+                    Input::Double(hit.frame.y),
+                    Input::Double(hit.frame.width),
+                    Input::Double(hit.frame.height),
+                ];
+                self.session.step(&[Event::ActivateWith {
+                    instance: handler.owner_instance,
+                    property: crate::controls::text_actions::ON_TEXT_ACTION,
+                    arguments: &args,
+                }])
+            })?;
+            if self.session.revision() != before {
+                self.pager_turns.clear();
+                self.present_with_field(self.surface, host, false, None, captured)?;
+            }
+            Ok(true)
+        }))
+        .unwrap_or(Err(Error::PageFault));
+        self.settle(&result);
+        if matches!(result, Ok(true)) {
+            self.leave_unseen_focus(host)?;
+        }
+        result
+    }
+
+    pub fn reveal_spoiler(
+        &mut self,
+        target: crate::identity::InstanceId,
+        frame: crate::model::Frame,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        let hit = crate::controls::text_actions::TextActionHit::new(target, 0, "spoiler")
+            .with_frame(frame);
+        self.perform_text_action(&hit, "reveal", host)
+    }
+
+    pub fn update_text_action_hover(
+        &mut self,
+        next: Option<crate::controls::text_actions::TextActionHit>,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        if self.failed {
+            return Err(Error::PageFault);
+        }
+        self.sync_controls()?;
+        let Some(transition) = self
+            .interaction
+            .as_mut()
+            .and_then(|state| state.text_action_hover.update(next))
+        else {
+            return Ok(false);
+        };
+        let mut dispatched = false;
+        if let Some(old) = transition.exit {
+            dispatched |= self.perform_text_action(&old, "exit", host)?;
+        }
+        if let Some(now) = transition.enter {
+            dispatched |= self.perform_text_action(&now, "enter", host)?;
+        }
+        Ok(dispatched)
+    }
+
+    pub fn menu_frame(&mut self, row: usize) -> Option<Frame> {
+        use crate::layout::tree::{Kind, NIL};
+        let at = self.named_instance(&format!("menu.{row}"))?;
+        let mut frame = self.control_frame(at).ok()?;
+        let tree = &self.layout.layout.tree;
+        let mut e = self.layout.element(at as usize)?;
+        while tree.n(e).parent != NIL {
+            e = tree.n(e).parent;
+            if tree.n(e).kind == Kind::Scroll {
+                if let Some(goal) = self.layout.scroll_goal(e) {
+                    frame.y += self.layout.layout.offset(e).y - goal;
+                }
+                break;
+            }
+        }
+        Some(frame)
+    }
+
+    pub fn menu_rows(&mut self, entries: &[crate::controls::submenu::Entry], at: Point, highlight: bool) -> Result<crate::controls::submenu::Rows> {
+        let mut frames = vec![None; entries.len()];
+        self.sync_controls()?;
+        let state = self.interaction.as_ref().ok_or(Error::PageFault)?;
+        let size = self.surface.viewport;
+        let viewport = Frame { width: size.width, height: size.height, ..Default::default() };
+        for index in 0..self.session.instances().len() {
+            let Some(e) = self.layout.element(index) else { continue };
+            let name = self.layout.id(&self.session, e);
+            let Some(suffix) = name.strip_prefix("menu.") else { continue };
+            if suffix.starts_with('0') && suffix.len() > 1 || !suffix.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                continue;
+            }
+            let Some(row) = suffix.parse::<usize>().ok().filter(|&i| i < entries.len()) else { continue };
+            if frames[row].is_none() && entries[row].selectable {
+                frames[row] = state.view.popover_anchor(index as u32, None, viewport);
+            }
+        }
+        Ok(crate::controls::submenu::rows(entries, at, highlight, |i| frames[i]))
+    }
+
+    pub fn popover_anchor(&mut self, id: &str) -> Result<Option<crate::model::Frame>> {
+        let mut named = Vec::new();
+        for (instance, item) in self.session.instances().iter().enumerate() {
+            let properties = item.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
+            if crate::controls::links::is_named(self.session.values(), properties, id)? {
+                named.push(instance as u32);
+            }
+        }
+        for instance in named {
+            if let Some(anchor) = self.anchor(instance, None)? {
+                return Ok(Some(anchor));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn hosted_popover_anchor(&mut self, host: u32, inside: crate::model::Frame) -> Result<Option<crate::model::Frame>> {
+        self.anchor(host, Some(inside))
+    }
+
+    fn anchor(&mut self, instance: u32, inside: Option<crate::model::Frame>) -> Result<Option<crate::model::Frame>> {
+        self.sync_controls()?;
+        let size = self.surface.viewport;
+        let viewport = crate::model::Frame { width: size.width, height: size.height, ..Default::default() };
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.popover_anchor(instance, inside, viewport)))
+    }
+
+    pub fn take_unhandled_link(&mut self) -> Option<String> {
+        self.interaction.as_mut()?.actions.unhandled_link.take()
+    }
+
+    pub fn takes_drops(&mut self) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.takes_drops()))
+    }
+
+    pub fn drop_shield(&mut self, bounds: crate::model::Frame) -> Result<Option<DropShield>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.drop_shield(bounds, |_| true)))
+    }
+
+    pub fn drag_over(
+        &mut self,
+        point: Point,
+        contents: &DropContents,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        self.step(&[], &[], surface, host)?;
+        if contents.kinds.is_empty() {
+            return Ok(false);
+        }
+        if self.move_drag(Some(point), contents, surface, host)? {
+            self.move_drag(Some(point), contents, surface, host)?;
+        }
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| !state.drops.is_empty()))
+    }
+
+    pub fn drag_left(
+        &mut self,
+        contents: &DropContents,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<()> {
+        self.step(&[], &[], surface, host)?;
+        self.move_drag(None, contents, surface, host)?;
+        Ok(())
+    }
+
+    pub fn drop_at(
+        &mut self,
+        point: Point,
+        contents: &DropContents,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        self.step(&[], &[], surface, host)?;
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let target = state
+            .view
+            .drop_target(point, |target| lands(target, contents.kinds));
+        self.report_drag(target, Vec::new(), contents, surface, host)?;
+        Ok(target.is_some())
+    }
+
+    fn move_drag(
+        &mut self,
+        point: Option<Point>,
+        contents: &DropContents,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let kinds = contents.kinds;
+        let under = point.and_then(|point| {
+            state
+                .view
+                .drop_target(point, |target| accepts(target, kinds))
+        });
+        let chain = state.view.drop_chain(under, kinds);
+        self.report_drag(None, chain, contents, surface, host)
+    }
+
+    fn report_drag(
+        &mut self,
+        dropped: Option<u32>,
+        chain: Vec<crate::identity::InstanceId>,
+        contents: &DropContents,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let change = state.drops.change(&chain, self.session.instances());
+        let calls = change.calls(dropped, state.view.targets());
+        if !calls.is_empty() {
+            let captured = state
+                .controls
+                .capture_instances(self.session.instances());
+            let session = &mut self.session;
+            let ran = catch_unwind(AssertUnwindSafe(|| {
+                contents.report(&calls, session.trust(), |events| session.step(events))
+            }));
+            self.failed = ran.is_err();
+            ran.unwrap_or(Err(Error::PageFault))?;
+            self.pager_turns.clear();
+            self.present_with_field(surface, host, false, None, Some(captured))?;
+        }
+        if let Some(state) = &mut self.interaction {
+            state.drops.hold(chain);
+        }
+        Ok(!change.is_empty())
+    }
+
+    pub fn link_frames(&mut self, row: u32, host: &mut impl TextHost) -> Result<Vec<Option<Frame>>> {
+        let Some(node) = self.access.get(row as usize) else { return Ok(Vec::new()) };
+        let links = access::text_links(&self.session, &self.layout, node)?;
+        if links.is_empty() {
+            return Ok(Vec::new());
+        }
+        match self.layout.text_spot(&self.session, node.instance, Point::default())? {
+            Some(spot) => Ok(host.link_frames(spot, &links, &self.session)),
+            None => Ok(vec![None; links.len()]),
+        }
     }
 
     fn sync_controls(&mut self) -> Result<()> {
@@ -801,6 +1653,7 @@ impl<'doc> Page<'doc> {
                     &mut self.layout,
                     inputs,
                     tap,
+                    |spot, session| host.text_link(spot, session),
                 )?;
                 let changes = interaction.controls.changes();
                 let mut changed = interaction.view.row_dirty || before != session.revision();
@@ -812,7 +1665,21 @@ impl<'doc> Page<'doc> {
                 let mut redraws = false;
                 let mut chosen = Vec::new();
                 for &change in changes {
-                    changed |= matches!(change, Change::Focus(_));
+                    changed |= matches!(
+                        change,
+                        Change::Focus(_) | Change::PressLook(_) | Change::HoverColor(_) | Change::HoverContent(_)
+                    );
+                    if let Change::Preview { instance, fraction } = change
+                        && let Some(target) = interaction.view.targets().get(instance as usize)
+                        && let Some(scene) = self.display.drawing_mut()
+                    {
+                        redraws |= scene.preview_bar(target.identity, fraction);
+                    }
+                    if let Change::PressLook(look) = change {
+                        let look = look.and_then(|i| self.layout.element(i as usize));
+                        let scales = !interaction.controls.presses_link();
+                        self.layout.show_press(session, look, surface.now, surface.reduces_motion, scales)?;
+                    }
                     if let Change::TouchTitles { instance, touch } = change {
                         let id = session.instances()[instance as usize].identity;
                         if let Some(scene) = self.display.drawing_mut() {
@@ -849,6 +1716,15 @@ impl<'doc> Page<'doc> {
                     redraws |= scene.let_titles_go(held, time);
                 }
                 redraws |= self.display.show_thumbs(interaction.controls.thumbs(surface.now));
+                for input in inputs {
+                    if let crate::controls::batch::Input::Key(key @ ("left" | "right")) = input.event
+                        && let Some(focus) = interaction.controls.focus
+                        && let Some(target) = interaction.view.targets().get(focus as usize)
+                    {
+                        let control = target.control;
+                        redraws |= self.layout.move_time_field(key, control.busy, !control.disabled);
+                    }
+                }
                 if redraws {
                     self.layout.redraw();
                 }
@@ -864,18 +1740,14 @@ impl<'doc> Page<'doc> {
                 let captured = interaction
                     .controls
                     .capture_instances(self.session.instances());
-                self.present_with_field(surface, host, false, field)?;
-                if let Some(state) = self.interaction.as_mut() {
-                    state
-                        .controls
-                        .rebind_instances(captured, self.session.instances());
-                }
+                self.present_with_field(surface, host, false, field, Some(captured))?;
             }
             Ok(())
         }))
         .unwrap_or(Err(Error::PageFault));
-        self.failed = result.is_err();
-        result
+        self.settle(&result);
+        result?;
+        self.leave_unseen_focus(host)
     }
 
     fn advance(
@@ -899,18 +1771,21 @@ impl<'doc> Page<'doc> {
             .map(|state| state.controls.capture_instances(self.session.instances()));
         let prior = self.session.revision();
         self.session.step_with_more(&mut self.layout, events)?;
+        let scene_frame = surface.now > self.surface.now && self.session.scene_moving();
         if surface.now > self.surface.now {
             self.session.advance_scene(surface.now)?;
             self.session.advance_physics(self.display.drawing(), surface.now)?;
         }
         self.pager_turns.clear();
-        let mut changed = std::mem::take(&mut self.inset)
+        let mut changed = std::mem::take(&mut self.host_changed)
+            || scene_frame
             || prior != self.session.revision()
-            || self.display.drawing().is_some_and(|s| s.wake.is_some_and(|delay| surface.now >= self.surface.now + delay))
+            || self.display.drawing().and_then(|s| s.next(self.surface.now)).is_some_and(|due| surface.now >= due)
             || self.slides.moving() && self.surface.now != surface.now
             || self.layout.is_moving()
             || self.layout.awaits_rows()
-            || (self.layout.has_entrances() || self.layout.content_moving()) && self.surface.now != surface.now
+            || self.layout.answers.is_due
+            || (self.layout.has_entrances() || self.layout.content_moving() || self.layout.answers.moves()) && self.surface.now != surface.now
             || Surface {
                 now: surface.now,
                 ..self.surface
@@ -938,14 +1813,41 @@ impl<'doc> Page<'doc> {
             }
         }
         if changed {
-            self.present(surface, host, false)?;
-            if let (Some(state), Some(captured)) = (&mut self.interaction, captured) {
-                state
-                    .controls
-                    .rebind_instances(captured, self.session.instances());
-            }
+            self.present_with_field(surface, host, false, None, captured)?;
+            self.leave_unseen_focus(host)?;
         }
         Ok(())
+    }
+
+    fn settle<T>(&mut self, result: &Result<T>) {
+        self.failed = result.is_err();
+        self.retries = !matches!(result, Ok(_) | Err(Error::PageFault));
+        if let Some(state) = self.interaction.as_mut().filter(|_| result.is_err()) {
+            state.controls.pending_field = None;
+        }
+    }
+
+    fn leave_unseen_focus(&mut self, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
+        let Some(state) = &mut self.interaction else { return Ok(()) };
+        let removed = std::mem::take(&mut state.controls.focus_is_removed) && state.controls.focus.is_none();
+        let closed = state.controls.focus.is_some_and(|instance| self.layout.closes_field(&state.view, instance));
+        let focused = state.controls.focus.and_then(|instance| self.layout.element(instance as usize));
+        if !removed && !closed && !focused.is_some_and(|e| self.layout.is_out_of_sight(e)) {
+            return Ok(());
+        }
+        self.failed = true;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+            state.controls.set_focus(None);
+            let captured = state.controls.capture_instances(self.session.instances());
+            self.session.project(|session| {
+                state.actions.dispatch(session, state.view.targets(), &[Change::Focus(None)], |_, _, _| Tap::default())
+            })?;
+            self.present_with_field(self.surface, host, false, None, Some(captured))
+        }))
+        .unwrap_or(Err(Error::PageFault));
+        self.settle(&result);
+        result
     }
 
     fn present(
@@ -954,7 +1856,7 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
         environment_changed: bool,
     ) -> Result<()> {
-        self.present_with_field(surface, host, environment_changed, None)
+        self.present_with_field(surface, host, environment_changed, None, None)
     }
 
     fn present_with_field(
@@ -963,14 +1865,17 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
         environment_changed: bool,
         field: Option<crate::controls::field_display::FieldUpdate<'_>>,
+        captured: Option<CapturedInstances>,
     ) -> Result<()> {
         self.failed = true;
         if let Some(media) = &mut self.media {
             media.follow(surface.now, host);
         }
         self.layout.layout.scale = surface.grid.factor * surface.grid.backing;
+        self.layout.layout.interface_scale = surface.grid.factor;
         self.layout.layout.right_to_left = surface.right_to_left;
         self.layout.row_keep = surface.row_keep;
+        self.layout.reduces_transparency = surface.reduces_transparency;
         self.layout.builds_rows_later = true;
         let theme_changed = surface.dark != self.surface.dark;
         if self.revision == 0 {
@@ -1013,14 +1918,22 @@ impl<'doc> Page<'doc> {
         self.layout.follow_rows(&self.session, host, surface.now, surface.reduces_motion)?;
         self.pager_turns.extend(moved.turns);
         let stage = crate::display::Stage {
+            active: !surface.inactive,
             reduces_motion: surface.reduces_motion,
             media_offset: self.media.map_or(0.0, |media| media.offset),
             ..crate::display::Stage::at(surface.now)
         };
         if let Some(state) = &mut self.interaction {
+            let pointed = match &captured {
+                Some(captured) => captured.pointed(),
+                None => state.controls.pointed(self.session.instances()),
+            };
+            self.layout.point(&self.session, pointed)?;
             self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, None)?;
         }
-        if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display)
+        self.layout.outlined_at(surface.now, self.session.revision());
+        self.layout.follow_press(&self.session, surface.now)?;
+        if self.slides.display_rows(&mut self.layout, &mut self.session, host, stage, surface.viewport, surface.grid, &mut self.display)?
             && !self.display.skip_field_labels
             && !self.display.flat_dirty
         {
@@ -1029,11 +1942,38 @@ impl<'doc> Page<'doc> {
         if !self.display.is_complete() {
             return Err(Error::Limit("display layers"));
         }
+        if let Some(events) = self
+            .display
+            .drawing_mut()
+            .map(|scene| std::mem::take(&mut scene.timer_events))
+            && !events.is_empty()
+        {
+            static HALF_ARG: [Input<'static>; 1] = [Input::Text("half")];
+            static TIMEOUT_ARG: [Input<'static>; 1] = [Input::Text("timeout")];
+            let calls: Vec<_> = events
+                .into_iter()
+                .filter(|note| {
+                    self.session
+                        .instances()
+                        .get(note.instance as usize)
+                        .is_some_and(|instance| instance.identity == note.id)
+                })
+                .map(|note| Event::ActivateWith {
+                    instance: note.instance,
+                    property: 36,
+                    arguments: if note.event == "half" { &HALF_ARG } else { &TIMEOUT_ARG },
+                })
+                .collect();
+            if !calls.is_empty() {
+                self.session.step(&calls)?;
+            }
+        }
         self.layout.look_for_more(&self.session)?;
+        if let (Some(state), Some(captured)) = (&mut self.interaction, captured) {
+            state.controls.rebind_instances(captured, self.session.instances());
+        }
         if surface.accessibility {
-            self.access = self.layout.access(&self.session, host)?;
-            let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
-            self.layout.mark_focus(&mut self.access, focus, host.spoken());
+            self.access = self.access_rows(host, true)?;
         } else {
             self.access.clear();
         }

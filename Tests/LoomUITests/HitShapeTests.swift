@@ -13,13 +13,9 @@ final class HitShapeTests: XCTestCase {
         return view
     }
 
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) throws -> NSEvent {
-        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-    }
-
     private func click(_ view: LoomView, _ p: CGPoint) throws {
-        view.mouseDown(with: try event(view, .leftMouseDown, p))
-        view.mouseUp(with: try event(view, .leftMouseUp, p))
+        view.mouseDown(with: event(view, .leftMouseDown, p))
+        view.mouseUp(with: event(view, .leftMouseUp, p))
         view.updateNow()
     }
 
@@ -48,9 +44,9 @@ final class HitShapeTests: XCTestCase {
         XCTAssertEqual(value(view, "below"), .int(3))
         try click(view, CGPoint(x: 5, y: 5))
         XCTAssertEqual(value(view, "child"), .int(1), "a child keeps its own hit area")
-        view.mouseMoved(with: try event(view, .mouseMoved, CGPoint(x: 60, y: 50)))
+        view.mouseMoved(with: event(view, .mouseMoved, CGPoint(x: 60, y: 50)))
         XCTAssertEqual(value(view, "over"), .bool(true))
-        view.mouseMoved(with: try event(view, .mouseMoved, CGPoint(x: 115, y: 95)))
+        view.mouseMoved(with: event(view, .mouseMoved, CGPoint(x: 115, y: 95)))
         XCTAssertEqual(value(view, "over"), .bool(false))
         let cursor: (Element) -> Bool = { !$0.style.cursor.isEmpty }
         XCTAssertNotNil(view.hit(view.runtime.root, CGPoint(x: 60, y: 50), cursor))

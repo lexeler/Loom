@@ -1,5 +1,5 @@
-use super::{Stage, effects::Fields};
-use crate::{hashing::Map, layout::page::PageLayout, values::Result};
+use super::{Stage, effects::Fields, view_clock::ViewClocks};
+use crate::{hashing::Map, layout::{page::PageLayout, tree::Tree}, values::Result};
 use loom_vectors::{geometry::Rect, text_path::{Place, RoundedPath}};
 
 const FAR: f64 = 1e6;
@@ -75,21 +75,34 @@ impl TextPaths {
         }
     }
 
-    pub(super) fn tick(&mut self, stage: Stage) -> bool {
+    pub(super) fn move_on(&mut self, by: f64, moves: impl Fn(u32) -> bool) {
+        for (&e, track) in &mut self.tracks {
+            if let Some(last) = track.last.as_mut().filter(|_| moves(e)) {
+                *last -= by;
+            }
+        }
+    }
+
+    pub(super) fn tick(&mut self, stage: Stage, clocks: &ViewClocks, tree: &Tree) -> bool {
         let mut changed = false;
-        self.moving = false;
-        for track in self.tracks.values_mut() {
+        for (&element, track) in &mut self.tracks {
+            let time = clocks.local(tree, element, stage.time);
             if stage.reduces_motion || !stage.time.is_finite() {
                 track.last = None;
                 continue;
             }
-            let step = track.last.map_or(0., |last| (stage.time - last).max(0.) * track.path.speed);
-            track.last = Some(stage.time);
+            let step = track.last.map_or(0., |last| (time - last).max(0.) * track.path.speed);
+            track.last = Some(time);
             track.travelled += step;
             changed |= step != 0.;
-            self.moving |= track.path.speed > 0.;
         }
+        self.stir(clocks, tree);
         changed
+    }
+
+    pub(super) fn stir(&mut self, clocks: &ViewClocks, tree: &Tree) {
+        let moves = |(&e, track): (&u32, &Track)| track.last.is_some() && track.path.speed > 0. && !clocks.stands(tree, e);
+        self.moving = self.tracks.iter().any(moves);
     }
 }
 
@@ -111,20 +124,35 @@ mod tests {
     fn a_text_on_a_path_travels_with_the_time_and_starts_again_with_a_new_path() {
         let mut paths = TextPaths::default();
         paths.update(3, Some(&path(10.)));
-        assert!(!paths.tick(Stage::at(1.)) && paths.moving);
-        assert!(paths.tick(Stage::at(1.5)));
+        assert!(!paths.tick(Stage::at(1.), &ViewClocks::default(), &Tree::default()) && paths.moving);
+        assert!(paths.tick(Stage::at(1.5), &ViewClocks::default(), &Tree::default()));
         paths.update(3, Some(&path(10.)));
-        assert!(paths.tick(Stage::at(2.)));
+        assert!(paths.tick(Stage::at(2.), &ViewClocks::default(), &Tree::default()));
         assert_eq!(paths.tracks[&3].travelled, 10.);
-        assert!(!paths.tick(Stage::at(1.)));
-        assert!(!paths.tick(Stage { reduces_motion: true, ..Stage::at(2.) }) && !paths.moving);
-        assert!(!paths.tick(Stage::at(5.)));
+        assert!(!paths.tick(Stage::at(1.), &ViewClocks::default(), &Tree::default()));
+        assert!(!paths.tick(Stage { reduces_motion: true, ..Stage::at(2.) }, &ViewClocks::default(), &Tree::default()) && !paths.moving);
+        assert!(!paths.tick(Stage::at(5.), &ViewClocks::default(), &Tree::default()));
         assert_eq!(paths.tracks[&3].travelled, 10.);
         paths.update(3, Some(&path(0.)));
-        assert!(!paths.tick(Stage::at(6.)) && !paths.moving);
+        assert!(!paths.tick(Stage::at(6.), &ViewClocks::default(), &Tree::default()) && !paths.moving);
         assert_eq!(paths.tracks[&3].travelled, 0.);
         paths.update(3, None);
         assert!(paths.tracks.is_empty());
+    }
+
+    #[test]
+    fn a_text_on_a_path_leaps_with_its_clock_and_never_goes_back() {
+        let mut paths = TextPaths::default();
+        paths.update(3, Some(&path(10.)));
+        paths.tick(Stage::at(1.), &ViewClocks::default(), &Tree::default());
+        paths.move_on(2., |element| element == 3);
+        paths.move_on(9., |element| element == 4);
+        paths.tick(Stage::at(1.5), &ViewClocks::default(), &Tree::default());
+        assert_eq!(paths.tracks[&3].travelled, 25.);
+        paths.move_on(-2., |_| true);
+        paths.tick(Stage::at(2.), &ViewClocks::default(), &Tree::default());
+        paths.tick(Stage::at(2.5), &ViewClocks::default(), &Tree::default());
+        assert_eq!(paths.tracks[&3].travelled, 30.);
     }
 
     #[test]

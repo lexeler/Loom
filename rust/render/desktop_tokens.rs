@@ -89,6 +89,7 @@ pub(super) fn prepare(
             frame,
             radius: 11.,
             color: if failed.contains(&id) { red } else { accent },
+            covers_text: false,
         })?;
         output.line(TextLine {
             block: label.block,

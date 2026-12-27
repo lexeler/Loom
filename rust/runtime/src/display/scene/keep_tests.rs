@@ -10,6 +10,7 @@ use crate::session::{Event, Input, Session};
 
 const NAPS_PAGE: &str = include_str!("../../../tests/fixtures/scene-naps.txt");
 const EXITS_PAGE: &str = include_str!("../../../tests/fixtures/scene-exits.txt");
+const CUTS_PAGE: &str = include_str!("../../../tests/fixtures/scene-cuts.txt");
 const FRAME: f64 = 1.0 / 60.0;
 const EPS: f64 = 1e-9;
 
@@ -180,7 +181,7 @@ impl<'a> Shown<'a> {
 
 #[test]
 fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
-    for (name, raw) in [("naps", NAPS_PAGE), ("exits", EXITS_PAGE)] {
+    for (name, raw) in [("naps", NAPS_PAGE), ("exits", EXITS_PAGE), ("cuts", CUTS_PAGE)] {
         let bytes = hex_bytes(raw);
         let mut kept = Shown::open(&bytes, false);
         let mut fresh = Shown::open(&bytes, true);
@@ -260,18 +261,18 @@ fn delayed_path_replicas_match_slow_path_and_share_path_entry() {
         let child = *elements.iter().find(|&&e| page.layout.n(e).kind == Kind::Circle).unwrap();
         let root = page.root();
         let mut parent_fx = Effects::default();
-        parent_fx.replicas = Some(Replicas {
+        parent_fx.extra_mut().replicas = Some(Box::new(Replicas {
             count: 30,
             offset: [0.0, 0.0],
             rotation: 12.0,
             scale: 1.0,
             opacity_step: 0.0,
             delay: 0.025,
-        });
+        }));
         let mut child_fx = Effects::default();
-        child_fx.path = Some(Arc::from("M30 1A29 29 0 1 1 30 59A29 29 0 1 1 30 1"));
+        child_fx.extra_mut().path = Some(Arc::from("M30 1A29 29 0 1 1 30 59A29 29 0 1 1 30 1"));
         child_fx.original_size = true;
-        child_fx.line.trim = Some([0.0, 0.0333]);
+        child_fx.extra_mut().line.get_or_insert_default().trim = Some([0.0, 0.0333]);
         child_fx.motions = Some(crate::display::motion::Motions {
             keyframes: Some(keys),
             ..Default::default()

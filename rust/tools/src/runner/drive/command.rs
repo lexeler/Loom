@@ -317,6 +317,52 @@ pub fn run(
     )
 }
 
+fn json_option(parsed: &Arguments<'_>, name: &str, default: &str) -> Result<Value, String> {
+    let text = parsed.values.get(name).copied().unwrap_or(default);
+    crate::json::read(text.as_bytes(), 65536, 24, true)
+        .ok_or_else(|| format!("{name} requires JSON"))
+}
+
+pub(in crate::runner) fn setup(parsed: &Arguments<'_>) -> Result<Record, String> {
+    let get = |k: &str| parsed.values.get(k).copied();
+    let mut setup = Record::empty();
+    for (option, name) in [
+        ("--state", "state"),
+        ("--strings", "strings"),
+        ("--data", "libraries"),
+    ] {
+        let value = json_option(parsed, option, "{}")?;
+        if value.as_record().is_none() {
+            return Err("--state, --strings and --data take JSON objects".into());
+        }
+        setup.set(name, value);
+    }
+    if let Some(size) = get("--size") {
+        let (w, h) = size
+            .split_once('x')
+            .and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?)))
+            .ok_or("use --size WIDTHxHEIGHT in points")?;
+        setup.set("width", Value::Int(w));
+        setup.set("height", Value::Int(h))
+    }
+    if parsed.flags.contains("--rtl") {
+        setup.set("direction", Value::string("rtl"))
+    }
+    if parsed.flags.contains("--reduced-motion") {
+        setup.set("reducedMotion", Value::Bool(true))
+    }
+    if parsed.flags.contains("--day") && parsed.flags.contains("--night") {
+        return Err("choose one of --day and --night".into());
+    }
+    if parsed.flags.contains("--day") {
+        setup.set("theme", Value::string("light"))
+    }
+    if parsed.flags.contains("--night") {
+        setup.set("theme", Value::string("dark"))
+    }
+    Ok(setup)
+}
+
 pub fn command(args: &[String]) -> Result<String, String> {
     if args.iter().any(|arg| {
         matches!(
@@ -359,46 +405,8 @@ pub fn command(args: &[String]) -> Result<String, String> {
             std::env::consts::OS
         ));
     }
-    let mut setup = Record::empty();
-    let input = |name: &str, default: &str| {
-        crate::json::read(get(name).unwrap_or(default).as_bytes(), 65536, 24, true)
-            .ok_or_else(|| format!("{name} requires JSON"))
-    };
-    for (option, name) in [
-        ("--state", "state"),
-        ("--strings", "strings"),
-        ("--data", "libraries"),
-    ] {
-        let value = input(option, "{}")?;
-        if value.as_record().is_none() {
-            return Err("--state, --strings and --data take JSON objects".into());
-        }
-        setup.set(name, value);
-    }
-    if let Some(size) = get("--size") {
-        let (w, h) = size
-            .split_once('x')
-            .and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?)))
-            .ok_or("use --size WIDTHxHEIGHT in points")?;
-        setup.set("width", Value::Int(w));
-        setup.set("height", Value::Int(h))
-    }
-    if parsed.flags.contains("--rtl") {
-        setup.set("direction", Value::string("rtl"))
-    }
-    if parsed.flags.contains("--reduced-motion") {
-        setup.set("reducedMotion", Value::Bool(true))
-    }
-    if parsed.flags.contains("--day") && parsed.flags.contains("--night") {
-        return Err("choose one of --day and --night".into());
-    }
-    if parsed.flags.contains("--day") {
-        setup.set("theme", Value::string("light"))
-    }
-    if parsed.flags.contains("--night") {
-        setup.set("theme", Value::string("dark"))
-    }
-    let steps = input("--steps", "[]")?;
+    let setup = setup(&parsed)?;
+    let steps = json_option(&parsed, "--steps", "[]")?;
     run(
         &file,
         &config.env,

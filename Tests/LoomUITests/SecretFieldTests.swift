@@ -42,31 +42,6 @@ private final class SecretInput: LoomSecretInput {
 }
 
 final class SecretFieldTests: LoomUITestCase {
-    private let codeSource = """
-    state locked = false
-    state edits = []
-    state taps = 0
-    state shown = ""
-    VStack(spacing: 0) {
-        CodeField(count: 4).secretField("code").frame(width: 204, height: 40).disabled(locked).id("code").accessibility("Code")
-            .onChange { edits = edits + [newValue] }
-            .onTap { taps = taps + 1 }
-        Text(shown).id("shown")
-    }.padding(20)
-    """
-
-    private let textSource = """
-    state edits = []
-    state taps = 0
-    state locked = false
-    state revealed = false
-    VStack(spacing: 0) {
-        TextField("Password").secure(!revealed).secretField("password").frame(width: 200, height: 20).disabled(locked).id("password")
-            .onChange { edits = edits + [newValue] }
-            .onTap { taps = taps + 1 }
-    }.padding(20)
-    """
-
     private var inputs: [SecretInput] = []
 
     private func make(_ source: String, native: Bool) throws -> (NSWindow, LoomView) {
@@ -115,7 +90,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testCodeTypedReachesTheHostWithoutEnteringState() throws {
-        let (w, view) = try make(codeSource, native: false)
+        let (w, view) = try make(Self.fixture("secret-code"), native: false)
         let secret = LoomSecretField()
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
@@ -137,7 +112,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testTheTypedCodeSurvivesStateUpdatesAndTheHostCanClearAndFillIt() throws {
-        let (w, view) = try make(codeSource, native: false)
+        let (w, view) = try make(Self.fixture("secret-code"), native: false)
         let secret = LoomSecretField()
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
@@ -165,7 +140,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testSubmitWithAShortCodeShakesInsteadOfSubmitting() throws {
-        let (w, view) = try make(codeSource, native: false)
+        let (w, view) = try make(Self.fixture("secret-code"), native: false)
         let secret = LoomSecretField()
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
@@ -183,7 +158,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testAPastedCodeSubmitsOnceThroughTheHost() throws {
-        let (w, view) = try make(codeSource, native: false)
+        let (w, view) = try make(Self.fixture("secret-code"), native: false)
         let secret = LoomSecretField()
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
@@ -198,13 +173,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testAFieldBoundAfterTheCodeShowedLetsGoOfItWhenTheCodeLeaves() throws {
-        let (w, view) = try make("""
-        state step = "login"
-        VStack {
-            if step == "login" { CodeField(count: 4).secretField("login").frame(width: 204, height: 40).id("login") }
-            if step == "pin" { CodeField(count: 4).secretField("pin").frame(width: 204, height: 40).id("pin") }
-        }.padding(20)
-        """, native: false)
+        let (w, view) = try make(Self.fixture("secret-code-switch"), native: false)
         let login = LoomSecretField()
         view.bindSecretField("login", login)
         XCTAssertTrue(login.isAttached)
@@ -220,7 +189,7 @@ final class SecretFieldTests: LoomUITestCase {
 
     func testAReplacedBindingStopsReadingTheField() throws {
         for native in [false, true] {
-            for (source, name, id) in [(codeSource, "code", "code"), (textSource, "password", "password")] {
+            for (source, name, id) in try [(Self.fixture("secret-code"), "code", "code"), (Self.fixture("secret-text"), "password", "password")] {
                 let (w, view) = try make(source, native: native)
                 let first = LoomSecretField(), second = LoomSecretField()
                 var attached = 0
@@ -240,7 +209,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testTheHostFocusesTheField() throws {
-        let (w, view) = try make(codeSource, native: false)
+        let (w, view) = try make(Self.fixture("secret-code"), native: false)
         let secret = LoomSecretField()
         view.bindSecretField("code", secret)
         let f = try codeField(view)
@@ -250,7 +219,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testANativeTextInputIsUncontrolledAndKeepsItsTextAcrossUpdates() throws {
-        let (w, view) = try make(textSource, native: true)
+        let (w, view) = try make(Self.fixture("secret-text"), native: true)
         let secret = LoomSecretField()
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
@@ -281,7 +250,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testABindingAfterTheControlWasMadeStillAttaches() throws {
-        let (w, view) = try make(textSource, native: true)
+        let (w, view) = try make(Self.fixture("secret-text"), native: true)
         let element = try XCTUnwrap(view.element(id: "password"))
         let input = try XCTUnwrap(view.materializedInput(element) as? SecretInput)
         input.type("late")
@@ -292,7 +261,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testTheEngineFieldHandsTheTextToTheHostToo() throws {
-        let (w, view) = try make(textSource, native: false)
+        let (w, view) = try make(Self.fixture("secret-text"), native: false)
         let secret = LoomSecretField()
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
@@ -323,7 +292,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testAutomationTypingAppendsToTheSecretFieldAndReportsOnlyItsLength() throws {
-        let (w, view) = try make(textSource, native: true)
+        let (w, view) = try make(Self.fixture("secret-text"), native: true)
         let secret = LoomSecretField()
         view.bindSecretField("password", secret)
         let element = try XCTUnwrap(view.element(id: "password"))
@@ -337,7 +306,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testAutomationTypingFillsASecretCodeField() throws {
-        let (w, view) = try make(codeSource, native: false)
+        let (w, view) = try make(Self.fixture("secret-code"), native: false)
         let secret = LoomSecretField()
         view.bindSecretField("code", secret)
         let element = try XCTUnwrap(view.element(id: "code"))
@@ -371,7 +340,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testARevealedPasswordIsStillAnnouncedAsSecure() throws {
-        let (window, view) = try make(textSource, native: false)
+        let (window, view) = try make(Self.fixture("secret-text"), native: false)
         defer { window.close() }
         window.orderFront(nil)
         let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "password"))) as? NSSecureTextField)
@@ -396,12 +365,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testAFieldWithoutTheModifierKeepsItsBindingAndPayloads() throws {
-        let doc = try LoomCompiler.compile("""
-        state name = ""
-        state edits = []
-        state submitted = []
-        VStack { TextField("Name", text: $name).id("name").frame(width: 200, height: 20).onChange { edits = edits + [newValue] }.onTap { submitted = submitted + [name] } }
-        """)
+        let doc = try LoomCompiler.compile(Self.fixture("secret-component"))
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 100), trust: .app)
         window.contentView = view
@@ -418,10 +382,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testTheEngineFieldKeepsTypedAndPastedTextWithinItsLimit() throws {
-        let (w, view) = try make("""
-        state pin = ""
-        VStack { TextField("PIN", text: $pin).limit(4).id("pin").frame(width: 200, height: 20) }
-        """, native: false)
+        let (w, view) = try make(Self.fixture("field-pin-limit"), native: false)
         let element = try XCTUnwrap(view.element(id: "pin"))
         let field = try XCTUnwrap(view.textField(for: element))
         XCTAssertTrue(w.makeFirstResponder(field))
@@ -440,14 +401,14 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testTheModifierIsAStyleProperty() throws {
-        let (w, view) = try make(codeSource, native: false)
+        let (w, view) = try make(Self.fixture("secret-code"), native: false)
         XCTAssertEqual(try XCTUnwrap(view.element(id: "code")).style.secretField, "code")
         XCTAssertEqual(try XCTUnwrap(view.element(id: "shown")).style.secretField, "")
         w.close()
     }
 
     func testTheAgentTreeHidesSecretFields() throws {
-        let (w, view) = try make(textSource, native: false)
+        let (w, view) = try make(Self.fixture("secret-text"), native: false)
         let item = view.agentTree(limit: 20).first { ($0["id"] as? String) == "password" }
         XCTAssertEqual(item?["secure"] as? Bool, true)
         w.close()

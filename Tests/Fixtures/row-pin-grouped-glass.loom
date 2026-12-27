@@ -1,0 +1,7 @@
+ZStack(alignment: .topLeading) {
+    ZStack {
+        ZStack {}.frame(width: 60, height: 20).glass(radius: 10).id("date")
+    }.rowPin(from: 0, to: 39)
+    ZStack {}.frame(width: 100, height: 40).glass(radius: 20).margin(top: 240).id("field")
+    ZStack {}.frame(width: 40, height: 40).glass(radius: 20).margin(leading: 110, top: 240).id("button")
+}.fillWidth().fillHeight().glassGroup(spacing: 8)

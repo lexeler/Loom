@@ -56,8 +56,7 @@ open class ContextMenuItem: NSObject {
 
     open func rowEvent(_ name: String, value: Any?) -> Bool { false }
 
-    public var handler: (() -> Void)?
-    public var hover: (() -> Void)?
+    public var handler: (() -> Void)?, hover: (() -> Void)?
     public var contextObject: Any?
 
     public var customImage: LoomViewSlot?
@@ -72,30 +71,16 @@ open class ContextMenuItem: NSObject {
 
     public var lockImage: LoomImage? { didSet { redraw() } }
 
-    public let keyEquivalentValue: KeyEquiavalent
-    public let titleSpans: Value?
-    public let overrideWidth: CGFloat?
-    public let removeTail: Bool
-    public let locked: Bool
+    public let keyEquivalentValue: KeyEquiavalent, titleSpans: Value?, overrideWidth: CGFloat?
+    public let removeTail: Bool, locked: Bool
 
     public init(_ title: String, handler: (() -> Void)? = nil, hover: (() -> Void)? = nil, image: LoomImage? = nil, state: State? = nil, destructive: Bool = false, itemImage: String? = nil, keyEquivalent: KeyEquiavalent = .none, removeTail: Bool = true, overrideWidth: CGFloat? = nil, titleSpans: Value? = nil, locked: Bool = false) {
-        self.handler = handler
-        self.hover = hover
-        self.destructive = destructive
-        self.itemImage = itemImage
-        self.removeTail = removeTail
-        self.overrideWidth = overrideWidth
-        self.keyEquivalentValue = keyEquivalent
-        self.titleSpans = titleSpans
-        self.locked = locked
-        let truncated = LoomMenuVisibilityPolicy.title(title, removeTail: removeTail)
-        self.entry = LoomMenuEntry(title: truncated)
-        self.image = image
-        self.state = state ?? .off
+        (self.handler, self.hover, self.destructive, self.itemImage) = (handler, hover, destructive, itemImage)
+        (self.removeTail, self.overrideWidth, keyEquivalentValue) = (removeTail, overrideWidth, keyEquivalent)
+        (self.titleSpans, self.locked, self.image, self.state) = (titleSpans, locked, image, state ?? .off)
+        entry = LoomMenuEntry(title: LoomMenuVisibilityPolicy.title(title, removeTail: removeTail))
         super.init()
     }
 
-    deinit {
-        if let contextObject { Self.disposeContextObject?(contextObject) }
-    }
+    deinit { if let contextObject { Self.disposeContextObject?(contextObject) } }
 }

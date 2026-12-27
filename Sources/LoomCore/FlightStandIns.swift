@@ -1,15 +1,14 @@
+import CLoomBridge
 import Foundation
 
 public struct LoomFlightStandInQueue<Poster: AnyObject, Picture: AnyObject> {
     public struct Pass {
-        public fileprivate(set) var dropped: [Poster] = []
-        public fileprivate(set) var fading: [Poster] = []
+        public fileprivate(set) var dropped: [Poster] = [], fading: [Poster] = []
         public fileprivate(set) var schedulesNext = false
     }
 
     private struct Entry {
-        weak var poster: Poster?
-        weak var picture: Picture?
+        weak var poster: Poster?, picture: Picture?
         let until: Double
     }
 
@@ -36,9 +35,8 @@ public struct LoomFlightStandInQueue<Poster: AnyObject, Picture: AnyObject> {
             pass.fading.append(poster)
             return true
         }
-        if !entries.isEmpty, !isPolling {
-            isPolling = true
-            pass.schedulesNext = true
+        if loomRustControls ? loom_flight_poll(entries.isEmpty, isPolling) : !entries.isEmpty && !isPolling {
+            (isPolling, pass.schedulesNext) = (true, true)
         }
         return pass
     }

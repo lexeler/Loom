@@ -1,0 +1,25 @@
+{
+  "about": "A flick up through rows of very uneven height that were never built, and a finger that stops it in the frame in which the list corrects its estimates",
+  "page": {
+    "loom": [
+      "state rows = []",
+      "ScrollView(anchor: .bottom) {",
+      "    List(spacing: 0) { for item in rows key item.id { Rect().fill(item.color).frame(height: item.height).fillWidth() } }",
+      "}"
+    ],
+    "width": 300, "height": 400, "rows": 900, "heights": [30, 35, 40, 45, 50, 55, 60, 30, 35, 40, 45, 50, 55, 60, 30, 35, 40, 45, 50, 55, 160, 180, 200, 220, 240, 260, 280, 300, 320, 340, 360, 160, 180, 200, 220, 240, 260, 280, 300, 320]
+  },
+  "frames": 40,
+  "events": [
+    {"at": 0.05, "kind": "touch", "phase": "began", "by": -6},
+    {"at": 0.0667, "kind": "touch", "phase": "changed", "by": -18},
+    {"at": 0.0833, "kind": "touch", "phase": "changed", "by": -34},
+    {"at": 0.1, "kind": "touch", "phase": "changed", "by": -48},
+    {"at": 0.1167, "kind": "touch", "phase": "changed", "by": -44},
+    {"at": 0.1333, "kind": "touch", "phase": "ended", "by": 0},
+    {"at": 0.1667, "kind": "touch", "phase": "began", "by": 0},
+    {"at": 0.1833, "kind": "touch", "phase": "changed", "by": 0},
+    {"at": 0.2, "kind": "touch", "phase": "changed", "by": 0},
+    {"at": 0.2167, "kind": "touch", "phase": "ended", "by": 0}
+  ]
+}

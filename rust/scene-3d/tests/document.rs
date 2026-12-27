@@ -690,6 +690,66 @@ Scene3D(camera: .ortho(size: 4, position: [0,0,10], target: [0,0,0]), background
 }
 
 #[test]
+fn materials_look_the_same_with_any_number_of_lanes() {
+    let document = compile(
+        r##"
+shader rim """
+LOOM_MATERIAL(rim) {
+    float edge = pow(1 - saturate(dot(surface.normal, surface.view)), 3);
+    return half4(half3(surface.color.rgb * u.args[0].x + edge), 1);
+}
+"""
+shader waves """
+LOOM_MATERIAL(waves) {
+    float sum = 0;
+    for (int i = 1; i < 5; i++) { sum += sin(surface.local.x * 9 * i + surface.local.y) / i; }
+    return half4(half3(saturate(sum), u.args[0].x, surface.normal.z), 1);
+}
+"""
+Scene3D(camera: .ortho(size: 4, position: [0,0,10], target: [0,0,0]), background: "#102030") {
+    Mesh(.sphere).size([3,3,3]).position([-1,0,0]).material(.shader("rim", args: [0.75]))
+    Mesh(.sphere).size([3,3,3]).position([1,0,0]).material(.shader("waves", args: [0.5]))
+    Mesh(.sphere).size([2,2,2]).position([0,1,2]).material(.shader("waves", args: [0.25]))
+}.frame(width: 160, height: 128)
+"##,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(
+            &session,
+            1,
+            root,
+            0.,
+            [160., 128.],
+            &mut NoPhysics,
+            &mut Rest,
+        )
+        .unwrap();
+    let mut draw = |lanes| {
+        let mut renderer = loom_raster_3d::Renderer::default();
+        renderer.set_lanes(lanes);
+        let image = renderer.draw(frame.picture, 160, 128).unwrap();
+        image.pixels.to_vec()
+    };
+    let expected = draw(1);
+    let colors: std::collections::HashSet<_> = expected.as_chunks::<4>().0.iter().collect();
+    assert!(colors.len() > 500, "{}", colors.len());
+    for lanes in [2, 3, 6, 6, 6] {
+        assert!(draw(lanes) == expected, "{lanes} lanes");
+    }
+}
+
+#[test]
 fn scene_picture_is_inside_the_authored_rounded_clip() {
     use loom_runtime::{
         display::{Effect, Grid, Scene, Step},

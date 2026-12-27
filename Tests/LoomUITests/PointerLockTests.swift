@@ -77,11 +77,7 @@ final class PointerLockTests: LoomUITestCase {
         return (view, window)
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ view: LoomView, _ p: CGPoint, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        let window = try XCTUnwrap(view.window)
-        return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: modifiers, timestamp: 0,
-                                                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-    }
+    private func mouse(_ type: NSEvent.EventType, _ view: LoomView, _ p: CGPoint, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent { LoomUITests.event(view, type, p, flags: modifiers, at: 0) }
 
     private func click(_ view: LoomView, _ p: CGPoint = CGPoint(x: 150, y: 120), modifiers: NSEvent.ModifierFlags = []) throws {
         view.mouseDown(with: try mouse(.leftMouseDown, view, p, modifiers: modifiers))
@@ -99,8 +95,6 @@ final class PointerLockTests: LoomUITestCase {
         try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
                                        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
     }
-
-    private func scrollEvent(_ dy: Int32, phase: Int64) throws -> NSEvent { try event(CGFloat(dy), phase: phase) }
 
     private func number(_ view: LoomView, _ name: String) -> Double {
         view.runtime.value(of: name)?.asDouble ?? .nan
@@ -365,12 +359,12 @@ final class PointerLockTests: LoomUITestCase {
 
     func testGesturesWhileLockedGoToTheDocumentAtTheLockPoint() throws {
         let (view, _) = try lockedView()
-        XCTAssertTrue(view.capturesGesture(try scrollEvent(-4, phase: 1)))
-        XCTAssertTrue(view.routeCapturedPointer(try scrollEvent(-4, phase: 1)))
-        view.scrollWheel(with: try scrollEvent(-6, phase: 2))
+        XCTAssertTrue(view.capturesGesture(try gesture(-4, phase: 1)))
+        XCTAssertTrue(view.routeCapturedPointer(try gesture(-4, phase: 1)))
+        view.scrollWheel(with: try gesture(-6, phase: 2))
         XCTAssertNotEqual(number(view, "scrolled"), 0)
         view.releasePointerLock()
-        XCTAssertFalse(view.routeCapturedPointer(try scrollEvent(-4, phase: 1)))
+        XCTAssertFalse(view.routeCapturedPointer(try gesture(-4, phase: 1)))
     }
 
     func testGestureCaptureDependsOnAHandlerUnderThePointer() throws {
@@ -382,6 +376,6 @@ final class PointerLockTests: LoomUITestCase {
         XCTAssertTrue(swipe.capturesGesture(.scroll, at: CGPoint(x: 150, y: 120)))
         let (plain, _) = try makeView("state n = 0\nRect().frame(width: 300, height: 200).onTap { n += 1 }")
         XCTAssertFalse(plain.capturesGesture(.scroll, at: CGPoint(x: 150, y: 120)))
-        XCTAssertFalse(plain.capturesGesture(try scrollEvent(3, phase: 1)))
+        XCTAssertFalse(plain.capturesGesture(try gesture(3, phase: 1)))
     }
 }

@@ -1,0 +1,16 @@
+meta heightState = "h"
+meta widthState = "w"
+state h = 0
+state w = 0
+state revision = 0
+VStack(spacing: 0) {
+    if h > 100 {
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                Rect().fill(revision == 1 ? .accent : .red).frame(width: w / 4, height: 32).id("action").accessibilityLabel("Apply").onTap { revision = 1 }
+                Rect().fill(.blue).frame(width: w, height: 32)
+            }
+        }.frame(height: 32).fillWidth().id("tabs")
+    }
+    Rect().fill(.green).frame(width: 60, height: 32).aboveNatives()
+}

@@ -50,7 +50,7 @@ fn linear_track_clips_load_preview_and_progress_at_device_scale() {
     )
     .unwrap()
     .unwrap();
-    for (backing, width) in [(1., 37.), (2., 37.5)] {
+    for (factor, backing, ahead, width) in [(1., 1., 75., 37.), (1., 2., 75., 37.5), (1.5, 1., 112. / 1.5, 56. / 1.5)] {
         let mut scene = Scene::default();
         let mut pen = Pen {
             unseen: false,
@@ -72,7 +72,7 @@ fn linear_track_clips_load_preview_and_progress_at_device_scale() {
             },
             Grid {
                 backing,
-                factor: 1.,
+                factor,
             },
             &Paint {
                 background: theme.ink("#888888", true),
@@ -107,7 +107,7 @@ fn linear_track_clips_load_preview_and_progress_at_device_scale() {
             (track, 14., 100., 1.),
             (loaded, 14., 50., 1.),
             (range, 39., 25., 1.),
-            (preview, 14., 75., 0.),
+            (preview, 14., ahead, 0.),
             (progress, 14., width, 0.),
         ] {
             let Step::Fill { shell, .. } = cmd.step else {

@@ -411,11 +411,15 @@ fn write_double(d: f64, out: &mut String) {
 }
 
 pub(crate) fn write_value(value: &Value, out: &mut String) {
+    write_with(value, out, write_double)
+}
+
+pub(crate) fn write_with(value: &Value, out: &mut String, double: fn(f64, &mut String)) {
     match value {
         Value::Null | Value::LongList(_) => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Int(i) => out.push_str(&i.to_string()),
-        Value::Double(d) => write_double(*d, out),
+        Value::Double(d) => double(*d, out),
         Value::String(s) => write_string(s, out),
         Value::List(items) => {
             out.push('[');
@@ -423,7 +427,7 @@ pub(crate) fn write_value(value: &Value, out: &mut String) {
                 if index > 0 {
                     out.push(',');
                 }
-                write_value(item, out);
+                write_with(item, out, double);
             }
             out.push(']');
         }
@@ -437,7 +441,7 @@ pub(crate) fn write_value(value: &Value, out: &mut String) {
                 }
                 write_string(key, out);
                 out.push(':');
-                write_value(item, out);
+                write_with(item, out, double);
             }
             out.push('}');
         }

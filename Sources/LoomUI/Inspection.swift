@@ -5,7 +5,8 @@ extension LoomView {
     public func isRendered(_ e: Element) -> Bool { e.rendered }
 
     public func renderedFrame(_ e: Element) -> CGRect {
-        RenderedInspection.frame(e) { host in
+        if let frame = rustPage?.inputFrame(e) { return frame }
+        return RenderedInspection.frame(e) { host in
             guard let layer = host.appKitLayer, layer.superlayer != nil, layer.isDescendant(of: content) else { return nil }
             let source = layer.presentation() ?? layer
             let target = content.presentation() ?? content

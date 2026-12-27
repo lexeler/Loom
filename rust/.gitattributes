@@ -1,3 +1,6 @@
 compiler/tests/fixtures/** -text
+render/proof/software/** -text
+render/tests/fixtures/** -text
+runtime/tests/fixtures/** -text
 shader-program/src/emit/*.wgsl -text
 shader-program/tests/fixtures/** -text

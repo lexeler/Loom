@@ -8,7 +8,11 @@ publish = false
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[features]
+language-server = ["dep:loom-tools"]
+
 [dependencies]
+loom-tools = { path = "../tools", optional = true }
 loom-asset-values = { path = "../asset-values" }
 loom-charts = { path = "../charts" }
 loom-audio-mixer = { path = "../audio-mixer" }
@@ -23,6 +27,7 @@ loom-regex = { path = "../regex" }
 loom-pixels = { path = "../pixels" }
 loom-signatures = { path = "../signatures" }
 loom-spelling = { path = "../spelling" }
+loom-strings = { path = "../strings" }
 loom-runtime = { path = "../runtime" }
 loom-render = { path = "../render" }
 loom-terrain-particles = { path = "../terrain-particles" }
@@ -37,3 +42,6 @@ loom-glass = { path = "../glass" }
 loom-tiled-import = { path = "../tiled-import" }
 loom-gltf = { path = "../gltf" }
 loom-model-payload = { path = "../model-payload" }
+
+[dev-dependencies]
+loom-compiler = { path = "../compiler" }

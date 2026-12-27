@@ -1,0 +1,53 @@
+state log = ""
+state word = ""
+
+VStack(spacing: 0, alignment: .leading) {
+    HStack(spacing: 0) {
+        ZStack(alignment: .topLeading) {
+            TextField("", text: $word).frame(width: 80, height: 30).id("field-1").hoverColor("#ff0000").pressColor("#00ff00").margin(leading: 20)
+            ZStack(alignment: .topLeading) {
+                Button("") { log = log + " raised" }.frame(width: 40, height: 40).id("button-1").hoverColor("#ff0000").pressColor("#00ff00").margin(top: 20)
+                Rect().fill("#808080").frame(width: 20, height: 20).margin(leading: 80, top: 10)
+            }.aboveNatives()
+        }.frame(width: 100, height: 60)
+        ZStack(alignment: .topLeading) {
+            TextField("", text: $word).frame(width: 80, height: 30).id("field-2").hoverColor("#ff0000").pressColor("#00ff00").margin(leading: 20)
+            ZStack(alignment: .topLeading) {
+                Button("") { log = log + " through" }.frame(width: 40, height: 40).id("button-2").hoverColor("#ff0000").pressColor("#00ff00").margin(top: 20)
+                Rect().fill("#808080").frame(width: 20, height: 20).margin(leading: 80, top: 10)
+            }.aboveNatives().hitThrough(true)
+        }.frame(width: 100, height: 60)
+        ZStack(alignment: .topLeading) {
+            TextField("", text: $word).frame(width: 80, height: 30).id("field-3").hoverColor("#ff0000").pressColor("#00ff00").margin(leading: 20)
+            ZStack(alignment: .topLeading) {
+                Button("") { log = log + " plain" }.frame(width: 40, height: 40).id("button-3").hoverColor("#ff0000").pressColor("#00ff00").margin(top: 20)
+                Rect().fill("#808080").frame(width: 20, height: 20).margin(leading: 80, top: 10)
+            }
+        }.frame(width: 100, height: 60)
+    }
+    HStack(spacing: 0) {
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Button("") { log = log + " raised" }.frame(width: 40, height: 40).id("button-4").hoverColor("#ff0000").pressColor("#00ff00").margin(top: 20)
+                Rect().fill("#808080").frame(width: 20, height: 20).margin(leading: 80, top: 10)
+            }.aboveNatives()
+            TextField("", text: $word).frame(width: 80, height: 30).id("field-4").hoverColor("#ff0000").pressColor("#00ff00").margin(leading: 20)
+        }.frame(width: 100, height: 60)
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Button("") { log = log + " through" }.frame(width: 40, height: 40).id("button-5").hoverColor("#ff0000").pressColor("#00ff00").margin(top: 20)
+                Rect().fill("#808080").frame(width: 20, height: 20).margin(leading: 80, top: 10)
+            }.aboveNatives().hitThrough(true)
+            TextField("", text: $word).frame(width: 80, height: 30).id("field-5").hoverColor("#ff0000").pressColor("#00ff00").margin(leading: 20)
+        }.frame(width: 100, height: 60)
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Button("") { log = log + " plain" }.frame(width: 40, height: 40).id("button-6").hoverColor("#ff0000").pressColor("#00ff00").margin(top: 20)
+                Rect().fill("#808080").frame(width: 20, height: 20).margin(leading: 80, top: 10)
+            }
+            TextField("", text: $word).frame(width: 80, height: 30).id("field-6").hoverColor("#ff0000").pressColor("#00ff00").margin(leading: 20)
+        }.frame(width: 100, height: 60)
+    }
+    Text(log).lineLimit(1).frame(width: 300, height: 180).id("log")
+}
+.frame(width: 300, height: 300, alignment: .topLeading)

@@ -13,7 +13,7 @@ import CLoomHost
 #endif
 struct Step: Codable {
     var op: String
-    var index: Int? = nil, source: String? = nil, args: Int? = nil
+    var index: Int? = nil, source: String? = nil, args: Int? = nil, width: Double? = nil, height: Double? = nil
 }
 struct Script: Codable {
     var name: String, scenario: String
@@ -121,9 +121,12 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
     let tests = dir.appendingPathComponent("page.test.loom")
     let blocks = FileManager.default.fileExists(atPath: tests.path) ? try LoomFixtureBlock.parse(String(contentsOf: tests, encoding: .utf8), keyword: "test") : []
     let baseRegistry = try tools.fixtureRegistry(for: file)
-    let mode = CommandLine.arguments[1]
-    let project = mode == "project" || mode == "drawing-hosts", pixels = mode == "pixels"
-    let core = project || mode == "core"
+    let mode = CommandLine.arguments[1], pixels = mode == "pixels"
+    let project = mode == "project" || mode == "drawing-hosts", core = project || mode == "core"
+    let model = dir.appendingPathComponent("sample.tgm")
+    if pixels && FileManager.default.fileExists(atPath: model.path) {
+        ModelLibrary.registerPayload(name: "sample", data: try Data(contentsOf: model))
+    }
     let hosts = project || (pixels && CommandLine.arguments.count == 5) ? try FileHandle(forWritingTo: URL(fileURLWithPath: CommandLine.arguments[pixels ? 4 : 3])) : nil
     defer { try? hosts?.close() }
     var step = 0
@@ -176,7 +179,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                         return reply
                     }
                 }
-                if project, ["theme.scale", "theme.components"].contains(name), registry.function(name, kind: .source) != nil {
+                if ["theme.scale", "theme.components"].contains(name), registry.function(name, kind: .source) != nil {
                     registry.implementSource(name) { args, call, emit in
                         let theme = call.renderer as? LoomThemeReader
                         let reply = name == "theme.scale" ? theme?.loomBackingScale : theme?.loomColorComponents(args.first ?? .null) ?? .null
@@ -209,7 +212,6 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         if mode == "drawing-hosts" { screen.runtime.publishViewSize(screen.test.size(for: document)) }
         let frame = SceneFrames()
         try screen.execute(.record(["advance": .int(0)]))
-        frame.frame(screen)
         var snapshot = Snapshot()
         var (event, arguments) = ("open", Value.record(scenario.state))
         if core {
@@ -242,24 +244,16 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         }
         defer { ProofSurface.input = nil }
         func sample(_ name: String, since start: UInt64) throws {
+            frame.frame(screen)
             if pixels {
                 #if LOOM_PIXEL_PROOF
                 try PixelCapture.write(step, runtime: screen.runtime, size: screen.test.size(for: document), time: screen.test.seconds)
-                step += 1
-                return
                 #else
                 throw LoomToolError("pixel recorder was not built")
                 #endif
-            }
-            if core {
-                var data = Data()
-                coreValue(.string(event), into: &data)
-                coreValue(event == "advance" ? .double(screen.test.seconds) : arguments, into: &data)
-                coreValue(.record(Dictionary(uniqueKeysWithValues: zip(document.state.map(\.name), screen.runtime.slots))), into: &data)
-                packet(data, to: .standardOutput)
-                if project {
-                    snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light, scenePixels: { _ in nil }, framed: true)
-                }
+            } else if core {
+                let slots = Dictionary(uniqueKeysWithValues: zip(document.state.map(\.name), screen.runtime.slots))
+                packet(encoded(.string(event), event == "advance" ? .double(screen.test.seconds) : arguments, .record(slots)), to: .standardOutput)
             } else if bench {
                 let elapsed = DispatchTime.now().uptimeNanoseconds - start
                 #if os(macOS)
@@ -271,8 +265,9 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 let resident = UInt64(ProcessMemory.megabytes * 1_048_576)
                 #endif
                 print("\(step)\t\(name)\t\(elapsed)\t\(resident)")
-            } else {
-                snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light, scenePixels: frame.pixels)
+            }
+            if project || (!core && !bench && !pixels) {
+                snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light, scenePixels: project ? { _ in nil } : frame.pixels, framed: project)
             }
             step += 1
         }
@@ -295,7 +290,17 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                     guard let block = blocks.first(where: { $0.name == command.source }), let i = command.index, block.steps.indices.contains(i) else { throw LoomToolError("invalid fixture command") }
                     let fixture = block.steps[i]
                     do {
-                        try screen.execute(fixture)
+                        if fixture.name == "hover" {
+                            let at = try fixture.arguments.map { try $0.expression.constant().asDouble }
+                            guard at.count == 2, let x = at[0], let y = at[1] else { throw LoomToolError("hover expects x and y") }
+                            #if LOOM_PIXEL_PROOF
+                            PixelCapture.hover(screen.runtime, x, y)
+                            #endif
+                            event = "hover"
+                            arguments = .list([.double(x), .double(y)])
+                        } else {
+                            try screen.execute(fixture)
+                        }
                     } catch where fixture.name == "expect" || fixture.name == "expectCall" || fixture.name == "expectEvent" {
                         let message = "\(script.name), step \(step), fixture line \(fixture.line): \(error)"
                         FileHandle.standardError.write(Data(("ASSERT " + message.replacingOccurrences(of: "\n", with: "\\n") + "\n").utf8))
@@ -309,10 +314,15 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                     try screen.execute(.record(["advance": .double(1000.0 / 60)]))
                     LoomHostMotion.advance(to: now())
                     screen.update()
+                case "resize":
+                    guard let w = command.width, let h = command.height, (1...2048).contains(w), (1...2048).contains(h),
+                          !pixels, let view = screen.runtime.delegate as? LoomView else { throw LoomToolError("invalid or unsupported viewport resize") }
+                    view.setFrameSize(CGSize(width: w, height: h))
+                    screen.update()
+                    arguments = .list([.double(w), .double(h)])
                 case "idle": screen.update()
                 default: throw LoomToolError("unknown step \(command.op)")
                 }
-                frame.frame(screen)
             } catch { throw LoomToolError("\(script.name), step \(step) \(command.source ?? command.op): \(error)") }
             try sample(command.source.map { command.op + " " + $0 } ?? command.op, since: start)
             if let assertion, !bench && !core && !pixels {
@@ -339,12 +349,10 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 else { response = .null }
                 return .list([.string(name), .string(kind), .list(args), .bool(reply != nil), reply ?? .null, response])
             }
-            var header = Data()
             var fields: [Value] = [.int(1 + script.steps.count), .double(size.width), .double(size.height),
                              .bool(scenario.theme == "dark"), .list(calls + extraCalls), .bool(scenario.direction == "rtl")]
             if !scenario.strings.isEmpty { fields.append(.record(scenario.strings)) }
-            coreValue(.list(fields), into: &header)
-            packet(header, to: hosts)
+            packet(encoded(.list(fields)), to: hosts)
         }
         if !bench && !core && !pixels {
             FileHandle.standardOutput.write(Data("\(step - 1)\t-\tcomplete\tt\n".utf8))
@@ -356,18 +364,15 @@ do {
     let args = Array(CommandLine.arguments.dropFirst())
     if args == ["locale"] { try serveLocale(); exit(0) }
     guard args.count >= 2 else { throw LoomToolError("usage: loom-runtime-record prepare PAGE BUNDLE | record BUNDLE | bench BUNDLE") }
-    let profile = try ProcessInfo.processInfo.environment["LOOM_PROOF_PROFILE"].map { try LoomHostProfileFile.load(URL(fileURLWithPath: $0)) } ?? .engine
-    if let folder = ProcessInfo.processInfo.environment["LOOM_PROOF_PROFILE"] {
-        let modules = URL(fileURLWithPath: folder).appendingPathComponent("modules")
-        if FileManager.default.fileExists(atPath: modules.path) {
-            for url in try FileManager.default.contentsOfDirectory(at: modules, includingPropertiesForKeys: nil) where url.pathExtension == "loom" {
-                LoomHostModules.register("telegram:" + url.deletingPathExtension().lastPathComponent, text: try String(contentsOf: url, encoding: .utf8))
-            }
+    let root = ProcessInfo.processInfo.environment["LOOM_PROOF_PROFILE"].map { URL(fileURLWithPath: $0) }
+    let profile = try root.map { try LoomHostProfileFile.load($0) } ?? .engine
+    if let modules = root?.appendingPathComponent("modules"), FileManager.default.fileExists(atPath: modules.path) {
+        for url in try FileManager.default.contentsOfDirectory(at: modules, includingPropertiesForKeys: nil) where url.pathExtension == "loom" {
+            LoomHostModules.register("telegram:" + url.deletingPathExtension().lastPathComponent, text: try String(contentsOf: url, encoding: .utf8))
         }
     }
     var tooling = profile.tooling
     tooling.stringsPath = "Localizable.strings"
-    let root = ProcessInfo.processInfo.environment["LOOM_PROOF_PROFILE"].map { URL(fileURLWithPath: $0) }
     let tools = LoomDeveloperTools(root: root, libraries: [LoomGallery.messageFinderLibrary, tooling.galleryMessages], profile: profile.with(tooling: tooling))
     LoomStandardLibrary.reduceMotionOverride = false
     LoomView.makeSurface = { ProofSurface($0) }
@@ -380,9 +385,7 @@ do {
     switch (args[0], args.count) {
     case ("strings",2):
         let strings = LoomPortableCheck.loadStrings(URL(fileURLWithPath: args[1]))
-        var data = Data()
-        coreValue(.record(strings.mapValues(Value.string)), into: &data)
-        FileHandle.standardOutput.write(data)
+        FileHandle.standardOutput.write(encoded(.record(strings.mapValues(Value.string))))
     case ("clusters",2):
         let titles = try JSONDecoder().decode([String].self, from: Data(contentsOf: URL(fileURLWithPath: args[1])))
         var data = Data()

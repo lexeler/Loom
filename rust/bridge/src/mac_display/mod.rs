@@ -2,9 +2,18 @@ mod border;
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]
+mod glass_tests;
+#[cfg(test)]
 mod copy_tests;
 #[cfg(test)]
+mod loop_tests;
+#[cfg(test)]
 mod shader_tests;
+#[cfg(test)]
+mod slide_tests;
+mod particles;
+pub(crate) mod panels;
+pub(crate) mod files;
 mod places;
 mod slide;
 mod tree;
@@ -13,7 +22,7 @@ use places::Change;
 use tree::{Place, Tree};
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
-use loom_runtime::display::{AlphaFilter, Effect, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
+use loom_runtime::display::{Affine, AlphaFilter, Effect, Loop, LoopPart, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
 use loom_runtime::hashing::Map;
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
@@ -151,6 +160,7 @@ struct Node {
     stops: Vec<[f64; 5]>,
     operands: Vec<f64>,
     path: PathRows,
+    looped: Option<Box<(Loop, LoopPart)>>,
     pixels: Option<std::sync::Arc<loom_runtime::display::Pixels>>,
 }
 
@@ -172,6 +182,9 @@ struct Presenter {
     previous: Tree,
     slide: Option<slide::Plan>,
     pictures: loom_render::scene_pictures::ScenePictures,
+    files: files::Files,
+    panels: panels::Panels,
+    in_panel: bool,
     scene: Scene,
     reason: String,
     spare: Tree,
@@ -207,8 +220,38 @@ fn recycle<K, V, S: Default>(map: &mut HashMap<K, V, S>) {
     }
 }
 
+type SceneBuffers = (Vec<(u64, Node)>, Vec<Place>, Vec<loom_runtime::display::Command>);
+
+thread_local! {
+    static SCENE_BUFFERS: std::cell::Cell<Option<SceneBuffers>> = const { std::cell::Cell::new(None) };
+}
+
+impl Drop for Presenter {
+    fn drop(&mut self) {
+        let tree = &mut self.previous;
+        let bytes = tree.nodes.capacity() * size_of::<(u64, Node)>()
+            + tree.places.capacity() * size_of::<Place>()
+            + self.scene.commands.capacity() * size_of::<loom_runtime::display::Command>();
+        if bytes == 0 || bytes > 256 * 1024 {
+            return;
+        }
+        tree.nodes.clear();
+        tree.places.clear();
+        self.scene.commands.clear();
+        let _ = SCENE_BUFFERS.try_with(|slot| slot.set(Some((
+            std::mem::take(&mut tree.nodes),
+            std::mem::take(&mut tree.places),
+            std::mem::take(&mut self.scene.commands),
+        ))));
+    }
+}
+
 fn open() -> LoomBridgeAnswer {
-    keep(|_| 0, || Some(Mutex::new(Presenter::default())))
+    let mut presenter = Presenter::default();
+    if let Ok(Some(buffers)) = SCENE_BUFFERS.try_with(std::cell::Cell::take) {
+        (presenter.spare.nodes, presenter.spare.places, presenter.scene.commands) = buffers;
+    }
+    keep(|_| 0, || Some(Mutex::new(presenter)))
 }
 
 pub(crate) type Sink =
@@ -219,7 +262,14 @@ fn send_style(sink: Sink, context: usize, event: u32, id: u64, style: &Style) ->
 }
 
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
-    let (bytes, length) = if let Some(rgb) = node.rgba.as_deref().filter(|_| event == 2) {
+    let looped = node.looped.as_ref().filter(|_| event == 2).map(|looped| {
+        let mut rows = node.path.as_slice().to_vec();
+        rows.extend(looped.0.rows(looped.1));
+        rows
+    });
+    let (bytes, length) = if let Some(rows) = &looped {
+        (rows.as_ptr().cast(), rows.len() * size_of::<[f64; 7]>())
+    } else if let Some(rgb) = node.rgba.as_deref().filter(|_| event == 2) {
         (rgb.as_ptr(), rgb.len())
     } else if let Some(image) = node.pixels.as_ref().filter(|_| event == 2) {
         (image.bgra.as_ptr(), image.bgra.len())
@@ -510,6 +560,7 @@ const ROOTS: [u64; 3] = [0, LOWER_ROOT, UPPER_ROOT];
 const MOST_ROUTES: usize = 64;
 const PINNED: u32 = 43;
 const DISPLACEMENT: u32 = 44;
+const GLASS_GROUP: u32 = 46;
 const BELOW_NATIVES: u16 = 237;
 const ABOVE_NATIVES: u16 = 201;
 const ROW_PIN: u16 = 292;
@@ -523,7 +574,7 @@ struct LayerKeys {
     sides: bool,
 }
 
-fn name(list: &[loom_runtime::session::Instance], at: usize) -> u32 {
+pub(crate) fn name(list: &[loom_runtime::session::Instance], at: usize) -> u32 {
     const PLACES: u32 = 12;
     let row = |at: usize| {
         let mut found = None;
@@ -712,6 +763,45 @@ fn shadow_group_end(
     at
 }
 
+struct OwnBlur {
+    at: usize,
+    end: Option<usize>,
+    opacity: f64,
+    turn: Option<Affine>,
+    shadow: Option<([f64; 2], f64, [f64; 4])>,
+}
+
+fn plain_blur(cmd: &loom_runtime::display::Command) -> Option<Shell> {
+    match cmd.step {
+        Step::Backdrop { shell, filter } if filter.plate().is_none() && filter.fade().is_none() => Some(shell),
+        _ => None,
+    }
+}
+
+fn own_blur(commands: &[loom_runtime::display::Command], start: usize) -> Option<OwnBlur> {
+    let mut found = OwnBlur { at: start, end: None, opacity: 1., turn: None, shadow: None };
+    let mut cast = None;
+    loop {
+        let cmd = commands.get(found.at).filter(|cmd| cmd.instance == commands[start].instance)?;
+        match cmd.step {
+            Step::Group { effect, end } if cast.is_none() && found.end.is_none_or(|known| known == end as usize) => {
+                match effect {
+                    Effect::Opacity(opacity) => found.opacity *= opacity,
+                    Effect::Transform(turn) if found.turn.is_none() => found.turn = Some(turn),
+                    _ => return None,
+                }
+                found.end = Some(end as usize);
+            }
+            Step::Shadow { shell, offset, radius, color } if cast.is_none() => {
+                cast = Some(shell);
+                found.shadow = Some((offset, radius, color));
+            }
+            _ => return plain_blur(cmd).filter(|&shell| cast.is_none_or(|cast| cast == shell)).map(|_| found),
+        }
+        found.at += 1;
+    }
+}
+
 impl Presenter {
     fn collect(
         &mut self,
@@ -773,6 +863,9 @@ impl Presenter {
                 })
                 .collect();
             for &(element, key) in &scene.missing {
+                if key == PARTICLES && s.layout.draws_particles(element) {
+                    continue;
+                }
                 if key == KEYFRAMES && s.layout.only_drives_control(element) {
                     continue;
                 }
@@ -787,7 +880,10 @@ impl Presenter {
                 }
             }
         }
-        if self.pictures.prepare(&s, scale).is_err() {
+        self.pictures.leaves_files = !self.files.enabled;
+        if !self.in_panel && self.pictures.prepare_with_sprites(&s, scale, false, |instance, factor| {
+            if self.files.enabled { self.panels.texture(&s, instance, factor) } else { Ok(None) }
+        }, |name| self.files.sprites.get(name).cloned(), |_| Ok(None)).is_err() {
             self.reason = "3D scene picture unavailable".into();
             return None;
         }
@@ -851,18 +947,30 @@ impl Presenter {
         let mut clip_fill = None;
         let mut clip_opacity: Option<(usize, f64)> = None;
         let mut fill_opacity: Option<(usize, f64)> = None;
-        let mut clip_borders = std::collections::HashSet::new();
+        let mut absorbed = std::collections::HashSet::new();
         let mut toggle_shadow: Option<(usize, [f64; 6])> = None;
         let mut toggle_track: Option<(u32, f64, f64)> = None;
+        let mut dust_budget = particles::PIXEL_BUDGET;
         let mut shimmer_done = std::collections::HashSet::new();
         let mut native_controls = std::collections::HashSet::new();
         let page = PagePaint::new(s.session);
-        let glass: HashMap<usize, usize> = scene
+        let mut containers = Vec::with_capacity(scene.glass_groups.len());
+        let glass: HashMap<usize, _> = scene
             .glass
             .iter()
-            .map(|(range, _)| (range.start as usize, (range.start + range.count) as usize))
+            .map(|(range, style)| (range.start as usize, ((range.start + range.count) as usize, style)))
             .collect();
         let mut painted = 0;
+        let mut blurred = None;
+        let mut last_blur = 0;
+        let mut around_blurs = std::collections::HashSet::new();
+        for (at, cmd) in scene.commands.iter().enumerate().filter(|(_, cmd)| plain_blur(cmd).is_some()) {
+            last_blur = at;
+            let mut around = s.session.instances().get(cmd.instance as usize)?.parent;
+            while let Some(instance) = around.filter(|&instance| around_blurs.insert(instance)) {
+                around = s.session.instances().get(instance as usize)?.parent;
+            }
+        }
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
             let letters;
@@ -876,14 +984,25 @@ impl Presenter {
                 groups.pop();
             }
             let copy = u64::from(copies.at(i)) << COPY_SHIFT;
-            if i < painted || clip_borders.remove(&i) {
+            if i < painted || absorbed.remove(&i) {
+                continue;
+            }
+            if matches!(cmd.step, Step::Shadow { .. } | Step::Group { .. })
+                && let Some(own) = own_blur(&scene.commands, i)
+                && (i..own.at).all(|at| scene.loop_at(at).is_none())
+            {
+                painted = own.at;
+                blurred = Some(own);
                 continue;
             }
             let mut panel = match cmd.step {
-                Step::Backdrop { shell, filter } if filter.plate.is_some() => Some(shell),
+                Step::Backdrop { shell, filter } if filter.plate().is_some() || filter.fade().is_some() => {
+                    Some(shell)
+                }
                 _ => None,
             };
-            if let Some(&end) = glass.get(&i) {
+            let surface = glass.get(&i);
+            if let Some(&(end, _)) = surface {
                 painted = end;
                 panel = scene.commands[i..end].iter().find_map(|c| match c.step {
                     Step::Fill { shell, .. } => Some(shell),
@@ -907,6 +1026,7 @@ impl Presenter {
                                 identity: source.identity,
                                 instance: source.instance,
                                 operands: source.operands.clone(),
+                                looped: source.looped.clone(),
                                 style,
                                 ..Node::default()
                             });
@@ -946,6 +1066,10 @@ impl Presenter {
                 tree.push_child(parent, id)?;
                 parent = tree.nodes.len() - 1;
                 groups.push((end, parent, plane));
+            }
+            while let Some((range, _)) = scene.glass_groups.get(containers.len()) {
+                if range.start as usize > i { break; }
+                containers.push((parent, tree.nodes.get(parent)?.1.children.len(), None));
             }
             let item = s.session.instances().get(cmd.instance as usize)?;
             debug_assert_eq!(item.identity.0 >> COPY_SHIFT, 0);
@@ -1094,7 +1218,7 @@ impl Presenter {
                 {
                     style.args[0] = metrics.stroke(stroke.width);
                     style.args[1..5].copy_from_slice(&stroke.color);
-                    clip_borders.insert(edge);
+                    absorbed.insert(edge);
                 }
             };
             let shimmer_band = (!outside_shimmers.contains(&cmd.element))
@@ -1130,11 +1254,60 @@ impl Presenter {
             let mut shape_fill = None;
             let mut end = None;
             match cmd.step {
-                Step::Spark { .. } | Step::Dust { .. } | Step::Letters { .. } => continue,
+                Step::Letters { .. } => continue,
+                Step::Control { kind: Kind::Particles, .. } if s.layout.draws_particles(cmd.element) => continue,
+                Step::Dust { specks, frame, opacity } => {
+                    if !particles::dust(&mut node, frame, scale, opacity, specks.slice(&scene.specks)?, &mut dust_budget) {
+                        continue;
+                    }
+                }
+                Step::Spark { art, spot: [x, y], scale: factor, side, tint, color } => {
+                    let size = side * factor;
+                    if !(0.0..=1e7).contains(&size) || size == 0. {
+                        continue;
+                    }
+                    style.rect(Frame { x: x - size / 2., y: y - size / 2., width: size, height: size });
+                    style.color = color;
+                    if let Some(art) = art {
+                        style.kind = particles::IMAGE;
+                        style.flags = u32::from(tint.is_some());
+                        style.args[0] = factor / scale;
+                        node.name = scene.arts.get(art as usize)?.to_string();
+                        node.resource = s.resources;
+                    } else {
+                        style.kind = 28;
+                        style.radii = [size / 2.; 4];
+                    }
+                }
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
                     node.resource = s.resources;
+                    if let Some((_, glass)) = surface
+                        && let Some(index) = scene.blending_group(s.session, i, glass)
+                        && let Some((owner, start, container)) = containers.get_mut(index)
+                        && *owner == parent
+                    {
+                        let (instance, frame) = scene.glass_group_hosts[index];
+                        let frame = snapped(frame, scale);
+                        parent = if let Some(at) = *container {
+                            at
+                        } else {
+                            let identity = s.session.instances().get(instance as usize)?.identity.0 | copy;
+                            let (place, id) = reserve(identity, GLASS_GROUP)?;
+                            let mut host = Node { identity, instance, resource: s.resources, ..Node::default() };
+                            host.style.kind = GLASS_GROUP;
+                            host.style.rect(frame);
+                            host.style.args[0] = scene.glass_groups[index].1;
+                            let at = tree.nodes.len();
+                            tree.add(id, host, place);
+                            tree.nodes[parent].1.children.insert(*start, id);
+                            *container = Some(at);
+                            at
+                        };
+                        style.frame[0] -= frame.x;
+                        style.frame[1] -= frame.y;
+                    }
                 }
                 Step::Fill { shell, .. } if outside_shimmers.contains(&cmd.element) => {
                     style.control(snap_frame(shell.frame), item.kind);
@@ -1280,6 +1453,9 @@ impl Presenter {
                     let shell = snap_shell(shell);
                     style.kind = 23;
                     style.shell(shell);
+                    if drawn_corners {
+                        style.radii = [0.; 4];
+                    }
                     if path_corners {
                         style.flags |= 8;
                     }
@@ -1288,9 +1464,20 @@ impl Presenter {
                         filter.saturation,
                         filter.brightness,
                     ]);
-                    if let Some(fade) = filter.fade {
-                        let edge = fade.edge.min(shell.frame.height).max(0.);
-                        style.args[3] = if fade.rises { -edge } else { edge };
+                    if let Some(own) = blurred.take() {
+                        if let Some((offset, radius, color)) = own.shadow {
+                            style.color = color;
+                            style.args[3..].copy_from_slice(&[offset[0], offset[1], radius]);
+                        }
+                        if own.end.is_some() {
+                            let Frame { x, y, .. } = shell.frame;
+                            let t = own.turn.unwrap_or(Affine { a: 1., b: 0., c: 0., d: 1., tx: 0., ty: 0. });
+                            let still = |v: f64| (v * 1e6).round() / 1e6;
+                            let tx = still(t.a * x + t.c * y + t.tx - x);
+                            let ty = still(t.b * x + t.d * y + t.ty - y);
+                            node.operands.extend([own.opacity, t.a, t.b, t.c, t.d, tx, ty]);
+                        }
+                        end = own.end;
                     }
                 }
                 Step::Shade { shell, .. } if gradient_tracks.contains(&cmd.element) => {
@@ -1483,7 +1670,7 @@ impl Presenter {
                     style.color = color;
                     style.args[..4].copy_from_slice(&disc_color);
                     style.args[5] = scale;
-                    clip_borders.insert(i + 1);
+                    absorbed.insert(i + 1);
                 }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::CodeField as u8
@@ -1497,7 +1684,19 @@ impl Presenter {
                     {
                         continue;
                     }
-                    if drawn_corners {
+                    let holder = last_blur > i
+                        && around_blurs.contains(&cmd.instance)
+                        && native_radius(shell).is_some()
+                        && !scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance && matches!(next.step, Step::Group { effect: Effect::Clip(_), .. })
+                        });
+                    if holder {
+                        style.kind = 4;
+                        style.shell(snap_shell(shell));
+                        style.flags |= 2 | 32;
+                        style.color = color;
+                        end = Some(shadow_group_end(&scene.commands, s.session.instances(), i + 1, groups.last()?.0, cmd.instance));
+                    } else if drawn_corners {
                         let hard = box_edges()?.0;
                         if scene.commands.get(i + 1).is_some_and(|next| {
                             next.instance == cmd.instance
@@ -1716,7 +1915,7 @@ impl Presenter {
                                         style.flags |= 2;
                                         style.color = bg_color;
                                     }
-                                    clip_borders.insert(i + 1);
+                                    absorbed.insert(i + 1);
                                 }
                                 if slider_linear
                                     && let Value::Record(record) = prop_value(169)
@@ -1757,7 +1956,7 @@ impl Presenter {
                                 {
                                     style.args[0] = metrics.stroke(stroke.width);
                                     style.args[1..5].copy_from_slice(&stroke.color);
-                                    clip_borders.insert(stop as usize);
+                                    absorbed.insert(stop as usize);
                                 }
                             }
                             if path_corners {
@@ -1777,8 +1976,22 @@ impl Presenter {
                             node.resource = s.resources;
                         }
                         Effect::Composite(_) => {
+                            if item.kind == Kind::RadialProgress as u8
+                                && let Some((offset, group)) = scene.commands.get(i + 1..stop as usize)?.iter()
+                                    .enumerate().find(|(_, part)| matches!(part.step, Step::Group { .. }))
+                                && group.element == cmd.element
+                                && matches!(group.step, Step::Group { effect: Effect::Mix(Mixing::DestinationOut), end } if end == stop)
+                            {
+                                absorbed.insert(i + 1 + offset);
+                                continue;
+                            }
                             style.kind = 5;
                             style.args[0] = 1.;
+                        }
+                        Effect::Opacity(a) if scene.loop_at(i).is_some() => {
+                            style.kind = 5;
+                            style.args[0] = a;
+                            node.looped = Some(Box::new((scene.loop_at(i)?.0.clone(), LoopPart::Fade)));
                         }
                         Effect::Opacity(a) => {
                             let clip_matches_end = |shell: Shell, c_stop: usize| {
@@ -1825,6 +2038,7 @@ impl Presenter {
                                 && let Some(fill_cmd) = scene.commands.get(i + 1)
                                 && fill_cmd.instance == cmd.instance
                                 && match fill_cmd.step {
+                                    Step::Content(Op::Picture { .. }) => item.kind == Kind::Image as u8,
                                     Step::Fill { shell, .. } => {
                                         drawn_corners || native_radius(shell).is_some()
                                     }
@@ -1845,6 +2059,12 @@ impl Presenter {
                         Effect::Transform(t) => {
                             style.kind = 6;
                             style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
+                            if let Some((turns, [x, y])) = scene.loop_at(i) {
+                                (style.frame[0], style.frame[1]) = (x, y);
+                                style.args[4] += x * t.a + y * t.c - x;
+                                style.args[5] += x * t.b + y * t.d - y;
+                                node.looped = Some(Box::new((turns.clone(), LoopPart::Turn)));
+                            }
                         }
                         Effect::Shadow {
                             offset,
@@ -2108,6 +2328,10 @@ impl Presenter {
                                 node.name = slot.source.into_owned();
                             } else {
                                 style.kind = 10;
+                                if let Some((_, opacity)) = fill_opacity.take().filter(|(index, _)| *index == i) {
+                                    style.flags |= 64;
+                                    style.args[0] = opacity;
+                                }
                                 style.rect(content_frame(frame));
                                 node.name = page.image_name(&layer).ok()?.unwrap_or("").into();
                             }
@@ -2132,8 +2356,9 @@ impl Presenter {
                         }
                     }
                 }
-                Step::Control { kind: loom_runtime::layout::tree::Kind::Scene3D, frame } => {
-                    let picture = self.pictures.images().iter().find(|p| p.instance == cmd.instance)?;
+                Step::Control { kind: Kind::Scene3D, frame }
+                    if let Some(picture) = self.pictures.images().iter().find(|p| p.instance == cmd.instance) =>
+                {
                     style.kind = 32;
                     style.rect(frame);
                     style.args[..2].copy_from_slice(&[picture.width as f64,picture.height as f64]);
@@ -2213,6 +2438,9 @@ impl Presenter {
                         for &dash in line.dash.slice(&scene.dashes)? {
                             node.path.push([5., dash, 0., 0., 0., 0., 0.]);
                         }
+                        if let Some((line, _)) = scene.loop_at(i) {
+                            node.looped = Some(Box::new((line.clone(), LoopPart::Line)));
+                        }
                     }
                 }
                 Step::Pattern { shell, pattern, frame } => {
@@ -2253,6 +2481,7 @@ impl Presenter {
                     }
                 }
             }
+            let style = &mut node.style;
             if !style
                 .frame
                 .iter()
@@ -2367,6 +2596,22 @@ impl Presenter {
     }
 }
 
+fn named(page: u64, node: u32, ordinal: u32) -> Option<u64> {
+    with_page_snapshot(page, |s| {
+        let list = s.session.instances();
+        let mut same = (0..list.len()).filter(|&at| list[at].node.0 == node);
+        same.find(|&at| name(list, at) == ordinal).map(|at| list[at].identity.0)
+    })?
+}
+
+pub(crate) fn letters(handle: u64, page: u64, node: u32, ordinal: u32) -> Option<u64> {
+    let identity = named(page, node, ordinal)?;
+    let state = find::<Mutex<Presenter>>(handle)?;
+    let state = state.try_lock().ok()?;
+    let mut nodes = state.previous.nodes.iter();
+    nodes.find(|(_, node)| node.style.kind == 9 && node.identity == identity).map(|(id, _)| *id)
+}
+
 pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, u32)>) -> Option<()> {
     let state = find::<Mutex<Presenter>>(handle)?;
     let mut state = state.try_lock().ok()?;
@@ -2376,12 +2621,7 @@ pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, 
         if index >= MOST_ROUTES {
             return None;
         }
-        let found = with_page_snapshot(page, |s| {
-            let list = s.session.instances();
-            let mut same = (0..list.len()).filter(|&at| list[at].node.0 == node);
-            same.find(|&at| name(list, at) == ordinal).map(|at| list[at].identity.0)
-        });
-        let identity = found.flatten().unwrap_or(u64::MAX);
+        let identity = named(page, node, ordinal).unwrap_or(u64::MAX);
         routes.resize(routes.len().max(index + 1), u64::MAX);
         routes[index] = identity;
     }
@@ -2405,6 +2645,10 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         if Some(stamp) == state.stamp {
             return Some((stamp, None));
         }
+        let state = &mut *state;
+        if state.stamp.is_none_or(|stamp| stamp.0 != s.session_id) { state.panels = Default::default(); }
+        state.files.prepare(&s, &mut state.pictures, ctx, sink);
+        state.panels.begin();
         Some((stamp, Some(state.collect(s, scale, &mut command)?)))
     });
     let Some(Some((stamp, next))) = snapshot else {
@@ -2421,6 +2665,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         return None;
     };
     let Some(mut next) = next else { return Some(0) };
+    state.panels.submit(ctx, sink);
     let slid = state.slide.take();
     let slid = |id| slid.as_ref().is_some_and(|plan| plan.moved(id));
     let state = &mut *state;
@@ -2447,6 +2692,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
             match before {
                 Some(o) if o.pixels == n.pixels
                     && o.path == n.path
+                    && o.looped == n.looped
                     && o.rgba == n.rgba
                     && o.stops == n.stops
                     && o.operands == n.operands
@@ -2685,7 +2931,7 @@ fn a_displacement_surface_contains_its_map_on_the_first_frame() {
 }
 
 #[test]
-fn named_materials_use_the_mac_surface_while_plain_and_variable_blur_keep_their_filters() {
+fn named_materials_and_a_fading_blur_use_the_mac_surface_while_a_plain_blur_keeps_its_filters() {
     extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
         true
     }
@@ -2695,7 +2941,7 @@ fn named_materials_use_the_mac_surface_while_plain_and_variable_blur_keep_their_
     let state = find::<Mutex<Presenter>>(id.id).unwrap();
     let state = state.lock().unwrap();
     let kinds: Vec<_> = state.previous.nodes.iter().filter(|(id, _)| !is_root(*id)).map(|(_, node)| node.style.kind).collect();
-    assert_eq!(kinds, [40, 23, 23]);
+    assert_eq!(kinds, [40, 23, 40]);
     drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }
@@ -2830,6 +3076,43 @@ fn a_page_whose_keyframes_drive_a_control_is_shown() {
 }
 
 #[test]
+fn a_page_with_a_time_offset_is_shown() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let recorded = include_str!("../../../runtime/tests/fixtures/view-clock.txt");
+    let page = crate::page::host::tests::hosted(recorded.lines().next().unwrap().strip_prefix("page ").unwrap(), 1);
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn the_layer_of_a_text_is_found_by_its_name() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::host::tests::hosted("4c4f4f4d06000f00086475726174696f6e067265706561740573696e636504746578740574696d6573014101420143036f776e0773616d706c6564072366663030303006706172616d730178057363616c650405010203040504010a030404010c030d010e000000000004030004000005000a0003500b0003284800080003020203020604050605070500050806040300049a9999999999c93f04000000000000e03f04cdccccccccccec3f00030004000005090a0003500b000328480008010302020302060205060507001100040a0003500b0003281200050b480008020302080306020302030403020602030003140000000003000102030000070000", 1);
+    let id = open();
+    let names = with_page_snapshot(page, |s| {
+        let list = s.session.instances();
+        (0..list.len()).map(|at| (list[at].kind == Kind::Text as u8, list[at].node.0, name(list, at))).collect::<Vec<_>>()
+    }).unwrap();
+    assert!(names.iter().all(|&(_, node, ordinal)| letters(id.id, page, node, ordinal).is_none()));
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let shown = |wanted: bool| names.iter().filter(move |name| name.0 == wanted).map(|&(_, node, ordinal)| letters(id.id, page, node, ordinal)).collect::<Vec<_>>();
+    let found = shown(true);
+    assert!(shown(false).iter().all(Option::is_none));
+    assert!(names.iter().all(|&(_, node, _)| letters(id.id, page, node, 4000).is_none()));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let texts: Vec<_> = state.previous.nodes.iter().filter(|(_, node)| node.style.kind == 9).map(|(id, _)| Some(*id)).collect();
+    assert_eq!((found.len(), found), (2, texts));
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
 fn a_row_shown_by_another_host_returns_to_its_list() {
     type Shown = std::collections::BTreeMap<u64, Vec<u64>>;
     static SHOWN: Mutex<Shown> = Mutex::new(Shown::new());
@@ -2874,5 +3157,55 @@ fn a_row_shown_by_another_host_returns_to_its_list() {
         assert_eq!(present(id.id, page, 2., 0, keep_order), Some(1));
         assert_eq!(picture(id.id), first);
     }
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_plain_blur_carries_the_opacity_the_turn_and_the_shadow_of_its_element() {
+    use loom_runtime::display::{BackdropFilter, Command, Cover, Fade};
+    let shell = |x| Shell { frame: Frame { x, y: 8., width: 40., height: 20. }, radii: [4.; 4], smooth: false };
+    let plain = BackdropFilter { blur: 12., saturation: 1., brightness: 0., tone: [0.; 4], darken: [0.; 4], tint: [0.; 4], cover: Cover::Plain([1.; 4]), corner: 0. };
+    let own = |step| Command { element: 1, instance: 1, step };
+    let group = |effect, end| own(Step::Group { effect, end });
+    let turn = Affine { a: 0., b: 1., c: -1., d: 0., tx: 30., ty: 0. };
+    let shadow = own(Step::Shadow { shell: shell(6.), offset: [0., 2.], radius: 8., color: [0., 0., 0., 0.3] });
+    let blur = |x, filter| own(Step::Backdrop { shell: shell(x), filter });
+    let read = |commands: &[Command]| own_blur(commands, 0).map(|own| (own.at, own.end, own.opacity, own.turn, own.shadow.is_some()));
+    let all = [group(Effect::Transform(turn), 5), group(Effect::Opacity(0.5), 5), shadow, blur(6., plain)];
+    assert_eq!(read(&all), Some((3, Some(5), 0.5, Some(turn), true)));
+    assert_eq!(read(&all[1..]), Some((2, Some(5), 0.5, None, true)));
+    assert_eq!(read(&all[2..]), Some((1, None, 1., None, true)));
+    let other = Command { instance: 2, ..all[3] };
+    for refused in [
+        vec![group(Effect::Opacity(0.5), 5), group(Effect::Transform(turn), 4), blur(6., plain)],
+        vec![group(Effect::Opacity(0.5), 5), group(Effect::Blur(3.), 5), blur(6., plain)],
+        vec![group(Effect::Opacity(0.5), 5), other],
+        vec![shadow, blur(7., plain)],
+        vec![shadow, blur(6., BackdropFilter { cover: Cover::Material([1.; 4]), ..plain })],
+        vec![shadow, blur(6., BackdropFilter { cover: Cover::Fade(Fade { edge: 9., rises: false }), ..plain })],
+        vec![shadow],
+    ] {
+        assert_eq!(read(&refused), None);
+    }
+}
+
+#[test]
+fn a_filled_element_holds_the_blur_inside_it_and_the_blur_keeps_its_opacity() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::motion_tests::page("4c4f4f4d06000400072366663030303004626c75720723303066663030010102000000000004110003110005010a0003100b000310000200040a0003080b000308570008000308160004000000000000e03f000200030a00030c0b00030c110005030101020000020002030000070000");
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let nodes = &state.previous.nodes;
+    let of = |kind| nodes.iter().filter(|(id, node)| !is_root(*id) && node.style.kind == kind).collect::<Vec<_>>();
+    let (blur, holder) = (of(23), of(4));
+    assert_eq!((blur.len(), holder.len(), of(5).len()), (1, 1, 0));
+    assert_eq!(holder[0].1.children, [blur[0].0]);
+    assert_eq!(holder[0].1.style.flags, 2 | 32);
+    assert_eq!(blur[0].1.operands, [0.5, 1., 0., 0., 1., 0., 0.]);
+    drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }

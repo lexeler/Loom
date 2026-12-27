@@ -5,6 +5,7 @@ use loom_runtime::{
     layout::{
         box_model::Size,
         engine::TextAnswer,
+        flights::Moment,
         page::{PageLayout, TextHost, TextItem},
         tree::Kind,
     },
@@ -12,23 +13,28 @@ use loom_runtime::{
     session::Session,
 };
 
-struct Fallback;
+pub(super) fn measure(text: &str, max_width: f64) -> (f64, usize) {
+    let columns = (max_width / 7.).floor().max(1.) as usize;
+    let mut width = 0;
+    let mut lines = 0;
+    for line in text.split('\n') {
+        let count = line.chars().count();
+        width = width.max(count.min(columns));
+        lines += count.div_ceil(columns).max(1);
+    }
+    (width as f64 * 7., lines)
+}
+
+pub(super) struct Fallback;
 impl TextHost for Fallback {
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer {
-        let columns = (max_width / 7.).floor().max(1.) as usize;
-        let mut width = 0;
-        let mut lines = 0;
-        for line in item.text.split('\n') {
-            let count = line.chars().count();
-            width = width.max(count.min(columns));
-            lines += count.div_ceil(columns).max(1);
-        }
+        let (width, mut lines) = measure(item.text, max_width);
         if item.line_limit > 0 {
             lines = lines.min(item.line_limit as usize)
         }
         TextAnswer {
             size: Size {
-                width: (width as f64 * 7.).min(max_width.max(0.)),
+                width: width.min(max_width.max(0.)),
                 height: lines as f64 * 16.,
             },
             reusable: true,
@@ -39,9 +45,35 @@ impl TextHost for Fallback {
     }
 }
 
-pub(super) struct Viewport {
+pub(super) trait LayoutHost {
+    fn show(
+        &mut self,
+        page: &mut PageLayout,
+        session: &mut Session<'_>,
+        size: Size,
+        moment: Moment,
+    ) -> Result<(), String>;
+}
+
+impl<T: TextHost> LayoutHost for T {
+    fn show(
+        &mut self,
+        page: &mut PageLayout,
+        session: &mut Session<'_>,
+        size: Size,
+        moment: Moment,
+    ) -> Result<(), String> {
+        page.show(session, self, size).map_err(reason)?;
+        page.move_scrolls(session, self, size, moment)
+            .map(|_| ())
+            .map_err(reason)
+    }
+}
+
+pub(super) struct Viewport<'a> {
     pub page: PageLayout,
     pub size: Size,
+    host: &'a mut dyn LayoutHost,
 }
 
 pub(super) fn record(frame: Frame) -> Value {
@@ -53,8 +85,13 @@ pub(super) fn record(frame: Frame) -> Value {
     ])
 }
 
-impl Viewport {
-    pub fn new(doc: &Document, scenario: &Scenario) -> Self {
+impl<'a> Viewport<'a> {
+    pub fn new(
+        doc: &Document,
+        scenario: &Scenario,
+        host: &'a mut dyn LayoutHost,
+        backing: Option<f64>,
+    ) -> Self {
         let dim = |key: &str, value: Option<f64>, default: f64| {
             value
                 .or_else(|| {
@@ -70,10 +107,13 @@ impl Viewport {
             height: dim("height", scenario.height, 700.),
         };
         let mut page = PageLayout::default();
+        if let Some(backing) = backing {
+            page.layout.scale = backing;
+        }
         page.layout.right_to_left = scenario.direction.as_deref() == Some("rtl");
         page.theme =
             loom_runtime::display::Theme::standard(scenario.theme.as_deref() == Some("dark"));
-        Self { page, size }
+        Self { page, size, host }
     }
     pub fn show(
         &mut self,
@@ -81,21 +121,15 @@ impl Viewport {
         now: f64,
         reduces_motion: bool,
     ) -> Result<(), String> {
-        self.page
-            .show(session, &mut Fallback, self.size)
-            .map_err(reason)?;
-        self.page
-            .move_scrolls(
-                session,
-                &mut Fallback,
-                self.size,
-                loom_runtime::layout::flights::Moment {
-                    now,
-                    reduces_motion,
-                },
-            )
-            .map_err(reason)?;
-        Ok(())
+        self.host.show(
+            &mut self.page,
+            session,
+            self.size,
+            Moment {
+                now,
+                reduces_motion,
+            },
+        )
     }
     pub fn scrollable(&self, i: usize) -> bool {
         self.page
@@ -106,6 +140,16 @@ impl Viewport {
         self.page
             .element(i)
             .is_some_and(|e| self.page.scroll_by(e, distance))
+    }
+    pub fn furthest(&self, i: usize) -> f64 {
+        let tree = &self.page.layout.tree;
+        self.page.element(i).map_or(0., |e| {
+            if tree.n(e).kind == Kind::HScroll {
+                (tree.content(e).width - tree.n(e).frame.width).max(0.)
+            } else {
+                tree.max_offset(e)
+            }
+        })
     }
     pub fn position(&self, i: usize) -> f64 {
         let Some(e) = self.page.element(i) else {

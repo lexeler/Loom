@@ -1,55 +1,79 @@
 use super::{
     navigation,
-    server::{Open, range},
+    server::{Local, Open, range},
     text::Text,
 };
 use crate::{Value, check::Environment, files, fixture, profile};
 use loom_compiler::{CompileError, Options};
-use std::{collections::BTreeMap, path::Path, rc::Rc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    rc::Rc,
+};
 
 pub(super) type Found = BTreeMap<String, Vec<Value>>;
 
-fn issue(text: &Text, error: &CompileError, severity: bool) -> Value {
+fn issue(text: &Text, error: &CompileError, is_error: bool) -> Value {
     let mut units = 0;
-    for (i, line) in text.as_str().split_inclusive('\n').enumerate() {
+    let mut place = 0..1;
+    for (i, whole) in text.as_str().split_inclusive('\n').enumerate() {
         if i == error.line.max(1) as usize - 1 {
-            let line = line
-                .trim_end_matches('\n')
-                .strip_suffix('\r')
-                .unwrap_or(line.trim_end_matches('\n'));
-            let before = loom_compiler::utf16_column(line, error.column.max(1));
-            units += before;
-            let mut count = 0;
-            let rest = line
-                .char_indices()
-                .find_map(|(at, c)| {
-                    if count == before {
-                        Some(&line[at..])
-                    } else {
-                        count += c.len_utf16();
-                        None
-                    }
-                })
-                .unwrap_or("");
-            let first = rest.chars().next();
-            let is_ident = |c: char| c.is_alphanumeric() || matches!(c, '_' | '@');
-            let length = if first.is_some_and(is_ident) {
-                rest.chars()
-                    .take_while(|&c| is_ident(c))
-                    .map(char::len_utf16)
-                    .sum()
-            } else {
-                loom_compiler::utf16_column(rest, 2).max(1)
-            };
-            return super::server::diagnostic(
-                range(text, units, units + length),
-                severity,
-                &error.message,
-            );
+            let line = whole.strip_suffix('\n').unwrap_or(whole);
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            place = loom_compiler::error_range(line, error.column.max(1));
+            break;
         }
-        units += line.encode_utf16().count();
+        units += whole.encode_utf16().count();
     }
-    super::server::diagnostic(range(text, units, units + 1), severity, &error.message)
+    let range = range(text, units + place.start, units + place.end);
+    super::server::diagnostic(range, is_error, &error.message)
+}
+
+pub(super) fn local(file: &Path, env: &Environment) -> Result<Option<Local>, CompileError> {
+    let path = file.with_extension("libraries.json");
+    if !path.exists() {
+        return Ok(None);
+    }
+    let (library, manifest) = profile::manifest(&path).map_err(|e| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        CompileError::new(format!("{name}: {e}"), 1, 1)
+    })?;
+    if env.libraries.has_library(&library.name) {
+        return Ok(None);
+    }
+    let mut libraries = env.libraries.clone();
+    libraries.declare(library);
+    Ok(Some(Local {
+        libraries,
+        manifest,
+    }))
+}
+
+pub(super) fn resolve(
+    file: Option<&Path>,
+    docs: &BTreeMap<String, Rc<Open>>,
+    env: &Environment,
+    name: &str,
+    from: Option<&str>,
+) -> Result<loom_compiler::ModuleSource, String> {
+    let root = files::module_root(file.unwrap_or(Path::new("")));
+    let mut module = env.resolve(root, name, from)?;
+    if let Some((_, open)) = docs
+        .iter()
+        .find(|(u, _)| navigation::file(u).as_deref() == Some(Path::new(&module.id)))
+    {
+        module.text = open.text.as_str().into();
+    }
+    Ok(module)
+}
+
+pub(super) fn has_modules(file: Option<&Path>, source: &str, env: &Environment) -> bool {
+    file.is_some()
+        || !env.modules.is_empty()
+            && loom_compiler::parse(source).is_ok_and(|parsed| {
+                let mut paths = parsed.module_imports.iter().map(|i| &i.path);
+                paths.all(|path| path.starts_with("loom:") || env.modules.contains_key(path))
+            })
 }
 
 pub(super) fn check(
@@ -57,6 +81,8 @@ pub(super) fn check(
     doc: &Open,
     docs: &BTreeMap<String, Rc<Open>>,
     env: &Environment,
+    strings: &HashMap<String, String>,
+    prelude_error: Option<&CompileError>,
 ) -> (Found, bool) {
     let file = navigation::file(uri);
     let name = file
@@ -67,32 +93,11 @@ pub(super) fn check(
     let source = doc.text.as_str();
     let mut errors = Vec::new();
     let mut stops = false;
-    let mut local = None;
-    let manifest = file.as_ref().map(|f| f.with_extension("libraries.json"));
-    let mut manifest_error = None;
-    if let Some(m) = manifest.as_ref().filter(|p| p.exists()) {
-        match profile::library(m) {
-            Ok(lib) if !env.libraries.has_library(&lib.name) => {
-                let mut libs = env.libraries.clone();
-                libs.declare(lib);
-                local = Some(libs)
-            }
-            Err(e) => {
-                manifest_error = Some((
-                    true,
-                    CompileError::new(
-                        format!(
-                            "{}: {e}",
-                            m.file_name().unwrap_or_default().to_string_lossy()
-                        ),
-                        1,
-                        1,
-                    ),
-                ))
-            }
-            _ => {}
-        }
-    }
+    let (local, manifest_error) = match file.as_deref().map(|f| local(f, env)) {
+        Some(Ok(local)) => (local, None),
+        Some(Err(error)) => (None, Some((true, error))),
+        None => (None, None),
+    };
     if name.ends_with(".test.loom") || name.ends_with(".mock.loom") {
         let test = name.ends_with(".test.loom");
         match fixture::parse(source, if test { "test" } else { "scenario" }) {
@@ -109,29 +114,35 @@ pub(super) fn check(
             _ => {}
         }
     } else {
-        let resolve = |name: &str, from: Option<&str>| {
-            let root = files::module_root(file.as_ref().unwrap());
-            let mut module = env.resolve(root, name, from)?;
-            if let Some((_, open)) = docs
-                .iter()
-                .find(|(u, _)| navigation::file(u).as_deref() == Some(Path::new(&module.id)))
-            {
-                module.text = open.text.as_str().into();
-            }
-            Ok(module)
-        };
+        let resolve =
+            |name: &str, from: Option<&str>| resolve(file.as_deref(), docs, env, name, from);
         let options = Options {
             trust: env.trust,
             prelude: env.prelude.as_ref(),
-            libraries: local.as_ref().unwrap_or(&env.libraries),
+            libraries: local.as_ref().map_or(&env.libraries, |l| &l.libraries),
             source_id: file.as_deref().and_then(Path::to_str),
-            resolver: if file.is_some() { Some(&resolve) } else { None },
+            resolver: if has_modules(file.as_deref(), source, env) {
+                Some(&resolve)
+            } else {
+                None
+            },
             lints: true,
             pixels: false,
         };
-        match crate::files::compile_checked(source, &options) {
+        let compiled = match prelude_error {
+            Some(error) => Err(error.clone()),
+            None => files::check(source, &options, &mut || {
+                crate::check::localization::unknown(source, strings, |text, line| {
+                    errors.push((true, CompileError::new(text, line, 1)))
+                })
+            }),
+        };
+        match compiled {
             Err(e) if e.message == "no views" && e.file.is_none() && files::is_module(source) => {}
-            Err(e) => {
+            Err(mut e) => {
+                e.file = e
+                    .file
+                    .filter(|file| file != "prelude" && !file.starts_with("prelude/"));
                 stops = e.file.is_none() || e.file.as_deref() == options.source_id;
                 errors.push((true, e))
             }

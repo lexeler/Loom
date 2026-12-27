@@ -534,14 +534,7 @@ pub(super) fn paint(
         return Ok(());
     }
     let (size, _) = display.surface().ok_or(Error::Surface)?;
-    let time = if crate::desktop::window::loom_host_active() {
-        display
-            .drawing()
-            .and_then(|scene| scene.frame_time())
-            .unwrap_or(0.)
-    } else {
-        0.
-    };
+    let time = display.drawing().map_or(0., |scene| scene.dust_time());
     let is_identity = transform == Affine::IDENTITY;
     let visible = words.iter().copied().filter(|word| {
         let rect = if is_identity { *word } else { transform.bounds(*word) };
@@ -685,6 +678,9 @@ pub(super) fn media(
     transform: Affine,
     opacity: f64,
 ) -> Result<(), Error> {
+    if opacity <= 0. || specks.is_empty() {
+        return Ok(());
+    }
     let straight = transform.b == 0.
         && transform.c == 0.
         && transform.a > 0.
@@ -692,7 +688,7 @@ pub(super) fn media(
     batch.spend(specks.len())?;
     let parts = specks.iter().map(|speck| {
         let frame = Frame { x: speck.x, y: speck.y, width: speck.side, height: speck.side };
-        (frame, packed([1.; 4], speck.alpha * opacity))
+        (frame, packed([1.; 4], (speck.alpha * opacity).clamp(0., 1.)))
     });
     if straight && batch.depth == 0 {
         let mut dots = parts.map(|(frame, ink)| (transform.bounds(frame), ink)).peekable();
@@ -711,9 +707,17 @@ pub(super) fn media(
         let result = (|| {
             for (frame, color) in parts {
                 let area = transform.bounds(frame);
-                if avoids_corners(batch, area, scale) {
+                let edges = Edges::frame(area).device(scale, false);
+                if !edges.positive() {
+                    continue;
+                }
+                let is_cut = batch.clips[..batch.depth].iter().any(|clip| {
+                    let shared = edges.intersect(clip.rect);
+                    shared.positive() && clip.reaches(shared)
+                });
+                if !is_cut {
                     if let Some(clip) = visible_clip {
-                        let [x, y, w, h] = placement(area);
+                        let [x, y, w, h] = placement(edges.points(scale));
                         if rect(x, y, w, h).intersects(&clip) {
                             dots.push(LoomSpeck { x, y, w, h, color });
                         }

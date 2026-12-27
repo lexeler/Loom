@@ -68,8 +68,8 @@ enum LoomBakedGlass {
 }
 
 extension Renderer {
-    func applyBakedGlass(_ l: LoomLayer, _ e: Element, _ v: Value) {
-        let spec = Renderer.glassPolicy(v, e, theme: theme), size = l.bounds.size
+    func applyBakedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, _ v: Value) {
+        let spec = Renderer.glassPolicy(v, radius: s.cornerRadius, theme: theme), size = l.bounds.size
         let fill = LoomBakedGlass.fill(spec, tint: Renderer.glassTint(spec, theme: theme), card: theme.color(ColorRef(.string("card")), default: "card"))
         let key = LoomBakedGlassKey(spec, fill: fill, size: size, scale: scale)
         let surface = l.surfaceIfNeeded()
@@ -82,7 +82,7 @@ extension Renderer {
         if b.superlayer !== l || l.sublayers?.first !== b { l.insertSublayer(b, at: 0) }
         let frame = CGRect(origin: .zero, size: size).insetBy(dx: -LoomBakedGlass.pad, dy: -LoomBakedGlass.pad)
         if b.frame != frame { b.frame = frame }
-        shapeGlass(b, l, e, offset: LoomBakedGlass.pad)
+        shapeGlass(b, l, s.pathData, offset: LoomBakedGlass.pad)
         guard let image = LoomBakedGlass.image(key) else { return }
         if b.contents as CFTypeRef? !== image as CFTypeRef? {
             b.contents = image

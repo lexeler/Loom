@@ -69,9 +69,12 @@ pub(super) struct Mark {
     pub missing: usize,
     pub hscrolls: usize,
     pub turn_origins: usize,
+    pub loops: usize,
     pub entering_media: usize,
+    pub unseen: usize,
     pub moving_masks: usize,
     pub sprite_notes: usize,
+    pub timer_events: usize,
     pub waves_shown: usize,
     pub scrubbers: usize,
     pub icons: usize,
@@ -147,9 +150,12 @@ impl Scene {
             missing: self.missing.len(),
             hscrolls: self.hscrolls.len(),
             turn_origins: self.turn_origins.len(),
+            loops: self.loops.len(),
             entering_media: self.entering_media.len(),
+            unseen: self.exits.unseen.len(),
             moving_masks: self.moving_masks.len(),
             sprite_notes: self.sprite_notes.len(),
+            timer_events: self.timer_events.len(),
             waves_shown: self.waves_shown.len(),
             scrubbers: self.scrubbers.len(),
             icons: self.icons.len(),
@@ -186,9 +192,12 @@ impl Scene {
             && self.missing.len() == mark.missing
             && self.hscrolls.len() == mark.hscrolls
             && self.turn_origins.len() == mark.turn_origins
+            && self.loops.len() == mark.loops
             && self.entering_media.len() == mark.entering_media
+            && self.exits.unseen.len() == mark.unseen
             && self.moving_masks.len() == mark.moving_masks
             && self.sprite_notes.len() == mark.sprite_notes
+            && self.timer_events.len() == mark.timer_events
             && self.waves_shown.len() == mark.waves_shown
             && self.scrubbers.len() == mark.scrubbers
             && self.icons.len() == mark.icons
@@ -226,6 +235,14 @@ impl Scene {
             inside,
         });
         Some(index)
+    }
+
+    /// Takes back the commands from `at` on, with every record that reaches into them.
+    pub(super) fn cut_commands(&mut self, at: u32) {
+        self.commands.truncate(at as usize);
+        while self.seen.pop_if(|seen| seen.cmd_end > at).is_some() {}
+        while self.exits.unseen.pop_if(|start| *start >= at as usize).is_some() {}
+        while self.loops.pop_if(|known| known.0 >= at as usize).is_some() {}
     }
 
     pub(super) fn turn_over(&mut self, keeps: bool) {

@@ -1,0 +1,7 @@
+state near = [0, -1]
+on rowPinRows(first, last) { near = [first, last] }
+ZStack(alignment: .topLeading) {
+    for run in filter(range(100), run => run * 4 + 3 >= near[0] && run * 4 <= near[1]) key run {
+        Rect().frame(width: 30, height: 30).rowPin(from: run * 4, to: run * 4 + 3, edge: .bottom).id("p\(run)")
+    }
+}.fillWidth().fillHeight()

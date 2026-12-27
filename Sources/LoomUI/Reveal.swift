@@ -1,11 +1,14 @@
 import LoomCore
 
-extension LoomView: LoomPendingRevealHost {}
+extension LoomView: LoomPendingRevealHost {
+    func rustRevealReady(_ id: String) -> Bool? { loomRustControls ? rustPage?.revealReady(id) : nil }
+}
 
 extension LoomView {
     static var revealSerial = 0
 
     public func pulseFocus(id: String, since: TimeInterval) {
+        if loomRustControls, let page = rustPage, page.isLive { updateNow(); return page.pulse(id, since) }
         wakeSwiftLayout()
         if hasPendingUpdate { updateNow() }
         guard let row = element(id: id) else { return }
@@ -15,6 +18,7 @@ extension LoomView {
     }
 
     public func contentOffset(of id: String, in scroll: Element) -> CGFloat? {
+        if loomRustControls, let page = rustPage, page.isLive { updateNow(); return page.revealLocation(id, in: scroll).flatMap { $0.offset.isFinite ? CGFloat($0.offset) : nil } }
         wakeSwiftLayout()
         guard let row = LoomRevealRow.find({ scroll.descendant(id: id) }, make: { runtime.realizeRow(withId: id) != nil }, update: { updateNow() }) else { return nil }
         return LoomRevealRuntimePlan.revealContentOffset(rowMinY: absoluteFrame(row).minY, scrollMinY: absoluteFrame(scroll).minY, scrollOffsetY: scroll.scrollOffset.y)
@@ -22,8 +26,9 @@ extension LoomView {
 
     @discardableResult
     public func reveal(id: String, animated: Bool = true, flash: Bool = true) -> Bool {
-        withSwiftScrollSync {
-            cancelPendingMinimalReveal()
+        cancelPendingMinimalReveal()
+        if loomRustControls, let page = rustPage, page.isLive { updateNow(); return page.reveal(id, nil, "", animated, flash) }
+        return withSwiftScrollSync {
             guard let row = LoomRevealRow.find({ element(id: id) }, make: { runtime.realizeRow(withId: id) != nil }, update: { updateNow() }) else { return false }
             guard let scroll = LoomRevealFlashGeometry.scrollAncestor(row) else {
                 if flash { flashRow(row, in: nil, delay: 0) }
@@ -62,20 +67,14 @@ extension LoomView {
         let frame = absoluteFrame(row)
         let viewport = absoluteFrame(scroll)
         scroll.scrollOffset.y = LoomRevealRuntimePlan.anchoredScrollOffset(
-            frameMidY: frame.midY,
-            viewportMinY: viewport.minY,
-            viewportMaxY: viewport.maxY,
-            frameHeight: frame.height,
-            insetTop: scroll.contentInsetTop,
-            insetBottom: scroll.contentInsetBottom,
-            currentOffset: scroll.scrollOffset.y,
-            center: center,
-            scale: renderer.scale,
-            maxScrollOffset: scroll.maxScrollOffset
+            frameMidY: frame.midY, viewportMinY: viewport.minY, viewportMaxY: viewport.maxY, frameHeight: frame.height,
+            insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, currentOffset: scroll.scrollOffset.y,
+            center: center, scale: renderer.scale, maxScrollOffset: scroll.maxScrollOffset
         )
     }
 
     func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
+        if loomRustControls, let page = rustPage, page.isLive { updateNow(); _ = page.reveal(id, edge, previous ?? "", true, false); return }
         withSwiftScrollSync {
             updateForMinimalReveal()
             guard let row = element(id: id), let scroll = LoomMinimalRevealAlignment.scroll(hiding: row) else { return }
@@ -83,8 +82,7 @@ extension LoomView {
             if let previous, element(id: previous) == nil, runtime.realizeRow(withId: previous) != nil { updateNow() }
             let previousRow = previous.flatMap { element(id: $0) }
             let layer = scroll.renderObject as? ScrollLayer
-            let startPosition = layer?.content.position.y ?? 0
-            let presented = layer.map { scroll.scrollOffset.y + $0.residualOffsetY() }
+            let startPosition = layer?.content.position.y ?? 0, presented = layer.map { scroll.scrollOffset.y + $0.residualOffsetY() }
             let alignment = LoomMinimalRevealAlignment(row: row, scroll: scroll, edge: edge, previous: previousRow, presentedOffset: presented)
             guard let target = alignment.nextOffset else { return }
 

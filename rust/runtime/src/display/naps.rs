@@ -54,7 +54,7 @@ impl PageLayout {
     pub(super) fn begin_naps(&mut self, stage: Option<Stage>) {
         let stage = stage.filter(|_| {
             let movers = &self.movers;
-            !movers.motions.is_empty() && !movers.lending && movers.updates.is_quiet() && !self.flies()
+            !movers.motions.is_empty() && movers.clocks.is_empty() && !movers.lending && movers.updates.is_quiet() && !self.flies()
         });
         let key = stage.map(|stage| {
             [self.stamp()[0], self.theme.generation(), self.pictures as u64, u64::from(stage.reduces_motion)]
@@ -74,7 +74,7 @@ impl PageLayout {
         let effects = self.effects.get(&e);
         let transparent = node.kind.transparent();
         let unbounded = effects.is_some_and(|fx| {
-            fx.physics.is_some() || fx.matrix.is_some() || fx.cube.is_some() || fx.replicas.is_some_and(|copies| copies.count > 1)
+            fx.physics().is_some() || fx.scroll_path().is_some() || fx.matrix().is_some() || fx.cube().is_some() || fx.replicas().is_some_and(|copies| copies.count > 1)
                 || fx.motions.as_ref().and_then(|m| m.keyframes.as_ref()).is_some_and(|keys| {
                     keys.turns() || fx.original_size && keys.path.is_some()
                 })
@@ -179,7 +179,7 @@ impl PageLayout {
             let frame = self.layout.tree.n(e).frame;
             if (frame.width <= 0.0 || frame.height <= 0.0)
                 && (keys.animates_size()
-                    || fx.path.is_some()
+                    || fx.path().is_some()
                     || fx.shadow.is_some()
                     || fx.plain_shadow > 0.0)
             {
@@ -194,14 +194,14 @@ impl PageLayout {
             exact
         };
         let spread = if fx.plain_shadow > 0.0
-            || fx.shader.is_some()
-            || fx.glass.is_some()
-            || fx.emitter.is_some()
-            || fx.dust.is_some()
+            || fx.shader().is_some()
+            || fx.glass().is_some()
+            || fx.emitter().is_some()
+            || fx.dust().is_some()
         {
             fx.spread()
         } else {
-            3. * fx.blur + fx.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur)
+            3. * fx.blur + fx.morphology().map_or(0., |m| m.radius.abs() + 3. * m.blur)
         };
         outside(self.cycle_bounds(e, widened(sides, spread), keys), clip, origin)
     }
@@ -225,11 +225,11 @@ impl PageLayout {
                 || self.row_flight(e).is_some()
                 || effects.is_some_and(|fx| {
                     fx.roams()
-                        || fx.matrix.is_some()
-                        || fx.physics.is_some()
-                        || fx.path.is_some()
-                        || fx.tilt.is_some()
-                        || fx.replicas.is_some_and(|r| r.count > 1)
+                        || fx.matrix().is_some()
+                        || fx.physics().is_some()
+                        || fx.path().is_some()
+                        || fx.tilt().is_some()
+                        || fx.replicas().is_some_and(|r| r.count > 1)
                 }))
         {
             return None;

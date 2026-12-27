@@ -96,6 +96,13 @@ pub(crate) fn library_answer(
 }
 
 pub trait SceneHost: LibraryHost {
+    fn wants_frame(&self, _ticks: bool, _fixed: bool) -> bool { true }
+    fn time(&self) -> f64 { 0. }
+    fn listener(&self) -> Option<([[f32; 3]; 3], bool)> { None }
+    fn sound_position(&self, _identity: u64) -> Option<[f32; 3]> { None }
+    fn take_host_tick(&self) -> Option<f64> { None }
+    fn host_fixed(&self, _now: f64) -> Option<f64> { None }
+    fn pointer(&self, _point: [f64; 2], _phase: u32) -> Option<(String, [f64; 3])> { None }
     fn action(&self, _name: &str, _args: &[Value], _values: Values<'_>) {}
     fn advance(
         &self,
@@ -105,6 +112,7 @@ pub trait SceneHost: LibraryHost {
 }
 
 pub trait LibraryHost: Send + Sync {
+    fn prepare_row(&self, _node: u32, _row: u64, _key: Value, _item: Value, _values: Values<'_>) -> Result<()> { Ok(()) }
     fn resolve(&self, name: &str, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()>;
     fn builtin(&self, _: u8, _: &[Value], _: &mut LibraryCall<'_, '_>) -> Result<()> {
         Ok(())
@@ -133,6 +141,13 @@ fn standard(name: &str) -> Option<Resolved<'static>> {
         ("p2d.place", Kind::Action, 3, 4),
         ("p2d.gravity", Kind::Action, 2, 2),
         ("p2d.wake", Kind::Action, 0, 0),
+        ("p2d.glide", Kind::Action, 4, 4),
+        ("p2d.steer", Kind::Action, 4, 5),
+        ("p2d.jump", Kind::Action, 1, 3),
+        ("p2d.toss", Kind::Action, 1, 1),
+        ("p2d.shake", Kind::Action, 0, 1),
+        ("p2d.burst", Kind::Action, 2, 6),
+        ("p2d.confetti", Kind::Action, 0, 2),
         ("p2d.reset", Kind::Action, 0, 0),
         ("p2d.motor", Kind::Action, 2, 2),
         ("p2d.force", Kind::Action, 3, 5),
@@ -187,6 +202,7 @@ pub(crate) type GameLink = std::sync::Arc<std::sync::Mutex<crate::display::GameQ
 type SceneLink = std::sync::Weak<dyn SceneHost>;
 
 pub(crate) struct Hosts<'a> {
+    pub(super) leased_lists: Vec<u32>,
     pub(crate) game_queries: Option<GameLink>,
     scene: std::sync::OnceLock<std::sync::Mutex<SceneLink>>,
     functions: Vec<std::ops::Range<usize>>,
@@ -245,6 +261,7 @@ impl<'a> Hosts<'a> {
             functions.push(start..overloads.len());
         }
         Ok(Self {
+            leased_lists: Vec::new(),
             functions,
             overloads,
             game_queries,
@@ -321,7 +338,7 @@ impl<'a> Hosts<'a> {
             .ok_or(Error::InvalidReference)?;
         if matches!(
             name,
-            "p2d.tile" | "p2d.controller" | "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
+            "p2d.time" | "p2d.tile" | "p2d.controller" | "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
         ) && let Some(link) = &self.game_queries {
             let mut call = LibraryCall::new(&doc.constants, arena);
             link.lock().map_err(|_| Error::PageFault)?.query(name, args, &mut call)?;

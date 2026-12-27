@@ -680,6 +680,14 @@ impl<'a> Turn<'a, '_> {
                 .dependencies
                 .copy_within(prop_span, inst_shift, prop_shift);
         }
+        for at in id..self.state.instances.len() as u32 {
+            let kept = self.state.instances[at as usize];
+            if kept.kind == 16
+                && let Some(list) = self.state.lists.get_mut(&kept.identity)
+            {
+                list.instance = at;
+            }
+        }
         self.ids.skip_known(known_at, count);
         if let Some(patched) = self.patched.as_mut() {
             patched.kept_new.push(id..self.state.instances.len() as u32);

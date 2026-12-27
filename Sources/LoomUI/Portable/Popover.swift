@@ -4,7 +4,11 @@ import LoomLayoutPlans
 
 extension LoomView {
     fileprivate func visiblePopoverAnchor(_ id: String) -> CGRect? {
-        guard !isHiddenOrHasHiddenAncestor, let target = element(id: id) else { return nil }
+        guard !isHiddenOrHasHiddenAncestor else { return nil }
+        #if os(macOS) && !LOOM_PORTABLE
+        if loomRustControls, let page = rustPage, page.isLive { return page.popoverAnchor(id) }
+        #endif
+        guard let target = element(id: id) else { return nil }
         return PopoverPlacement.visibleAnchor(target, in: visibleRect) { rect(of: $0) }
     }
 
@@ -12,43 +16,28 @@ extension LoomView {
     public func presentPopover(_ content: LoomView, at id: String, size: CGSize, edge: LoomPopoverEdge = .below,
                                arrow: Bool = true, transient: Bool = true, closeOnMouseExit: Bool = false, animated: Bool = true) -> LoomModalView? {
         guard LoomPopoverAnchorPolicy.canPresent(
-            hasParent: window?.contentView != nil,
-            isDescendant: isDescendant(of: content),
-            hasSuperview: content.superview != nil,
-            hasAnchor: visiblePopoverAnchor(id) != nil,
-            size: size
-        ), let parent = window?.contentView else { return nil }
+            hasParent: window?.contentView != nil, isDescendant: isDescendant(of: content), hasSuperview: content.superview != nil,
+            hasAnchor: visiblePopoverAnchor(id) != nil, size: size), let parent = window?.contentView else { return nil }
         anchoredPopover?.close(.noneDelayed(0))
         let anchor = LoomPopoverAnchor(source: self, id: id, edge: edge, arrow: arrow, transient: transient)
         var style = LoomModalView.Style(dim: nil, background: content.theme.color(nil, default: "background"), cornerRadius: LoomPopoverAnchorPolicy.defaultCornerRadius)
         style.anchor = anchor
         let modal = LoomModalView.present(content, size: size, in: parent, style: style, appear: .alpha, animated: animated)
         guard modal.isPresented else { return nil }
-        anchoredPopover = modal
-        anchor.observe(modal, closeOnMouseExit: closeOnMouseExit)
+        anchoredPopover = modal; anchor.observe(modal, closeOnMouseExit: closeOnMouseExit)
         return modal
     }
 }
 
 final class LoomPopoverAnchor: ModalAnchor {
     weak var source: LoomView?
-    let id: String
-    let edge: LoomPopoverEdge
-    let arrow: Bool
-    let transient: Bool
-    private var scroll: Int?
-    private var resign: LoomEventMonitor?
-    private(set) var pointer: LoomLayerHost?
+    let id: String, edge: LoomPopoverEdge, arrow: Bool, transient: Bool
+    private var scroll: Int?, resign: LoomEventMonitor?
+    private(set) var pointer: LoomLayerHost?, exitArea: LoomEventMonitor?
 
     init(source: LoomView, id: String, edge: LoomPopoverEdge, arrow: Bool, transient: Bool) {
-        self.source = source
-        self.id = id
-        self.edge = edge
-        self.arrow = arrow
-        self.transient = transient
+        (self.source, self.id, self.edge, self.arrow, self.transient) = (source, id, edge, arrow, transient)
     }
-
-    private(set) var exitArea: LoomEventMonitor?
 
     func observe(_ modal: LoomModalView, closeOnMouseExit: Bool) {
         if closeOnMouseExit { exitArea = modal.trackExit(of: modal.containerView) }
@@ -60,11 +49,8 @@ final class LoomPopoverAnchor: ModalAnchor {
 
     func detach() {
         if let scroll { source?.removeScrollObserver(scroll) }
-        resign?.cancel()
-        exitArea?.cancel()
-        exitArea = nil
-        scroll = nil
-        resign = nil
+        resign?.cancel(); exitArea?.cancel()
+        (exitArea, scroll, resign) = (nil, nil, nil)
     }
 
     deinit { detach() }
@@ -86,8 +72,7 @@ final class LoomPopoverAnchor: ModalAnchor {
                 LoomLayerTransaction.still {
                     pointer.layer.position = placement.arrowOrigin
                     pointer.size = placement.arrow.size
-                    pointer.set("edge", .string(placement.side))
-                    pointer.updateNow()
+                    pointer.set("edge", .string(placement.side)); pointer.updateNow()
                 }
             }
         }

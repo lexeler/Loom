@@ -37,14 +37,31 @@ pub fn file(uri: &str) -> Option<PathBuf> {
     } else {
         &path
     };
-    let path = PathBuf::from(path);
-    Some(path.canonicalize().unwrap_or(path))
+    Some(resolved(Path::new(path)))
+}
+
+fn resolved(path: &Path) -> PathBuf {
+    let of_folder = |folder: &Path| {
+        let rest = path.strip_prefix(folder).ok()?;
+        Some(folder.canonicalize().ok()?.join(rest))
+    };
+    path.canonicalize()
+        .ok()
+        .or_else(|| path.ancestors().skip(1).find_map(of_folder))
+        .unwrap_or_else(|| path.to_owned())
 }
 
 pub fn uri(path: &Path) -> String {
     let mut out = String::from("file://");
     let raw = path.to_string_lossy().replace('\\', "/");
     let path = raw.strip_prefix("//?/").unwrap_or(&raw);
+    let linked = path.strip_prefix("/private").filter(|path| {
+        cfg!(target_os = "macos")
+            && ["/tmp/", "/var/", "/etc/"]
+                .iter()
+                .any(|s| path.starts_with(s))
+    });
+    let path = linked.unwrap_or(path);
     if !path.starts_with('/') {
         out.push('/')
     }

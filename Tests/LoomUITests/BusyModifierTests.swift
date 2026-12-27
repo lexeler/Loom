@@ -20,11 +20,6 @@ final class BusyModifierTests: LoomUITestCase {
         """, width: 400, height: 300, encoded: true))
     }
 
-    private func key(_ view: LoomView, _ characters: String, _ code: UInt16) {
-        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
-        view.keyDown(with: e)
-    }
-
     private let row = """
     ZStack(alignment: .topLeading) {
         HStack {
@@ -58,8 +53,8 @@ final class BusyModifierTests: LoomUITestCase {
         let rowElement = try XCTUnwrap(view.element(id: "row"))
         view.tap(rowElement)
         view.focus(rowElement)
-        key(view, " ", 49)
-        key(view, "\r", 36)
+        XCTAssertTrue(view.automationKey("space"))
+        XCTAssertTrue(view.automationKey("return"))
         view.activate(rowElement)
         XCTAssertEqual(view.runtime.value(of: "rowTaps")?.asInt, 0)
         let toggle = try XCTUnwrap(view.element(id: "switch"))
@@ -81,7 +76,7 @@ final class BusyModifierTests: LoomUITestCase {
         set(view, "pending", .bool(true))
         for element in [slider, steps] {
             view.focus(element)
-            key(view, "\u{F703}", 124)
+            XCTAssertTrue(view.automationKey("right"))
         }
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "level"), .double(0.5))

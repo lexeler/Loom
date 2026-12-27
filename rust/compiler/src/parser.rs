@@ -83,6 +83,7 @@ pub struct Parser {
     module_aliases: BTreeSet<String>,
     enum_names: BTreeSet<String>,
     depth: usize,
+    conditional_chain: usize,
     errors: Option<Vec<CompileError>>,
     environment_slots: Vec<(String, Location)>,
     return_chain_too_long: bool,
@@ -110,6 +111,21 @@ impl Parser {
         self
     }
 
+    pub fn knowing(mut self, imports: BTreeSet<String>, aliases: BTreeSet<String>, enums: BTreeSet<String>) -> Self {
+        (self.imports, self.module_aliases, self.enum_names) = (imports, aliases, enums);
+        self.rereads = true;
+        self
+    }
+
+    pub fn seek(&mut self, index: usize) {
+        (self.p, self.depth) = (index, 0);
+        (self.return_chain_too_long, self.found_unclosed_brace) = (false, false);
+    }
+
+    pub fn place(&self) -> usize {
+        self.p
+    }
+
     fn finished_list<T>(&self, mut list: Vec<T>) -> Vec<T> {
         if self.compact_lists {
             list.shrink_to_fit();
@@ -128,6 +144,7 @@ impl Parser {
             module_aliases: BTreeSet::new(),
             enum_names: BTreeSet::new(),
             depth: 0,
+            conditional_chain: 0,
             errors: None,
             environment_slots: Vec::new(),
             return_chain_too_long: false,
@@ -862,7 +879,7 @@ impl Parser {
         Ok(self.finished_list(out))
     }
 
-    fn view(&mut self) -> Result<View> {
+    pub fn view(&mut self) -> Result<View> {
         self.nested(Self::view_body)
     }
 
@@ -1031,7 +1048,11 @@ impl Parser {
             let loc = Some(self.loc());
             let label = self.take_label();
             let value =
-                if self.is_symbol("{") { ArgValue::Action(self.action_block()?) } else { ArgValue::Expr(self.expr()?) };
+                if self.is_symbol("{") && !self.is_symbol_at("...", 1) {
+                    ArgValue::Action(self.action_block()?)
+                } else {
+                    ArgValue::Expr(self.expr()?)
+                };
             args.push(Arg { loc, label, value });
             self.comma_or(")")?;
         }
@@ -1139,7 +1160,7 @@ impl Parser {
         Ok(Stmt::Timer { kind, key, delay, binding, body, loc })
     }
 
-    fn statement(&mut self) -> Result<Stmt> {
+    pub fn statement(&mut self) -> Result<Stmt> {
         self.nested(Self::statement_body)
     }
 
@@ -1319,12 +1340,13 @@ impl Parser {
             let args = self.call_args()?;
             return Ok(Stmt::CallAction { name, args, loc: l });
         }
+        let mut awaited = Vec::new();
         let mut index = None;
         let mut field = None;
         let mut field_location = l;
         if self.is_symbol("[") {
             self.next();
-            index = Some(self.expr()?);
+            index = Some(self.mutation_operand("$index", &mut awaited)?);
             self.expect("]")?;
         }
         if self.is_symbol(".")
@@ -1363,11 +1385,11 @@ impl Parser {
                         return Ok(Stmt::Toggle(name, l));
                     }
                     let current = read(&name, &index, &field, l, field_location);
-                    return Ok(store(name, index, field, Expr::Unary(UnaryOp::Not, Box::new(current)), l));
+                    return Ok(after_await(awaited, store(name, index, field, Expr::Unary(UnaryOp::Not, Box::new(current)), l)));
                 }
                 "append" => {
                     self.expect("(")?;
-                    let e = self.expr()?;
+                    let e = if simple { self.expr()? } else { self.mutation_operand("$value", &mut awaited)? };
                     if self.is_symbol(",") { self.next(); }
                     self.expect(")")?;
                     if simple {
@@ -1379,7 +1401,7 @@ impl Parser {
                         binary(BinaryOp::Coalesce, current.clone(), Expr::List(Vec::new())),
                         Expr::List(vec![e]),
                     );
-                    return Ok(store(name, index, field, binary(BinaryOp::Coalesce, appended, current), l));
+                    return Ok(after_await(awaited, store(name, index, field, binary(BinaryOp::Coalesce, appended, current), l)));
                 }
                 "remove" => {
                     self.expect("(")?;
@@ -1387,14 +1409,14 @@ impl Parser {
                         self.next();
                         self.expect(":")?;
                     }
-                    let e = self.expr()?;
+                    let e = if simple { self.expr()? } else { self.mutation_operand("$value", &mut awaited)? };
                     if self.is_symbol(",") { self.next(); }
                     self.expect(")")?;
                     if simple {
                         return Ok(Stmt::Remove(name, e, l));
                     }
                     let current = read(&name, &index, &field, l, field_location);
-                    return Ok(store(name, index, field, Expr::Call("$removeAt".into(), vec![current, e], l), l));
+                    return Ok(after_await(awaited, store(name, index, field, Expr::Call("$removeAt".into(), vec![current, e], l), l)));
                 }
                 _ => {
                     return Err(self.error(format!(
@@ -1409,7 +1431,7 @@ impl Parser {
                 return self.timer_action(TimerBinding::Assign(name), l);
             }
             let value = self.expr()?;
-            return Ok(store(name, index, field, value, l));
+            return Ok(after_await(awaited, store(name, index, field, value, l)));
         }
         let compound = match self.tok().kind {
             TokenKind::Symbol("+=") => Some(BinaryOp::Add),
@@ -1419,12 +1441,18 @@ impl Parser {
         };
         if let Some(op) = compound {
             self.next();
-            let e = self.expr()?;
             if simple {
-                return Ok(Stmt::Compound(name, op, e, l));
+                return Ok(Stmt::Compound(name, op, self.expr()?, l));
             }
+            let mut value = Vec::new();
+            let e = self.mutation_operand("$value", &mut value)?;
+            if !value.is_empty() && awaited.is_empty() && let Some(i) = index.take() {
+                awaited.push(Stmt::Local { name: "$index".into(), value: i, mutable: false, loc: l, declared: None });
+                index = Some(Expr::Ident("$index".into(), l));
+            }
+            awaited.extend(value);
             let current = read(&name, &index, &field, l, field_location);
-            return Ok(store(name, index, field, binary(op, current, e), l));
+            return Ok(after_await(awaited, store(name, index, field, binary(op, current, e), l)));
         }
         if simple {
             return Err(self.error("expected an assignment"));
@@ -1433,18 +1461,36 @@ impl Parser {
             .error(format!("expected =, +=, -=, *=, .toggle(), .append(value) or .remove(at: index) after {target}")))
     }
 
+    fn mutation_operand(&mut self, name: &str, awaited: &mut Vec<Stmt>) -> Result<Expr> {
+        let loc = self.loc();
+        let value = self.expr()?;
+        if !crate::syntax::contains_await(&value) {
+            return Ok(value);
+        }
+        awaited.push(Stmt::Local { name: name.into(), value, mutable: false, loc, declared: None });
+        Ok(Expr::Ident(name.into(), loc))
+    }
+
     pub fn expr(&mut self) -> Result<Expr> {
         let condition = self.binary(0)?;
         if !self.is_symbol("?") {
             return Ok(condition);
         }
         self.next();
-        self.nested(|parser| {
-            let a = parser.expr()?;
-            parser.expect(":")?;
-            let b = parser.expr()?;
-            Ok(Expr::Ternary(Box::new(condition), Box::new(a), Box::new(b)))
-        })
+        if self.conditional_chain >= 1024 {
+            return Err(self.error("more than 1024 chained conditionals in one expression"));
+        }
+        self.conditional_chain += 1;
+        let result = self.conditional_branches(condition);
+        self.conditional_chain -= 1;
+        result
+    }
+
+    fn conditional_branches(&mut self, condition: Expr) -> Result<Expr> {
+        let a = self.expr()?;
+        self.expect(":")?;
+        let b = self.expr()?;
+        Ok(Expr::Ternary(Box::new(condition), Box::new(a), Box::new(b)))
     }
 
     fn operator(&self) -> Option<&'static (&'static str, BinaryOp, u8)> {
@@ -1919,9 +1965,9 @@ impl Parser {
                 let element = parser.type_name()?;
                 let declared = if parser.is_symbol(":") {
                     parser.next();
-                    LoomType::Dictionary(Box::new(element), Box::new(parser.type_name()?))
+                    LoomType::Dictionary(element.into(), parser.type_name()?.into())
                 } else {
-                    LoomType::List(Box::new(element))
+                    LoomType::List(element.into())
                 };
                 parser.expect("]")?;
                 declared
@@ -1936,7 +1982,7 @@ impl Parser {
             };
             if parser.is_symbol("?") {
                 parser.next();
-                return Ok(LoomType::Optional(Box::new(declared)));
+                return Ok(LoomType::Optional(declared.into()));
             }
             Ok(declared)
         })
@@ -1999,6 +2045,14 @@ fn read(name: &str, index: &Option<Expr>, field: &Option<String>, l: Location, f
         e = Expr::Field(Box::new(e), f.clone(), Some(field_location));
     }
     e
+}
+
+fn after_await(mut awaited: Vec<Stmt>, change: Stmt) -> Stmt {
+    if awaited.is_empty() {
+        return change;
+    }
+    awaited.push(change);
+    Stmt::IfElse(Expr::Literal(Value::Bool(true)), awaited, Vec::new())
 }
 
 fn store(name: String, index: Option<Expr>, field: Option<String>, value: Expr, l: Location) -> Stmt {

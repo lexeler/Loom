@@ -1,0 +1,23 @@
+{
+  "about": "A list that opened at its end is pulled over its last row and let go",
+  "page": {
+    "loom": [
+      "state rows = []",
+      "ScrollView(anchor: .bottom) {",
+      "    List(spacing: 0) { for item in rows key item.id { Rect().fill(item.color).frame(height: item.height).fillWidth() } }",
+      "}"
+    ],
+    "width": 300, "height": 400, "rows": 600, "heights": [30, 35, 160, 40, 45, 220, 50, 55, 60, 340, 33, 28]
+  },
+  "frames": 160,
+  "events": [
+    {"at": 0.05, "kind": "touch", "phase": "began", "by": 6},
+    {"at": 0.0667, "kind": "touch", "phase": "changed", "by": 20},
+    {"at": 0.0833, "kind": "touch", "phase": "changed", "by": 34},
+    {"at": 0.1, "kind": "touch", "phase": "changed", "by": 40},
+    {"at": 0.1167, "kind": "touch", "phase": "changed", "by": 36},
+    {"at": 0.1333, "kind": "touch", "phase": "changed", "by": 20},
+    {"at": 0.15, "kind": "touch", "phase": "changed", "by": 8},
+    {"at": 0.1667, "kind": "touch", "phase": "ended", "by": 0}
+  ]
+}

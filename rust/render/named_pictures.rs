@@ -245,11 +245,7 @@ impl NamedPictures {
             return art;
         };
         if let Some(art) = art {
-            let side = art.width.max(art.height);
-            return (side > 0. && side.is_finite()).then(|| Size {
-                width: art.width * points / side,
-                height: art.height * points / side,
-            });
+            return Self::symbol_size(art, points);
         }
         let named = char_p::Box::try_from(name.to_owned()).ok().filter(|_| name.len() <= 128)?;
         let points = ((points * 2.).round() / 2.).max(1.) as f32;
@@ -393,6 +389,18 @@ impl NamedPictures {
         {
             let element = source.and_then(|(page, instance)| instance.map(|i| (page, i)));
             image = self.symbol_fill(request, name.as_ref(), scale, element)?;
+        } else if let Some((page, _)) = source {
+            self.place_symbol(request, &mut image, hosted, scale, page);
+        }
+        if image.id == 0
+            && let Some((page, _)) = source
+            && Self::is_symbol(&request.name)
+            && let Some(fallback) = loom_render::page_font::symbol_fallback(page.session.values(), request.symbol)
+            && fallback != request.name
+        {
+            request.name = fallback.to_owned().into();
+            request.tint_rgba.get_or_insert(request.accent_rgba);
+            return self.resolve(request, scale, source);
         }
         if image.id == 0 {
             if request.optional {
@@ -413,7 +421,14 @@ impl NamedPictures {
             if request.grayscale && tint.is_none() {
                 id = self.samples.gray(id).unwrap_or(id);
             }
-            id = self.samples.picture(id, request.sampling, [frame.width * scale, frame.height * scale]);
+            if request.sampling != loom_render::sampling::Sampling::Linear
+                && !matches!(request.placement, loom_render::placement::Placement::Slice(_))
+            {
+                let source = Size { width: image.width, height: image.height };
+                request.placement.parts(source, request.shape.frame, Affine::IDENTITY, scale, None, |_, placed| {
+                    id = self.samples.picture(id, request.sampling, [placed.width * scale, placed.height * scale]);
+                })?;
+            }
         }
         Ok(Some(ImageAsset {
             handle: id,

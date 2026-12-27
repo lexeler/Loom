@@ -31,17 +31,7 @@ final class PointerCensusTests: LoomUITestCase {
     }
 
     func testLookupsFollowWhatTheDocumentHolds() throws {
-        let view = try makeView("""
-        state extras = false
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 300, height: 200).background("#ffffff")
-            Text("plain").margin(leading: 10, top: 10)
-            if extras {
-                Rect().frame(width: 80, height: 40).background("#ff0000").cursor("pointingHand").hoverColor("#00ff00").margin(leading: 100, top: 100)
-                Text("pick me").selectable().margin(leading: 10, top: 150)
-            }
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("pointer-live-content"))
         XCTAssertEqual(view.pointerCensus, [], Self.behaviors[0])
         XCTAssertNil(view.elementCursor(at: CGPoint(x: 120, y: 110)), Self.behaviors[0])
         view.runtime.set("extras", .bool(true))
@@ -56,19 +46,7 @@ final class PointerCensusTests: LoomUITestCase {
     }
 
     func testPointerAndBusyChecksFollowRealizedRows() throws {
-        let view = try makeView("""
-        ScrollView {
-            List(spacing: 0) {
-                for i in range(500) {
-                    if i == 400 {
-                        Text("Pending").frame(height: 40).cursor("pointingHand").busy(true)
-                    } else {
-                        Rect().frame(height: 40)
-                    }
-                }
-            }
-        }
-        """)
+        let view = try makeView(Self.fixture("pointer-realized-busy"))
         let scroll = try XCTUnwrap(view.firstScroll())
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
         XCTAssertNil(list.lazyRows?[400])
@@ -100,29 +78,7 @@ final class PointerCensusTests: LoomUITestCase {
     }
 
     func testEveryBehaviorIsFoundBesideBranchesThatCannotHoldIt() throws {
-        let view = try makeView("""
-        state shown = ""
-        state names = ["a", "b"]
-        state tint = ""
-        component Row(name) {
-            HStack {
-                Text(name)
-                if shown == "cursor" { Rect().frame(width: 10, height: 10).cursor("pointingHand") }
-                if shown == "hover" { Rect().frame(width: 10, height: 10).hoverColor(tint) }
-            }
-        }
-        VStack(spacing: 0) {
-            Text("plain")
-            for n in names key n { Row(name: n) }
-            VStack(spacing: 0) {
-                if shown == "markdown" { Text("**bold**").markdown() }
-                if shown == "spans" { Text(spans: [["text": "span"]]) }
-                if shown == "selectable" { Text("pick").selectable() }
-                if shown == "action" { Text("act").onTextAction { shown = "" } }
-                if shown == "slider" { StepSlider(value: 0, steps: ["a", "b"]) }
-            }
-        }
-        """)
+        let view = try makeView(Self.fixture("pointer-realized-behaviors"))
         view.runtime.set("tint", .string("#00ff00"))
         let expected: [(String, PointerCensus)] = [
             ("cursor", .cursor), ("hover", .hoverColor), ("markdown", .markupText), ("spans", .markupText), ("selectable", .selectableText), ("action", .textActions), ("slider", .cursor), ("", []),
@@ -142,16 +98,7 @@ final class PointerCensusTests: LoomUITestCase {
     }
 
     func testARepeatedMoveIsHandledOnceUntilTheDocumentChanges() throws {
-        let view = try makeView("""
-        state enters = 0
-        state target = false
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 300, height: 200).background("#ffffff")
-            if target {
-                Rect().frame(width: 100, height: 100).background("#ff0000").onHover { if hovering { enters += 1 } }
-            }
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("pointer-duplicate-hover"))
         let point = CGPoint(x: 50, y: 50)
         let first = try move(view, point, timestamp: 100)
         view.mouseMoved(with: first)
@@ -169,23 +116,7 @@ final class PointerCensusTests: LoomUITestCase {
     }
 
     func testRestylesKeepTheCensusWhileAnyViewNeedsALookup() throws {
-        let view = try makeView("""
-        state hovers = 0
-        state pointer = false
-        state rich = false
-        state pick = false
-        state act = false
-        VStack(alignment: .leading) {
-            Rect().frame(width: 20, height: 20).hoverColor(hovers > 0 ? "#00ff00" : "none")
-            Rect().frame(width: 20, height: 20).hoverColor(hovers > 1 ? "#00ff00" : "none")
-            Rect().frame(width: 20, height: 20).cursor(pointer ? "pointingHand" : "")
-            Text("**bold**").markdown(rich)
-            Text("pick").selectable(pick)
-            if act {
-                Text("go").onTextAction { emit("go", id) }
-            }
-        }
-        """)
+        let view = try makeView(Self.fixture("pointer-restyles"))
         XCTAssertEqual(view.pointerCensus, [], Self.behaviors[2])
         for (name, value) in [("hovers", Value.int(2)), ("pointer", .bool(true)), ("rich", .bool(true)), ("pick", .bool(true)), ("act", .bool(true))] {
             view.runtime.set(name, value)

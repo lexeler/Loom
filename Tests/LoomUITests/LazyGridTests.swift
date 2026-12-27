@@ -421,9 +421,7 @@ final class LazyGridTests: LoomUITestCase {
         XCTAssertEqual(view.element(id: "c")?.frame, CGRect(x: 0, y: 36, width: 100, height: 30))
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in view: LoomView) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
+    private func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in view: LoomView) -> NSEvent { event(view, type, p, at: 0) }
 
     private func center(_ view: LoomView, _ id: Int) throws -> NSPoint {
         let r = view.rect(of: try XCTUnwrap(view.element(id: "c\(id)")))

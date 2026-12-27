@@ -88,11 +88,8 @@ final class HostTextSpanTests: XCTestCase {
         XCTAssertTrue(host.hitTest(linkPoint) === loom)
         XCTAssertFalse(host.hitTest(plainPoint) === loom)
 
-        func event(_ type: NSEvent.EventType) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: host.convert(linkPoint, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        }
-        loom.mouseDown(with: event(.leftMouseDown))
-        loom.mouseUp(with: event(.leftMouseUp))
+        loom.mouseDown(with: event(host, .leftMouseDown, linkPoint))
+        loom.mouseUp(with: event(host, .leftMouseUp, linkPoint))
         XCTAssertEqual(opened.count, 1)
         XCTAssertTrue(opened.first as AnyObject === payload)
 

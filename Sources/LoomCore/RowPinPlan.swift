@@ -347,6 +347,10 @@ public final class LoomRowPinState {
 
     public func collect(in root: Element) {
         LoomRowPinPlan.collect(in: root, into: &elements)
+        prune()
+    }
+    package func collect(_ projected: [LoomRowPinEntry]) { elements = projected; prune() }
+    private func prune() {
         let live = Set(elements.map { ObjectIdentifier($0.element) })
         placed = placed.filter { live.contains($0.key) && $0.value.element != nil }
     }

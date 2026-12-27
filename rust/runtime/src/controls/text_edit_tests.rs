@@ -976,19 +976,34 @@ fn words_are_the_same_from_every_offset() {
                 3
             }
         };
+        let run = |i: usize| {
+            if is_word(i) {
+                1
+            } else if chars[i].0.chars().any(|c| c >= '\u{1f1e6}') {
+                2
+            } else {
+                0
+            }
+        };
         let offset = |index: usize| e.utf16_for_character(&FixtureCharacters, index).unwrap();
         for i in 0..=e.length() {
             let at = e.snapped(i);
             let first = e.character_for_utf16(&FixtureCharacters, i, false).unwrap();
             let mut right = first;
             let mut left = first + usize::from(offset(first) < at);
-            for word in [false, true] {
-                while right < chars.len() && is_word(right) == word {
-                    right += 1;
-                }
-                while left > 0 && is_word(left - 1) == word {
-                    left -= 1;
-                }
+            while right < chars.len() && run(right) == 0 {
+                right += 1;
+            }
+            let word = right;
+            while right < chars.len() && run(right) == run(word) {
+                right += 1;
+            }
+            while left > 0 && run(left - 1) == 0 {
+                left -= 1;
+            }
+            let word = left;
+            while left > 0 && run(left - 1) == run(word - 1) {
+                left -= 1;
             }
             assert_eq!(m.move_word(at, true), offset(right));
             assert_eq!(m.move_word(at, false), offset(left));

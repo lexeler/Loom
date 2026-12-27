@@ -34,12 +34,9 @@ final class HorizontalScrollViewTests: XCTestCase {
     }
 
     func wheel(dy: Int32 = 0, dx: Int32 = 0, lines: Bool = false, phase: NSEvent.Phase = [], momentum: NSEvent.Phase = []) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: lines ? .line : .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
         let scrollPhase: [(NSEvent.Phase, Int64)] = [(.began, 1), (.changed, 2), (.ended, 4), (.cancelled, 8), (.mayBegin, 128)]
         let momentumPhase: [(NSEvent.Phase, Int64)] = [(.began, 1), (.changed, 2), (.ended, 3)]
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: scrollPhase.first { phase.contains($0.0) }?.1 ?? 0)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase.first { momentum.contains($0.0) }?.1 ?? 0)
-        let event = NSEvent(cgEvent: cg)!
+        let event = LoomUITests.wheel(dy: dy, dx: dx, phase: scrollPhase.first { phase.contains($0.0) }?.1 ?? 0, momentum: momentumPhase.first { momentum.contains($0.0) }?.1 ?? 0, lines: lines)
         XCTAssertEqual(event.phase, phase)
         XCTAssertEqual(event.momentumPhase, momentum)
         return event

@@ -160,18 +160,16 @@ final class PortableLoomViewTests: HeldMotionTestCase {
 
     func testScrollInsetsReachANewRootScroll() throws {
         for anchor in ["", ".anchor(.bottom)"] {
-            let document = try LoomCompiler.compile("""
+            let view = try shown("""
             state loading = true
             if loading { ScrollView { Rect().frame(height: 10) } } else { ScrollView { Rect().frame(height: 300).id("row") }\(anchor).id("list") }
-            """)
-            let context = LoomUIContext(theme: .light, localize: { $0 })
-            let view = LoomView(document: document, context: context, frame: window.root.bounds, trust: .app)
+            """, frame: window.root.bounds)
             view.setScrollInsets(top: 50, bottom: 10)
             view.runtime.set("loading", .bool(false))
             view.updateNow()
             let shown = try XCTUnwrap(view.element(id: "row").map(view.rect))
             XCTAssertEqual(shown.minY, anchor.isEmpty ? 50 : 200 - 10 - 300, anchor)
-            view.update(context: context)
+            view.update(context: view.context)
             XCTAssertEqual(view.element(id: "row").map(view.rect), shown, anchor)
         }
     }
@@ -294,13 +292,10 @@ final class PortableLoomViewTests: HeldMotionTestCase {
             func shake() {}
         }
 
-        let host = LoomHostView()
-        let input = Input(host)
-        let editor = LoomHostView()
+        let host = LoomHostView(), editor = LoomHostView(), input = Input(host)
         input.focusTarget = editor
-        let document = try LoomCompiler.compile(#"VStack { Media("editor").frame(width: 80, height: 30).id("field") }"#)
-        let view = LoomView(document: document, frame: window.root.bounds, media: { _, _ in input }, trust: .app)
-        window.root.addSubview(view)
+        let view = try shown(#"VStack { Media("editor").frame(width: 80, height: 30).id("field") }"#, frame: window.root.bounds)
+        view.media = { _, _ in input }
         view.updateNow()
         XCTAssertTrue(view.textInputResponder(id: "field") === editor)
         input.focusTarget = nil
@@ -512,6 +507,15 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         XCTAssertEqual(view.snapshotPicture(in: view.bounds)?.width, 200)
         XCTAssertEqual(view.snapshotPicture(in: CGRect(x: 2.25, y: 0, width: 1, height: 0.5))?.width, 3)
         XCTAssertNil(view.snapshotPicture(in: CGRect(x: 101, y: 0, width: 1, height: 0.5)))
+    }
+
+    func testSnapshotRegionShowsAChildView() throws {
+        surface.snapshotWidth = view.bounds.width
+        let child = LoomHostView(frame: CGRect(x: 10, y: 0, width: 4, height: 4))
+        child.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+        view.addSubview(child)
+        let pixels = try LoomImage(XCTUnwrap(view.snapshotPicture(in: child.frame)), size: child.frame.size).pixels
+        XCTAssertEqual(pixels.map { Array($0.premultipliedRGBA.prefix(4)) }, [255, 0, 0, 255])
     }
 
     func testSnapshotCropUsesTheScaleThatFitsTheBitmap() throws {
@@ -824,6 +828,15 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         }
     }
 
+    func testASizeSetDuringAnUpdateIsLaidOutAfterIt() throws {
+        let view = try shown("state shows = false\nZStack { if shows { Media(\"editor\").frame(width: 40, height: 20) } }.fillWidth().fillHeight().clip()", frame: .zero), editor = LoomHostView()
+        view.media = { [unowned view] _, _ in view.frame.size = CGSize(width: 60, height: 30); return LoomHostedControl(editor) }
+        view.runtime.set("shows", .bool(true))
+        view.updateNow()
+        LoomView.updateWaiting()
+        XCTAssertEqual(editor.viewport, view.bounds)
+    }
+
     func testTheFocusedInputIsTheOneTheViewAnswersWith() throws {
         var changes = 0
         window.onFocusChange = { _ in changes += 1 }
@@ -842,14 +855,13 @@ final class PortableLoomViewTests: HeldMotionTestCase {
     }
 
     func testMovedAndScaledElementsAreFoundWhereTheyAreDrawn() throws {
-        let source = """
+        let view = try shown("""
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) { Rect().frame(width: 20, height: 10).offset(x: 30, y: 5).onTap { emit("moved") }.id("moved") }.offset(x: 4, y: 40).id("group")
             Rect().frame(width: 20, height: 10).scale(2).id("scaled")
             Rect().frame(width: 20, height: 10).rotation(90).id("turned")
         }.frame(width: 100, height: 100)
-        """
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
+        """, frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         func rect(_ id: String) throws -> CGRect { view.rect(of: try XCTUnwrap(view.element(id: id))) }
         for id in ["moved", "scaled", "turned"] {
             let element = try XCTUnwrap(view.element(id: id))
@@ -995,7 +1007,7 @@ final class PortableLoomViewTests: HeldMotionTestCase {
 
     func testRenderedRowUnitesTransformedChildren() throws {
         LoomView.makeSurface = { Surface($0, visibleRowsOnly: true) }
-        let source = """
+        let view = try shown("""
         List(spacing: 0) {
             for i in range(40) key i {
                 Rect().frame(width: 100, height: 15).offset(x: 10, y: 5)
@@ -1003,22 +1015,19 @@ final class PortableLoomViewTests: HeldMotionTestCase {
                 Rect().frame(width: 0, height: 0).offset(x: 200)
             }
         }.frame(width: 100, height: 80)
-        """
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 80), trust: .app)
-        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        let row = try XCTUnwrap(list.lazyRows?[1] ?? nil)
+        """, frame: CGRect(x: 0, y: 0, width: 100, height: 80))
+        let row = try XCTUnwrap(view.runtime.lazyForEaches.first?.lazyRows?[1] ?? nil)
         XCTAssertEqual(view.renderedFrame(row), CGRect(x: -10, y: 30, width: 120, height: 25))
     }
 
     func testAMovedSpacerTakesClicksWhereItsOffsetPutsIt() throws {
-        let source = """
+        let view = try shown("""
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 Spacer().frame(width: 20, height: 10).offset(x: 30, y: 5).onTap {}.id("moved")
             }.frame(width: 50, height: 50).offset(x: 4, y: 40).scale(2)
         }.frame(width: 200, height: 200)
-        """
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        """, frame: CGRect(x: 0, y: 0, width: 200, height: 200))
         XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "moved"))), CGRect(x: 39, y: 25, width: 40, height: 20))
         view.backgroundToken = "clear"
         XCTAssertTrue(view.takesClick(at: CGPoint(x: 41, y: 27)))

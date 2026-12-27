@@ -1,4 +1,5 @@
 import argparse
+import io
 import os
 import random
 import re
@@ -6,10 +7,12 @@ import statistics
 import struct
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 crate = Path(__file__).resolve().parent
 root = crate.parents[1]
+WITH_SWIFT_READER = "8968e302b"
 
 DRIVER = r"""import Foundation
 #if COUNTING
@@ -79,9 +82,12 @@ let package = Package(name: "svgref", dependencies: [.package(name: "Loom", path
 
 
 def build_swift(out, counting):
+    reference = out / "reference"
+    archive = subprocess.check_output(["git", "archive", WITH_SWIFT_READER], cwd=root)
+    tarfile.open(fileobj=io.BytesIO(archive)).extractall(reference, filter="data")
     package = out / ("counting" if counting else "plain")
     (package / "Sources").mkdir(parents=True, exist_ok=True)
-    for path, text in ((package / "Package.swift", MANIFEST % root), (package / "Sources" / "main.swift", DRIVER)):
+    for path, text in ((package / "Package.swift", MANIFEST % reference), (package / "Sources" / "main.swift", DRIVER)):
         if not path.exists() or path.read_text() != text:
             path.write_text(text)
     command = ["swift", "build", "-c", "release", "-j", "8", "--package-path", str(package), "--product", "svgref"]
@@ -552,7 +558,17 @@ def run(program, lines, env):
     at = 0
     while at < len(lines):
         result = subprocess.run([program], input="".join(lines[at:]), capture_output=True, text=True, env=env)
-        output = result.stdout.split("\n")[:-1]
+        *output, tail = result.stdout.split("\n")
+        remaining = len(lines) - at
+        if len(output) > remaining:
+            raise RuntimeError(f"{program}: {len(output)} replies for {remaining} inputs")
+        if result.returncode == 0:
+            if tail or len(output) != remaining:
+                raise RuntimeError(
+                    f"{program}: {len(output)} complete replies for {remaining} inputs"
+                )
+        elif len(output) == remaining:
+            result.check_returncode()
         done.extend(output)
         at += len(output)
         if at < len(lines):

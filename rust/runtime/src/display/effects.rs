@@ -1,4 +1,5 @@
 use super::backdrop::BackdropFilter;
+use super::depth::{Depth, Spin};
 use super::keyframes::Keyframes;
 use super::motion::{Motions, Shown};
 use super::mask::MaskOperand;
@@ -61,7 +62,9 @@ pub(crate) mod key {
     pub const BACKFACE: u16 = 182;
     pub const CUBE: u16 = 183;
     pub const GAME: u16 = 219;
+    pub const BENDS_BOTTOM: u16 = 248;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
+    pub const SCROLL_PATH: u16 = 293;
 }
 
 const MODES: [&str; 19] = [
@@ -106,6 +109,7 @@ pub enum Shape {
 pub struct Shades {
     pub shape: Shape,
     pub stops: Vec<(f64, Ink)>,
+    pub(super) given: Option<Box<[(f64, Ink)]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -176,18 +180,15 @@ impl Replicas {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Effects {
+pub(crate) struct ExtraEffects {
     pub(super) pie: Option<Arc<super::pie::Pie>>,
-    pub(crate) loading_chart: Option<bool>,
-    pub(crate) loading: bool,
     pub(super) wave: Option<Box<super::glass_wave::Wave>>,
     pub(super) voice: Option<Box<super::voice_blob::Voice>>,
     pub(super) timer: Option<Box<super::fire_timer::Timer>>,
-    pub(super) radial: Option<super::radial::Meter>,
+    pub(super) radial: Option<Box<super::radial::Meter>>,
     pub(super) picker: Option<Option<u32>>,
     pub(super) emitter: Option<Arc<super::sparks::Emitter>>,
-    pub(super) dust: Option<super::media_dust::MediaDust>,
-    pub(super) checkmark: Option<bool>,
+    pub(super) dust: Option<Box<super::media_dust::MediaDust>>,
     pub(super) sprite: Option<Arc<super::scene::sprite::Sprite>>,
     pub(super) game_art: Option<Arc<super::scene::game_art::GameArt>>,
     pub(super) camera: Option<Box<super::scene::camera_view::View>>,
@@ -197,45 +198,130 @@ pub struct Effects {
     pub(super) soft: Option<Arc<physics::soft::Spec>>,
     pub(super) links: Option<Arc<Vec<physics::links::Link>>>,
     pub(super) segments: Option<Box<super::SegmentTitles>>,
-    pub(super) ring: Option<super::infinite::Ring>,
-    pub(super) toggle: Option<super::toggle::Toggle>,
-    pub(super) slider: Option<super::slider::Slider>,
+    pub(super) ring: Option<Box<super::infinite::Ring>>,
+    pub(super) toggle: Option<Box<super::toggle::Toggle>>,
+    pub(super) slider: Option<Box<super::slider::Slider>>,
+    pub(super) code_field: Option<Box<(Box<str>, bool)>>,
+    pub(crate) wallpaper: Option<Box<Wallpaper>>,
+    pub(crate) spaced: Option<Box<Spaced>>,
+    pub(crate) shader: Option<Box<Shader>>,
+    pub(crate) shimmer: Option<Box<super::shimmer::Shimmer>>,
+    pub(crate) mask: Option<Box<MaskOperand>>,
+    pub(crate) line: Option<Box<Line>>,
+    pub(crate) sides: Option<Box<[f64; 4]>>,
+    pub(crate) path: Option<std::sync::Arc<str>>,
+    pub(crate) backdrop: Option<Box<BackdropFilter>>,
+    pub(crate) replicas: Option<Box<Replicas>>,
+    pub(crate) morphology: Option<Box<super::Morphology>>,
+    pub(crate) matrix: Option<std::sync::Arc<loom_motion::transforms::Matrix>>,
+    pub(super) depth: Option<Arc<Depth>>,
+    pub(crate) tilt: Option<Arc<super::pointer_tilt::Tilt>>,
+    pub(super) glass_group: Option<f64>,
+    pub(crate) glass: Option<Box<super::GlassStyle>>,
+    pub(crate) text_path: Option<Box<super::TextPath>>,
+    pub(crate) text_roll: Option<Box<super::text_roll::Spec>>,
+    pub(super) cube: Option<Box<super::cube::Cube>>,
+    pub(crate) scroll_path: Option<Arc<super::scroll_path::ScrollPath>>,
+    pub(crate) timing: Option<super::view_clock::ViewTiming>,
+}
+
+impl ExtraEffects {
+    fn paints_self(&self) -> bool {
+        self.pie.is_some()
+            || self.wave.is_some()
+            || self.voice.is_some()
+            || self.timer.is_some()
+            || self.radial.is_some()
+            || self.picker.is_some()
+            || self.emitter.is_some()
+            || self.dust.is_some()
+            || self.sprite.is_some()
+            || self.game_art.is_some()
+            || self.camera.is_some()
+            || self.segments.is_some()
+            || self.ring.is_some()
+            || self.toggle.is_some()
+            || self.slider.is_some()
+            || self.wallpaper.is_some()
+            || self.spaced.is_some()
+            || self.shader.is_some()
+            || self.shimmer.is_some()
+            || self.sides.is_some()
+            || self.path.is_some()
+            || self.backdrop.is_some()
+            || self.tilt.is_some()
+            || self.glass.is_some()
+    }
+
+    fn roams(&self) -> bool {
+        self.scroll_path.is_some()
+            || self.matrix.is_some()
+            || self.cube.is_some()
+            || self.tilt.is_some()
+            || self.body.is_some()
+            || self.soft.is_some()
+            || self.replicas.as_deref().is_some_and(|r| r.count > 1)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Effects {
+    pub(crate) loading_chart: Option<bool>,
+    pub(crate) loading: bool,
+    pub(super) checkmark: Option<bool>,
     pub shadow: Option<Shadow>,
     pub gradient: Option<Shades>,
     pub(super) has_gradient: bool,
-    pub wallpaper: Option<Wallpaper>,
-    pub spaced: Option<Spaced>,
-    pub shader: Option<Shader>,
-    pub shimmer: Option<super::shimmer::Shimmer>,
     pub corners: Option<Corners>,
     pub blur: f64,
     pub mixing: Option<Mixing>,
-    pub mask: Option<MaskOperand>,
     pub is_mask: bool,
     pub bends_below: bool,
-    pub line: Line,
-    pub sides: Option<[f64; 4]>,
-    pub path: Option<std::sync::Arc<str>>,
+    pub(super) bends_bottom: bool,
     pub even_odd: bool,
     pub original_size: bool,
     pub anchor: Option<Anchor>,
-    pub backdrop: Option<BackdropFilter>,
-    pub replicas: Option<Replicas>,
-    pub morphology: Option<super::Morphology>,
-    pub matrix: Option<std::sync::Arc<loom_motion::transforms::Matrix>>,
-    pub(crate) tilt: Option<Arc<super::pointer_tilt::Tilt>>,
-    pub(super) glass_group: Option<f64>,
-    pub glass: Option<super::GlassStyle>,
     pub guarded: bool,
-    pub(crate) text_path: Option<Box<super::TextPath>>,
-    pub(crate) text_roll: Option<Box<super::text_roll::Spec>>,
     pub(super) one_sided: bool,
-    pub(super) cube: Option<Box<super::cube::Cube>>,
-    pub(super) hides_turned_back: bool,
+    pub time_offset: f64,
     pub missing: u16,
     pub plain_shadow: f64,
     pub motions: Option<Motions>,
+    pub(crate) extra: Option<Box<ExtraEffects>>,
 }
+
+static DEFAULT_LINE: Line = Line {
+    trim: None,
+    dash: Vec::new(),
+    phase: 0.0,
+    cap: Cap::Butt,
+    join: Join::Miter,
+};
+
+static EMPTY_EFFECTS: Effects = Effects {
+    loading_chart: None,
+    loading: false,
+    checkmark: None,
+    shadow: None,
+    gradient: None,
+    has_gradient: false,
+    corners: None,
+    blur: 0.0,
+    mixing: None,
+    is_mask: false,
+    bends_below: false,
+    bends_bottom: false,
+    even_odd: false,
+    original_size: false,
+    anchor: None,
+    guarded: false,
+    one_sided: false,
+    time_offset: 0.0,
+    missing: 0,
+    plain_shadow: 0.0,
+    motions: None,
+    extra: None,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Anchor {
@@ -326,7 +412,7 @@ fn shadow(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shadow>> {
         ink: fields
             .input("color")?
             .text()
-            .map_or(Ink::NONE, |name| theme.ink(name, true)),
+            .map_or(Ink::NONE, |name| theme.ink(name, false)),
         radius,
         opacity: fields.length("opacity")?.map_or(0.18, |v| f64::from(v as f32)),
         offset: [
@@ -404,8 +490,13 @@ fn gradient(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shades>> {
         places = (0..inks.len()).map(|at| at as f64 / last).collect();
     }
     let mut stops: Vec<_> = places.into_iter().zip(inks).collect();
+    let given = (!stops.is_sorted_by_key(|stop| stop.0)).then(|| stops.clone().into());
+    in_order(&mut stops);
+    Ok(Some(Shades { shape, stops, given }))
+}
+
+pub(super) fn in_order<Color>(stops: &mut [(f64, Color)]) {
     stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    Ok(Some(Shades { shape, stops }))
 }
 
 fn surface_matrix(fields: &Fields<'_>) -> Result<Option<loom_motion::transforms::Matrix>> {
@@ -430,23 +521,19 @@ pub(super) fn matrix_of(count: usize, number: impl Fn(usize) -> f64) -> Option<l
     }
 }
 
-fn rotation_3d(fields: &Fields<'_>) -> Result<Option<loom_motion::transforms::Matrix>> {
-    use loom_motion::transforms::Matrix;
+fn rotation_3d(fields: &Fields<'_>) -> Result<Option<Spin>> {
     let raw = fields.find("value")?.or(fields.find("angle")?).unwrap_or(fields.record);
     let Some(angle) = fields.values.double(raw).filter(|n| n.is_finite() && *n != 0.) else {
         return Ok(None);
     };
-    let mut axis = [0.; 3];
+    let mut degrees = [0.; 3];
     let name = fields.input("axis")?;
     let name = name.text().unwrap_or("y");
     let i = if name.eq_ignore_ascii_case("x") { 0 } else if name.eq_ignore_ascii_case("z") { 2 } else { 1 };
-    axis[i] = angle;
+    degrees[i] = angle;
     let distance = fields.find("perspective")?.and_then(|v| fields.values.double(v)).unwrap_or(500.);
-    let mut matrix = Matrix::IDENTITY;
-    if distance.is_normal() && distance > 0. {
-        matrix.0[11] = -1. / distance;
-    }
-    Ok(Some(matrix.rotated(angle.abs() / 180. * std::f64::consts::PI, axis)))
+    let depth = if distance.is_normal() && distance > 0. { -1. / distance } else { 0. };
+    Ok(Some(Spin { degrees, depth }))
 }
 
 fn corners(fields: &Fields<'_>, radius: f64) -> Result<Option<Corners>> {
@@ -742,38 +829,265 @@ fn has_text(values: Values<'_>, props: &[EvaluatedProperty]) -> bool {
 }
 
 impl Effects {
+    #[inline(always)]
+    pub(crate) fn empty() -> &'static Self {
+        &EMPTY_EFFECTS
+    }
+
+    #[inline(always)]
+    pub(crate) fn extra_mut(&mut self) -> &mut ExtraEffects {
+        self.extra.get_or_insert_default()
+    }
+
+    #[inline(always)]
+    pub(super) fn pie(&self) -> Option<&Arc<super::pie::Pie>> {
+        self.extra.as_deref().and_then(|e| e.pie.as_ref())
+    }
+
+    #[inline(always)]
+    pub(super) fn wave(&self) -> Option<&super::glass_wave::Wave> {
+        self.extra.as_deref().and_then(|e| e.wave.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn voice(&self) -> Option<&super::voice_blob::Voice> {
+        self.extra.as_deref().and_then(|e| e.voice.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn timer(&self) -> Option<&super::fire_timer::Timer> {
+        self.extra.as_deref().and_then(|e| e.timer.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn code_field(&self) -> Option<(&str, bool)> {
+        self.extra.as_deref().and_then(|e| e.code_field.as_deref()).map(|(t, d)| (t.as_ref(), *d))
+    }
+
+    #[inline(always)]
+    pub(super) fn radial(&self) -> Option<&super::radial::Meter> {
+        self.extra.as_deref().and_then(|e| e.radial.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn picker(&self) -> Option<Option<u32>> {
+        self.extra.as_deref().and_then(|e| e.picker)
+    }
+
+    #[inline(always)]
+    pub(super) fn emitter(&self) -> Option<&Arc<super::sparks::Emitter>> {
+        self.extra.as_deref().and_then(|e| e.emitter.as_ref())
+    }
+
+    #[inline(always)]
+    pub(super) fn dust(&self) -> Option<&super::media_dust::MediaDust> {
+        self.extra.as_deref().and_then(|e| e.dust.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn sprite(&self) -> Option<&Arc<super::scene::sprite::Sprite>> {
+        self.extra.as_deref().and_then(|e| e.sprite.as_ref())
+    }
+
+    #[inline(always)]
+    pub(super) fn game_art(&self) -> Option<&Arc<super::scene::game_art::GameArt>> {
+        self.extra.as_deref().and_then(|e| e.game_art.as_ref())
+    }
+
+    #[inline(always)]
+    pub(super) fn camera(&self) -> Option<&super::scene::camera_view::View> {
+        self.extra.as_deref().and_then(|e| e.camera.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn physics(&self) -> Option<&physics::Config> {
+        self.extra.as_deref().and_then(|e| e.physics.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn body(&self) -> Option<&physics::Body> {
+        self.extra.as_deref().and_then(|e| e.body.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn body_id(&self) -> Option<&Arc<str>> {
+        self.extra.as_deref().and_then(|e| e.body_id.as_ref())
+    }
+
+    #[inline(always)]
+    pub(super) fn soft(&self) -> Option<&Arc<physics::soft::Spec>> {
+        self.extra.as_deref().and_then(|e| e.soft.as_ref())
+    }
+
+    #[inline(always)]
+    pub(super) fn links(&self) -> Option<&Arc<Vec<physics::links::Link>>> {
+        self.extra.as_deref().and_then(|e| e.links.as_ref())
+    }
+
+    #[inline(always)]
+    pub(super) fn segments(&self) -> Option<&super::SegmentTitles> {
+        self.extra.as_deref().and_then(|e| e.segments.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn ring(&self) -> Option<&super::infinite::Ring> {
+        self.extra.as_deref().and_then(|e| e.ring.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn toggle(&self) -> Option<&super::toggle::Toggle> {
+        self.extra.as_deref().and_then(|e| e.toggle.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn slider(&self) -> Option<&super::slider::Slider> {
+        self.extra.as_deref().and_then(|e| e.slider.as_deref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn wallpaper(&self) -> Option<&Wallpaper> {
+        self.extra.as_deref().and_then(|e| e.wallpaper.as_deref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn spaced(&self) -> Option<&Spaced> {
+        self.extra.as_deref().and_then(|e| e.spaced.as_deref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn shader(&self) -> Option<&Shader> {
+        self.extra.as_deref().and_then(|e| e.shader.as_deref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn shimmer(&self) -> Option<&super::shimmer::Shimmer> {
+        self.extra.as_deref().and_then(|e| e.shimmer.as_deref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn mask(&self) -> Option<&MaskOperand> {
+        self.extra.as_deref().and_then(|e| e.mask.as_deref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn line(&self) -> &Line {
+        self.extra.as_deref().and_then(|e| e.line.as_deref()).unwrap_or(&DEFAULT_LINE)
+    }
+
+    #[inline(always)]
+    pub(crate) fn timing(&self) -> Option<super::view_clock::ViewTiming> {
+        self.extra.as_deref().and_then(|e| e.timing)
+    }
+
+    #[inline(always)]
+    pub(crate) fn sides(&self) -> Option<[f64; 4]> {
+        self.extra.as_deref().and_then(|e| e.sides.as_deref().copied())
+    }
+
+    #[inline(always)]
+    pub(crate) fn path(&self) -> Option<&Arc<str>> {
+        self.extra.as_deref().and_then(|e| e.path.as_ref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn backdrop(&self) -> Option<&BackdropFilter> {
+        self.extra.as_deref().and_then(|e| e.backdrop.as_deref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn replicas(&self) -> Option<Replicas> {
+        self.extra.as_deref().and_then(|e| e.replicas.as_deref().copied())
+    }
+
+    #[inline(always)]
+    pub(crate) fn morphology(&self) -> Option<super::Morphology> {
+        self.extra.as_deref().and_then(|e| e.morphology.as_deref().copied())
+    }
+
+    #[inline(always)]
+    pub(crate) fn matrix(&self) -> Option<&Arc<loom_motion::transforms::Matrix>> {
+        self.extra.as_deref().and_then(|e| e.matrix.as_ref())
+    }
+
+    #[inline(always)]
+    pub(super) fn depth(&self) -> Option<&Depth> {
+        self.extra.as_deref().and_then(|e| e.depth.as_deref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn tilt(&self) -> Option<&Arc<super::pointer_tilt::Tilt>> {
+        self.extra.as_deref().and_then(|e| e.tilt.as_ref())
+    }
+
+    #[inline(always)]
+    pub(super) fn glass_group(&self) -> Option<f64> {
+        self.extra.as_deref().and_then(|e| e.glass_group)
+    }
+
+    #[inline(always)]
+    pub(crate) fn glass(&self) -> Option<super::GlassStyle> {
+        self.extra.as_deref().and_then(|e| e.glass.as_deref().copied())
+    }
+
+    #[inline(always)]
+    pub(crate) fn text_path(&self) -> Option<&super::TextPath> {
+        self.extra.as_deref().and_then(|e| e.text_path.as_deref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn text_roll(&self) -> Option<&super::text_roll::Spec> {
+        self.extra.as_deref().and_then(|e| e.text_roll.as_deref())
+    }
+
+    #[inline(always)]
+    pub(super) fn cube(&self) -> Option<&super::cube::Cube> {
+        self.extra.as_deref().and_then(|e| e.cube.as_deref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn scroll_path(&self) -> Option<&Arc<super::scroll_path::ScrollPath>> {
+        self.extra.as_deref().and_then(|e| e.scroll_path.as_ref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn only_motions(&self) -> bool {
+        self.loading_chart.is_none()
+            && !self.loading
+            && self.checkmark.is_none()
+            && self.shadow.is_none()
+            && self.gradient.is_none()
+            && !self.has_gradient
+            && self.corners.is_none()
+            && self.blur == 0.0
+            && self.mixing.is_none()
+            && !self.is_mask
+            && !self.bends_below
+            && !self.bends_bottom
+            && !self.even_odd
+            && !self.original_size
+            && self.anchor.is_none()
+            && !self.guarded
+            && !self.one_sided
+            && self.time_offset == 0.0
+            && self.missing == 0
+            && self.plain_shadow == 0.0
+            && self.extra.is_none()
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.motions.is_none() && self.only_motions()
+    }
+
     pub(super) fn paints_self(&self) -> bool {
-        self.pie.is_some()
-            || self.loading_chart.is_some()
-            || self.wave.is_some()
-            || self.voice.is_some()
-            || self.timer.is_some()
-            || self.radial.is_some()
-            || self.picker.is_some()
-            || self.emitter.is_some()
-            || self.dust.is_some()
+        self.loading_chart.is_some()
             || self.checkmark.is_some()
-            || self.sprite.is_some()
-            || self.game_art.is_some()
-            || self.camera.is_some()
-            || self.segments.is_some()
-            || self.ring.is_some()
-            || self.toggle.is_some()
-            || self.slider.is_some()
             || self.shadow.is_some()
             || self.plain_shadow > 0.0
             || self.gradient.is_some()
-            || self.wallpaper.is_some()
-            || self.spaced.is_some()
-            || self.shader.is_some()
-            || self.shimmer.is_some()
             || self.is_mask
-            || self.sides.is_some()
-            || self.path.is_some()
-            || self.backdrop.is_some()
-            || self.tilt.is_some()
-            || self.glass.is_some()
             || self.missing != 0
+            || self.extra.as_deref().is_some_and(ExtraEffects::paints_self)
     }
 
     pub(crate) fn blend_paths(tree: &crate::model::NodeTable) -> Vec<bool> {
@@ -830,7 +1144,9 @@ impl Effects {
                 | key::ROLL
                 | key::BACKFACE
                 | key::CUBE
+                | key::BENDS_BOTTOM
                 | key::ALPHA_MORPHOLOGY
+                | key::SCROLL_PATH
         )
     }
 
@@ -851,8 +1167,10 @@ impl Effects {
             key::SCRUB => false,
             key::SHADOW => or(value.finite(), 0.0) != 0.0,
             key::BLUR => or(value.finite(), 0.0) > 0.0,
+            key::TIME_OFFSET => or(value.finite(), 0.0) != 0.0,
             key::MASK_CONTENT | key::PREVENTS_CAPTURE => value.truthy(),
             key::LOADING => kind == Kind::SearchField && value.truthy(),
+            key::BENDS_BOTTOM => kind == Kind::Scroll && value.truthy(),
             key::BACKFACE => !value.truthy(),
             key::CONTENT_MODE => value.text() == Some("original"),
             key::FILL_RULE => value.text() == Some("evenOdd"),
@@ -880,8 +1198,13 @@ impl Effects {
             offset: shadow.offset,
             follows_content: shadow.follows_content,
         });
-        self.line.trim = shown.trim.or(base.line.trim);
-        self.line.phase = shown.phase.unwrap_or(base.line.phase);
+        let trim = shown.trim.or(base.line().trim);
+        let phase = shown.phase.unwrap_or(base.line().phase);
+        if trim != self.line().trim || phase != self.line().phase {
+            let line = self.extra_mut().line.get_or_insert_default();
+            line.trim = trim;
+            line.phase = phase;
+        }
     }
 
     pub(crate) fn read(
@@ -898,24 +1221,38 @@ impl Effects {
                 found.checkmark = Some(property(30).and_then(|v| values.double(v)).unwrap_or_default() != 0.);
             }
         }
-        if kind == Kind::PieChart { found.pie = Some(Arc::new(super::pie::Pie::read(values, props, theme)?)); }
-        if kind == Kind::GlassWave { found.wave = Some(Box::new(super::glass_wave::Wave::read(values, props, theme)?)); }
-        if kind == Kind::VoiceBlob { found.voice = Some(Box::new(super::voice_blob::Voice::read(values, props)?)); }
+        if kind == Kind::PieChart { found.extra_mut().pie = Some(Arc::new(super::pie::Pie::read(values, props, theme)?)); }
+        if kind == Kind::GlassWave { found.extra_mut().wave = Some(Box::new(super::glass_wave::Wave::read(values, props, theme)?)); }
+        if kind == Kind::VoiceBlob { found.extra_mut().voice = Some(Box::new(super::voice_blob::Voice::read(values, props)?)); }
         if kind == Kind::FireTimer {
-            found.timer = Some(Box::new(super::fire_timer::Timer::read(values, props, theme)?));
+            found.extra_mut().timer = Some(Box::new(super::fire_timer::Timer::read(values, props, theme)?));
         }
-        if kind == Kind::RadialProgress { found.radial = Some(super::radial::Meter::read(values, props)?); }
+        if kind == Kind::CodeField {
+            let mut text = String::new();
+            let mut disabled = false;
+            for prop in props.iter().filter(|p| p.action.is_none()) {
+                match prop.key {
+                    0 | 37 => values.write_text(prop.value, &mut text)?,
+                    58 => disabled = values.truth(prop.value)?,
+                    _ => {}
+                }
+            }
+            found.extra_mut().code_field = Some(Box::new((text.into_boxed_str(), disabled)));
+        }
+        if kind == Kind::RadialProgress { found.extra_mut().radial = Some(Box::new(super::radial::Meter::read(values, props)?)); }
         if kind == Kind::ColorPicker {
             let text = props.iter().rev().find(|p| p.key == 66 && p.action.is_none()).map(|p| p.value);
-            found.picker = Some(match text {
+            found.extra_mut().picker = Some(match text {
                 Some(Value::String(id)) => super::color_picker::read(values.string(id)?),
                 _ => None,
             });
         }
-        if kind == Kind::InfiniteProgress { found.ring = Some(Default::default()); }
-        if kind == Kind::Toggle { found.toggle = Some(super::toggle::Toggle::default()); }
-        if matches!(kind, Kind::Slider | Kind::Progress) {
-            found.slider = super::slider::Slider::read(values, props, kind, theme)?;
+        if kind == Kind::InfiniteProgress { found.extra_mut().ring = Some(Default::default()); }
+        if kind == Kind::Toggle { found.extra_mut().toggle = Some(Default::default()); }
+        if matches!(kind, Kind::Slider | Kind::Progress)
+            && let Some(slider) = super::slider::Slider::read(values, props, kind, theme)?
+        {
+            found.extra_mut().slider = Some(Box::new(slider));
         }
         let (mut plain, mut radius) = (0.0, 0.0);
         let mut matrix = None;
@@ -924,9 +1261,11 @@ impl Effects {
         let mut scrub = None;
         for prop in props.iter().filter(|p| p.action.is_none()) {
             let value = input(values, prop.value)?;
-            if prop.key == 199 { found.glass_group = values.double(prop.value).filter(|v| v.is_finite() && *v >= 0.); }
-            if let Some(ring) = &mut found.ring { ring.apply(prop.key, value); }
-            if let Some(toggle) = &mut found.toggle { toggle.apply(theme, prop.key, value); }
+            if prop.key == 199 && let Some(g) = values.double(prop.value).filter(|v| v.is_finite() && *v >= 0.) {
+                found.extra_mut().glass_group = Some(g);
+            }
+            if let Some(ring) = found.extra.as_deref_mut().and_then(|e| e.ring.as_deref_mut()) { ring.apply(prop.key, value); }
+            if let Some(toggle) = found.extra.as_deref_mut().and_then(|e| e.toggle.as_deref_mut()) { toggle.apply(theme, prop.key, value); }
             if prop.key == key::CORNER_RADIUS {
                 radius = or(value.finite(), 0.0);
             }
@@ -949,7 +1288,7 @@ impl Effects {
                 key::COLOR_ANIMATION => {
                     let (duration, curve) = timing::curve(values, prop.value);
                     let plain = Curve::named("default", duration, 0.0);
-                    let color = (duration > 0.0).then(|| limits.curve(curve.unwrap_or(plain)));
+                    let color = (duration > 0.0).then(|| Box::new(limits.curve(curve.unwrap_or(plain))));
                     found.motions.get_or_insert_default().color = color;
                 }
                 key::KEYFRAMES => {
@@ -974,48 +1313,78 @@ impl Effects {
                 key::SHADOW => plain = or(value.finite(), 0.0),
                 key::SHADOW_STYLE => found.shadow = shadow(&fields, theme)?,
                 key::SHADER => {
-                    found.shader = Shader::read(&fields, prop.value, kind, theme, limits.argument)?;
-                    if found.shader.as_ref().is_some_and(|shader| shader.is_partial) {
+                    let read = Shader::read(&fields, prop.value, kind, theme, limits.argument)?;
+                    if read.as_ref().is_some_and(|shader| shader.is_partial) {
                         found.missing = key::SHADER;
+                    }
+                    if let Some(shader) = read {
+                        found.extra_mut().shader = Some(Box::new(shader));
+                    } else if let Some(extra) = found.extra.as_deref_mut() {
+                        extra.shader = None;
                     }
                 }
                 key::GRADIENT => {
                     found.has_gradient = prop.value != Value::Null;
                     let kind = fields.input("type")?;
                     if kind.text() == Some("shimmer") {
-                        found.shimmer = Shimmer::read(&fields, theme)?;
-                        if found.shimmer.is_some_and(|shimmer| shimmer.outside.is_some()) {
+                        let read = Shimmer::read(&fields, theme)?;
+                        if read.is_some_and(|shimmer| shimmer.outside.is_some()) {
                             found.missing = key::GRADIENT;
+                        }
+                        if let Some(shimmer) = read {
+                            found.extra_mut().shimmer = Some(Box::new(shimmer));
+                        } else if let Some(extra) = found.extra.as_deref_mut() {
+                            extra.shimmer = None;
                         }
                         continue;
                     }
                     if kind.text() == Some("wallpaper") {
-                        found.wallpaper = Wallpaper::read(&fields, theme, limits.duration)?;
+                        if let Some(wallpaper) = Wallpaper::read(&fields, theme, limits.duration)? {
+                            found.extra_mut().wallpaper = Some(Box::new(wallpaper));
+                        } else if let Some(extra) = found.extra.as_deref_mut() {
+                            extra.wallpaper = None;
+                        }
                         continue;
                     }
-                    found.spaced = Spaced::read(&fields)?;
-                    if found.spaced.is_none() {
+                    if let Some(spaced) = Spaced::read(&fields)? {
+                        found.extra_mut().spaced = Some(Box::new(spaced));
+                    } else {
+                        if let Some(extra) = found.extra.as_deref_mut() {
+                            extra.spaced = None;
+                        }
                         found.gradient = gradient(&fields, theme)?;
                     }
                 }
                 key::BLUR => found.blur = or(value.finite(), 0.0).clamp(0.0, limits.blur),
                 key::MASK => {
-                    found.mask = MaskOperand::resolve(values, prop.value)?;
-                    if matches!(found.mask, Some(MaskOperand::Sweep { .. } | MaskOperand::Shimmer)) {
+                    let read = MaskOperand::resolve(values, prop.value)?;
+                    if matches!(read, Some(MaskOperand::Sweep { .. } | MaskOperand::Shimmer)) {
                         found.missing = key::MASK;
+                    }
+                    if let Some(mask) = read {
+                        found.extra_mut().mask = Some(Box::new(mask));
+                    } else if let Some(extra) = found.extra.as_deref_mut() {
+                        extra.mask = None;
                     }
                 }
                 key::MASK_CONTENT => found.is_mask = value.truthy(),
-                key::PATH_DATA => found.path = value.text().filter(|s| !s.is_empty()).map(Into::into),
+                key::PATH_DATA => {
+                    if let Some(path) = value.text().filter(|s| !s.is_empty()) {
+                        found.extra_mut().path = Some(path.into());
+                    } else if let Some(extra) = found.extra.as_deref_mut() {
+                        extra.path = None;
+                    }
+                }
                 key::BLEND => found.mixing = mixing(value.text().unwrap_or("")),
                 key::BACKDROP => {
-                    found.glass = None;
-                    found.backdrop = None;
+                    if let Some(extra) = found.extra.as_deref_mut() {
+                        extra.glass = None;
+                        extra.backdrop = None;
+                    }
                     found.bends_below = fields.input("material")?.text() == Some("displacement");
                     if kind == Kind::Segments && prop.value != Value::Null
                         || fields.input("material")?.text() == Some("glass")
                         || value.text() == Some("glass")
-                        || (fields.find("material")?.is_none() && fields.find("tint")?.is_some())
                     {
                         let mut panel = glass(&fields, theme)?;
                         if kind == Kind::Segments {
@@ -1023,39 +1392,59 @@ impl Effects {
                             panel.lens = !panel.baked && !panel.force_blur;
                             panel.radius.get_or_insert(999.);
                         }
-                        found.glass = Some(panel);
+                        found.extra_mut().glass = Some(Box::new(panel));
                     } else if prop.value != Value::Null {
-                        found.backdrop = BackdropFilter::read(&fields, prop.value, theme, limits.blur)?;
-                        if found.backdrop.is_none() {
+                        let filter = BackdropFilter::read(&fields, prop.value, theme, limits.blur)?;
+                        if found.bends_below || !filter.blurs() {
                             found.missing = key::BACKDROP;
+                        }
+                        if !found.bends_below {
+                            found.extra_mut().backdrop = Some(Box::new(filter));
                         }
                     }
                 }
                 key::REPLICATE if prop.value != Value::Null => {
                     let count = fields.length("count")?.or(fields.length("value")?).or(value.double()).unwrap_or(1.);
-                    found.replicas = Some(Replicas {
+                    found.extra_mut().replicas = Some(Box::new(Replicas {
                         count: count.max(1.).min(f64::from(limits.replicas)) as u16,
                         offset: [fields.length("x")?.unwrap_or(0.), fields.length("y")?.unwrap_or(0.)],
                         rotation: fields.length("rotation")?.unwrap_or(0.) * std::f64::consts::PI / 180.,
                         scale: fields.length("scale")?.unwrap_or(1.),
                         delay: fields.length("delay")?.unwrap_or(0.),
                         opacity_step: fields.length("opacity")?.or(fields.length("alpha")?).unwrap_or(0.),
-                    });
+                    }));
                 }
-                key::STROKE => found.line.trim = Some(trim(&fields, value)?),
-                key::DASH => dash(&mut found.line, &fields)?,
+                key::STROKE => {
+                    let t = trim(&fields, value)?;
+                    found.extra_mut().line.get_or_insert_default().trim = Some(t);
+                }
+                key::DASH => {
+                    let mut line = found.line().clone();
+                    dash(&mut line, &fields)?;
+                    if line != DEFAULT_LINE {
+                        found.extra_mut().line = Some(Box::new(line));
+                    } else if let Some(extra) = found.extra.as_deref_mut() {
+                        extra.line = None;
+                    }
+                }
                 key::LINE_CAP => {
-                    found.line.cap = match value.text() {
+                    let cap = match value.text() {
                         Some("round") => Cap::Round,
                         Some("square") => Cap::Square,
                         _ => Cap::Butt,
+                    };
+                    if cap != Cap::Butt || found.extra.as_deref().is_some_and(|e| e.line.is_some()) {
+                        found.extra_mut().line.get_or_insert_default().cap = cap;
                     }
                 }
                 key::LINE_JOIN => {
-                    found.line.join = match value.text() {
+                    let join = match value.text() {
                         Some("round") => Join::Round,
                         Some("bevel") => Join::Bevel,
                         _ => Join::Miter,
+                    };
+                    if join != Join::Miter || found.extra.as_deref().is_some_and(|e| e.line.is_some()) {
+                        found.extra_mut().line.get_or_insert_default().join = join;
                     }
                 }
                 key::FILL_RULE => found.even_odd = value.text() == Some("evenOdd"),
@@ -1065,45 +1454,66 @@ impl Effects {
                     for (side, name) in sides.iter_mut().zip(["top", "trailing", "bottom", "leading"]) {
                         *side = fields.length(name)?.unwrap_or(0.0).max(0.0);
                     }
-                    found.sides = Some(sides);
+                    found.extra_mut().sides = Some(Box::new(sides));
                 }
                 key::CONTENT_MODE => found.original_size = value.text() == Some("original"),
                 key::ANCHOR if !matches!(kind, Kind::Scroll | Kind::HScroll) => {
                     found.anchor = Some(anchor(&fields, value)?);
                 }
                 key::GAME => {
-                    found.game_art = super::scene::game_art::GameArt::read(&fields).map(Arc::new);
+                    let game_art = super::scene::game_art::GameArt::read(&fields).map(Arc::new);
                     let id = props.iter().rev().find(|p| p.key == 48 && p.action.is_none())
                         .map(|p| input(values, p.value)).transpose()?.unwrap_or(Input::Null);
-                    found.sprite = super::scene::sprite::Sprite::read(&fields, id.text().unwrap_or("")).map(Arc::new);
+                    let sprite = super::scene::sprite::Sprite::read(&fields, id.text().unwrap_or("")).map(Arc::new);
+                    if game_art.is_some() || sprite.is_some() || found.extra.is_some() {
+                        let extra = found.extra_mut();
+                        extra.game_art = game_art;
+                        extra.sprite = sprite;
+                    }
                 }
                 key::PHYSICS => {
-                    found.physics = Some(Box::new(physics::Config::read(&fields)?));
-                    found.camera = super::scene::camera_view::View::read(&fields)?.map(Box::new);
+                    let extra = found.extra_mut();
+                    extra.physics = Some(Box::new(physics::Config::read(&fields)?));
+                    extra.camera = super::scene::camera_view::View::read(&fields)?.map(Box::new);
                 }
                 key::BODY if matches!(prop.value, Value::Record(_)) => {
                     if !fields.input("letters")?.truthy() {
                         let id = props.iter().rev().find(|p| p.key == 48 && p.action.is_none())
                             .map(|p| input(values, p.value)).transpose()?.unwrap_or(Input::Null);
-                        found.soft = physics::soft::Spec::read(&fields, id.text().unwrap_or(""))?.map(Arc::new);
-                        if found.soft.is_none() {
-                            found.body = Some(Box::new(physics::Body::read(&fields)?));
-                            found.body_id = id.text().filter(|s| !s.is_empty()).map(Arc::from);
+                        let extra = found.extra_mut();
+                        extra.soft = physics::soft::Spec::read(&fields, id.text().unwrap_or(""))?.map(Arc::new);
+                        if extra.soft.is_none() {
+                            extra.body = Some(Box::new(physics::Body::read(&fields)?));
+                            extra.body_id = id.text().filter(|s| !s.is_empty()).map(Arc::from);
                         }
                     }
                 }
-                key::JOINT => found.links = physics::links::Link::read_all(&fields, theme)?.map(Arc::new),
+                key::JOINT => {
+                    if let Some(links) = physics::links::Link::read_all(&fields, theme)?.map(Arc::new) {
+                        found.extra_mut().links = Some(links);
+                    } else if let Some(extra) = found.extra.as_deref_mut() {
+                        extra.links = None;
+                    }
+                }
                 key::ALONG_PATH if matches!((kind, prop.value), (Kind::Text, Value::Record(_))) => {
-                    found.text_path = Some(Box::new(super::TextPath::read(&fields)?));
+                    found.extra_mut().text_path = Some(Box::new(super::TextPath::read(&fields)?));
                 }
                 key::ROLL if matches!((kind, prop.value), (Kind::Text, Value::Record(_))) => {
-                    found.text_roll = Some(Box::new(super::text_roll::Spec::read(&fields)?));
+                    found.extra_mut().text_roll = Some(Box::new(super::text_roll::Spec::read(&fields)?));
                 }
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
                 key::LOADING => found.loading = kind == Kind::SearchField && value.truthy(),
+                key::BENDS_BOTTOM => found.bends_bottom = kind == Kind::Scroll && value.truthy(),
                 key::BACKFACE => found.one_sided = !value.truthy(),
                 key::CUBE if matches!(prop.value, Value::Record(_)) => {
-                    found.cube = Some(Box::new(super::cube::Cube::read(&fields)?));
+                    found.extra_mut().cube = Some(Box::new(super::cube::Cube::read(&fields)?));
+                }
+                key::SCROLL_PATH => {
+                    if let Some(scroll_path) = super::scroll_path::ScrollPath::read(&fields)?.map(Arc::new) {
+                        found.extra_mut().scroll_path = Some(scroll_path);
+                    } else if let Some(extra) = found.extra.as_deref_mut() {
+                        extra.scroll_path = None;
+                    }
                 }
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,
                 key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,
@@ -1115,16 +1525,25 @@ impl Effects {
                     };
                     let image = props.iter().rev().find(|p| kind == Kind::Particles && p.key == 29 && p.action.is_none());
                     let image = image.map(|p| input(values, p.value)).transpose()?;
-                    found.emitter = super::sparks::Emitter::read(&fields, image.as_ref().and_then(|image| image.text()), seed, theme, limits)?.map(Arc::new);
-                    if found.emitter.is_none() {
+                    let emitter = super::sparks::Emitter::read(&fields, image.as_ref().and_then(|image| image.text()), seed, theme, limits)?.map(Arc::new);
+                    if let Some(emitter) = emitter {
+                        found.extra_mut().emitter = Some(emitter);
+                    } else {
+                        if let Some(extra) = found.extra.as_deref_mut() {
+                            extra.emitter = None;
+                        }
                         found.missing = prop.key;
-                        found.dust = super::media_dust::MediaDust::read(&fields, (*limits == MotionLimits::UNTRUSTED).then_some(300.))?;
+                        if let Some(dust) = super::media_dust::MediaDust::read(&fields, (*limits == MotionLimits::UNTRUSTED).then_some(300.))? {
+                            found.extra_mut().dust = Some(Box::new(dust));
+                        } else if let Some(extra) = found.extra.as_deref_mut() {
+                            extra.dust = None;
+                        }
                     }
                 }
-                key::TRANSFORM
-                | key::SPEED
-                | key::TIME_OFFSET
-                | key::BEGIN_TIME => found.missing = prop.key,
+                key::TIME_OFFSET => found.time_offset = or(value.finite(), 0.0),
+                key::SPEED => found.extra_mut().timing.get_or_insert_default().speed = or(value.finite(), 1.0),
+                key::BEGIN_TIME => found.extra_mut().timing.get_or_insert_default().begin = or(value.finite(), 0.0),
+                key::TRANSFORM => found.missing = prop.key,
                 key::ALPHA_MORPHOLOGY if matches!(prop.value, Value::Record(_)) => {
                     let limit = limits.morphology.min(limits.blur);
                     let number = |key| -> Result<Option<f64>> { Ok(fields.find(key)?.and_then(|v| values.double(v))) };
@@ -1135,13 +1554,13 @@ impl Effects {
                         Some([1./width, 0.5-cutoff/width])
                     } else { None };
                     let ink = fields.input("color")?.text().map_or(Ink::NONE, |s| theme.ink(s, true));
-                    found.morphology = Some(super::Morphology {
+                    found.extra_mut().morphology = Some(Box::new(super::Morphology {
                         radius: finite(number("radius")?, 0.).clamp(-limit, limit),
                         blur: finite(number("blur")?, 0.).clamp(0., limit),
                         threshold, invert: values.truth(fields.find("invert")?.unwrap_or(Value::Null))?,
                         tint: theme.color(ink, "white"),
                         frame: crate::model::Frame::default(),
-                    });
+                    }));
                 }
                 _ => {}
             }
@@ -1149,15 +1568,16 @@ impl Effects {
         if let Some(record) = bends {
             found.corners = corners(&Fields { values, record }, radius)?;
         }
-        found.matrix = match (matrix, spin) {
-            (Some(base), Some(rotation)) => Some(base.concat(rotation)),
-            (matrix, spin) => matrix.or(spin),
-        }.map(std::sync::Arc::new);
-        found.hides_turned_back = found.one_sided
-            && found.motions.as_ref().and_then(|motions| motions.keyframes.as_ref()).is_some_and(|keys| keys.turns());
-        found.one_sided &= found.matrix.as_ref().is_some_and(|m| m.faces_away());
+        if matrix.is_some() || spin.is_some() {
+            let depth = Depth { matrix, spin: spin.unwrap_or_default() };
+            let extra = found.extra_mut();
+            (extra.matrix, extra.depth) = (depth.whole().map(Arc::new), Some(Arc::new(depth)));
+        }
         found.plain_shadow = plain;
-        if found.shadow.is_none() && plain > 0.0 {
+        let has_path = found.path().is_some();
+        if let Some(shadow) = &mut found.shadow {
+            shadow.follows_content |= has_path;
+        } else if plain > 0.0 {
             found.shadow = Some(Shadow {
                 ink: theme.ink("#000000ff", true),
                 radius: plain,
@@ -1169,28 +1589,40 @@ impl Effects {
         if let Some(motions) = &mut found.motions {
             motions.scrub = scrub;
         }
-        if let Some(shadow) = &mut found.shadow {
-            shadow.follows_content |= found.path.is_some();
-        }
         if kind == Kind::Segments {
-            found.segments = Some(Box::new(super::SegmentTitles::read(values, props)?));
-            if found.glass.is_none() && found.backdrop.is_none() && found.path.is_none() {
+            let segments = Box::new(super::SegmentTitles::read(values, props)?);
+            let extra = found.extra_mut();
+            extra.segments = Some(segments);
+            if extra.glass.is_none() && extra.backdrop.is_none() && extra.path.is_none() {
                 let mut panel = glass(&Fields { values, record: Value::Null }, theme)?;
                 panel.radius = Some(999.);
                 panel.lens = true;
-                found.glass = Some(panel);
+                extra.glass = Some(Box::new(panel));
             }
         }
-        Ok((found != Self::default()).then_some(found))
+        if let Some(extra) = found.extra.as_deref_mut() {
+            if extra.line.as_deref() == Some(&DEFAULT_LINE) {
+                extra.line = None;
+            }
+            if *extra == ExtraEffects::default() {
+                found.extra = None;
+            }
+        }
+        Ok((!found.is_empty()).then_some(found))
     }
 
     pub(crate) fn stand_alone(&mut self) {
-        (self.blur, self.mixing, self.one_sided, self.hides_turned_back) = (0., None, false, false);
-        (self.matrix, self.tilt) = (None, None);
+        (self.blur, self.mixing, self.one_sided) = (0., None, false);
+        if let Some(extra) = self.extra.as_deref_mut() {
+            (extra.matrix, extra.depth, extra.tilt) = (None, None, None);
+            if *extra == ExtraEffects::default() {
+                self.extra = None;
+            }
+        }
     }
 
     pub(crate) fn spread(&self) -> f64 {
-        60.0 + 3.0 * self.blur + self.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur)
+        60.0 + 3.0 * self.blur + self.morphology().map_or(0., |m| m.radius.abs() + 3. * m.blur)
     }
 
     pub(crate) fn ink_reach(&self) -> f64 {
@@ -1199,7 +1631,7 @@ impl Effects {
     }
 
     pub(crate) fn roams(&self) -> bool {
-        self.motions.is_some() || self.matrix.is_some() || self.cube.is_some() || self.tilt.is_some() || self.body.is_some() || self.soft.is_some() || self.replicas.is_some_and(|r| r.count > 1)
+        self.motions.is_some() || self.extra.as_deref().is_some_and(ExtraEffects::roams)
     }
 }
 
@@ -1221,6 +1653,9 @@ mod tests {
         assert!(!Effects::triggers(Kind::Rect, key::GRADIENT, Value::Null, Input::Null));
         assert!(!Effects::triggers(Kind::Scroll, key::ANCHOR, Value::Int(1), Input::Text("bottom")));
         assert!(Effects::triggers(Kind::Rect, key::ANCHOR, Value::Int(1), Input::Text("bottom")));
+        assert!(Effects::triggers(Kind::Scroll, key::BENDS_BOTTOM, Value::Bool(true), Input::Bool(true)));
+        assert!(!Effects::triggers(Kind::Scroll, key::BENDS_BOTTOM, Value::Bool(false), Input::Bool(false)));
+        assert!(!Effects::triggers(Kind::HScroll, key::BENDS_BOTTOM, Value::Bool(true), Input::Bool(true)));
         assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Null, Input::Null));
         assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(true), Input::Bool(true)));
         assert!(Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(false), Input::Bool(false)));
@@ -1261,6 +1696,22 @@ mod tests {
         let rigid = Effects::read(values, &mut theme, Kind::Text, &dynamic_props, &MotionLimits::TRUSTED)
             .unwrap()
             .unwrap();
-        assert!(rigid.body.is_some());
+        assert!(rigid.body().is_some());
+    }
+
+    #[test]
+    fn effects_and_keyframes_stay_compact() {
+        assert!(size_of::<Effects>() <= 384, "Effects grew to {}", size_of::<Effects>());
+        assert!(size_of::<Keyframes>() <= 256, "Keyframes grew to {}", size_of::<Keyframes>());
+        let mut fx = Effects::default();
+        assert!(fx.is_empty());
+        assert!(fx.only_motions());
+        fx.motions = Some(Motions::default());
+        assert!(!fx.is_empty());
+        assert!(fx.only_motions());
+        fx.extra_mut().tilt = None;
+        fx.stand_alone();
+        assert!(fx.extra.is_none());
+        assert!(fx.only_motions());
     }
 }

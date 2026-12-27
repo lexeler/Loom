@@ -136,6 +136,14 @@ impl Shimmer {
             return;
         }
         let Some(moment) = time.map(|time| self.moment(size, time)) else { return };
+        let light = [(0.0, clear(shine)), (0.5, shine), (1.0, clear(shine))];
+        if pen.scene().native_loops && self.outside.is_none() {
+            if base[3] <= 0.0 {
+                let to = if self.vertical { [0.0, self.band] } else { [self.band, 0.0] };
+                shade(pen, shell, [0.0; 2], to, &light);
+            }
+            return;
+        }
         let (way, until_next) = match moment {
             Moment::Resting(seconds) => return pen.again(seconds),
             Moment::Moving { way, until_next } => (way, until_next),
@@ -172,7 +180,7 @@ impl Shimmer {
             let stops = [(0.0, clear(fill)), (0.0, fill), (1.0, fill), (1.0, clear(fill))];
             shade(pen, shell, [x, y], to, &stops);
         }
-        shade(pen, shell, [x, y], to, &[(0.0, clear(shine)), (0.5, shine), (1.0, clear(shine))]);
+        shade(pen, shell, [x, y], to, &light);
         pen.close(above);
     }
 }

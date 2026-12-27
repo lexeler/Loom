@@ -9,8 +9,10 @@ publish = false
 [dependencies]
 loom-compiler = { path = "../compiler" }
 loom-numbers = { path = "../numbers" }
-loom-runtime = { path = "../runtime" }
+loom-regex = { path = "../regex" }
+loom-runtime = { path = "../runtime", features = ["probe"] }
 loom-strings = { path = "../strings" }
 loom-svg = { path = "../svg" }
 loom-vectors = { path = "../vectors" }
 loom-wire-bytes = { path = "../wire-bytes" }
+loom-render = { path = "../render" }

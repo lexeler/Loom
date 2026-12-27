@@ -16,6 +16,33 @@ impl Edit {
         self.start == self.old_end && self.start == self.new_end
     }
 
+    pub fn is_local(self, before: usize, now: usize) -> bool {
+        (self.old_end - self.start) * 2 <= before && (self.new_end - self.start) * 2 <= now
+    }
+
+    pub(crate) fn compose(self, next: Self) -> Self {
+        if self.is_nothing() {
+            return next;
+        }
+        if next.is_nothing() {
+            return self;
+        }
+        let start = self.start.min(next.start);
+        if next.old_end <= self.new_end {
+            Self {
+                start,
+                old_end: self.old_end,
+                new_end: self.new_end - next.old_end + next.new_end,
+            }
+        } else {
+            Self {
+                start,
+                old_end: self.old_end + (next.old_end - self.new_end),
+                new_end: next.new_end,
+            }
+        }
+    }
+
     pub fn place(self, row: usize) -> Option<usize> {
         if row < self.start {
             Some(row)

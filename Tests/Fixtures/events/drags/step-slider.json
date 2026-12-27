@@ -1,0 +1,11 @@
+[
+{"calls":[],"name":"open","places":{},"state":["step = 0"]},
+{"calls":[],"name":"1 down","places":{},"state":["step = 0"]},
+{"calls":[],"name":"2 drag","places":{},"state":["step = 0"]},
+{"calls":[],"name":"3 drag","places":{"fill":[[49,51],[15,2]]},"state":["step = 0"]},
+{"calls":[],"name":"4 drag","places":{"fill":[[49,51],[60,2]]},"state":["step = 0"]},
+{"calls":[],"name":"5 drag","places":{"fill":[[49,51],[95,2]]},"state":["step = 0"]},
+{"calls":[],"name":"6 drag","places":{"fill":[[49,51],[125,2]]},"state":["step = 0"]},
+{"calls":["step(2)"],"name":"7 up","places":{"fill":[[49,51],[125,2]]},"state":["step = 2"]},
+{"calls":["step(2)"],"name":"rest","places":{"fill":[[49,51],[125,2]]},"state":["step = 2"]}
+]

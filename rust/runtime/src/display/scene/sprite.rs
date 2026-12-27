@@ -219,7 +219,7 @@ impl Sprite {
             pen.into.wake = Some(pen.into.wake.map_or(FRAME, |w| w.min(FRAME)));
         }
         let source = self.sheet.source_rect(track.animator.frame(&self.sheet));
-        place(frame, grid.backing, pen, |size| {
+        place(frame, grid.density(), pen, |size| {
             self.atlas.scaled(source, size, flip)
         });
     }

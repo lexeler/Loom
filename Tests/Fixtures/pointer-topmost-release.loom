@@ -1,0 +1,8 @@
+state body = 0
+state child = 0
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .trailing) {
+        Rect().frame(width: 30, height: 30).fill(.green)
+            .onTap { child = child + 1 }.id("child")
+    }.background(.red).frame(width: 120, height: 50).onTap { body = body + 1 }.id("body")
+}.fillWidth().fillHeight()

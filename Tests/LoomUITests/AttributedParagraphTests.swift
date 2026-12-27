@@ -114,6 +114,13 @@ final class AttributedParagraphTests: XCTestCase {
         XCTAssertFalse(Paragraph(content).shape(width: width.nextUp, options: options { $0.lineLimit = 1 }).truncated)
     }
 
+    func testALineBreakCutsTheLastLineOnlyWhenTextFollows() {
+        for (string, truncated) in [("a\nb\n", false), ("a\r\nb\r\n", false), ("a\n\nb", true), ("a\nb\n\n", true)] {
+            XCTAssertEqual(Paragraph(text(string)).shape(width: 200, options: options { $0.lineLimit = 2 }).truncated, truncated, string)
+        }
+        XCTAssertFalse(Paragraph(text("a\nb\nc")).shape(width: 200, options: options { $0.lineLimit = 2; $0.truncation = .middle }).truncated)
+    }
+
     func testDirectionUsesTheFirstRunExceptOnTheLastAllowedLine() {
         let content = text("abc שלום")
         XCTAssertEqual(Paragraph(content).shape(width: 200, options: options()).lines[0].flush, 0)

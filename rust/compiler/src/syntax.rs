@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use crate::{BinaryOp, TimerKind, UnaryOp, Value};
 
@@ -234,9 +235,9 @@ pub struct ModuleImport {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum LoomType {
     Named(String),
-    List(Box<LoomType>),
-    Dictionary(Box<LoomType>, Box<LoomType>),
-    Optional(Box<LoomType>),
+    List(Arc<LoomType>),
+    Dictionary(Arc<LoomType>, Arc<LoomType>),
+    Optional(Arc<LoomType>),
     Null,
     Unknown,
 }
@@ -271,10 +272,21 @@ impl LoomType {
     }
 }
 
+pub(crate) fn display_name(name: &str) -> &str {
+    name.strip_prefix('@').and_then(|s| s.split_once('.')).map_or(name, |(_, short)| short)
+}
+
+impl LoomType {
+    pub(crate) fn beside(&self, expected: &Self) -> String {
+        let actual = self.to_string();
+        if actual == expected.to_string() { format!("a different {actual}") } else { actual }
+    }
+}
+
 impl fmt::Display for LoomType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LoomType::Named(name) => f.write_str(name),
+            LoomType::Named(name) => f.write_str(display_name(name)),
             LoomType::List(element) => write!(f, "[{element}]"),
             LoomType::Dictionary(key, value) => write!(f, "[{key}: {value}]"),
             LoomType::Optional(wrapped) => write!(f, "{wrapped}?"),

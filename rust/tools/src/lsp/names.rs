@@ -101,9 +101,7 @@ fn append(pieces: &mut Vec<Piece>, tokens: Vec<Token>, depth: usize) {
         {
             for (part, start) in s.split('\u{1}').skip(1).zip(token.interpolations) {
                 let part = part.split('\u{2}').next().unwrap_or("");
-                let tokens = Lexer::new(part, start.offset, start.line)
-                    .tokens_and_errors()
-                    .0;
+                let tokens = Lexer::new(part, start.offset, start.line).tokens_before_error();
                 pieces.push(Piece::bracket("(", start.offset as usize, start.line));
                 append(pieces, tokens, depth + 1);
                 pieces.push(Piece::bracket(")", range.end, start.line));
@@ -132,11 +130,7 @@ struct Scan {
 impl Scan {
     fn new(source: &str) -> Self {
         let mut pieces = Vec::new();
-        append(
-            &mut pieces,
-            Lexer::new(source, 0, 1).tokens_and_errors().0,
-            0,
-        );
+        append(&mut pieces, super::units::valid(source), 0);
         let end = source.encode_utf16().count();
         pieces.push(Piece {
             kind: TokenKind::Eof,
@@ -361,6 +355,13 @@ impl Scan {
                     let Some(kind) = Kind::keyword(w) else {
                         continue;
                     };
+                    let nests = matches!(
+                        kind,
+                        Kind::State | Kind::Constant | Kind::Component | Kind::Function
+                    );
+                    if self.depth[i] > 0 && !nests {
+                        continue;
+                    }
                     let mut parameters = Vec::new();
                     let last = match kind {
                         Kind::Component | Kind::Function | Kind::Handler => {

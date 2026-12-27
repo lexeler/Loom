@@ -135,19 +135,29 @@ public struct LoomStepSliderGeometry: Equatable {
         CGRect(x: focusX(caption.width), y: top, width: caption.width, height: caption.height)
     }
 
-    public func titleRects(_ index: Int, title: CGSize, image: CGSize?) -> (title: CGRect, image: CGRect?) {
+    /// The room for the title beside the end title: after the title before it and before the end title, which stays.
+    package static func titleRoom(after previous: CGRect, before end: (title: CGRect, image: CGRect?)) -> (min: CGFloat, max: CGFloat) {
+        (previous.maxX + 4, (end.image?.minX ?? end.title.minX) - 6)
+    }
+
+    /// A title that does not fit in `room` moves towards the start, and gets no width when the room is too small.
+    public func titleRects(_ index: Int, title: CGSize, image: CGSize?, room: (min: CGFloat, max: CGFloat)? = nil) -> (title: CGRect, image: CGRect?) {
         let square = squareRect(index)
         let y = square.minY - 15 - title.height
         let minTitleX = min(contentStart, contentEnd)
         let maxTitleX = max(contentStart, contentEnd)
-        if let image {
-            let total = image.width + 2 + title.width
-            let x = min(max(center(index) - total / 2, minTitleX), max(minTitleX, maxTitleX - total))
-            let icon = CGRect(x: x, y: y, width: image.width, height: image.height)
-            return (CGRect(x: icon.maxX + 2, y: y, width: title.width, height: title.height), icon)
+        let total = title.width + (image.map { $0.width + 2 } ?? 0)
+        var x = min(max(center(index) - total / 2, minTitleX), max(minTitleX, maxTitleX - total))
+        if let room, x + total > room.max {
+            x = room.max - total
+            if x < room.min {
+                let none = CGRect(x: room.max, y: y, width: 0, height: title.height)
+                return (none, image.map { _ in none })
+            }
         }
-        let x = min(max(center(index) - title.width / 2, minTitleX), max(minTitleX, maxTitleX - title.width))
-        return (CGRect(x: x, y: y, width: title.width, height: title.height), nil)
+        guard let image else { return (CGRect(x: x, y: y, width: title.width, height: title.height), nil) }
+        let icon = CGRect(x: x, y: y, width: image.width, height: image.height)
+        return (CGRect(x: icon.maxX + 2, y: y, width: title.width, height: title.height), icon)
     }
 
     public func thumbRect(at position: CGFloat) -> CGRect {

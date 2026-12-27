@@ -330,6 +330,17 @@ fn vector_clip_uses_object_bounds_or_absolute_units_and_skips_empty_clips() {
     picture.clips.to_mut()[0].end = 0;
     let result = VectorDrawing::new(&picture, viewport, [1.; 4], None, Trust::App).unwrap();
     assert!(result.list().commands.is_empty());
+
+    picture.clips.to_mut()[0].end = 1;
+    picture.nodes.to_mut()[0].is_group = true;
+    let outline = &mut picture.clip_nodes.to_mut()[0];
+    outline.verb_start = 0;
+    outline.point_start = 0;
+    outline.verb_count = 10;
+    assert!(matches!(
+        VectorDrawing::new(&picture, viewport, [1.; 4], None, Trust::App),
+        Err(Error::Effect)
+    ));
 }
 
 #[test]

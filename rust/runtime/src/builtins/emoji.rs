@@ -6,27 +6,6 @@ fn candidate(c: char) -> bool {
     matches!(c as u32, 0x23 | 0x2a | 0x30..=0x39 | 0xa9 | 0xae | 0x203c..=0x3299 | 0x1f000..)
 }
 
-fn scalar_properties(ch: char) -> u8 {
-    static RANGES: std::sync::LazyLock<Vec<(u32, u32, u8)>> = std::sync::LazyLock::new(|| {
-        include_str!("emoji-properties.tsv")
-            .lines()
-            .map(|row| {
-                let mut fields = row.split_whitespace();
-                let start = fields.next().unwrap().parse().unwrap();
-                let end = fields.next().unwrap().parse().unwrap();
-                let flags = fields.next().unwrap().parse().unwrap();
-                (start, end, flags)
-            })
-            .collect()
-    });
-    let scalar = ch as u32;
-    let at = RANGES.partition_point(|&(_, end, _)| end < scalar);
-    RANGES
-        .get(at)
-        .filter(|&&(start, _, _)| start <= scalar)
-        .map_or(0, |&(_, _, flags)| flags)
-}
-
 pub(crate) fn normalize(
     c: &Constants<'_>,
     arena: &mut Arena,
@@ -53,7 +32,7 @@ pub(crate) fn normalize(
         } else if ch.is_ascii() {
             u8::from(candidate(ch))
         } else if candidate(ch) || pending {
-            scalar_properties(ch)
+            loom_strings::emoji_properties(ch)
         } else {
             0
         };

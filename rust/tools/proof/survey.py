@@ -46,7 +46,7 @@ VStack {
                 else:
                     log.write(json.dumps(dict(args=args, output=raw)) + "\n")
     print(f"{equal}/{total} identical, {same}/{total} equal excluding elapsed seconds")
-    return equal == total
+    return same == total
 
 
 if __name__ == "__main__":

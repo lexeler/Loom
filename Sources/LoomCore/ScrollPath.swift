@@ -1,23 +1,16 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
 public struct LoomScrollPath: Equatable {
-    public struct Pose: Equatable {
-        public var x: CGFloat = 0
-        public var y: CGFloat = 0
-        public var scale: CGFloat = 1
-        public var opacity: CGFloat = 1
-    }
+    public struct Pose: Equatable { public var x: CGFloat = 0, y: CGFloat = 0, scale: CGFloat = 1, opacity: CGFloat = 1 }
 
     public struct Change: Equatable {
-        public let move: CGPoint
-        public let scale: CGFloat
-        public let opacity: CGFloat?
+        public let move: CGPoint, scale: CGFloat, opacity: CGFloat?
 
         init(from base: Pose, to shown: Pose) {
             move = CGPoint(x: shown.x - base.x, y: shown.y - base.y)
-            scale = base.scale > 0 ? shown.scale / base.scale : 1
-            opacity = shown.opacity == base.opacity ? nil : shown.opacity
+            (scale, opacity) = (base.scale > 0 ? shown.scale / base.scale : 1, shown.opacity == base.opacity ? nil : shown.opacity)
         }
 
         public func carrying(_ pose: CGAffineTransform, about corner: CGPoint) -> CGAffineTransform {
@@ -26,17 +19,9 @@ public struct LoomScrollPath: Equatable {
         }
     }
 
-    public struct Track: Equatable {
-        public let times: [TimeInterval]
-        public let moves: [CGPoint]
-        public let scales: [CGFloat]?
-        public let opacities: [CGFloat]?
-    }
+    public struct Track: Equatable { public let times: [TimeInterval], moves: [CGPoint], scales: [CGFloat]?, opacities: [CGFloat]? }
 
-    public let offset: CGFloat
-    public let stops: [CGFloat]
-    public let poses: [Pose]
-    public let isMirrored: Bool
+    public let offset: CGFloat, stops: [CGFloat], poses: [Pose], isMirrored: Bool
 
     public init?(_ element: Element) { self.init(element.style.scrollPath, mirrored: element.mirroredInParent) }
 
@@ -51,10 +36,7 @@ public struct LoomScrollPath: Equatable {
             for index in list.indices { poses[index][keyPath: key] = list[index] }
         }
         if mirrored { for index in poses.indices { poses[index].x = -poses[index].x } }
-        self.offset = CGFloat(offset)
-        self.stops = stops
-        self.poses = poses
-        isMirrored = mirrored
+        (self.offset, self.stops, self.poses, isMirrored) = (CGFloat(offset), stops, poses, mirrored)
     }
 
     public var fades: Bool { poses.contains { $0.opacity != poses[0].opacity } }
@@ -67,7 +49,13 @@ public struct LoomScrollPath: Equatable {
         return numbers.count == list.count ? numbers : nil
     }
 
+    private var samples: [Double] { zip(stops, poses).flatMap { stop, p in [Double(stop), Double(p.x), Double(p.y), Double(p.scale), Double(p.opacity)] } }
+
     public func pose(at offset: CGFloat) -> Pose {
+        if loomRustControls {
+            let data = samples, p = loom_path_at(data, data.count, offset)
+            return Pose(x: p.x, y: p.y, scale: p.scale, opacity: p.opacity)
+        }
         guard let next = stops.firstIndex(where: { $0 > offset }) else { return poses[poses.count - 1] }
         guard next > 0 else { return poses[0] }
         let from = poses[next - 1], to = poses[next]
@@ -78,13 +66,15 @@ public struct LoomScrollPath: Equatable {
 
     public func track(times: [TimeInterval], offsets: [CGFloat], origin: CGFloat, stepped: Bool) -> Track? {
         let way = LoomGlideFollow.keyframes(times: times, offsets: offsets, origin: origin, kinks: stepped ? [] : stops, base: 0) { $0 }
-        let every = way.values.map { pose(at: $0) }
         guard way.times.count > 1 else { return nil }
+        if loomRustControls { return ride(way.times, way.values) }
+        let every = way.values.map { pose(at: $0) }
         let kept = every.indices.filter { $0 == 0 || $0 == every.count - 1 || every[$0 - 1] != every[$0] || every[$0 + 1] != every[$0] }
         return track(times: kept.map { way.times[$0] }, poses: kept.map { every[$0] })
     }
 
     public func rest(at offset: CGFloat) -> Track? {
+        if loomRustControls { return ride([0, 1], [offset, offset]) }
         let shown = pose(at: offset)
         return track(times: [0, 1], poses: [shown, shown])
     }
@@ -92,6 +82,16 @@ public struct LoomScrollPath: Equatable {
     public func change(at offset: CGFloat) -> Change? {
         let base = pose(at: self.offset), shown = pose(at: offset)
         return shown == base ? nil : Change(from: base, to: shown)
+    }
+
+    private func ride(_ times: [Double], _ offsets: [CGFloat]) -> Track? {
+        let data = samples
+        var frames = [LoomPathFrame](repeating: .init(), count: times.count)
+        let run = loom_path_run(data, data.count, offset, times, offsets.map { Double($0) }, times.count, &frames)
+        guard run.count > 0 else { return nil }
+        let kept = frames.prefix(run.count)
+        return Track(times: kept.map(\.time), moves: kept.map { CGPoint(x: $0.x, y: $0.y) },
+                     scales: run.scales ? kept.map { CGFloat($0.scale) } : nil, opacities: run.fades ? kept.map { CGFloat($0.opacity) } : nil)
     }
 
     private func track(times: [TimeInterval], poses shown: [Pose]) -> Track? {

@@ -1,0 +1,16 @@
+state taps = 0
+state locked = false
+state shown = true
+on lock() { locked = true }
+on hide() { shown = false }
+VStack(alignment: .leading, spacing: 0) {
+    Rect().background("#ff0000").frame(width: 100, height: 40).onTap { taps += 1 }
+    Rect().background("#ff0000").frame(width: 100, height: 40).pressColor("#00ff00").hoverColor("#0000ff").onTap { taps += 1 }
+    Rect().background("#ff0000").frame(width: 100, height: 40).pressColor("#00ff00").pressScale(0.9).onTap { taps += 1 }
+    Rect().background("#ff0000").frame(width: 100, height: 40).hoverColor("#0000ff").animation(0.2).onTap { taps += 1 }
+    Rect().background("#ff0000").frame(width: 100, height: 40).pressOpacity(0.2).disabled(true).onTap { taps += 1 }
+    Rect().background("#ff0000").frame(width: 100, height: 40).pressScale(1.2).onTap { taps += 1 }
+    if shown {
+        Button { Spacer() }.frame(width: 100, height: 40).background("#ff0000").onTap { taps += 1 }.disabled(locked).id("gone")
+    }
+}

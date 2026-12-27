@@ -14,8 +14,8 @@ use loom_runtime::{
     session::Session,
     values::Values,
 };
-pub use loom_scene_3d::{AtlasCell, FillPicture, GlyphAtlas};
-use loom_scene_3d::{DocumentScene, Driver, FillPictures, NoPhysics, Rest, Trust};
+pub use loom_scene_3d::{AtlasCell, FillPicture, GlyphAtlas, ModelLibrary, ModelResource, DocumentScene, Trust};
+use loom_scene_3d::{Driver, FillPictures, NoPhysics, Rest};
 use std::sync::{Arc, Mutex};
 mod world;
 mod ascii;
@@ -178,6 +178,7 @@ struct Retained {
     raster: Renderer,
     ascii: Option<Box<ascii::Pass>>,
     sprites: Vec<String>,
+    models: usize,
     dark: bool,
 }
 
@@ -191,6 +192,8 @@ pub struct DocumentEffect {
 pub struct ScenePictures {
     pub glyph_mask: Option<GlyphMask>,
     pub glyph_atlas: Option<GlyphAtlasBuilder>,
+    pub leaves_files: bool,
+    pub models: Vec<(String, Arc<ModelResource>)>,
     revision: Option<(Revision, u64)>,
     session: Option<u64>,
     has_scene3d: bool,
@@ -361,6 +364,9 @@ impl ScenePictures {
                 else {
                     continue;
                 };
+                if self.leaves_files && DocumentScene::needs_files(snapshot.session, cmd.instance as usize) {
+                    continue;
+                }
                 let magnitude = turns.scale(scene, snapshot.layout, scale);
                 let Some([width, height]) = dimensions(frame, magnitude) else {
                     continue;
@@ -400,6 +406,7 @@ impl ScenePictures {
                         raster: Renderer::default(),
                         ascii: None,
                         sprites: Vec::new(),
+                        models: 0,
                         dark: snapshot.layout.theme.dark,
                         world: Arc::new(World(Mutex::new(Live {
                             document: DocumentScene::new(trust),
@@ -407,16 +414,25 @@ impl ScenePictures {
                             size: [0.; 2],
                             moved: false,
                             lively: false,
+                            more: false,
+                            host_ticks: false,
+                            pending: None,
+                            fixed: None,
+                            origin: snapshot.layout.element_origin(cmd.element),
+                            press: None,
+                            hover: String::new(),
                         }))),
                     });
                     self.retained.len() - 1
                 });
                 let state = &mut self.retained[i];
-                if roots.first() == Some(&(cmd.instance as usize)) {
-                    snapshot.session.bind_scene(Arc::downgrade(&state.world) as std::sync::Weak<dyn loom_runtime::host::SceneHost>).map_err(|_| Error::Resource)?;
-                }
                 let mut world = state.world.0.lock().map_err(|_| Error::Resource)?;
                 let size = [frame.width as f32, frame.height as f32];
+                for (name, model) in self.models.iter().skip(state.models) {
+                    world.document.model_resource(name, Some(model.clone())).map_err(|_| Error::Resource)?;
+                    world.moved = true;
+                }
+                state.models = self.models.len();
                 let elapsed = world.clock.tick(now);
                 let refine = !std::mem::take(&mut world.moved)
                     && !state.inputs.0.is_empty()
@@ -429,6 +445,7 @@ impl ScenePictures {
                 world.document.driver.glyph_mask = self.glyph_mask;
                 world.document.driver.raster_size = Some([width, height]);
                 world.size = size;
+                world.origin = snapshot.layout.element_origin(cmd.element);
                 let panels: Vec<_> = {
                     let drawn = world
                         .document
@@ -506,41 +523,13 @@ impl ScenePictures {
                     )?
                 } else {
                     state.ascii = None;
-                    if refine {
-                        Arc::from(
-                            state
-                                .raster
-                                .refine_with_sprites(drawn.picture)
-                                .map_err(|_| Error::Resource)?
-                                .pixels,
-                        )
-                    } else if capture {
-                        let _ = state
-                            .raster
-                            .draw_progressive(drawn.picture, width, height)
-                            .map_err(|_| Error::Resource)?;
-                        while state.raster.refining() {
-                            let _ = state
-                                .raster
-                                .refine_with_sprites(drawn.picture)
-                                .map_err(|_| Error::Resource)?;
-                        }
-                        Arc::from(
-                            state
-                                .raster
-                                .refine_with_sprites(drawn.picture)
-                                .map_err(|_| Error::Resource)?
-                                .pixels,
-                        )
+                    let image = if refine {
+                        state.raster.refine_with_sprites(drawn.picture)
                     } else {
-                        Arc::from(
-                            state
-                                .raster
-                                .draw_progressive(drawn.picture, width, height)
-                                .map_err(|_| Error::Resource)?
-                                .pixels,
-                        )
+                        state.raster.draw_progressive(drawn.picture, width, height)
                     }
+                    .map_err(|_| Error::Resource)?;
+                    Arc::from(image.pixels)
                 };
                 let duration = start.elapsed().as_secs_f64();
                 world.lively = lively;
@@ -572,6 +561,13 @@ impl ScenePictures {
                         .is_some_and(|v| v.identity.0 == r.identity)
                 })
             });
+        }
+        if let Some((first, others)) = self.retained.split_first() {
+            snapshot.session.bind_scene(Arc::downgrade(&first.world) as std::sync::Weak<dyn loom_runtime::host::SceneHost>).map_err(|_| Error::Resource)?;
+            let more = self.refining() || others.iter().any(|other| {
+                other.world.0.lock().is_ok_and(|w| w.lively && !w.document.driver.paused)
+            });
+            first.world.0.lock().map_err(|_| Error::Resource)?.more = more;
         }
         self.revision = Some(stamp);
         Ok(true)

@@ -19,7 +19,9 @@ typedef struct {
 } LoomHostRect;
 
 #ifdef __ANDROID__
-void loom_android_appearance(void (*_Nonnull changed)(bool dark));
+bool loom_android_dark(void);
+void loom_android_chrome(uint32_t color);
+void loom_android_observe_system(void (*_Nonnull changed)(void));
 void loom_android_leave(void);
 LoomHostRect loom_android_insets(void);
 #endif
@@ -440,8 +442,14 @@ void loom_host_cover_title_bar(uint32_t id, float x, float y);
 void loom_host_move_window(uint32_t clicks);
 void loom_host_drag_window(void);
 float loom_host_frame_inset(const char *_Nonnull title, uint32_t color);
+float loom_host_content_inset_bottom(void);
 void loom_host_full_screen(uint32_t wanted);
 uint32_t loom_host_select_window(uint32_t id);
+#if defined(_WIN32) || defined(__linux__)
+typedef struct { size_t width, height, bytesPerRow; LoomImageBytes pixels; } LoomProofImage;
+LoomProofImage loom_proof_png(const char *_Nonnull path);
+void loom_proof_png_free(LoomProofImage image);
+#endif
 bool loom_host_capture(const char *_Nonnull path, float width, float height, float scale,
                        void (*_Nonnull frame)(float width, float height, float scale, double time),
                        void (*_Nonnull mouse)(uint32_t kind, float x, float y, uint32_t button, uint32_t clicks, uint32_t modifiers),

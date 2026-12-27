@@ -284,6 +284,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     glass::ask_renderer(now(), || window.gpu_specs().map(|specs| specs.is_software_emulated));
     stage::begin(bounds, window.scale_factor());
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    frame::set_content_inset_bottom(f32::from(covered(window)));
     surface::set_visible(window.is_visible());
     place::report(window, cx);
     let drawn = surface::measure(w, h);
@@ -350,10 +351,13 @@ pub fn loom_host_page_draw(handle:u64, width:f32, height:f32, scale:f32) -> bool
 #[ffi_export]
 pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, background: u32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
-    let result = RUST_PAGE.with_borrow_mut(|page| page.place(handle, surface, x, y, background).map(|()| page.is_guarded()));
+    let result = RUST_PAGE.with_borrow_mut(|page| page.place(handle, surface, x, y, background).map(|()| (page.is_guarded(), page.plays())));
     match result {
-        Ok(guarded) => {
+        Ok((guarded, plays)) => {
             note_rust_page_shield(guarded);
+            if plays {
+                loom_host_pace(1. / 60.);
+            }
             true
         }
         Err(_) => false,
@@ -908,7 +912,6 @@ impl Render for Screen {
         panes::enter(window);
         drops::accept(div())
             .size_full()
-            .pb(covered(window))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 panes::enter(window);
                 if drag_out::ends_with(&event.keystroke.key) {
@@ -988,7 +991,7 @@ impl Render for Screen {
                         }) {
                             shield::settle(window, cx, panes::shield(true));
                         }
-                        frame::fill_below(bounds, window);
+                        frame::fill_below(bounds, window, covered(window));
                         match stills {
                             Some((stills, steps)) => steps.paint(&scene, stills, window, cx),
                             None => scene.paint(window, cx),
@@ -2214,7 +2217,7 @@ mod tests {
     }
 
     #[test]
-    fn the_page_ends_above_the_keyboard_and_its_color_goes_on_below() {
+    fn the_page_extends_under_the_keyboard_without_a_solid_fill_below() {
         thread_local! {
             static SIZES: RefCell<Vec<(f32, f32)>> = RefCell::default();
         }
@@ -2239,8 +2242,10 @@ mod tests {
             .unwrap()
         };
         assert_eq!(shown(0.), (Some((480., 320.)), vec![]));
-        assert_eq!(shown(120.), (Some((480., 200.)), vec![Bounds::new(gpui::point(0., 200.), size(480., 120.))]));
+        assert_eq!(shown(120.), (Some((480., 320.)), vec![]));
+        assert_eq!(frame::loom_host_content_inset_bottom(), 120.);
         assert_eq!(shown(0.), (Some((480., 320.)), vec![]));
+        assert_eq!(frame::loom_host_content_inset_bottom(), 0.);
         TEST_COVERED.set(None);
         forget();
     }
@@ -3534,5 +3539,73 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         assert!(!shield::tests::is_wanted());
+    }
+
+    fn open_page(document: &str, scale: f64) -> u64 {
+        let config = [
+            b"LPI1\x06\x04\0\0\0\x06\x08\0\0\0".to_vec(),
+            [200., 100., 10., scale, scale].iter().flat_map(|n: &f64| [vec![4], n.to_le_bytes().to_vec()].concat()).collect(),
+            [vec![3], vec![0; 9], vec![3], vec![0; 8], [6, 0, 0, 0, 0].repeat(3)].concat(),
+        ]
+        .concat();
+        let document: Vec<_> = (0..document.len()).step_by(2).map(|at| u8::from_str_radix(&document[at..at + 2], 16).unwrap()).collect();
+        let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 0, config.as_ptr(), config.len());
+        assert_eq!(page.state, 0);
+        page.id
+    }
+
+    #[test]
+    fn a_rust_page_is_the_same_picture_wherever_it_is_placed() {
+        const CHECK: &str = "4c4f4f4d04000500134d38203230204c3136203238204c3332203132086f726967696e616c072366666666666605726f756e64000000000001110007500005017e00050214000503150003065a0005040a0003500b000350000000000700";
+        const CHECK_RING_SPINNER_PLAY: &str = "4c4f4f4d04000700134d38203230204c3136203238204c3332203132086f726967696e616c072366666666666605726f756e64086665746368696e6704706c6179000000000005110007500005017e00050214000503150003065a0005040a0003500b000350001f000500000505760004333333333333d33f120005030a0003500b000350001500020a0003280b000328001f00050000050676000300120005030a0003500b000350000100010100031004000102030400000700";
+        thread_local! {
+            static PLACED: Cell<(Option<u64>, f32, f32, u32, bool)> = Cell::default();
+            static IS_DRAWN: Cell<bool> = Cell::default();
+        }
+        extern "C" fn placed(_: f32, _: f32, scale: f32, _: f64) {
+            let (page, x, y, background, is_software) = PLACED.get();
+            glass::ask_renderer(now(), || Some(is_software));
+            if let Some(page) = page {
+                let tick = [b"LPI0".as_slice(), &11_f64.to_le_bytes()].concat();
+                let is_stepped = loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state == 0;
+                loom_host_page_begin();
+                IS_DRAWN.set(is_stepped && loom_host_page_place(page, 200., 100., scale, x, y, background));
+            } else {
+                stage::loom_path_begin();
+                stage::loom_path_move(x + 8., y + 20.);
+                stage::loom_path_line(x + 16., y + 28.);
+                stage::loom_path_line(x + 32., y + 12.);
+                stage::loom_path_stroke(0xffff_ffff, 3., 1, 0);
+            }
+        }
+        extern "C" fn stop(_: u32) -> bool { false }
+        let _guard = media::tests::exclusive();
+        let file = std::env::temp_dir().join(format!("loom-placed-page-{}.png", std::process::id()));
+        let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+        let most = |a: &image::RgbaImage, b: &image::RgbaImage| a.iter().zip(b.iter()).map(|(a, b)| a.abs_diff(*b)).max();
+        for (scale, is_software) in [(1., false), (1.5, false), (1.5, true)] {
+            let picture = |page: Option<&str>, x: f32, y: f32, background: u32| {
+                let page = page.map(|page| open_page(page, scale.into()));
+                PLACED.set((page, x, y, background, is_software));
+                IS_DRAWN.set(page.is_none());
+                assert!(loom_host_capture(path.as_c_str().into(), 240., 120., scale, placed, mouse, scroll, key, stop));
+                assert!(IS_DRAWN.get(), "{scale} {is_software} {x}");
+                assert!(page.is_none_or(|page| loom_bridge::loom_bridge_free(page)));
+                image::open(&file).unwrap().to_rgba8()
+            };
+            let [width, height] = [200., 100.].map(|n| (n * scale) as u32);
+            let [here, there] = [(0., 0.), (24., 12.)].map(|(x, y)| {
+                let mut whole = picture(Some(CHECK_RING_SPINNER_PLAY), x, y, 0x2040_60ff);
+                image::imageops::crop(&mut whole, (x * scale) as u32, (y * scale) as u32, width, height).to_image()
+            });
+            assert!(most(&here, &there) <= Some(1), "{scale} {is_software}");
+            for (x, y) in [(0., 0.), (10.3, 7.7)] {
+                let [hand, page] = [None, Some(CHECK)].map(|page| picture(page, x, y, 0));
+                assert!(page.pixels().any(|pixel| pixel != page.get_pixel(0, 0)));
+                assert_eq!(most(&hand, &page), Some(0), "{scale} {is_software} {x}");
+            }
+        }
+        glass::reset();
+        std::fs::remove_file(file).unwrap();
     }
 }

@@ -1,0 +1,5 @@
+state log = []
+ViewThatFits {
+    HStack { Text("wide").onAppear { log = log + ["wide in"] }.onDisappear { log = log + ["wide out"] } }.frame(minWidth: 500)
+    Text("narrow").onAppear { log = log + ["narrow in"] }.onDisappear { log = log + ["narrow out"] }
+}

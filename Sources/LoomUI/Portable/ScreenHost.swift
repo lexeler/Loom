@@ -347,7 +347,13 @@ public extension LoomView {
         }
     }
 
-    func frame(ofElement id: String) -> CGRect? { element(id: id).map { rect(of: $0) } }
+    func frame(ofElement id: String) -> CGRect? {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let frame = rustPage?.frame(of: id) { return viewRect(fromProjection: frame) }
+        if LoomSwiftTrial.enabled, rustPage?.excludesElement(id) == false { wakeSwiftLayout() }
+        #endif
+        return element(id: id).map { rect(of: $0) }
+    }
 
     var actionsLeadingEdge: CGFloat? {
         NavigationBarPlan.actionsLeadingEdge(runtime.value(of: "bar")) { frame(ofElement: $0) }

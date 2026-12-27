@@ -144,12 +144,17 @@ pub struct FocusNode {
 #[derive(Default, Debug)]
 pub struct FocusOrder {
     items: Vec<u32>,
+    left_out: Vec<(u32, u32)>,
     pending: Vec<(u32, bool)>,
 }
 
 impl FocusOrder {
     pub fn items(&self) -> &[u32] {
         &self.items
+    }
+
+    pub fn left_out(&self) -> &[(u32, u32)] {
+        &self.left_out
     }
 
     pub fn rebuild(
@@ -161,6 +166,7 @@ impl FocusOrder {
         fields_only: bool,
     ) -> Option<&[u32]> {
         self.items.clear();
+        self.left_out.clear();
         self.pending.clear();
         self.pending.push((root, false));
         let mut budget = nodes.len();
@@ -179,6 +185,8 @@ impl FocusOrder {
                 if node.kind == Kind::Button && !node.disabled {
                     continue;
                 }
+            } else {
+                self.left_out.push((id, self.items.len() as u32));
             }
             let children = node.children.slice(logical_children)?;
             if children.len() + self.pending.len() > budget {
@@ -192,6 +200,21 @@ impl FocusOrder {
             }
         }
         Some(&self.items)
+    }
+
+    pub fn step(
+        items: &[u32],
+        left_out: &[(u32, u32)],
+        from: Option<u32>,
+        forward: bool,
+    ) -> Option<u32> {
+        match from.and_then(|id| left_out.iter().find(|place| place.0 == id)) {
+            Some(&(_, at)) if !items.is_empty() => {
+                let at = at as usize + if forward { 0 } else { items.len() - 1 };
+                Some(items[at % items.len()])
+            }
+            _ => Self::next(items, from, forward),
+        }
     }
 
     pub fn next(items: &[u32], after: Option<u32>, forward: bool) -> Option<u32> {

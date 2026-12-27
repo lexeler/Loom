@@ -20,18 +20,14 @@ final class DragVelocityTests: LoomUITestCase {
         """, width: 400, height: 300, encoded: true))
     }
 
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint, _ t: TimeInterval) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: t, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
-
     func testVelocityFollowsTimestampedMovesAndBeganMarksTheFirstCall() throws {
         let view = try makeView()
         let t0 = ProcessInfo.processInfo.systemUptime
-        view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 20, y: 20), t0))
+        view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 20, y: 20), at: t0))
         for i in 1...6 {
-            view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: 20 + CGFloat(i) * 10, y: 20 + CGFloat(i) * 5), t0 + Double(i) * 0.01))
+            view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: 20 + CGFloat(i) * 10, y: 20 + CGFloat(i) * 5), at: t0 + Double(i) * 0.01))
         }
-        view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 80, y: 50), t0 + 0.065))
+        view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 80, y: 50), at: t0 + 0.065))
         let vxs = list(view, "vxs").compactMap { $0.asDouble }
         let vys = list(view, "vys").compactMap { $0.asDouble }
         let begins = list(view, "begins").map { $0.isTruthy }
@@ -46,18 +42,18 @@ final class DragVelocityTests: LoomUITestCase {
     func testReleaseAfterAPauseReportsZeroVelocity() throws {
         let view = try makeView()
         let t0 = ProcessInfo.processInfo.systemUptime
-        view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 20, y: 20), t0))
-        view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: 40, y: 20), t0 + 0.01))
-        view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: 60, y: 20), t0 + 0.02))
-        view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 60, y: 20), t0 + 0.5))
+        view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 20, y: 20), at: t0))
+        view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: 40, y: 20), at: t0 + 0.01))
+        view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: 60, y: 20), at: t0 + 0.02))
+        view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 60, y: 20), at: t0 + 0.5))
         XCTAssertEqual(list(view, "vxs").last?.asDouble, 0)
     }
 
     func testAZeroThresholdReleaseWithoutDragCallsIsBeganAndEnded() throws {
         let view = try makeView(".dragThreshold(0)")
         let t0 = ProcessInfo.processInfo.systemUptime
-        view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 20, y: 20), t0))
-        view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 22, y: 20), t0 + 0.01))
+        view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 20, y: 20), at: t0))
+        view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 22, y: 20), at: t0 + 0.01))
         XCTAssertEqual(list(view, "begins").map { $0.isTruthy }, [true])
         XCTAssertEqual(view.runtime.value(of: "ends")?.asInt, 1)
     }

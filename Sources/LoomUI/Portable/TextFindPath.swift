@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -24,7 +25,10 @@ enum LoomTextFindPath {
     }
 
     static func scroll(to row: Element, of list: Element, frame: (Element) -> CGRect) -> (scroll: Element, offset: CGFloat)? {
-        guard let scroll = sequence(first: list, next: \.layoutParent).dropFirst().first(where: { $0.kind == .scroll }) else { return nil }
+        var scroll = list.layoutParent
+        while let ancestor = scroll, ancestor.kind != .scroll { scroll = ancestor.layoutParent }
+        guard let scroll else { return nil }
+        if loomRustControls { return (scroll, CGFloat(loom_find_row_target(frame(row).minY, frame(scroll).minY, scroll.scrollPosition, scroll.frame.height))) }
         return (scroll, frame(row).minY - frame(scroll).minY + scroll.scrollOffset.y - scroll.frame.height / 2)
     }
 
@@ -32,7 +36,7 @@ enum LoomTextFindPath {
         var ancestor = element.parent
         while let parent = ancestor {
             if parent.kind == .hscroll {
-                move(parent, frame(element).midX - frame(parent).midX)
+                move(parent, loomRustControls ? loom_find_strip_delta(frame(element).midX, frame(parent).midX) : frame(element).midX - frame(parent).midX)
             }
             ancestor = parent.parent
         }

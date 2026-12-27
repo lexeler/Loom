@@ -1,0 +1,9 @@
+[
+{"calls":[],"name":"open","places":{"knob":[[100,32],[26,16]]},"state":["on = false"]},
+{"calls":[],"name":"1 down","places":{"knob":[[93,28],[40,24]]},"state":["on = false"]},
+{"calls":[],"name":"2 drag","places":{"knob":[[95,28],[40,24]]},"state":["on = false"]},
+{"calls":[],"name":"3 drag","places":{"knob":[[106,28],[39,24]],"track":[[98,30],[11,20]]},"state":["on = false"]},
+{"calls":[],"name":"4 drag","places":{"knob":[[109,28],[39,24]],"track":[[98,30],[14,20]]},"state":["on = false"]},
+{"calls":["on(true)"],"name":"5 up","places":{"knob":[[114,32],[26,16]],"track":[[98,30],[44,20]]},"state":["on = true"]},
+{"calls":["on(true)"],"name":"rest","places":{"knob":[[114,32],[26,16]],"track":[[98,30],[44,20]]},"state":["on = true"]}
+]

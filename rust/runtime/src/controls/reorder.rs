@@ -1,4 +1,5 @@
 use super::{Point, swift_max};
+use crate::layout::tree::Kind;
 use crate::model::Frame;
 use std::ops::RangeInclusive;
 
@@ -354,3 +355,15 @@ pub fn actions<'a>(
 #[cfg(test)]
 #[path = "reorder_tests.rs"]
 mod tests;
+
+pub fn row_group(row: u8, parent: u8) -> bool {
+    row == Kind::Group as u8 && parent == Kind::ForEach as u8
+}
+
+pub fn descends(child: Kind) -> bool {
+    matches!(child, Kind::Conditional | Kind::Group | Kind::Bind)
+}
+
+pub fn horizontal(kind: Kind) -> bool {
+    matches!(kind, Kind::HStack | Kind::HScroll | Kind::HList)
+}

@@ -161,6 +161,9 @@ impl CodeEntry {
             self.complete() && from == self.digits.len() - 1,
         )
     }
+    pub fn outlined(&self, is_focused: bool, locked: bool) -> Option<usize> {
+        if is_focused && !locked { self.focused } else { None }
+    }
     pub fn move_focus(&self, right: bool) -> Option<(usize, bool)> {
         let last = self.digits.len().checked_sub(1)?;
         let i = self.focused.unwrap_or(0);

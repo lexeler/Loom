@@ -1,0 +1,3 @@
+state log = []
+on rowPinScroll(moving) { log = log + [moving] }
+ZStack(alignment: .topLeading) { Rect().frame(height: 20).fillWidth().rowPin(from: 0, until: nil) }.fillWidth().fillHeight()

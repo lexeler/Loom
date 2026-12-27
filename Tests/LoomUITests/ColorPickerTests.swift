@@ -37,9 +37,7 @@ final class ColorPickerTests: XCTestCase {
         return p
     }
 
-    func mouse(_ type: NSEvent.EventType, _ view: NSView, _ p: CGPoint) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
+    func mouse(_ type: NSEvent.EventType, _ view: NSView, _ p: CGPoint) -> NSEvent { event(view, type, p, at: 0) }
 
     func gesture(_ view: NSView, _ points: [CGPoint], release: Bool = true) {
         view.mouseDown(with: mouse(.leftMouseDown, view, points[0]))

@@ -77,6 +77,15 @@ pub fn admitted<'a>(
     Ok(allows(pattern, &latin).then_some(Cow::Owned(latin)))
 }
 
+pub fn can_commit_marked(
+    has_marked: bool,
+    allow: &str,
+    limit: usize,
+    text_count: usize,
+) -> bool {
+    !has_marked || (allow.is_empty() && (limit == 0 || text_count <= limit))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +111,15 @@ mod tests {
             assert!(allows("[a-z]+", &format!("abc{end}")));
             assert!(!allows("[a-z]+", &format!("abc{end}x")));
         }
+    }
+
+    #[test]
+    fn marked_commit_guard_matches_swift_field_rules() {
+        assert!(can_commit_marked(false, "[0-9]", 3, 10));
+        assert!(can_commit_marked(true, "", 0, 100));
+        assert!(can_commit_marked(true, "", 5, 5));
+        assert!(!can_commit_marked(true, "", 5, 6));
+        assert!(!can_commit_marked(true, "[0-9]", 0, 1));
+        assert!(!can_commit_marked(true, "[0-9]", 5, 2));
     }
 }

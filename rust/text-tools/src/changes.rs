@@ -119,6 +119,11 @@ fn each_cluster(letters: &Letters, range: Range<usize>, mut found: impl FnMut(Ra
     }
 }
 
+/// The range `NSString.rangeOfComposedCharacterSequence(at:)` gives for the unit at `at`.
+pub fn composed_sequence(text: &[u16], at: usize) -> Range<usize> {
+    Letters::new(text).at(at)
+}
+
 pub fn is_space_unit(text: &[u16], at: usize) -> bool {
     kind_at(&Letters::new(text), at) == Kind::Space
 }

@@ -1,0 +1,101 @@
+#![forbid(unsafe_code)]
+use loom_tools::{Value, budget::Budget, json, protocol::Fields, runner::budget::command};
+use std::fs;
+
+const NAMES: [&str; 6] = [
+    "cpuMs",
+    "firstFrameMs",
+    "frameMs",
+    "hitches",
+    "memoryMB",
+    "prepareMs",
+];
+
+#[test]
+fn budget_compares_a_page_with_its_limits() {
+    let root = std::env::temp_dir().join(format!("loom-budget-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let page = root.join("page.loom");
+    let limits = page.with_extension("budget.json");
+    fs::write(
+        &page,
+        r#"
+meta presentation = "sheet"
+state title = "Rows"
+Scroll {
+    VStack {
+        Text(title)
+        for row in range(6) key row { Text(str(row)).frame(height: 300) }
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("mock.json"),
+        r#"{"scenarios":{"update":{"update":{"title":"More"}}}}"#,
+    )
+    .unwrap();
+    let words = |more: &[&str]| {
+        let mut words = vec![page.to_str().unwrap().to_owned()];
+        words.extend(more.iter().map(|word| word.to_string()));
+        words
+    };
+    let kept = NAMES
+        .map(|name| format!(r#""{name}":1000000000"#))
+        .join(",");
+    fs::write(&limits, format!("{{{kept}}}")).unwrap();
+    let (text, passed) = command(&words(&["--json"])).unwrap();
+    let report = json::parse(&text).unwrap();
+    assert!(passed, "{text}");
+    assert_eq!(report.field("ok"), &Value::Bool(true));
+    assert_eq!(report.field("passed"), &Value::Bool(true));
+    assert_eq!(report.string("kind"), Some("sheet"));
+    assert_eq!(report.integer("samples"), Some(3));
+    assert_eq!(report.field("scroll"), &Value::Bool(true));
+    assert_eq!(report.string("switch"), Some("reopen"));
+    assert_eq!(report.field("regressions"), &Value::list(vec![]));
+    for name in NAMES {
+        assert!(report.field("measured").field(name).as_double().is_some());
+    }
+    fs::write(&limits, r#"{"cpuMs":0,"frameMs":1e9,"hitches":1e9}"#).unwrap();
+    let (text, passed) = command(&words(&["--scenario", "update"])).unwrap();
+    let report = json::parse(&text).unwrap();
+    assert!(!passed);
+    assert_eq!(report.field("ok"), &Value::Null);
+    assert_eq!(report.string("switch"), Some("mock update"));
+    let over = report.field("regressions").as_list().unwrap()[0].as_str();
+    assert!(over.is_some_and(|s| s.starts_with("cpuMs ") && s.ends_with(" > 0.000")));
+    let wide = report.field("limits");
+    assert_eq!(wide.integer("firstFrameMs"), Some(50));
+    fs::write(&limits, r#"{"seconds":1}"#).unwrap();
+    assert_eq!(
+        command(&words(&[])).unwrap_err(),
+        "Unknown or invalid screen budget: seconds"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_limits_file_names_each_limit_once() {
+    let root = std::env::temp_dir().join(format!("loom-budget-file-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("page.budget.json");
+    let many = (0..512)
+        .map(|index| format!(r#""{index}":1"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    for text in [
+        r#"{"cpuMs":1,"cpuMs":2}"#.to_owned(),
+        r#"{"cost":{"views":1,"views":1}}"#.to_owned(),
+        format!("{{{many}}}"),
+    ] {
+        fs::write(&file, text).unwrap();
+        let error = Budget::load(&file, "screen").err();
+        assert_eq!(
+            error.as_deref(),
+            Some("Expected a numeric budget object in page.budget.json")
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}

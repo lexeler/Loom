@@ -124,7 +124,7 @@ fn swift_cased(c: char) -> bool {
             && contains(include_bytes!("cased-darwin.bin").as_chunks().0))
 }
 
-fn has_no_case(c: char) -> bool {
+pub(crate) fn has_no_case(c: char) -> bool {
     matches!(c, '\0'..='\u{7f}' | '\u{600}'..='\u{109f}' | '\u{2e80}'..='\u{a63f}' | '\u{1f000}'..)
 }
 

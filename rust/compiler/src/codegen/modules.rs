@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::{PRELUDE_BASE, Resolver, Result, error, prelude::Selection};
 use crate::syntax::{
     Component, Expr as Ast, FileAst, FunctionTypes, Location, LoomType, PureBinding, PureFunction, TypeDeclaration,
-    TypeShape, View,
+    TypeShape, View, Modifier,
 };
 use crate::{CompileError, Lexer, Parser};
 
@@ -14,7 +14,7 @@ pub(super) const PRELUDE_MODULE: i32 = -1;
 pub(crate) const BUILTIN_NAMES: [&str; 7] =
     ["loom:vec3", "loom:vec2", "loom:flight", "loom:wind", "loom:chase", "loom:steer", "loom:weather"];
 
-fn builtin_text(path: &str) -> Option<&'static str> {
+pub fn builtin_module(path: &str) -> Option<&'static str> {
     Some(match path {
         "loom:vec3" => include_str!("../../modules/vec3.loom"),
         "loom:vec2" => include_str!("../../modules/vec2.loom"),
@@ -41,7 +41,9 @@ pub(crate) struct ModuleGraph {
     pub origins: HashMap<String, i32>,
     pub sources: HashMap<i32, String>,
     pub imports: HashMap<i32, BTreeSet<String>>,
+    pub aliases: HashMap<i32, BTreeSet<String>>,
     pub constants: HashMap<String, (Ast, Location)>,
+    pub constant_types: HashMap<String, LoomType>,
     pub ordered_constants: Vec<String>,
     pub prelude: Selection,
 }
@@ -89,6 +91,7 @@ pub(crate) fn is_module(file: &FileAst) -> bool {
         && file.state.iter().all(|s| file.constant_names.contains(&s.0))
         && (!file.components.is_empty()
             || !file.functions.is_empty()
+            || file.action_functions.values().any(|f| f.is_single_call())
             || !file.state.is_empty()
             || !file.types.is_empty()
             || !file.module_imports.is_empty())
@@ -106,7 +109,7 @@ impl From<CompileError> for Failure {
 }
 
 fn parse_module(source: &str, id: i32, compact: bool) -> std::result::Result<FileAst, Failure> {
-    let tokens = Lexer::new(source, PRELUDE_BASE * (id as u64 + 1), 1).tokens()?;
+    let tokens = Lexer::new(source, PRELUDE_BASE * (id as u64 + 1), 1).read_tokens(true)?;
     let file = Parser::new(tokens, false).with_compact_lists(compact).file(false)?;
     if !is_module(&file) {
         return Err(Failure::Message(
@@ -177,6 +180,7 @@ pub(super) fn link(
             entry.types = linker.entry.types;
             entry.components.append(&mut linker.entry.components);
             entry.functions.append(&mut linker.entry.functions);
+            entry.action_functions.append(&mut linker.entry.action_functions);
             entry.function_types.append(&mut linker.entry.function_types);
             entry.func_bindings.append(&mut linker.entry.func_bindings);
             Ok((entry, linker.graph))
@@ -203,9 +207,9 @@ struct Linker<'r> {
 fn remap(ty: &LoomType, table: &BTreeMap<String, String>) -> LoomType {
     match ty {
         LoomType::Named(name) => LoomType::Named(table.get(name).cloned().unwrap_or_else(|| name.clone())),
-        LoomType::List(e) => LoomType::List(Box::new(remap(e, table))),
-        LoomType::Dictionary(k, v) => LoomType::Dictionary(Box::new(remap(k, table)), Box::new(remap(v, table))),
-        LoomType::Optional(w) => LoomType::Optional(Box::new(remap(w, table))),
+        LoomType::List(e) => LoomType::List(remap(e, table).into()),
+        LoomType::Dictionary(k, v) => LoomType::Dictionary(remap(k, table).into(), remap(v, table).into()),
+        LoomType::Optional(w) => LoomType::Optional(remap(w, table).into()),
         LoomType::Null | LoomType::Unknown => ty.clone(),
     }
 }
@@ -247,7 +251,9 @@ fn remap_view(view: &View, table: &BTreeMap<String, String>) -> View {
             args: args.clone(),
             children: children.as_deref().map(all),
             trailing_action: trailing_action.clone(),
-            modifiers: modifiers.clone(),
+            modifiers: modifiers.iter().map(|m| Modifier {
+                name: m.name.clone(), args: m.args.clone(), loc: m.loc, views: m.views.as_deref().map(all),
+            }).collect(),
             loc: *loc,
         },
         View::Slot(name, args, fallback, loc) => {
@@ -260,18 +266,20 @@ fn remap_view(view: &View, table: &BTreeMap<String, String>) -> View {
 impl Linker<'_> {
     fn connect(&mut self, file: &FileAst, id: i32, source_id: Option<&str>) -> std::result::Result<(), Failure> {
         let mut own: BTreeMap<String, String> = BTreeMap::new();
-        let mut names: Vec<&String> = file
-            .components
-            .keys()
-            .chain(file.functions.iter().map(|f| &f.name))
-            .chain(file.state.iter().map(|s| &s.0))
+        let single_calls = file.action_functions.iter().filter(|(_, action)| id != 0 && action.is_single_call());
+        let mut declarations: Vec<_> = file.components.values().map(|c| (&c.name, c.loc))
+            .chain(file.functions.iter().map(|f| (&f.name, f.loc)))
+            .chain(single_calls.clone().map(|(name, action)| (name, action.loc)))
+            .chain(file.state.iter().map(|s| (&s.0, s.2)))
             .collect();
-        names.sort();
+        declarations.sort_by_key(|&(name, loc)| (name, loc.offset));
         let linked_name = |name: &str| if id == 0 { name.to_owned() } else { format!("@{id}.{name}") };
-        for name in names {
+        for (name, loc) in declarations {
             let linked = linked_name(name);
-            if own.insert(name.clone(), linked.clone()).is_some() {
-                return Err(Failure::Message(format!("duplicate declaration {name}")));
+            if own.insert(name.clone(), linked.clone()).is_some() && id != 0 {
+                let mut failure = error(format!("duplicate declaration {name}"), Some(loc));
+                failure.file = source_id.map(str::to_owned);
+                return Err(Failure::Compile(failure));
             }
             self.graph.origins.insert(linked, id);
         }
@@ -331,7 +339,13 @@ impl Linker<'_> {
                 body: function.body.clone(),
                 loc: function.loc,
             });
-            let types = file.function_types.get(&function.name);
+        }
+        for (name, action) in single_calls.clone() {
+            self.entry.action_functions.insert(own[name].clone(), action.clone());
+        }
+        for name in file.functions.iter().map(|f| &f.name).chain(single_calls.map(|(name, _)| name)) {
+            let key = &own[name];
+            let types = file.function_types.get(name);
             let filtered;
             let table = match types {
                 Some(t) if !t.generics.is_empty() => {
@@ -354,7 +368,7 @@ impl Linker<'_> {
                     },
                 );
             }
-            if let Some(bindings) = file.func_bindings.get(&function.name) {
+            if let Some(bindings) = file.func_bindings.get(name) {
                 let remapped = if table.is_empty() {
                     bindings.clone()
                 } else {
@@ -374,6 +388,9 @@ impl Linker<'_> {
         for (name, expr, loc) in &file.state {
             if let Some(key) = own.get(name) {
                 self.graph.constants.insert(key.clone(), (expr.clone(), *loc));
+                if let Some(ty) = file.state_types.get(name) {
+                    self.graph.constant_types.insert(key.clone(), remap(ty, &visible_types));
+                }
                 self.graph.ordered_constants.push(key.clone());
             }
         }
@@ -411,6 +428,11 @@ impl Linker<'_> {
         visible_types: &mut BTreeMap<String, String>,
     ) -> std::result::Result<(), Failure> {
         let (symbols, types) = self.load(path, source_id)?;
+        if let Some(alias) = alias
+            && !symbols.is_empty()
+        {
+            self.graph.aliases.entry(id).or_default().insert(alias.to_owned());
+        }
         let exposed = |name: &str| alias.map_or_else(|| name.to_owned(), |a| format!("{a}.{name}"));
         for (name, linked) in &symbols {
             let shown = exposed(name);
@@ -442,7 +464,7 @@ impl Linker<'_> {
         }
         let builtin = path.starts_with("loom:");
         let input = if builtin {
-            let Some(text) = builtin_text(path) else {
+            let Some(text) = builtin_module(path) else {
                 return Err(Failure::Message(format!("unknown built-in module {path} ({})", BUILTIN_NAMES.join(", "))));
             };
             ModuleSource { id: path.to_owned(), text: text.to_owned() }

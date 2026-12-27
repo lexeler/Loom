@@ -19,6 +19,31 @@ def frame(step, scale, width, height, pixels):
 
 class PixelComparison(unittest.TestCase):
 
+    def test_supplemental_scenario_keeps_existing_actions_and_runs_its_clock(self):
+        from unittest.mock import patch
+        import pixel_content
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bundle = root / "bundles/7"
+            bundle.mkdir(parents=True)
+            first = dict(name="opening", scenario="opening", steps=[dict(op="mock", index=0)])
+            (bundle / "script.json").write_text(json.dumps(dict(scripts=[first])))
+            mock = dict(scenarios=dict(opening=dict(actions=[dict(advance=0.5)])))
+            (bundle / "page.mock.json").write_text(json.dumps(mock))
+            row = dict(page=str(root / "stars.loom"), bundle=str(bundle), recorded=True)
+            extra = dict(state=dict(active=True), actions=[dict(advance=500), dict(advance=250)])
+            with patch.object(pixel_content, "prepare"):
+                self.assertTrue(pixel_content.populate(row, None, "swift", root, root / "out", scenario=extra))
+            result = root / "out/bundles/7"
+            self.assertEqual(json.loads((bundle / "page.mock.json").read_text()), mock)
+            mock["scenarios"]["pixelSample"] = extra
+            self.assertEqual(json.loads((result / "page.mock.json").read_text()), mock)
+            scripts = json.loads((result / "script.json").read_text())["scripts"]
+            self.assertEqual(scripts, [first, dict(name="pixelSample", scenario="pixelSample", steps=[
+                dict(op="mock", index=0), dict(op="mock", index=1), dict(op="frame"), dict(op="idle")])])
+            self.assertEqual((result / "steps").read_text(), "7")
+
     def test_tap_waits_for_a_revealed_tab_without_losing_any_checks(self):
         from unittest.mock import patch
         import pixel_content
@@ -229,6 +254,49 @@ class PixelComparison(unittest.TestCase):
 
     def test_view_size_mismatch_retries_with_drawing_replies(self):
         self.check_repeated_replies(b"widthState", "drawing-hosts")
+
+    def test_keyboard_action_missing_after_view_size_retry_uses_the_drawn_calls(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            (bundle / "steps").write_text("2")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            (bundle / "page.loomb").write_bytes(b"widthState")
+            row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
+            error = "unrecorded host call after keyboard step: UnboundFunction(4)"
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                if command[0] == "swift" and isinstance(command[-1], Path):
+                    command[-1].write_bytes(command[1].encode())
+                    yield io.BytesIO()
+                    return
+                scale = int(command[-1])
+                rust = command[0] == "rust"
+                stale = rust and command[2] == bundle / "hosts"
+                if rust and not stale:
+                    if command[2].read_bytes() == b"drawing-hosts":
+                        raise ValueError(error)
+                    self.assertEqual(command[2].read_bytes(), b"pixels")
+                    self.assertEqual(env["LOOM_PROOF_DRAWING_HOSTS"], "1")
+                data = bytearray()
+                for step in range(2):
+                    color = int(stale or (rust and step == 1 and scale == 2))
+                    pixels = bytes([color, 2, 3, 255, 5, 6, 7, 255]) * scale ** 2
+                    data.extend(frame(step, scale, 2 * scale, scale, pixels))
+                yield io.BufferedReader(io.BytesIO(data))
+
+            with patch("pixels.capture", replay):
+                result = page(row, "swift", "rust", 5, bundle)
+            self.assertEqual(result["1"]["status"], "equal")
+            self.assertEqual(result["1"]["nonuniformFrames"], 2)
+            self.assertEqual(result["2"]["status"], "different")
+            self.assertEqual(result["2"]["step"], 1)
+            for scale in ("1", "2"):
+                self.assertEqual(result[scale]["drawingError"], error)
 
     def test_a_page_that_measures_text_is_repeated_with_the_sizes_of_its_drawing(self):
         self.check_repeated_replies(b"text.measure", "pixels")
@@ -445,6 +513,52 @@ class PixelComparison(unittest.TestCase):
                 failure = "hosted slot mismatch"
                 self.assertEqual(page(row, "swift", "rust", 5, bundle)["status"], "unavailable")
                 self.assertFalse(attempts)
+
+    def test_stale_move_after_drawing_replies_keeps_the_pixel_hosts(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            (bundle / "steps").write_text("2")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
+            stale = bundle / "steps.gz"
+            stale.write_bytes(gzip.compress(b"old"))
+            stale_move = "unsupported event move with coordinates"
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                if command[1] == "project":
+                    command[3].write_bytes(b"project")
+                    yield io.BytesIO(b"fresh")
+                    return
+                if command[1] == "pixels" and len(command) == 5:
+                    command[-1].write_bytes(b"pixels")
+                    yield io.BytesIO()
+                    return
+                if source and "LOOM_PROOF_DRAWING_HOSTS" not in env:
+                    raise ValueError("handle: UnboundFunction(40)")
+                if source == stale:
+                    raise ValueError(stale_move)
+                if source:
+                    self.assertEqual(command[2].read_bytes(), b"pixels")
+                    self.assertEqual(gzip.decompress(source.read_bytes()), b"fresh")
+                scale = int(command[-1])
+                ink = bytes(range(8)) * scale ** 2
+                last = ink[::-1] if source and scale == 2 else ink
+                yield io.BufferedReader(io.BytesIO(frame(0, scale, 2 * scale, scale, ink) +
+                                                  frame(1, scale, 2 * scale, scale, last)))
+
+            with patch("pixels.capture", replay):
+                result = page(row, "swift", "rust", 5, bundle)
+                self.assertEqual(result["1"]["status"], "equal")
+                self.assertEqual(result["2"]["status"], "different")
+                self.assertEqual(result["2"]["step"], 1)
+                self.assertEqual(result["2"]["eventError"], stale_move)
+                self.assertIn("UnboundFunction", result["2"]["projectionError"])
+                self.assertEqual(gzip.decompress(stale.read_bytes()), b"old")
 
     def test_every_pixel_at_both_scales(self):
         sizes = []

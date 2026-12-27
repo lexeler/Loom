@@ -33,17 +33,29 @@ impl Margins {
         };
         let (keys, fields) = values.record(meta)?;
         let mut margins = Self::default();
+        let mut suppress_row_motion = false;
         for (&key, &field) in keys.iter().zip(fields) {
             let margin = values.double(field).filter(|m| m.is_finite() && *m >= 0.0);
             match values.string(key)? {
                 "lazyMargin" => margins.list = margin,
                 "lazyGridMargin" => margins.grid = margin,
                 "structuralAnimation" => margins.structural = margin,
+                "table" if session.has_table() => {
+                    suppress_row_motion = values.truth(values.lookup(field, "suppressRowMotion")?)?
+                }
                 "pixelSnap" => margins.fractional = true,
                 _ => {}
             }
         }
+        if suppress_row_motion {
+            margins.structural = Some(0.0);
+        }
         Ok(margins)
+    }
+
+    pub fn keep_nearest(&mut self) {
+        self.list = Some(ROW_PADDING);
+        self.grid = None;
     }
 
     fn ahead(self, grid: bool) -> f64 {
@@ -362,6 +374,38 @@ impl PageLayout {
         })
     }
 
+    pub(crate) fn chosen_part(&mut self, e: u32) -> Option<u32> {
+        let mut owner = e;
+        while self.layout.tree.n(owner).kind.transparent() {
+            owner = self.layout.host(owner)?;
+        }
+        let tree = &mut self.layout.tree;
+        let at = match tree.n(owner).kind {
+            Kind::Fits => tree.n(owner).choice as usize,
+            _ if tree.is_pager(owner) => tree.selected_page(owner),
+            _ => return None,
+        };
+        let laid = tree.laid(owner);
+        Some(if at < laid.len() { tree.id(laid, at) } else { NIL })
+    }
+
+    pub(crate) fn is_out_of_sight(&mut self, e: u32) -> bool {
+        let mut child = e;
+        loop {
+            if self.layout.tree.style(child).has(flag::HIDDEN) {
+                return true;
+            }
+            let above = self.layout.tree.n(child).parent;
+            if above == NIL {
+                return false;
+            }
+            if self.chosen_part(above).is_some_and(|chosen| !self.holds(child, chosen)) {
+                return true;
+            }
+            child = above;
+        }
+    }
+
     pub(super) fn is_left_out(&self, e: u32, hidden: bool) -> bool {
         let tree = &self.layout.tree;
         let mut child = e;
@@ -478,8 +522,9 @@ impl PageLayout {
             let mut index = if grid { state.row_start(low) } else { low };
             while index < count && state.offsets[index] < last && pin.len() < limit {
                 let (row, height) = (state.elements[index], state.heights[index]);
-                let shown = height > 0.5 && state.offsets[index] + height > first + 0.5;
-                if row != NIL && index != sticky && shown && !(grid && state.section_start(index).1) {
+                if row != NIL && Self::can_pin_row(
+                    state.offsets[index], height, first, index == sticky, grid && state.section_start(index).1,
+                ) {
                     pin.push(PinnedRow {
                         row,
                         identity: self.identity(row),
@@ -518,6 +563,10 @@ impl PageLayout {
         }
     }
 
+    pub fn can_pin_row(offset: f64, height: f64, first: f64, sticky: bool, header: bool) -> bool {
+        !sticky && !header && height > 0.5 && offset + height > first + 0.5
+    }
+
     fn survivor(
         &self,
         pin: &Pin,
@@ -536,6 +585,10 @@ impl PageLayout {
         }
         places.clear();
         places.extend(iter);
+        Self::stable_row(places, starts)
+    }
+
+    pub fn stable_row(places: &[(usize, f64)], starts: &mut Vec<f64>) -> Option<(usize, f64)> {
         if places.is_sorted_by(|a, b| a.1 <= b.1) {
             return places.first().copied();
         }
@@ -630,10 +683,16 @@ impl PageLayout {
         for &rows in &self.lists {
             let id = self.identity(rows);
             let Some((count, now)) = session.lazy_rows(id) else { continue };
+            let retained = session.retained_rows(id).unwrap_or_default();
+            if let Some(host) = self.host_rows(rows) {
+                if now != host.range || retained != host.retained {
+                    asked.push(Asked { id, range: host.range.clone(), retained: host.retained.clone() });
+                }
+                continue;
+            }
             if count == 0 || self.is_left_out(rows, true) {
                 continue;
             }
-            let retained = session.retained_rows(id).unwrap_or_default();
             let before = now.len() + retained.len();
             let seen = self.window(rows, viewport);
             let header = seen.as_ref().and_then(|seen| self.header(rows, seen));

@@ -7,18 +7,7 @@ import XCTest
 final class ScrollPathTests: OneWindowTestCase {
     private func page(_ path: String, extra: String = "", layers: LoomHostedLayerFactory? = nil) throws -> (view: LoomView, scroll: Element, title: CALayer) {
         let frame = NSRect(x: 0, y: 0, width: 200, height: 300)
-        let view = LoomView(document: try LoomCompiler.compile("""
-        state y = 0
-        state follows = 0
-        ZStack(alignment: .topLeading) {
-            ScrollView(offset: $y) {
-                List(spacing: 0) { for row in range(200) key row { Rect().frame(height: 50).fillWidth() }.rowHeight(50) }
-            }.fillWidth().fillHeight()
-            Rect().frame(width: 40, height: 20).anchor(.topLeading).scale(1 - clamp(y / 1000, 0, 1) * 0.5)
-                .offset(x: 10, y: max(8, 1008 - y))\(path).id("title")
-            \(extra)
-        }.fillWidth().fillHeight()
-        """), frame: frame, trust: .app)
+        let view = LoomView(document: try LoomCompiler.compile(Self.fixture("row-pin-scroll-path").replacingOccurrences(of: "__extra__", with: String(describing: extra)).replacingOccurrences(of: "__path__", with: String(describing: path))), frame: frame, trust: .app)
         view.hostedLayers = layers
         let window = makeWindow(view, frame: frame)
         self.window = window
@@ -63,13 +52,7 @@ final class ScrollPathTests: OneWindowTestCase {
     }
 
     func testAViewInAHostedDocumentFliesOnTheTrackOfTheRows() throws {
-        let host = LoomLayerHost(document: try LoomCompiler.compile("""
-        state y = 0
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 40, height: 20).offset(x: 10, y: max(8, 1008 - y))
-                .scrollPath(offset: y, at: [0, 1000], x: [10, 10], y: [1008, 8], opacity: [1, 0]).id("drop")
-        }.fillWidth().fillHeight()
-        """), trust: .app)
+        let host = LoomLayerHost(document: try LoomCompiler.compile(Self.fixture("row-pin-hosted-track")), trust: .app)
         let slot = LoomLayerHostSlot(plane: .content, name: "drops")
         slot.host = host
         let (view, scroll, _) = try page(path, extra: "Media(\"drops\").fillWidth().fillHeight()", layers: { $0.style.image == "drops" ? slot : nil })
@@ -124,11 +107,7 @@ final class ScrollPathTests: OneWindowTestCase {
     }
 
     func testAViewInAHostedDocumentRestsAtThePoseOfTheOffset() throws {
-        let host = LoomLayerHost(document: try LoomCompiler.compile("""
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 40, height: 20).offset(x: 10, y: 100).scrollPath(offset: 0, at: [0, 200], y: [100, 0]).id("drop")
-        }.fillWidth().fillHeight()
-        """), trust: .app)
+        let host = LoomLayerHost(document: try LoomCompiler.compile(Self.fixture("row-pin-hosted-rest")), trust: .app)
         let slot = LoomLayerHostSlot(plane: .content, name: "drops")
         slot.host = host
         let (view, scroll, _) = try page(path, extra: "Media(\"drops\").fillWidth().fillHeight()", layers: { $0.style.image == "drops" ? slot : nil })

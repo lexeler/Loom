@@ -1,0 +1,10 @@
+test "grows to three lines" {
+    expect(element("composer").frame.height == 28)
+    type("composer", "a\nb")
+    expect(element("composer").frame.height > 28)
+    type("composer", "\nc\nd\ne")
+    expect(element("composer").frame.height < 80)
+    focus("composer")
+    key("return")
+    expect(state("sent") == "a\nb\nc\nd\ne" && element("composer").frame.height == 28)
+}

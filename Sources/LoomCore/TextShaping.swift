@@ -118,6 +118,7 @@ public protocol LoomLineBreaking {
     func clusterEnd(at start: Int, width: CGFloat) -> Int
     func line(at start: Int, count: Int, offset: Double?) -> LoomShapedLine
     func rest(at start: Int, offset: Double?) -> LoomShapedLine
+    func paragraphEndLine(from start: Int, maxWidth: CGFloat, truncation: LoomLineTruncation, token: () -> LoomShapedLine) -> LoomShapedLine?
     func truncated(_ line: LoomShapedLine, maxWidth: CGFloat, reserve: CGFloat, truncation: LoomLineTruncation,
                    token: () -> LoomShapedLine) -> (line: LoomShapedLine, truncated: Bool)
 }

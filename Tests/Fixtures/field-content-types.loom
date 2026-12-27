@@ -1,0 +1,10 @@
+state user = ""
+state pass = ""
+state code = ""
+state kind = "password"
+VStack {
+    TextField("Email", text: $user).contentType("username").id("user")
+    TextField("Password", text: $pass).secure().contentType(kind).id("pass")
+    TextField("Code", text: $code).contentType("oneTimeCode").id("code")
+    TextField("Other", text: $code).contentType("street").id("other")
+}

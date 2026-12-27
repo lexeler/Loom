@@ -52,19 +52,7 @@ final class LazyHitTests: LoomUITestCase {
     }
 
     func testLazyListHitMatchesALinearScan() throws {
-        let view = try makeView("""
-        state n = 400
-        ScrollView {
-            List(spacing: 3) {
-                for i in range(n) {
-                    HStack(spacing: 6) {
-                        Rect().frame(width: 20, height: 10 + (i % 5) * 9).fill(.accent)
-                        Text("Row \\(i)")
-                    }.padding(h: 8, v: 2).onTap { n = n }
-                }
-            }.padding(top: 13, bottom: 5)
-        }
-        """)
+        let view = try makeView(Self.fixture("lazy-list-hit-window"))
         let scroll = try XCTUnwrap(view.firstScroll())
         for dy in [0, 517, 2900, 40000, -1200] as [CGFloat] {
             view.scroll(scroll, by: dy)
@@ -74,16 +62,7 @@ final class LazyHitTests: LoomUITestCase {
     }
 
     func testHorizontalLazyListHitMatchesALinearScan() throws {
-        let view = try makeView("""
-        state n = 300
-        ScrollView(.horizontal) {
-            List(.horizontal, spacing: 4) {
-                for i in range(n) {
-                    VStack { Rect().frame(width: 18 + (i % 4) * 11, height: 30).fill(.orange); Text("\\(i)") }.onTap { n = n }
-                }
-            }.padding(h: 9)
-        }
-        """)
+        let view = try makeView(Self.fixture("lazy-horizontal-hit-window"))
         compare(view, width: 400, height: 300)
         if let strip = view.horizontalScroll(at: CGPoint(x: 100, y: 15)) {
             view.scroll(strip, byX: 900)
@@ -93,16 +72,7 @@ final class LazyHitTests: LoomUITestCase {
     }
 
     func testRightToLeftHorizontalListDrawsAndHitsTheColumnsInView() throws {
-        let view = try makeView("""
-        state n = 60
-        ScrollView(.horizontal) {
-            List(.horizontal, spacing: 4) {
-                for i in range(n) {
-                    VStack { Rect().frame(width: 60, height: 30).fill(.orange); Text("\\(i)") }.onTap { n = n }
-                }
-            }.padding(h: 9)
-        }
-        """)
+        let view = try makeView(Self.fixture("lazy-rtl-hit-window"))
         view.userInterfaceLayoutDirection = .rightToLeft
         view.updateNow()
         let strip = try XCTUnwrap(view.horizontalScroll(at: CGPoint(x: 100, y: 15)))

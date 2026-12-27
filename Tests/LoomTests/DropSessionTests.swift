@@ -23,26 +23,17 @@ private final class DropSurface: GestureSurface {
 }
 
 final class DropSessionTests: XCTestCase {
-    private let cards = """
-    state log = []
-    state locked = false
-    ZStack(alignment: .topLeading) {
-        Rect().frame(width: 100, height: 100).disabled(locked)
-            .onDropHover { log = log + [hovering ? "card in" : "card out"] }.onDrop { log = log + ["card drop"] }
-        Rect().frame(width: 100, height: 100).margin(leading: 100)
-            .onDropHover { log = log + [hovering ? "sign in" : "sign out"] }
-        Rect().frame(width: 100, height: 100).margin(leading: 200).dropKinds("text")
-            .onDrop { log = log + ["note drop"] }
-    }.frame(width: 400, height: 300)
-        .onDropHover { log = log + [hovering ? "page in" : "page out"] }.onDrop { log = log + ["page drop"] }
-    """
+    private func fixture(_ name: String) throws -> String {
+        try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/\(name).loom"), encoding: .utf8)
+    }
+    private func cards() throws -> String { try fixture("drop-cards") }
 
     private func files(_ paths: String...) -> LoomDropSession {
         LoomDropSession(LoomDropContents(kinds: DropKinds.files, files: paths))
     }
 
     func testAViewHearsTheDragOnceWhenItEntersAndOnceWhenItLeaves() throws {
-        let surface = try DropSurface(cards), session = files("/a")
+        let surface = try DropSurface(cards()), session = files("/a")
         XCTAssertFalse(session.isTaken)
         XCTAssertTrue(surface.hover(session, 50, 50))
         XCTAssertEqual(surface.log, ["page in", "card in"])
@@ -57,7 +48,7 @@ final class DropSessionTests: XCTestCase {
     }
 
     func testTheEndOfADragIsReportedOnce() throws {
-        let surface = try DropSurface(cards), session = files("/a")
+        let surface = try DropSurface(cards()), session = files("/a")
         surface.hover(session, 50, 50)
         XCTAssertTrue(session.move(over: nil, in: surface.runtime))
         XCTAssertEqual(surface.log, ["page in", "card in", "card out", "page out"])
@@ -67,31 +58,14 @@ final class DropSessionTests: XCTestCase {
     }
 
     func testAViewThatTheHoverBringsUnderThePointerHearsTheDragAtOnce() throws {
-        let surface = try DropSurface("""
-        state log = []
-        state open = false
-        ZStack(alignment: .topLeading) { VStack(alignment: .leading, spacing: 0) {
-            if open { Rect().frame(width: 100, height: 100).onDropHover { log = log + [hovering ? "banner in" : "banner out"] } }
-            Rect().frame(width: 100, height: 100).onDropHover {
-                log = log + [hovering ? "card in" : "card out"]
-                if hovering { open = true }
-            }
-        } }.frame(width: 400, height: 300)
-        """), session = files("/a")
+        let surface = try DropSurface(fixture("drop-banner")), session = files("/a")
         XCTAssertTrue(surface.hover(session, 50, 50))
         XCTAssertEqual(surface.log, ["card in", "card out", "banner in"])
         XCTAssertEqual(surface.relayouts, 2)
     }
 
     func testViewsThatKeepSwappingUnderThePointerDoNotHoldTheDragUp() throws {
-        let surface = try DropSurface("""
-        state log = []
-        state open = false
-        ZStack(alignment: .topLeading) { VStack(alignment: .leading, spacing: 0) {
-            if open { Rect().frame(width: 100, height: 100).onDropHover { if hovering { log = log + ["banner"]; open = false } } }
-            Rect().frame(width: 100, height: 100).onDropHover { if hovering { log = log + ["card"]; open = true } }
-        } }.frame(width: 400, height: 300)
-        """), session = files("/a")
+        let surface = try DropSurface(fixture("drop-swapping")), session = files("/a")
         surface.hover(session, 50, 50)
         XCTAssertEqual(surface.log, ["card", "banner"])
         XCTAssertEqual(surface.looks, 2)
@@ -101,7 +75,7 @@ final class DropSessionTests: XCTestCase {
     }
 
     func testADragWithNothingToOfferIsNotLookedFor() throws {
-        let surface = try DropSurface(cards), session = LoomDropSession(LoomDropContents(kinds: 0))
+        let surface = try DropSurface(cards()), session = LoomDropSession(LoomDropContents(kinds: 0))
         XCTAssertFalse(surface.hover(session, 50, 50))
         XCTAssertFalse(surface.drop(session, 50, 50))
         XCTAssertEqual(surface.looks, 0)
@@ -109,7 +83,7 @@ final class DropSessionTests: XCTestCase {
     }
 
     func testADropGoesToTheInnermostViewThatTakesItAndNotToOneThatOnlyHears() throws {
-        let surface = try DropSurface(cards), session = files("/a")
+        let surface = try DropSurface(cards()), session = files("/a")
         XCTAssertTrue(surface.drop(session, 50, 50))
         XCTAssertTrue(surface.drop(session, 150, 50))
         XCTAssertTrue(surface.drop(session, 250, 50))
@@ -120,7 +94,7 @@ final class DropSessionTests: XCTestCase {
     }
 
     func testAnElementThatCannotTakeTheDropRunsNothing() throws {
-        let surface = try DropSurface(cards), session = files("/a")
+        let surface = try DropSurface(cards()), session = files("/a")
         let sign = try XCTUnwrap(surface.element(session, 150, 50)), card = try XCTUnwrap(surface.element(session, 50, 50))
         XCTAssertFalse(session.drop(on: sign, in: surface.runtime))
         XCTAssertFalse(session.drop(on: nil, in: surface.runtime))
@@ -131,7 +105,7 @@ final class DropSessionTests: XCTestCase {
     }
 
     func testAViewDisabledUnderThePointerLeavesTheDragToItsParent() throws {
-        let surface = try DropSurface(cards), session = files("/a")
+        let surface = try DropSurface(cards()), session = files("/a")
         surface.hover(session, 50, 50)
         surface.runtime.set("locked", .bool(true))
         surface.updateNow()
@@ -142,10 +116,7 @@ final class DropSessionTests: XCTestCase {
     }
 
     func testOnlyAnAppDocumentSeesTheFilesBeforeTheDrop() throws {
-        let source = """
-        state seen = []
-        Rect().frame(width: 400, height: 300).onDropHover { seen = seen + [[kinds, files, text]] }.onDrop { seen = seen + [[kinds, files, text]] }
-        """
+        let source = try fixture("drop-permissions")
         let kinds = Value.list([.string("files"), .string("text")])
         let hidden = Value.list([kinds, .list([]), .string("")])
         let shown = Value.list([kinds, .list([.string("/a"), .string("/b")]), .string("note")])
@@ -160,10 +131,7 @@ final class DropSessionTests: XCTestCase {
     }
 
     func testAHostCanFillInTheFilesOfTheNextDrag() throws {
-        let surface = try DropSurface("""
-        state seen = []
-        Rect().frame(width: 400, height: 300).onDrop { seen = files }
-        """), session = files()
+        let surface = try DropSurface(fixture("drop-late-files")), session = files()
         session.contents = LoomDropContents(kinds: DropKinds.files, files: ["/a"])
         XCTAssertTrue(surface.hover(session, 50, 50))
         XCTAssertTrue(surface.drop(session, 50, 50))

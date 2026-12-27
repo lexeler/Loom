@@ -28,7 +28,7 @@ impl Settled {
 }
 
 impl FrameState {
-    fn sweep(&mut self, mark: ArenaMark) {
+    pub(super) fn sweep(&mut self, mark: ArenaMark) {
         self.sweep_with(mark, false);
     }
 

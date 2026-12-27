@@ -1,0 +1,5 @@
+VStack {
+    for child in ["inner"] key child {
+        Text(child + row.k).id("child" + row.k)
+    }
+}

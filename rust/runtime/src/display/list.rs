@@ -28,20 +28,16 @@ impl Default for Grid {
 }
 
 impl Grid {
-    fn density(self) -> f64 {
+    pub fn density(self) -> f64 {
         self.backing * self.factor
     }
 
+    fn ends_inside_pixel(self, length: f64) -> bool {
+        (length * self.density()).fract() != 0.0
+    }
+
     fn stroke(self, width: f64) -> f64 {
-        if width <= 0.0 {
-            0.0
-        } else if width <= 1.0 / self.backing {
-            1.0 / self.density()
-        } else if self.factor == 1.0 {
-            width
-        } else {
-            (width * self.density()).round() / self.density()
-        }
+        if width <= 0.0 { 0.0 } else { width.max(1.0 / self.density()) }
     }
 
     fn divider(self, mut ink: Frame, vertical: bool) -> Frame {
@@ -205,6 +201,10 @@ impl Display {
 
     pub(crate) fn drawing_mut(&mut self) -> Option<&mut super::Scene> {
         self.drawing.as_deref_mut()
+    }
+
+    pub fn set_timer_wall(&mut self, wall: Option<f64>) {
+        self.drawing.get_or_insert_default().set_timer_wall(wall);
     }
 
     pub(crate) fn show_thumbs(&mut self, thumbs: Vec<(InstanceId, f64)>) -> bool {
@@ -491,6 +491,16 @@ impl PageLayout {
         padding
     }
 
+    pub(crate) fn text_align(&self, e: u32) -> Align {
+        let paint = self.paint(e);
+        match paint.align {
+            align if paint.natural || !self.layout.tree.n(e).has(bit::RTL) => align,
+            Align::Start => Align::End,
+            Align::End => Align::Start,
+            align => align,
+        }
+    }
+
     pub fn paint(&self, e: u32) -> &Paint {
         &self.paints[e as usize]
     }
@@ -508,10 +518,11 @@ impl PageLayout {
         let skip_flat = into.scene_only && !self.matching.watches();
         let ticks = self.text_morphs.tick(stage)
             | self.counters.tick(stage)
-            | self.text_paths.tick(stage)
-            | (!self.native_loops && self.text_rolls.tick(stage))
+            | self.text_paths.tick(stage, &self.movers.clocks, &self.layout.tree)
+            | (!self.native_loops && self.text_rolls.tick(stage, &self.movers.clocks, &self.layout.tree))
             | self.image_fades.tick(stage)
-            | self.step_scales.tick(&self.layout.tree, stage);
+            | self.step_scales.tick(&self.layout.tree, stage)
+            | self.tick_answers(&stage);
         let flat = if skip_flat {
             let shown = Some((self.stamp(), viewport, grid));
             if into.shown != shown || !into.presenting {
@@ -534,19 +545,26 @@ impl PageLayout {
                 let node = self.layout.tree.n(e);
                 node.kids.count != 0 && self.posed(e, node.frame).is_some()
             });
-            if self.outline.is_none() && self.tabs.element().is_none() && !self.text_morphing() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
+            if self.outline.is_none() && !self.answers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
-                    || (node.kind == Kind::Text && self.layout.tree.style(layer.element).has(flag::FRACTIONAL))
+                    || (node.kind == Kind::Media && self.is_fractional(layer.element) && super::scene::off_grid(layer.frame, grid.backing.max(1.)))
+                    || (node.kind == Kind::Text && (self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
                     || (node.kids.count != 0 && (paint.opacity != 1.
                         || paint.border > 0.
                         || (paint.radius > 0. && self.clips_children(layer.element, node.kind))))
+                    || (matches!(node.kind, Kind::Scroll | Kind::HScroll) && {
+                        let offset = self.layout.tree.offset(layer.element);
+                        grid.ends_inside_pixel(offset.x) || grid.ends_inside_pixel(offset.y)
+                    })
             }) {
+                self.movers.time = Some(stage.time);
                 return flat || drawing.is_some();
             }
         }
         let scene = drawing.get_or_insert_with(Default::default);
+        scene.set_reduced_transparency(self.reduces_transparency);
         let changed = self.stage_scene(Some(stage), viewport, grid, scene, Some(entrance_wake), flights, !into.skip_exits);
         into.drawing = drawing;
         changed || flat
@@ -1120,7 +1138,7 @@ impl PageLayout {
         }
         let stirs = depth >= MAX_DEPTH
             || matches!(kind, Kind::Scroll | Kind::HScroll)
-            || self.effects.get(&e).is_some_and(|effects| effects.motions.is_some())
+            || self.effects.get(&e).is_some_and(|effects| effects.motions.is_some() || effects.timing().is_some())
             || (0..self.layout.tree.children(e).len()).any(|at| {
                 let child = self.layout.tree.children(e)[at];
                 self.holds_motion(child, depth + 1)
@@ -1155,9 +1173,10 @@ impl PageLayout {
             self.effects.get(&e).map(std::sync::Arc::as_ref)
         };
         let linear_slider = initial_effects
-            .and_then(|fx| fx.slider.as_ref())
+            .and_then(|fx| fx.slider())
             .is_some_and(super::slider::Slider::is_linear);
-        let mut sides = if hidden || transparent || empty(frame) && !linear_slider {
+        let swaps_words = || matches!(self.watched.get(&e), Some(super::Watched::Text { style, .. }) if style.as_ref() != "stream");
+        let mut sides = if hidden || transparent || empty(frame) && !linear_slider && !swaps_words() {
             NOWHERE
         } else if linear_slider && empty(frame) {
             widened(around(frame), 60.0)
@@ -1255,7 +1274,7 @@ impl PageLayout {
                     });
                 }
             }
-            Kind::Divider => ops.extend(self.content_op(e, kind, paint, frame, foreground, grid)),
+            Kind::Divider if !paint.has_state => ops.extend(self.content_op(e, kind, paint, frame, foreground, grid)),
             _ => {
                 let color = crate::controls::field_display::surface(kind, paint.background, theme)
                     .or_else(|| shown(paint.background));
@@ -1273,7 +1292,7 @@ impl PageLayout {
                 }
             }
         }
-        if kind != Kind::Divider {
+        if kind != Kind::Divider || paint.has_state {
             ops.extend(self.content_op(e, kind, paint, frame, foreground, grid));
         }
         if paint.border > 0.0 {
@@ -1313,12 +1332,7 @@ impl PageLayout {
             Kind::Text => Op::Text {
                 frame,
                 color: self.color(foreground, Named::Text),
-                align: match paint.align {
-                    align if paint.natural || !self.layout.tree.n(e).has(bit::RTL) => align,
-                    Align::Start => Align::End,
-                    Align::End => Align::Start,
-                    align => align,
-                },
+                align: self.text_align(e),
             },
             Kind::Image => {
                 let frame = inset(frame, self.insets(e));
@@ -1354,4 +1368,20 @@ fn rebuilding_the_display_reuses_its_storage_without_a_second_list() {
     PageLayout::default().display(Size::default(), Grid::default(), &mut display);
     assert_eq!(display.last.layers.capacity(), 0);
     assert_eq!(display.last.ops.capacity(), 0);
+}
+
+#[test]
+fn a_zoomed_border_keeps_its_width_but_never_less_than_a_pixel() {
+    for (factor, backing, asked, width) in [
+        (1., 1., 0.5, 1.),
+        (1., 2., 0.25, 0.5),
+        (1., 2., 1.25, 1.25),
+        (2., 1., 1., 1.),
+        (2., 1., 1.25, 1.25),
+        (2., 1., 0.25, 0.5),
+        (0.5, 2., 1.5, 1.5),
+        (1.5, 1., 0., 0.),
+    ] {
+        assert_eq!(Grid { factor, backing }.stroke(asked), width, "{factor} {backing} {asked}");
+    }
 }

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use loom_compiler::{parse, syntax_errors, utf16_column};
+use loom_compiler::{error_range, parse, syntax_errors, utf16_column};
 
 fn places(source: &str) -> Vec<(u32, u32)> {
     syntax_errors(source, false).iter().map(|e| (e.line, e.column)).collect()
@@ -48,6 +48,13 @@ fn a_column_is_turned_into_utf16() {
     assert_eq!(utf16_column("Text(\"😀\", b)", 1), 0);
     assert_eq!(utf16_column("Text(\"😀\", b)", 8), 8);
     assert_eq!(utf16_column("ab", 9), 2);
+}
+
+#[test]
+fn the_place_of_an_error_is_a_whole_name_or_character() {
+    assert_eq!(error_range("Text(\"😀\", bad)", 11), 11..14);
+    assert_eq!(error_range("\"\u{200d}💻\"", 2), 2..4);
+    assert_eq!(error_range("ab", 9), 2..3);
 }
 
 fn pages(folder: &Path, found: &mut Vec<PathBuf>) {

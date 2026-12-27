@@ -32,13 +32,13 @@ def messages():
 def compare(cli, desktop, rust, diff):
     env = dict(os.environ, LOOM_DESKTOP=str(desktop.resolve()), SWIFT_DETERMINISTIC_HASHING="1")
     data = "".join((m if isinstance(m,str) else json.dumps(m)) + "\n" for m in messages()).encode()
-    with tempfile.TemporaryDirectory() as tmp, diff.open("w") as log:
+    with tempfile.TemporaryDirectory() as tmp, diff.open("w", encoding="utf-8") as log:
         path = Path(tmp).resolve() / "game"
         (path / "nested").mkdir(parents=True)
-        (path / "nested/é.loom").write_text('Text("🌍")')
-        (path / "test.loom").write_text('Button("Save") { emit("saved") }.id("save")')
+        (path / "nested/é.loom").write_text('Text("🌍")', encoding="utf-8")
+        (path / "test.loom").write_text('Button("Save") { emit("saved") }.id("save")', encoding="utf-8")
         private = path.parent / "other.loom"
-        private.write_text('Text("PRIVATE")')
+        private.write_text('Text("PRIVATE")', encoding="utf-8")
         try:
             (path / "link.loom").symlink_to(private)
         except OSError:

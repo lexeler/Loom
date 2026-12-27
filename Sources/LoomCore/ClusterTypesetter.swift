@@ -63,17 +63,11 @@ private extension LoomClusterLine.Glyphs {
 }
 
 extension LoomClusterBreaker {
-    public func paragraphEndLine(_ text: NSAttributedString, from start: Int, maxWidth: CGFloat, truncation: LoomTextTruncation,
-                                 token: () -> LoomClusterLine) -> LoomClusterLine? {
-        paragraphEndLine(text.string as NSString, from: start, maxWidth: maxWidth, truncation: truncation, token: token)
-    }
-
-    package func paragraphEndLine(_ text: NSString, from start: Int, maxWidth: CGFloat, truncation: LoomTextTruncation,
-                                  token: () -> LoomClusterLine) -> LoomClusterLine? {
+    public func paragraphEndLine(from start: Int, maxWidth: CGFloat, truncation: LoomTextTruncation, token: () -> LoomClusterLine) -> LoomClusterLine? {
         guard truncation == .end else { return nil }
         var end = 0, contentsEnd = 0
-        text.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
-        guard contentsEnd < end, end < text.length else { return nil }
+        source.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
+        guard contentsEnd < end, end < length else { return nil }
         let paragraph = line(at: start, count: contentsEnd - start), ellipsis = token()
         return paragraph.cut(to: min(maxWidth, ceil(paragraph.metrics.width + ellipsis.metrics.width)), truncation: .end, mark: ellipsis)
     }

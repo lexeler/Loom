@@ -1,0 +1,6 @@
+state count = 0
+state x = 7
+VStack(spacing: 0) {
+    Rect().frame(width: 200, height: 100).onHover { count += 1 }.id("plain")
+    ZStack {}.frame(width: 200, height: 100).onHover { if hovering { count = x } }.id("named")
+}

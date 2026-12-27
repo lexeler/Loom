@@ -109,6 +109,14 @@ impl Segments {
         &self.keys
     }
 
+    pub fn curve(&self, index: usize) -> Option<[f64; 4]> {
+        self.curves[index.min(self.curves.len() - 1)]
+    }
+
+    pub fn covers_all(&self) -> bool {
+        self.is_ordered && self.keys.first() == Some(&0.0) && self.keys.last() == Some(&1.0)
+    }
+
     pub fn sample(&self, progress: f64) -> Option<Segment> {
         self.sample_as(progress, progress, |key| key)
     }
@@ -129,7 +137,7 @@ impl Segments {
         let index = self.index(progress);
         let (start, stop) = (map(self.keys[index]), map(self.keys[index + 1]));
         let mut fraction = if stop > start { (shown - start) / (stop - start) } else { 1.0 };
-        if let Some(points) = self.curves[index.min(self.curves.len() - 1)] {
+        if let Some(points) = self.curve(index) {
             fraction = bezier(points, fraction);
         }
         Some(Segment { from: index, to: index + 1, fraction })
@@ -209,12 +217,20 @@ impl KeyframeClock {
         clock
     }
 
+    pub fn move_on(&mut self, by: f64) {
+        self.start -= by;
+    }
+
     pub fn duration(&self) -> f64 {
         self.duration
     }
 
     pub fn end(&self) -> f64 {
         self.start - self.offset + self.total
+    }
+
+    pub fn origin(&self) -> f64 {
+        self.start - self.offset
     }
 
     pub fn elapsed(&self, now: f64) -> f64 {

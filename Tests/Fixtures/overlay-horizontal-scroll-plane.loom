@@ -1,0 +1,14 @@
+VStack(spacing: 0) {
+    ScrollView(.horizontal) {
+        HStack(spacing: 0) { Rect().frame(width: 40, height: 40).background("#000000").aboveNatives(inScroll: true).id("h"); Rect().frame(width: 600, height: 40) }
+    }.frame(height: 40)
+    ScrollView(.horizontal) {
+        HStack(spacing: 0) { Rect().frame(width: 40, height: 40).background("#000000").aboveNatives(false, inScroll: true).id("off"); Rect().frame(width: 600, height: 40) }
+    }.frame(height: 40)
+    ScrollView {
+        VStack(spacing: 0) {
+            ScrollView(.horizontal) { HStack(spacing: 0) { Rect().frame(width: 40, height: 40).background("#000000").aboveNatives(inScroll: true).id("nested"); Rect().frame(width: 400, height: 40) } }.frame(height: 40)
+            Rect().frame(width: 40, height: 800)
+        }
+    }
+}

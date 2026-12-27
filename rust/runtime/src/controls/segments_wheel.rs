@@ -28,6 +28,17 @@ pub enum Route<'a> {
 }
 
 impl SegmentsWheel {
+    pub fn needs_target(&self, phase: EventPhase, momentum: EventPhase) -> bool {
+        (phase.0 == 0 && momentum.0 == 0) || self.starts(phase)
+    }
+    fn starts(&self, phase: EventPhase) -> bool {
+        let began = phase.0 & EventPhase::BEGAN.0 != 0;
+        (began || phase.0 & EventPhase::MAY_BEGIN.0 != 0)
+            && !(began && self.axis.axis.is_none() && self.target.is_some())
+    }
+    pub fn held(&self) -> &[u64] {
+        &self.held
+    }
     pub fn forget(&mut self, id: InstanceId) {
         if self.target == Some(id) {
             self.target = None;
@@ -51,10 +62,7 @@ impl SegmentsWheel {
                 Route::Pass(&[])
             };
         }
-        let began = phase & EventPhase::BEGAN.0 != 0;
-        if (began || phase & EventPhase::MAY_BEGIN.0 != 0)
-            && !(began && self.axis.axis.is_none() && self.target.is_some())
-        {
+        if self.starts(event.phase) {
             self.target = find()
                 .filter(|(_, maximum)| *maximum > 0.)
                 .map(|(id, _)| id);

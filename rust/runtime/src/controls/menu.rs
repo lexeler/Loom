@@ -150,6 +150,7 @@ impl MenuText for AsciiMenuText {
         Ok(None)
     }
 }
+#[derive(Clone)]
 pub struct MenuKeyboard {
     submenus: bool,
     query: String,
@@ -295,6 +296,10 @@ pub fn can_present_popover(
         && height > 0.
 }
 
+pub fn shown(closed: bool, excluded: bool) -> bool {
+    !closed && !excluded
+}
+
 pub fn is_shown<'a>(
     presenters: impl IntoIterator<Item = Option<(bool, Option<&'a str>)>>,
     excluded: &[&str],
@@ -302,7 +307,7 @@ pub fn is_shown<'a>(
     presenters
         .into_iter()
         .flatten()
-        .any(|(closed, name)| !closed && name.is_none_or(|n| !excluded.contains(&n)))
+        .any(|(closed, name)| shown(closed, name.is_some_and(|n| excluded.contains(&n))))
 }
 
 pub fn visible_bounds(
@@ -318,17 +323,19 @@ pub fn visible_bounds(
     }
 }
 
+pub const TITLE_LIMIT: usize = 30;
+
 pub fn title<'a>(
     text: &'a str,
     remove_tail: bool,
     characters: &impl super::characters::Characters,
 ) -> Result<std::borrow::Cow<'a, str>, super::field::FieldError> {
     use std::borrow::Cow;
-    if remove_tail && text.len() > 30 {
+    if remove_tail && text.len() > TITLE_LIMIT {
         let mut clusters = super::characters::Clusters::new(characters, text)?;
         let end = clusters
             .by_ref()
-            .take(30)
+            .take(TITLE_LIMIT)
             .map(|(s, _)| s.len())
             .sum::<usize>();
         if end < text.len() {

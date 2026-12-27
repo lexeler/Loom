@@ -1,5 +1,5 @@
-use super::{Stage, effects::Fields, timing::timing};
-use crate::{hashing::Map, layout::page::PageLayout, values::Result};
+use super::{Stage, effects::Fields, timing::timing, view_clock::ViewClocks};
+use crate::{hashing::Map, layout::{page::PageLayout, tree::Tree}, values::Result};
 use loom_motion::{Timing, TimingCurve};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,7 +52,7 @@ struct Track {
 }
 
 impl Track {
-    fn at(&mut self, now: f64, media_offset: f64) -> Option<TextRoll> {
+    fn at(&mut self, now: f64, media_offset: f64, local: impl Fn(f64) -> f64) -> Option<TextRoll> {
         let Some(spec) = self.spec.as_ref().filter(|spec| !spec.pending && spec.at > 0.) else {
             self.run = None;
             let pending = self.spec.as_ref().filter(|spec| spec.pending)?;
@@ -62,11 +62,12 @@ impl Track {
             self.played = spec.at;
             let start = spec.at + spec.delay;
             self.run = (start + spec.duration > now + media_offset).then(|| Run {
-                start: start - media_offset,
+                start: local(start - media_offset),
                 duration: spec.duration,
                 curve: TimingCurve::new(spec.curve.control_points()),
             });
         }
+        let now = local(now);
         let run = self.run.as_ref().filter(|run| now < run.start + run.duration)?;
         let progress = if now < run.start { 0. } else { run.curve.value((now - run.start) / run.duration) };
         Some(TextRoll { turns: spec.turns, at: Some(spec.at), progress })
@@ -94,16 +95,28 @@ impl TextRolls {
         }
     }
 
-    pub(super) fn tick(&mut self, stage: Stage) -> bool {
+    pub(super) fn move_on(&mut self, by: f64, moves: impl Fn(u32) -> bool) {
+        for (&e, track) in &mut self.tracks {
+            if let Some(run) = track.run.as_mut().filter(|_| moves(e)) {
+                run.start -= by;
+            }
+        }
+    }
+
+    pub(super) fn tick(&mut self, stage: Stage, clocks: &ViewClocks, tree: &Tree) -> bool {
         let mut changed = false;
-        self.moving = false;
-        for track in self.tracks.values_mut() {
-            let shown = track.at(stage.time, stage.media_offset);
+        for (&element, track) in &mut self.tracks {
+            let shown = track.at(stage.time, stage.media_offset, |time| clocks.local(tree, element, time));
             changed |= shown != track.shown;
-            self.moving |= shown.is_some_and(|roll| roll.at.is_some());
             track.shown = shown;
         }
+        self.stir(clocks, tree);
         changed
+    }
+
+    pub(super) fn stir(&mut self, clocks: &ViewClocks, tree: &Tree) {
+        let rolls = |(&e, track): (&u32, &Track)| track.shown.is_some_and(|roll| roll.at.is_some()) && !clocks.stands(tree, e);
+        self.moving = self.tracks.iter().any(rolls);
     }
 }
 
@@ -126,7 +139,7 @@ mod tests {
         let mut rolls = TextRolls::default();
         let mut shown = |spec: Option<Spec>, now: f64, media_offset: f64| {
             rolls.update(3, spec.as_ref());
-            let changed = rolls.tick(Stage { media_offset, ..Stage::at(now) });
+            let changed = rolls.tick(Stage { media_offset, ..Stage::at(now) }, &ViewClocks::default(), &Tree::default());
             (rolls.tracks[&3].shown.map(|roll| (roll.at, roll.progress)), changed, rolls.moving)
         };
         let first = Some(spec(10., 1., false));
@@ -143,6 +156,23 @@ mod tests {
         assert_eq!(shown(Some(spec(0., 0., false)), 15., 0.), (None, false, false));
         assert_eq!(shown(Some(spec(100., 0., false)), 1.5, 99.), (Some((Some(100.), 0.25)), true, true));
         rolls.forget(3);
-        assert!(!rolls.tick(Stage::at(1.6)) && !rolls.moving);
+        assert!(!rolls.tick(Stage::at(1.6), &ViewClocks::default(), &Tree::default()) && !rolls.moving);
+    }
+
+    #[test]
+    fn a_roll_goes_on_from_where_its_clock_is_moved_to() {
+        let mut rolls = TextRolls::default();
+        for element in [3, 4] {
+            rolls.update(element, Some(&spec(10., 0., false)));
+        }
+        let mut progress = |now: f64, by: f64| {
+            rolls.move_on(by, |element| element == 3);
+            rolls.tick(Stage::at(now), &ViewClocks::default(), &Tree::default());
+            [3, 4].map(|element| rolls.tracks[&element].shown.map(|roll| roll.progress))
+        };
+        assert_eq!(progress(10.5, 0.), [Some(0.25), Some(0.25)]);
+        assert_eq!(progress(10.5, 1.), [Some(0.75), Some(0.25)]);
+        assert_eq!(progress(11., 0.), [None, Some(0.5)]);
+        assert_eq!(progress(11., -0.5), [Some(0.75), Some(0.5)]);
     }
 }
