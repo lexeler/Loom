@@ -184,6 +184,29 @@ final class EditMenuPlaceTests: ScreenTestCase {
         XCTAssertEqual(heard(), [.primaryDown, .primaryDragged, .primaryUp])
     }
 
+    func testARightClickBesideAMenuClosesItAndIsHeardUnderIt() throws {
+        let (view, heard) = try listener(), (stage, field, screen) = try menu(over: view)
+        defer { withExtendedLifetime(field) {} }
+        var asked: [LoomEventKind] = []
+        view.onHostSecondaryPointer = { event, _ in
+            asked.append(event.eventKind)
+            return true
+        }
+        let row = try middle(.selectAll, of: screen)
+        for kind: UInt32 in 1...2 { mouse(kind, Float(row.x), 243, 1, 1, 0) }
+        XCTAssertNotNil(screen.openMenu)
+        XCTAssertEqual(asked, [])
+        for kind: UInt32 in 1...2 { mouse(kind, 400, 250, 1, 1, 0) }
+        XCTAssertFalse(stage.screen.showsMenu)
+        XCTAssertEqual(asked, [.secondaryDown, .secondaryUp])
+        for x: Float in [80, 70] {
+            for kind: UInt32 in 1...2 { mouse(kind, x, 30, 1, 1, 0) }
+            XCTAssertEqual(try XCTUnwrap(screen.openMenu).anchor.x, CGFloat(x), accuracy: 0.01)
+        }
+        XCTAssertEqual(asked, [.secondaryDown, .secondaryUp])
+        XCTAssertEqual(heard(), [])
+    }
+
     func testAPressWhoseReleaseWasLostDoesNotHoldBackTheNextOne() throws {
         let (view, heard) = try listener(), (stage, field, _) = try menu(over: view)
         defer { withExtendedLifetime(field) {} }

@@ -1712,12 +1712,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         dismissTooltips()
         if let input = DocumentWindowInput(button: button, modifiers: modifiers) { announce(input, at: p) }
         if let menu = painter.menu {
-            pressStart = p
-            if menu.frame.contains(p) { painter.menu?.pressedInside = true }
-            else {
-                painter.menu = nil
-                buttonPressCancelled = true
-            }
+            (pressStart, buttonPressCancelled) = (p, !menu.frame.contains(p))
+            if buttonPressCancelled { painter.menu = nil } else { painter.menu?.pressedInside = true }
             return loom_host_redraw()
         }
         guard parent != nil || CGRect(origin: .zero, size: size).contains(p) else { return }
