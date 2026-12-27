@@ -152,11 +152,13 @@ fn start(path: &str, event: Tell) -> io::Result<()> {
     Ok(())
 }
 
+fn typed_in() -> Option<u32> {
+    let (_, page) = FOCUS.get().filter(|(window, page)| *window == panes::current() && HELD.get() != Some(*page))?;
+    lock(&SHEETS).as_ref()?.contains_key(&page).then_some(page)
+}
+
 pub fn takes(key: &Keystroke, down: bool, held: bool, cx: &App) -> bool {
-    let Some((_, page)) = FOCUS.get().filter(|(window, _)| *window == panes::current()) else { return false };
-    if HELD.get() == Some(page) {
-        return false;
-    }
+    let Some(page) = typed_in() else { return false };
     let Some(send) = TYPE.get() else { return false };
     let Modifiers { shift, control, alt, platform, .. } = key.modifiers;
     let flags = [shift, control, alt, platform, down, held].iter().enumerate().fold(0, |flags, (bit, on)| flags | u32::from(*on) << bit);
@@ -244,6 +246,26 @@ mod tests {
         }
         assert!(sheet.bgra.is_empty());
         assert_eq!(draw(&[0; 8]), None);
+    }
+
+    #[test]
+    fn a_page_takes_the_keys_until_its_program_ends() {
+        extern "C" fn typed(_: u32, _: u32, _: char_p::Raw, _: char_p::Raw) {}
+        *lock(&SHEETS) = Some(HashMap::new());
+        loom_webkit_open(7);
+        loom_webkit_focus(7, Some(typed));
+        assert_eq!(typed_in(), Some(7));
+        loom_webkit_hold(7, true);
+        assert_eq!(typed_in(), None);
+        loom_webkit_hold(7, false);
+        assert_eq!(typed_in(), Some(7));
+        lock(&SHEETS).take();
+        assert_eq!(typed_in(), None);
+        *lock(&SHEETS) = Some(HashMap::new());
+        loom_webkit_open(8);
+        assert_eq!(typed_in(), None);
+        loom_webkit_focus(7, None);
+        lock(&SHEETS).take();
     }
 
     #[test]
