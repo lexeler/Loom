@@ -68,7 +68,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); events.append("hidden") }
     }
 
-    private final class Pane: LoomHostView, PlacedPane {
+    private final class Pane: LoomHostView, NativePane {
+        var coverage = (areas: [CGRect](), isReachable: true)
         var places: [String] = []
         func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { places.append([frame, clip].map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }.joined(separator: " in ")) }
         func unplace() { places.append("gone") }
@@ -304,6 +305,26 @@ final class DesktopStageTests: LayerWindowTestCase {
         arrange()
         stage = nil
         XCTAssertEqual(pane.places.suffix(2), ["20,20 200x160 in 20,40 200x100", "gone"])
+    }
+
+    func testAPageIsCutWhereAMenuOrANoticeIsDrawnOverIt() throws {
+        size = CGSize(width: 200, height: 100)
+        let pane = Pane(frame: CGRect(origin: .zero, size: size)), upper = Pane(frame: pane.frame)
+        let panel = LoomMenuPanel(content: LoomHostView(frame: CGRect(x: 0, y: 0, width: 30, height: 20)), backdrop: .veil, fill: .white)
+        func cuts(by menu: EditMenu? = nil) -> [CGRect] {
+            stage.screen.painter.menu = menu
+            stage.arrange(in: size, scale: 2, time: 0)
+            return pane.coverage.areas
+        }
+        try openWindow("Panes", with: pane, panel, upper)
+        XCTAssertEqual(cuts(), [CGRect(x: 0, y: 0, width: 60, height: 40)])
+        XCTAssertEqual(upper.coverage.areas, [], "what lies under the page")
+        let notice = LoomModalView.present(LoomHostView(frame: .zero), size: CGSize(width: 60, height: 40), in: window.root, animated: false), menu = EditMenu(at: .zero, enabled: [], in: size)
+        XCTAssertEqual(cuts(by: menu), [CGRect(x: 0, y: 0, width: 60, height: 40), CGRect(x: 140, y: 60, width: 120, height: 80), menu.frame.applying(.init(scaleX: 2, y: 2))])
+        XCTAssertTrue(pane.coverage.isReachable)
+        panel.removeFromSuperview()
+        notice.close(.noneDelayed(0))
+        XCTAssertEqual(cuts(), [])
     }
 
     func testShownOpacityCarriesAnInterruptedFadeIntoItsReplacement() throws {
@@ -688,8 +709,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         navigation.view.autoresizingMask = [.width, .height]
         window.root.addSubview(navigation.view)
         navigation.viewDidAppear(false)
-        stage = try DesktopStage(window, title: "Stage")
-        stage.show()
+        try openWindow("Stage", in: window)
         settle()
     }
 
@@ -825,45 +845,79 @@ final class DesktopStageTests: LayerWindowTestCase {
     """
 
     func testAModalCoversThePageTakesClicksAndClosesWithEscape() throws {
-        let root = try startList()
+        let root = try startList(), pane = Pane(frame: window.root.bounds)
+        window.root.addSubview(pane, positioned: .below, relativeTo: nil)
+        window.makeFirstResponder(pane)
         var picked = 0
         let button = LoomView(document: try LoomCompiler.compile("ZStack { Rect().frame(width: 100, height: 40).onTap { emit(\"ok\") }.id(\"ok\") }.fillWidth().fillHeight()"), context: root.document.context, trust: .app, rendersInitially: false)
         button.onEmit = { name, _ in if name == "ok" { picked += 1 } }
-        let modal = LoomDocumentModal(content: Card(button, try LoomCompiler.compile(Self.chrome)), window: window)
         root.document.hostAccessibilityIsElement = { true }
+        let card = Card(button, try LoomCompiler.compile(Self.chrome))
+        let modal = LoomDocumentModal(content: card, window: window)
+        func isDrawn(after seconds: Double) -> Bool {
+            draw(after: seconds)
+            let isDrawn = stage.screen.nestedScreens.contains { $0 === button.surface }
+            XCTAssertEqual(pane.coverage.areas, isDrawn ? [CGRect(x: 100, y: 240, width: 200, height: 120)] : [], "the page is cut in the frames that draw the modal")
+            return isDrawn
+        }
+        XCTAssertFalse(isDrawn(after: 0))
         modal.show()
+        XCTAssertTrue(isDrawn(after: 0.05))
         settle()
-        XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === button.surface })
+        XCTAssertTrue(isDrawn(after: 0))
         XCTAssertEqual(stage.screen.accessNodes().map(\.role), [.dialog, .button, .button])
+        XCTAssertFalse(pane.coverage.isReachable)
+        window.makeFirstResponder(pane)
+        stage.follow(active: false)
+        stage.follow(active: true)
+        _ = stage.takesKey("tab", modifiers: 0)
+        XCTAssertEqual(pane.steps, [], "Reactivating the window and pressing Tab stay in the modal")
+        window.makeFirstResponder(button)
         try click("ok", in: button)
         XCTAssertEqual(picked, 1)
         try click("second", in: root.document)
         XCTAssertTrue(navigation.controller === root, "the page under the modal gets no clicks")
         XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
-        settle()
-        XCTAssertFalse(stage.screen.nestedScreens.contains { $0 === button.surface })
+        XCTAssertEqual((0 ..< 6).map { _ in isDrawn(after: 0.05) }.suffix(2), [false, false])
+        XCTAssertTrue(pane.coverage.isReachable)
+        XCTAssertTrue(window.focusTarget === pane)
         XCTAssertTrue(modal.isClosing)
         XCTAssertNil(button.window)
+        (card.modalTraits.redirectsMouse, card.modalTraits.focus) = (true, nil)
+        let toast = LoomDocumentModal(content: card, window: window, animated: false, isOverlay: true)
+        toast.show()
+        XCTAssertTrue(isDrawn(after: 0.05))
+        XCTAssertTrue(pane.coverage.isReachable, "clicks beside a toast go to the page")
+        toast.dismiss(.noneDelayed(duration: 0))
     }
 
     func testEnterAndSpacePressTheControlWithTheFocusAndNothingUnderAModal() throws {
         let source = "VStack { TextField(\"Name\").id(\"field\") Text(\"Go\").onTap { emit(\"go\") } }"
         var pressed: [String] = []
-        for focus in [true, false, nil] as [Bool?] {
-            let page = try fieldView(source)
-            let form = LoomView(document: try LoomCompiler.compile(source), context: page.context, trust: .app)
+        var opened: [LoomDocumentModal] = []
+        for (focus, isToast) in [(true, false), (false, false), (nil, false), (nil, true)] as [(Bool?, Bool)] {
+            let page = try fieldView(source), heard = spoken().count
+            let form = LoomView(document: try LoomCompiler.compile(isToast ? "Text(\"Copied\")" : source), context: page.context, trust: .app)
             let card = Card(form, try LoomCompiler.compile(Self.chrome))
-            card.modalTraits.focus = focus
+            (card.modalTraits.focus, card.modalTraits.redirectsMouse) = (focus, isToast)
             page.onEmit = { _, _ in pressed.append("page") }
             form.onEmit = { _, _ in pressed.append("modal") }
             for name in ["tab", "enter"] { try press(name) }
-            let modal = LoomDocumentModal(content: card, window: window)
+            let modal = LoomDocumentModal(content: card, window: window, isOverlay: isToast)
             modal.show()
             settle()
-            for name in ["enter", "space", "tab", "tab", "enter", "space"] { try press(name) }
-            modal.dismiss(.noneDelayed(duration: 0))
+            XCTAssertEqual(spoken().count, heard + (isToast ? 1 : 0), "a toast is read beside the page, a modal instead of it")
+            for name in ["enter", "space", "tab", "tab", "enter", "space"].prefix(isToast ? 2 : 6) { try press(name) }
+            if isToast { opened.append(modal) } else { modal.dismiss(.noneDelayed(duration: 0)) }
         }
-        XCTAssertEqual(pressed, ["page", "modal", "modal", "page", "modal", "modal", "page", "modal", "modal"])
+        let content = LoomView(document: try LoomCompiler.compile("Text(\"Delete?\")"), context: context(.standard), trust: .app)
+        opened.append(LoomDocumentModal(content: Card(content, try LoomCompiler.compile(Self.chrome)), window: window))
+        opened.last?.show()
+        settle()
+        for name in ["enter", "tab", "enter"] { try press(name) }
+        XCTAssertEqual(pressed, ["page", "modal", "modal", "page", "modal", "modal", "page", "modal", "modal", "page", "page", "page"])
+        XCTAssertEqual(Set(spoken()), ["Copied", "Delete?"])
+        opened.reversed().forEach { $0.dismiss(.noneDelayed(duration: 0)) }
     }
 
     func testAModalShownBeforeTheFirstFrameFillsTheWindowWithItsContent() throws {
@@ -2576,7 +2630,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual([heard.first, heard.last], ["content", "content"])
     }
 
-    private func showDrops(_ source: String, over hosted: String, _ inner: String = "Rect()") throws -> (view: LoomView, drag: (CGFloat, CGFloat) -> [String], drop: (CGFloat, CGFloat) -> [String], leave: () -> [String]) {
+    private func showDrops(_ source: String, over hosted: String, _ inner: String = "Rect()") throws -> (view: LoomView, hear: (() -> Void) -> [String], drag: (CGFloat, CGFloat) -> [String], drop: (CGFloat, CGFloat) -> [String], leave: () -> [String]) {
         var heard: [String] = []
         func load(_ name: String, _ source: String, _ media: LoomView?) throws -> LoomView {
             let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
@@ -2600,7 +2654,7 @@ final class DesktopStageTests: LayerWindowTestCase {
                 body(CGPoint(x: x, y: y))
             }
         }
-        return (view, { at($0, $1) { screen.dragFiles(to: $0) } }, { at($0, $1) { screen.dropFiles(at: $0) } }, { hear { screen.dragFiles(to: nil) } })
+        return (view, hear, { at($0, $1) { screen.dragFiles(to: $0) } }, { at($0, $1) { screen.dropFiles(at: $0) } }, { hear { screen.dragFiles(to: nil) } })
     }
 
     private static let dropTarget = ".fillWidth().fillHeight().onDropHover { emit(\"over\", hovering) }.onDrop { emit(\"drop\", files) }"
@@ -2735,23 +2789,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         func place(_ name: String) -> String {
             "Rect().frame(width: 80, height: 20).dropKinds(\"\(name)\").onDropHover { emit(\"\(name)\", hovering, kinds, text) }.onDrop { emit(\"\(name) drop\", kinds, files, text, pasteboard) }"
         }
-        var heard: [String] = []
-        func load(_ name: String, _ source: String, _ hosted: LoomView?) throws -> LoomView {
-            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
-            view.onEmit = { heard.append(([name, $0] + $1.map(\.text)).joined(separator: " ")) }
-            view.media = { _, _ in hosted.map { LoomViewSlot($0) } }
-            return view
-        }
-        let hosted = try load("hosted", "Rect().fillWidth().fillHeight().dropKinds(\"text\").onDrop { emit(\"drop\", kinds, text) }", nil)
-        try show(try load("page", "VStack(spacing: 0) { \(place("files")); \(place("image")); \(place("text")); Media(\"hosted\").frame(width: 80, height: 20) }", hosted))
-        settle()
-        let screen = stage.screen
-        func hear(_ body: () -> Void) -> [String] {
-            heard = []
-            body()
-            settle()
-            return heard
-        }
+        let page = "VStack(spacing: 0) { \(place("files")); \(place("image")); \(place("text")); Media(\"hosted\").frame(width: 80, height: 20) }"
+        let hear = try showDrops(page, over: "Rect().fillWidth().fillHeight().dropKinds(\"text\").onDrop { emit(\"drop\", kinds, text) }").hear, screen = stage.screen
         func drag(_ content: DraggedContent, _ y: CGFloat) -> [String] {
             hear {
                 screen.carry(content)
@@ -2952,8 +2991,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         return parts[0] > 220 && parts[1] < 80 && parts[2] < 60 && parts.dropFirst(3).allSatisfy { $0 == 255 }
     }
 
-    private func blue(_ source: String, _ hosting: Hosting, of page: String = "Rect().fill(\"#0000ff\").fillWidth().fillHeight()", overflows: Bool = false, at points: [(Int, Int)], after change: (LoomView) -> Void = { _ in }) throws -> [Bool] {
+    private func blue(_ contents: String, _ hosting: Hosting, of page: String = "Rect().fill(\"#0000ff\").fillWidth().fillHeight()", overflows: Bool = false, at points: [(Int, Int)], after change: (LoomView) -> Void = { _ in }) throws -> [Bool] {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
+        let source = "ZStack(alignment: .topLeading) {\n\(contents)\n}.fillWidth().fillHeight()"
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
         let content = LoomView(document: try LoomCompiler.compile(page), context: context(.standard), trust: .app)
         switch hosting {
@@ -2978,17 +3018,15 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAHostedDocumentThatDoesNotClipKeepsItsColorInItsFrame() throws {
-        let slot = "ZStack(alignment: .topLeading) { Media(\"slot\").frame(width: 80, height: 80).margin(leading: 20, top: 20) }.fillWidth().fillHeight()", part = "ZStack(alignment: .topLeading) { Rect().fill(\"#0000ff\").frame(width: 20, height: 20).margin(leading: 90) }.fillWidth().fillHeight()"
+        let slot = "Media(\"slot\").frame(width: 80, height: 80).margin(leading: 20, top: 20)", part = "ZStack(alignment: .topLeading) { Rect().fill(\"#0000ff\").frame(width: 20, height: 20).margin(leading: 90) }.fillWidth().fillHeight()"
         XCTAssertEqual(try blue(slot, .document, of: part, overflows: true, at: [(10, 10), (30, 30), (90, 90), (120, 30), (120, 90)]), [false, true, true, true, false])
     }
 
     func testAHostedLayerLiesWhereThePageNamesIt() throws {
         let source = """
-        ZStack(alignment: .topLeading) {
-            Rect().fill("#00ff00").frame(width: 60, height: 60)
-            Media("slot").frame(width: 80, height: 80).margin(leading: 20, top: 20)
-            Rect().fill("#00ff00").frame(width: 20, height: 20).margin(leading: 50, top: 50)
-        }.fillWidth().fillHeight()
+        Rect().fill("#00ff00").frame(width: 60, height: 60)
+        Media("slot").frame(width: 80, height: 80).margin(leading: 20, top: 20)
+        Rect().fill("#00ff00").frame(width: 20, height: 20).margin(leading: 50, top: 50)
         """
         for hosting in [Hosting.layer, .document] {
             XCTAssertEqual(try blue(source, hosting, at: [(10, 10), (30, 30), (60, 60), (90, 90), (110, 110)]), [false, true, false, true, false], "\(hosting)")
@@ -2997,9 +3035,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testARoundedCardCutsTheCornersOfAHostedViewThatCoversOnlyItsTop() throws {
         let source = """
-        ZStack(alignment: .topLeading) {
-            VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 30) }.frame(width: 80, height: 80).cornerRadius(20).clip()
-        }.fillWidth().fillHeight()
+        VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 30) }.frame(width: 80, height: 80).cornerRadius(20).clip()
         """
         for hosting in Hosting.allCases {
             XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (78, 1), (40, 1), (1, 25), (1, 48), (78, 48), (40, 55)]), [false, false, true, true, true, true, false], "\(hosting)")
@@ -3008,9 +3044,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testEachCornerOfACardCutsAHostedViewByItsOwnRadius() throws {
         let source = """
-        ZStack(alignment: .topLeading) {
-            ZStack { Media("slot").id("slot").frame(width: 80, height: 80) }.frame(width: 80, height: 80).cornerRadius(topLeading: 30, topTrailing: 0, bottomLeading: 0, bottomTrailing: 12).clip()
-        }.fillWidth().fillHeight()
+        ZStack { Media("slot").id("slot").frame(width: 80, height: 80) }.frame(width: 80, height: 80).cornerRadius(topLeading: 30, topTrailing: 0, bottomLeading: 0, bottomTrailing: 12).clip()
         """
         for hosting in Hosting.allCases {
             XCTAssertEqual(try blue(source, hosting, at: [(5, 5), (12, 12), (78, 1), (1, 78), (78, 78), (74, 74)]), [false, true, true, true, false, true], "\(hosting)")
@@ -3020,10 +3054,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testAHostedViewIsCutByTwoRoundedCardsAtOnce() throws {
         let source = """
         ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) { Media("slot").id("slot").frame(width: 100, height: 100) }.frame(width: 100, height: 60).cornerRadius(topLeading: 0, topTrailing: 0, bottomLeading: 20, bottomTrailing: 20).clip()
-            }.frame(width: 80, height: 80).cornerRadius(20).clip()
-        }.fillWidth().fillHeight()
+            ZStack(alignment: .topLeading) { Media("slot").id("slot").frame(width: 100, height: 100) }.frame(width: 100, height: 60).cornerRadius(topLeading: 0, topTrailing: 0, bottomLeading: 20, bottomTrailing: 20).clip()
+        }.frame(width: 80, height: 80).cornerRadius(20).clip()
         """
         for hosting in Hosting.allCases {
             XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (78, 1), (1, 58), (78, 58), (40, 30), (40, 70)]), [false, false, false, true, true, false], "\(hosting)")
@@ -3032,11 +3064,9 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testARoundedListCutsAHostedViewAsItScrollsUnderTheEdge() throws {
         let source = """
-        ZStack(alignment: .topLeading) {
-            ScrollView(axis: .vertical) {
-                VStack(spacing: 0, alignment: .leading) { Rect().fill("#00ff00").frame(width: 80, height: 30); Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 100) }
-            }.id("list").frame(width: 80, height: 80).cornerRadius(20).clip()
-        }.fillWidth().fillHeight()
+        ScrollView(axis: .vertical) {
+            VStack(spacing: 0, alignment: .leading) { Rect().fill("#00ff00").frame(width: 80, height: 30); Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 100) }
+        }.id("list").frame(width: 80, height: 80).cornerRadius(20).clip()
         """
         let points = [(1, 1), (1, 31), (1, 78), (40, 78), (40, 1), (40, 45)]
         for hosting in Hosting.allCases {
@@ -3047,11 +3077,9 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAHostedViewKeepsItsOwnCornersWhilePartOfItIsScrolledAway() throws {
         let source = """
-        ZStack(alignment: .topLeading) {
-            ScrollView(axis: .vertical) {
-                VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 60).cornerRadius(20).clip(); Rect().fill("#00ff00").frame(width: 80, height: 100) }
-            }.id("list").frame(width: 80, height: 80)
-        }.fillWidth().fillHeight()
+        ScrollView(axis: .vertical) {
+            VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 60).cornerRadius(20).clip(); Rect().fill("#00ff00").frame(width: 80, height: 100) }
+        }.id("list").frame(width: 80, height: 80)
         """
         for hosting in Hosting.allCases {
             XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (1, 30), (1, 58), (78, 58)]), [false, true, false, false], "\(hosting)")
@@ -6030,8 +6058,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func scrollAndPress(_ p: CGPoint) {
         stage.screen.scroll(p, dx: 0, dy: -30, precise: true)
-        stage.screen.down(p, button: 0, clicks: 1, modifiers: 0)
-        stage.screen.up(p, button: 0, clicks: 1, modifiers: 0)
+        stage.screen.click(p)
     }
 
     func testAViewThatDeclinesThePointerLeavesWheelAndPressToTheViewBelow() throws {
@@ -6094,8 +6121,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             let p = CGPoint(x: x, y: 20)
             XCTAssertEqual(view.interactiveElement(at: p) != nil, reached)
             XCTAssertEqual(view.click(at: p), reached)
-            stage.screen.down(p, button: 0, clicks: 1, modifiers: 0)
-            stage.screen.up(p, button: 0, clicks: 1, modifiers: 0)
+            stage.screen.click(p)
             XCTAssertEqual(taps, reached ? 2 : 0)
         }
     }
