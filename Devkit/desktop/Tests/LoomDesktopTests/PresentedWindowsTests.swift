@@ -570,6 +570,25 @@ final class PresentedWindowsTests: XCTestCase {
         XCTAssertEqual(windows.map { presenter.host(of: $0)?.interfaceScale }, [1.1, 1.5, 2, 1] as [CGFloat?])
     }
 
+    func testGlassLooksActiveUnderAViewer() throws {
+        hold(RenderWindows.isAppActive, { true }) { RenderWindows.isAppActive = $0 }
+        hold(GlassHost.capturing, false) { GlassHost.capturing = $0 }
+        let screen = try Screen(document: LoomCompiler.compile("Rect().frame(width: 40, height: 40).glass().id(\"pane\")"), title: "", size: CGSize(width: 40, height: 40), state: [:])
+        screen.frame(CGSize(width: 40, height: 40), scale: 1, time: 0)
+        let pane = try XCTUnwrap(find(screen, "pane")), chat = try window(), viewer = try window()
+        func looksActive() -> Bool? { screen.painter.glassLook(pane)?.keyWindow }
+        viewer.isBorderless = true
+        for (window, expected) in [(chat, false), (viewer, true), (chat, false), (viewer, true)] {
+            window.makeKeyAndOrderFront(nil)
+            XCTAssertEqual(looksActive(), expected)
+        }
+        RenderWindows.isAppActive = { false }
+        XCTAssertEqual(looksActive(), false, "another app has the focus")
+        RenderWindows.isAppActive = { true }
+        viewer.orderOut(nil)
+        XCTAssertEqual(looksActive(), false)
+    }
+
     func testTheMainWindowTurnsFullScreenOnce() {
         main.toggleFullScreen(nil)
         XCTAssertEqual(asked.map(\.0), [0])

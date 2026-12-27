@@ -49,12 +49,14 @@ func stageFrames(_ size: CGSize, _ count: Int = 1, step: Double) {
 class ScreenTestCase: XCTestCase {
     var size: CGSize { CGSize(width: 200, height: 200) }
     var holdsClock: Bool { false }
+    var stepsClock: Bool { false }
     var events: [String] = []
     var time = 0.0
 
     func make(_ source: String, _ state: [String: Value] = [:], size: CGSize? = nil, rightToLeft: Bool = false, trust: LoomTrust = .app, held: Bool = false) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size ?? self.size, state: state, rightToLeft: rightToLeft, trust: trust)
         if held || holdsClock { screen.clock.uptime = { 0 } }
+        if stepsClock { screen.clock.uptime = { [unowned self] in time } }
         screen.hear { [unowned self] name, arguments in events.append(([name] + arguments.map(\.text)).joined(separator: " ")) }
         (events, time) = ([], 0)
         return screen
@@ -69,6 +71,11 @@ class ScreenTestCase: XCTestCase {
         let screen = try make(source, state, size: size, rightToLeft: rightToLeft, trust: trust, held: held)
         screen.frame(size ?? self.size, scale: 1, time: 0)
         return screen
+    }
+
+    func pass(_ screen: Screen, _ seconds: Double = 1) {
+        time += seconds
+        screen.frame(size, scale: 1, time: time)
     }
 }
 
