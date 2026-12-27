@@ -102,11 +102,15 @@ public enum LoomFocusTraversal {
 
     public static func firstScroll(in root: Element, isVisible: (Element) -> Bool = { !$0.style.hidden },
                                    matches: (Element) -> Bool = { $0.kind == .scroll && $0.maxScrollOffset > 0 }) -> Element? {
+        firstTarget(in: root, isVisible: isVisible) { matches($0) ? $0 : nil }
+    }
+
+    static func firstTarget<T>(in root: Element, isVisible: (Element) -> Bool, open: (Element) -> T?) -> T? {
         guard isVisible(root) else { return nil }
-        if matches(root) { return root }
-        if root.kind == .fits || root.isPager { return selectedChild(of: root).flatMap { firstScroll(in: $0, isVisible: isVisible, matches: matches) } }
+        if let target = open(root) { return target }
+        if root.kind == .fits || root.isPager { return selectedChild(of: root).flatMap { firstTarget(in: $0, isVisible: isVisible, open: open) } }
         for child in root.children {
-            if let found = firstScroll(in: child, isVisible: isVisible, matches: matches) { return found }
+            if let found = firstTarget(in: child, isVisible: isVisible, open: open) { return found }
         }
         return nil
     }

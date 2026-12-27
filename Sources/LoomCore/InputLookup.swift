@@ -26,11 +26,7 @@ public enum LoomInputLookup {
     }
 
     public static func first<Target>(in e: Element, open: (Element) -> Target?) -> Target? {
-        if !e.style.disabled, isInput(e), let target = open(e) { return target }
-        for child in e.children {
-            if let target = first(in: child, open: open) { return target }
-        }
-        return nil
+        LoomFocusTraversal.firstTarget(in: e, isVisible: { !$0.style.hidden }) { !$0.style.disabled && isInput($0) ? open($0) : nil }
     }
 
     public static func near<Target>(_ e: Element, open: (Element) -> Target?) -> Target? {
