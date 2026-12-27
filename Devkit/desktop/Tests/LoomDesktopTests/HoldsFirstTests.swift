@@ -269,7 +269,7 @@ final class HoldsFirstTests: XCTestCase {
     }
 
     func testTheSameStepsShowTheSamePicturesAsInLoomUI() throws {
-        var random = SplitMix(seed: 2829), changes = 0
+        var random = LoomParticleRandom(2829), changes = 0
         for round in 0..<20 {
             let inks = [Self.red, Self.green, Self.blue], names = ["one", "two"]
             let steps: [Step] = names.map { .arrives($0, inks.randomElement(using: &random)) } + (0..<10).map { _ in
@@ -290,18 +290,6 @@ final class HoldsFirstTests: XCTestCase {
             XCTAssertEqual(try self.names(steps), expected, "round \(round): \(steps)")
         }
         XCTAssertGreaterThan(changes, 12)
-    }
-
-    private struct SplitMix: RandomNumberGenerator {
-        var seed: UInt64
-
-        mutating func next() -> UInt64 {
-            seed &+= 0x9e37_79b9_7f4a_7c15
-            var z = seed
-            z = (z ^ (z >> 30)) &* 0xbf58_476d_1ce4_e5b9
-            z = (z ^ (z >> 27)) &* 0x94d0_49bb_1331_11eb
-            return z ^ (z >> 31)
-        }
     }
     #endif
 }

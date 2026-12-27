@@ -48,8 +48,8 @@ final class ListTestRenderer {
 }
 
 struct FuzzRNG {
-    var source: SplitMix
-    init(seed: UInt64) { source = SplitMix(seed: seed &* 0x9E37_79B9_7F4A_7C15 &+ 0x1234_5678) }
+    var source: LoomParticleRandom
+    init(seed: UInt64) { source = LoomParticleRandom(seed &* 0x9E37_79B9_7F4A_7C15 &+ 0x1234_5678) }
     mutating func next() -> UInt64 { source.next() }
     mutating func int(_ r: Range<Int>) -> Int { r.isEmpty ? r.lowerBound : r.lowerBound + Int(next() % UInt64(r.count)) }
     mutating func int(_ r: ClosedRange<Int>) -> Int { int(r.lowerBound..<(r.upperBound + 1)) }
