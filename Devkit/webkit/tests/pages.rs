@@ -36,6 +36,12 @@ const FORM: &str = "<body style='margin:0;font:16px monospace;background:#123'>\
 <input id=pass type=password style='position:absolute;left:0;top:200px'>\
 <iframe id=inner src='app://site/form-frame' style='position:absolute;left:30px;top:300px;border:0'></iframe>";
 
+const DRAGS: &str = "<body style='margin:0;font:16px monospace'><a href=second style='position:absolute;left:0;top:0;width:60px;height:20px'>link</a>\
+<img style='position:absolute;left:0;top:20px;width:60px;height:20px' src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>\">\
+<p draggable=true style='position:absolute;left:0;top:40px;width:60px;height:20px;margin:0'>part</p>\
+<div id=text contenteditable style='position:absolute;left:0;top:60px;height:20px'>selected words</div>\
+<iframe srcdoc=\"<body style='margin:0'><a href=second>link</a>\" style='position:absolute;left:0;top:80px;width:60px;height:20px;border:0'></iframe>";
+
 const CLIPBOARD: &str = "<body style='margin:0'><script>const tell = body => window.webkit.messageHandlers.app.postMessage(body)</script>\
 <button style='position:absolute;left:0;top:0;width:100px;height:40px' onclick=\"navigator.clipboard.readText().then(read => tell({read}), error => tell({read: error.name}))\">paste</button>\
 <button style='position:absolute;left:0;top:40px;width:100px;height:40px' onclick=\"navigator.clipboard.writeText('address').then(() => tell('written'))\">copy</button>\
@@ -120,6 +126,7 @@ impl Engine {
                 let body = match url {
                     "app://site/first" => PAGE,
                     "app://site/form" => FORM,
+                    "app://site/drags" => DRAGS,
                     "app://site/clipboard" | "app://other/clipboard" => CLIPBOARD,
                     "app://site/form-frame" => "<body style='margin:0'><input style='position:absolute;left:20px;top:10px;width:80px;height:20px;padding:0;border:0'>",
                     "app://site/second" => "<title>Second</title>two",
@@ -520,6 +527,20 @@ fn a_page_under_wayland_copies_through_the_app() {
     }
     engine.click(50, 20);
     engine.until("paste");
+}
+
+#[test]
+fn a_page_goes_on_after_something_in_it_was_dragged() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/drags");
+    engine.call("getSelection().selectAllChildren(document.getElementById('text'))", json!({}), false);
+    for y in [70, 10, 30, 50, 90] {
+        for (kind, x) in [(0, 10), (1, 10), (0, 60), (0, 110), (0, 160), (2, 160)] {
+            engine.send(json!({"do": "pointer", "kind": kind, "x": x, "y": y, "button": 1, "clicks": 1, "held": true}));
+        }
+        let after = engine.call("await new Promise(done => setTimeout(done, 300)); return [location.pathname, document.getElementById('text').textContent]", json!({}), false);
+        assert_eq!(after["value"], json!(["/drags", "selected words"]), "{y}");
+    }
 }
 
 #[test]

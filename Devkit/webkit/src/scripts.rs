@@ -7,6 +7,7 @@ pub const SELECTED: &str = "(() => { const field = document.activeElement; if (f
 pub const CARET: &str = "loom-caret";
 pub const COPY: &str = "loom-copy";
 pub const ASKS: &str = "loom-asks";
+pub const STAYS: &str = "window.addEventListener('dragstart', event => event.preventDefault(), true)";
 const EVENT: &str = "loom-message";
 
 pub fn page_side(name: &str) -> String {
