@@ -850,7 +850,7 @@ profile loom-webkit /opt/LoomDesktop/loom-webkit flags=(unconfined) {
 }
 ```
 
-Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
+Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. An address for another program, such as `tg:`, passes only when the page itself asks for it: by a link, a form, a script or a redirect. Before WebKitGTK 2.52 a script of the page can set `location` to one only right after a click in the page. A web address that a frame asks for is a clicked link or a new window only in the ten seconds after a press of a button or a key in the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
 
 `WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
 
