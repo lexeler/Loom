@@ -2257,6 +2257,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     private func pastesSelection(at p: CGPoint) -> Bool {
+        if Screen.pasteSelection != nil { (window.root.hitTest(p) as? LoomView)?.opensForPaste?() }
         guard let paste = Screen.pasteSelection, let (view, input) = editor(window.textInput(at: p)), (input as? LoomTextEditor)?.isEditable != false else { return false }
         window.makeFirstResponder(view)
         guard window.focusTarget === view else { return false }
