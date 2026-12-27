@@ -52,6 +52,7 @@ struct Page {
     clicked: Cell<bool>,
     touched: Cell<Option<Instant>>,
     starting: Cell<bool>,
+    revived: Cell<Option<Instant>>,
 }
 
 #[derive(Default)]
@@ -65,6 +66,8 @@ const UNBOXED: &str = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
 const WEB: [&str; 7] = ["about", "blob", "data", "file", "http", "https", "javascript"];
 
 const TOUCH: Duration = Duration::from_secs(10);
+
+const CALM: Duration = Duration::from_secs(30);
 
 const CLIPBOARD: &str = "WebKitClipboardPermissionRequest";
 
@@ -246,6 +249,7 @@ impl Page {
             clicked: Cell::new(false),
             touched: Cell::new(None),
             starting: Cell::new(false),
+            revived: Cell::new(None),
         });
         page.listen(&context, &content, name, command);
         page
@@ -416,7 +420,14 @@ impl Page {
         });
         view.connect_web_process_terminated({
             let with = with.clone();
-            move |_, _| with(&|page| page.tell("crashed", json!({})))
+            move |view, _| {
+                with(&|page| {
+                    page.tell("crashed", json!({}));
+                    if page.revived.replace(Some(Instant::now())).is_none_or(|time| time.elapsed() > CALM) {
+                        view.reload();
+                    }
+                });
+            }
         });
         view.connect_script_dialog({
             let with = with.clone();
