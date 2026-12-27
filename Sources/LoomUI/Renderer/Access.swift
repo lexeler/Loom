@@ -347,10 +347,10 @@ extension Access: LoomAccessibilityReader {
 }
 
 extension Screen {
-    func describe(at time: Double) -> Double? {
+    func describe(at time: Double, screenReader: Bool = loom_access_screen_reader()) -> Double? {
         let window = RenderWindows.current
         guard loom_access_active() else {
-            window.announcements.clear()
+            if !screenReader { window.announcements.clear() }
             return nil
         }
         let said = window.announcements.nodes(at: time, on: self)
