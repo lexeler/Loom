@@ -11,12 +11,6 @@ final class LoomActionlessDelegate: NSObject, CALayerDelegate {
     }
 }
 
-@inline(__always)
-func loomFloorPixels(_ value: CGFloat, scale: CGFloat) -> CGFloat {
-    let s = max(1, scale)
-    return (value * s).rounded(.down) / s
-}
-
 typealias LoomGravity = LoomContentsGravity
 
 extension LoomContentsGravity {

@@ -455,7 +455,13 @@ public final class Painter {
     }
 
     func paintRaised(_ plane: RaisedPlane = .view, on canvas: Canvas) {
-        paintingApart(holdingRaised: false) { paint(held.filter { $0.plane == plane }, on: canvas) }
+        var current = RaisedPlane.view
+        let parts = held.filter { part in
+            guard part.plane == .view else { return part.plane == plane }
+            defer { if scrollPlanes.contains(.over(ObjectIdentifier(part.element))) { current = .over(ObjectIdentifier(part.element)) } }
+            return current == plane
+        }
+        paintingApart(holdingRaised: false) { paint(parts, on: canvas) }
     }
 
     func paint(_ presented: RaisedLayer.Presented, in rect: CGRect, _ radii: Radii, on canvas: Canvas) -> Bool {

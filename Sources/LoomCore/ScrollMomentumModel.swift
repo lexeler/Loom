@@ -66,10 +66,6 @@ struct LoomScrollMomentum {
         time < durationUntilStop ? calculatedPosition(at: time) : destinationOrigin
     }
 
-    func isRubberBanding(at time: Double) -> Bool {
-        durationUntilRubberBand >= 0 && !(time < durationUntilRubberBand)
-    }
-
     func speed(at time: Double) -> Double {
         if durationUntilRubberBand >= 0 && !(time < durationUntilRubberBand) {
             let elapsed = time - durationUntilRubberBand

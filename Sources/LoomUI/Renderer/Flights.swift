@@ -354,6 +354,8 @@ extension Screen {
         return shownDocument(Painter.source(e)).map { [$0] } ?? painter.layers[ObjectIdentifier(e)]?.parts.compactMap { $0.document.flatMap { inLayers[$0.name] } } ?? []
     }
 
+    func raises(_ child: Screen) -> Bool { raised.values.contains { $0.screen === child } || parent?.raises(child) == true }
+
     public func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, _ draw: () -> Void) {
         painter.betweenFrames(holdingRaised: holdingRaised, holdingContent: holdingContent, embed: { [unowned self] name, element, canvas, rect, radii, _ in
             if let child = raised[name] {
@@ -361,7 +363,7 @@ extension Screen {
                 return true
             }
             if let child = lifted[name] {
-                child.betweenFrames(holdingRaised: raised.values.contains { $0.screen === child }) { child.painter.paintLifted(on: canvas) }
+                child.betweenFrames(holdingRaised: raises(child)) { child.painter.paintLifted(on: canvas) }
                 return true
             }
             guard let child = shownDocument(name) else { return false }
@@ -369,7 +371,7 @@ extension Screen {
                 let root: Element = child.runtime.root, look = child.painter.look(root), bounds = CGRect(origin: .zero, size: rect.size)
                 inner.fill(bounds, child.paintsBackground ? child.background : .clear)
                 child.painter.hold(on: inner)
-                if !look.hidden { child.betweenFrames(holdingRaised: raised.values.contains { $0.screen === child }, holdingContent: lifted.values.contains { $0 === child }) { child.painter.draw(root, look, inner, inner.t.area(bounds)) } }
+                if !look.hidden { child.betweenFrames(holdingRaised: raises(child), holdingContent: lifted.values.contains { $0 === child }) { child.painter.draw(root, look, inner, inner.t.area(bounds)) } }
             }
             return true
         }, draw)

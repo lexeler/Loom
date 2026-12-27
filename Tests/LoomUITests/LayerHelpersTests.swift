@@ -133,16 +133,6 @@ final class LayerHelpersTests: XCTestCase {
         return value
     }
 
-    func testLoomFloorPixelsHelperEdgeCases() {
-        XCTAssertEqual(loomFloorPixels(10.9, scale: 1), 10)
-        XCTAssertEqual(loomFloorPixels(10.9, scale: 2), 10.5)
-        XCTAssertEqual(loomFloorPixels(10.9, scale: 3), 32.0 / 3.0, accuracy: 1e-12)
-        XCTAssertEqual(loomFloorPixels(-0.1, scale: 2), -0.5)
-        XCTAssertEqual(loomFloorPixels(0, scale: 2), 0)
-        XCTAssertEqual(loomFloorPixels(10.9, scale: 0), 10)
-        XCTAssertEqual(loomFloorPixels(10.9, scale: -2), 10)
-    }
-
     func testTabGroupLayoutFloorsPixelCoordinatesAcrossScales() {
         let layout1x = LoomTabGroupLayout(size: CGSize(width: 109, height: 40), count: 3, scale: 1)
         XCTAssertEqual(layout1x.itemFrames, [

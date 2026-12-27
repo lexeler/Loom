@@ -1410,7 +1410,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
     }
 
-    private var hostedViews: [(element: Element, view: LoomHostView)] {
+    var hostedViews: [(element: Element, view: LoomHostView)] {
         let placed = mounted.map { ($0, slots?.host(of: $0)?.hostView) } + mountedLayers.map { ($0.element, $0.view) }
         return placed.compactMap { element, view in
             guard let view, view.superview === self else { return nil }

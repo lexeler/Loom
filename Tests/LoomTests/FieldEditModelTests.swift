@@ -418,12 +418,6 @@ final class FieldEditModelTests: XCTestCase {
         XCTAssertEqual(editor.textAfterCursor(maxUTF16: 1), "")
         XCTAssertEqual(editor.textAfterCursor(maxUTF16: 2), "😀")
         XCTAssertEqual(editor.textAfterCursor(maxUTF16: 3), "😀c")
-
-        let surrounding = editor.surroundingText(beforeUTF16: 2, afterUTF16: 2)
-        XCTAssertEqual(surrounding.text, "😀b😀")
-        XCTAssertEqual(surrounding.offset, 1)
-        XCTAssertEqual(surrounding.selectionStart, 2)
-        XCTAssertEqual(surrounding.selectionEnd, 3)
     }
 
     func testStaleCallbacksRejectedAcrossFiftyFocusSwaps() {

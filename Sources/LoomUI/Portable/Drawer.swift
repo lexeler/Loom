@@ -3,11 +3,6 @@ import LoomCore
 import LoomLayoutPlans
 import LoomNavigation
 
-public enum LoomEasing {
-    public static var easeOutCirc: LoomStageTiming { LoomTiming.easeOutCirc.stageTiming }
-    public static var easeInCirc: LoomStageTiming { LoomTiming.easeInCirc.stageTiming }
-}
-
 public struct LoomDrawerMotion: Equatable {
     let plan: LoomDrawerMotionPlan
 
