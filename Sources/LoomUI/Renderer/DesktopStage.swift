@@ -2199,8 +2199,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func scrollsPane(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool {
         guard !scrolling, let pane = pane(at: p) else { return false }
-        pane.scroll(at: pane.convert(p, from: nil), dx: dx, dy: dy, modifiers: modifiers)
-        return true
+        return pane.scroll(at: pane.convert(p, from: nil), dx: dx, dy: dy, modifiers: modifiers)
     }
 
     @discardableResult
