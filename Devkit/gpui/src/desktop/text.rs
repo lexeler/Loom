@@ -2367,7 +2367,25 @@ fn text_style(family: &str, size: f32, weight: f32, flags: u32, color: u32, gap:
     }
 }
 
+#[cfg(target_os = "linux")]
+fn installed(family: SharedString) -> SharedString {
+    static MONOSPACED: OnceLock<SharedString> = OnceLock::new();
+    if family.as_ref() != "DejaVu Sans Mono" {
+        return family;
+    }
+    let choose = || {
+        let system = shared();
+        match system.font_id(&font(family.clone())) {
+            Ok(_) => family,
+            Err(_) => system.generic_font_family(gpui::GenericFontFamily::Monospace).unwrap_or(family),
+        }
+    };
+    MONOSPACED.get_or_init(choose).clone()
+}
+
 pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
+    #[cfg(target_os = "linux")]
+    let family = installed(family);
     let mut face: Font = font(family);
     face.weight = FontWeight(finite(weight).clamp(100., 900.));
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -4226,6 +4244,24 @@ pub mod tests {
         .unwrap();
         install(bundled());
         assert!(!loom_ink_begin());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn code_has_one_width_for_every_letter() {
+        std::thread::spawn(|| {
+            assert!(loom_ink_begin());
+            if super::shared().generic_font_family(gpui::GenericFontFamily::Monospace).is_none() {
+                return;
+            }
+            let [narrow, wide] = [c"iiii", c"mmmm"].map(|text| {
+                let count = loom_text_shape(text.into(), c"DejaVu Sans Mono".into(), 20., 400., 0, 0.);
+                (0..count).map(|index| loom_text_cluster(index).advance).sum::<f32>()
+            });
+            assert!(narrow > 0. && (narrow - wide).abs() < 0.01, "{narrow} {wide}");
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]
