@@ -1477,6 +1477,7 @@ pub(super) fn open_asked(cx: &mut App) {
         let window = cx.open_window(options, move |window, cx| {
             let screen = cx.new(|cx| pane_view(asked.id, window, cx));
             place::opened(bounds);
+            place::stand(asked.id, window);
             screen
         });
         await_later(asked.id, window, cx);
