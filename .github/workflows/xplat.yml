@@ -40,6 +40,14 @@ jobs:
           swift-version: swift-6.2.3-release
           swift-build: 6.2.3-RELEASE
       - run: swift --version
+      - name: Build the Rust library
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/build-rust.ps1
+          else
+            bash Scripts/build-rust.sh
+          fi
       - name: Build portable modules and run LoomTests
         shell: bash
         run: |
@@ -156,6 +164,14 @@ jobs:
         with:
           swift-version: swift-6.2.3-release
           swift-build: 6.2.3-RELEASE
+      - name: Build the Rust library
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/build-rust.ps1
+          else
+            bash Scripts/build-rust.sh
+          fi
       - name: Build and package
         shell: bash
         working-directory: Devkit/desktop
