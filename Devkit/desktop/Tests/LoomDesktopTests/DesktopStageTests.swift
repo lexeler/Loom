@@ -35,6 +35,11 @@ final class DesktopStageTests: LayerWindowTestCase {
         withExtendedLifetime(stage) { XCTAssertNil(marker) }
     }
 
+    func testAViewFindsTheStageOfItsOwnWindow() throws {
+        let made = try ["One", "Two"].map { try makeStage("Rect()", size: CGSize(width: 60, height: 40), title: $0) }
+        for (_, view, stage) in made { XCTAssertTrue(DesktopStage.holding(view) === stage) }
+    }
+
     func testContentStandsUnderTheBarOfAWindowWithItsOwnFrame() {
         let size = CGSize(width: 900, height: 640)
         XCTAssertEqual(DesktopStage.content(of: size, under: 36), CGRect(x: 0, y: 36, width: 900, height: 604))
