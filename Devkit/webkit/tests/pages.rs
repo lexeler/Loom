@@ -514,7 +514,7 @@ fn redirects_downloads_and_stops_end_as_on_the_mac() {
     assert_eq!(engine.until("failed")["reason"], "fileNotFound");
 }
 
-fn boxes(helper: u32) -> Vec<(String, bool)> {
+fn boxes(helper: u32) -> Vec<(String, bool, u32)> {
     let processes: Vec<(u32, u32, String)> = std::fs::read_dir("/proc")
         .unwrap()
         .filter_map(|entry| {
@@ -532,7 +532,7 @@ fn boxes(helper: u32) -> Vec<(String, bool)> {
         seen += 1;
     }
     let depth = |id: u32| std::fs::read_to_string(format!("/proc/{id}/status")).ok().and_then(|status| status.lines().find_map(|line| line.strip_prefix("NSpid:").map(|ids| ids.split_whitespace().count())));
-    processes.iter().filter(|(id, ..)| family.contains(id)).map(|(id, _, name)| (name.clone(), depth(*id) > depth(helper))).collect()
+    processes.iter().filter(|(id, ..)| family.contains(id)).map(|(id, _, name)| (name.clone(), depth(*id) > depth(helper), *id)).collect()
 }
 
 #[test]
@@ -540,8 +540,31 @@ fn every_page_runs_in_the_sandbox() {
     let mut engine = Engine::start(json!({}));
     engine.load("app://site/first");
     let boxes = boxes(engine.child.id());
-    let pages: Vec<_> = boxes.iter().filter(|(name, _)| name.starts_with("WebKitWebProces")).collect();
-    assert!(!pages.is_empty() && pages.iter().all(|(_, is_boxed)| *is_boxed), "{boxes:?}");
+    let pages: Vec<_> = boxes.iter().filter(|(name, ..)| name.starts_with("WebKitWebProces")).collect();
+    assert!(!pages.is_empty() && pages.iter().all(|(_, is_boxed, _)| *is_boxed), "{boxes:?}");
+}
+
+#[test]
+fn a_page_whose_process_ends_is_loaded_again_once() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/first");
+    engine.color(50, 120, [0, 255, 0]);
+    let end = |engine: &mut Engine| {
+        let pages: Vec<String> = boxes(engine.child.id()).into_iter().filter(|(name, ..)| name.starts_with("WebKitWebProces")).map(|(.., id)| id.to_string()).collect();
+        assert!(Command::new("kill").arg("-9").args(pages).status().unwrap().success());
+        engine.until("crashed");
+    };
+    end(&mut engine);
+    engine.until("finished");
+    engine.click(50, 20);
+    assert_eq!(engine.wait(|event| event["body"]["said"].is_string())["body"]["count"], 3);
+    engine.color(50, 20, [0, 0, 255]);
+    end(&mut engine);
+    engine.seen.clear();
+    thread::sleep(Duration::from_secs(1));
+    engine.send(json!({"do": "reload"}));
+    engine.until("finished");
+    assert_eq!(engine.seen.iter().filter(|event| event["event"] == "started").count(), 1);
 }
 
 #[test]
