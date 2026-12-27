@@ -2218,6 +2218,10 @@ public final class DesktopStage: LoomWindowSystem {
     public func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
         if kind == 1 { LoomPresentedWindow.presenter?.becameKey(window) }
         defer { followEditorCursor() }
+        if kind == 1, button == 1, screen.painter.menu?.frame.contains(p) == false {
+            screen.painter.menu = nil
+            loom_host_redraw()
+        }
         let showsMenu = screen.showsMenu
         switch kind {
         case 1 where showsMenu:
