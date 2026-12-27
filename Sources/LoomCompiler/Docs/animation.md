@@ -126,6 +126,12 @@ VStack(spacing: 12) {
 
 A frame change animates like any property: `.frame(height: open ? 200 : 80).animation(.smooth)`.
 
+**A big view that moves or fades.** A size, padding, margin or spacing that animates lays the view out again on every frame, and with it every view under it, on the main thread. For a few views that is fine; for a panel or a page it drops frames. Move it with `.offset(x:y:)`, size it with `.scale(…)` and show it with `.opacity(…)`: they run on the render server with no layout.
+
+`.padding(leading: inset)` on a panel of 20 views lays out all 20 on every frame; `.offset(x: inset)` on the same panel moves one layer.
+
+`loomc check` warns about a view with 12 or more views in its subtree (itself included, `if` and `for` not counted) whose width, height, minimum or maximum size, padding, margin or spacing is a value an action writes inside `withAnimation`. A view's own `.animation` alone is not checked, because it also animates what the host writes, such as a scroll offset or the window's size. It stays quiet about a clipped view (`.clip()`, the section that opens above) and about one whose subtree has an `if` or `for` that the same value shows or hides, because that content needs the layout. An ordinary compile doesn't run it.
+
 ## Content changes
 
 ### contentTransition

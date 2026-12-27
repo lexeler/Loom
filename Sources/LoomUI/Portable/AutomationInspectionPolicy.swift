@@ -13,11 +13,7 @@ enum AutomationInspectionPolicy {
             matchesTappableQuery($0, query: query, lowercasedQuery: q)
         }
         for m in matches where !isConcealed(m) {
-            var e: Element? = m
-            while let x = e {
-                if isInteractive(x) { return x }
-                e = x.parent
-            }
+            if let e = m.nearest(where: isInteractive) { return e }
             var found: Element?
             func visit(_ e: Element) {
                 guard found == nil else { return }
@@ -32,11 +28,6 @@ enum AutomationInspectionPolicy {
     }
 
     static func isConcealed(_ element: Element) -> Bool {
-        var current: Element? = element
-        while let x = current {
-            if x.style.hidden || x.style.opacity <= 0 { return true }
-            current = x.parent
-        }
-        return false
+        element.nearest { $0.style.hidden || $0.style.opacity <= 0 } != nil
     }
 }

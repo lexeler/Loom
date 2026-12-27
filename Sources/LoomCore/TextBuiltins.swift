@@ -155,11 +155,7 @@ public enum LoomText {
         }
     }
 
-    static func lowerScripts(_ text: String) -> String? {
-        lowerScriptsResult(text)?.0
-    }
-
-    private static func lowerScriptsResult(_ text: String) -> (String, Bool)? {
+    static func lowerScriptsResult(_ text: String) -> (String, Bool)? {
         var bytes = Array(text.utf8)
         var changed = false
         var i = 0

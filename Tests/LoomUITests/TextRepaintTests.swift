@@ -379,8 +379,8 @@ final class TextRepaintTests: XCTestCase {
 }
 
 private struct Rng {
-    var source: SplitMix
-    init(seed: UInt64) { source = SplitMix(seed: seed) }
+    var source: LoomParticleRandom
+    init(seed: UInt64) { source = LoomParticleRandom(seed) }
     mutating func next() -> UInt64 { source.next() }
     mutating func int(_ lo: Int, _ hi: Int) -> Int { lo + Int(next() % UInt64(hi - lo)) }
     mutating func chance(_ p: Double) -> Bool { Double(next() % 10_000) / 10_000 < p }

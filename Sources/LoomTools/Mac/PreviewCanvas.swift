@@ -4,119 +4,63 @@ import LoomCore
 
 extension LoomEditorView: LoomConsentSubject {}
 
-final class EditorTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTabViewDelegate {
-    let scroll = NSScrollView()
-    let outline = NSOutlineView()
+final class EditorTree {
+    let host = LoomChromeHostView(source: EditorChromeDocuments.elementTree)
     weak var preview: LoomView? {
-        didSet { if preview !== oldValue { selected = nil; reload() } }
+        didSet { if preview !== oldValue { state = EditorTreeState(); reload() } }
     }
     var onSelect: ((Element?) -> Void)?
-    private(set) var selected: Element?
-    private var model = EditorTreeModel()
-    private var visible = false
+    private var state = EditorTreeState()
+    var visible = false { didSet { reload() } }
     private var pending = false
-    private var revealing = false
+    var selected: Element? { state.selected }
+    var rows: [String] { state.labels }
 
-    override init() {
-        super.init()
-        let columns: [(String, String, CGFloat)] = [("element", "Element", 240), ("frame", "Frame", 160), ("layers", "Layers", 58), ("flags", "Flags", 110)]
-        for (id, title, width) in columns {
-            let c = NSTableColumn(identifier: .init(id))
-            c.title = title
-            c.width = width
-            outline.addTableColumn(c)
-            if id == "element" { outline.outlineTableColumn = c }
-        }
-        outline.dataSource = self
-        outline.delegate = self
-        outline.rowHeight = 22
-        outline.usesAlternatingRowBackgroundColors = false
-        outline.autoresizesOutlineColumn = false
-        outline.indentationPerLevel = 14
-        if #available(macOS 11.0, *) { outline.style = .plain }
-        outline.setAccessibilityLabel("Element tree")
-        outline.setAccessibilityIdentifier("editor.tree")
-        scroll.documentView = outline
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.borderType = .noBorder
-    }
-
-    func setVisible(_ isVisible: Bool) {
-        visible = isVisible
-        if visible { reload() }
-    }
-
-    func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-        visible = (tabViewItem?.identifier as? String) == "tree"
-        if visible { reload() }
+    init() {
+        host.loomView.routesKeys = true
+        host.onEmit = { [weak self] name, args in self?.receive(name, args) }
+        host.onType = { [weak self] text in self?.receive("type", [.string(text)]) }
     }
 
     func setNeedsReload() {
         guard visible, !pending else { return }
         pending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self = self else { return }
-            self.pending = false
-            self.reload()
+            self?.pending = false
+            self?.reload()
         }
     }
 
     func reload() {
         guard visible else { return }
-        let keep = selected
         let runtime = preview?.runtime
-        switch model.reload(root: runtime?.root, generation: runtime?.hierarchyGeneration,
-                            hasOffscreenRows: outline.numberOfRows > outline.rows(in: outline.visibleRect).length) {
-        case .cells:
-            let rows = IndexSet(integersIn: 0..<outline.numberOfRows)
-            let columns = IndexSet(integersIn: 0..<outline.numberOfColumns)
-            outline.reloadData(forRowIndexes: rows, columnIndexes: columns)
-        case .hierarchy:
-            outline.reloadData()
-            if let root = model.initialExpansion(for: runtime?.root) {
-                outline.expandItem(root)
-                for child in root.children { outline.expandItem(child) }
-            }
-        }
-        if let keep = EditorTreeModel.retainedSelection(keep, root: preview?.runtime.root) {
-            reveal(keep)
-        } else {
-            selected = nil
-        }
+        state.load(root: runtime?.root, generation: runtime?.hierarchyGeneration, scrolls: CGFloat(state.rows.count) * 22 > host.bounds.height)
+        show(scrolling: true)
     }
 
     func reveal(_ e: Element) {
-        for ancestor in EditorTreeModel.ancestors(of: e) { outline.expandItem(ancestor) }
-        let row = outline.row(forItem: e)
-        selected = e
-        guard row >= 0 else { return }
-        revealing = true
-        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        outline.scrollRowToVisible(row)
-        revealing = false
+        state.reveal(e)
+        show(scrolling: true)
     }
 
-    var rows: [String] {
-        (0..<outline.numberOfRows).compactMap { row in (outline.item(atRow: row) as? Element).map { String(repeating: "  ", count: outline.level(forRow: row)) + label($0) } }
+    private func show(scrolling: Bool, onlySelection: Bool = false) {
+        let values = onlySelection ? [("selected", state.selectedRow)] : state.values(frame: { preview?.renderedFrame($0) ?? $0.frame }, layers: EditorTree.layerCount)
+        for (name, value) in values { host.set(name, value) }
+        host.flush()
+        if scrolling {
+            host.loomView.runtime.handle("showSelected")
+            host.flush()
+        }
     }
 
-    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        if let e = item as? Element { return e.children.count }
-        return preview == nil ? 0 : 1
+    private func receive(_ name: String, _ args: [Value]) {
+        guard name != "pass" else { return host.loomView.passEvent() }
+        let before = state.selected
+        state.handle(name, args)
+        let moves = ["select", "type"].contains(name) || args == ["up"] || args == ["down"]
+        show(scrolling: name == "key" || name == "type", onlySelection: moves)
+        if state.selected !== before { onSelect?(state.selected) }
     }
-
-    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        guard let e = item as? Element else { return preview!.runtime.root! }
-        return e.children[index]
-    }
-
-    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        (item as? Element).map { !$0.children.isEmpty } ?? false
-    }
-
-    func label(_ e: Element) -> String { EditorTreeModel.label(e) }
 
     static func layerCount(_ layer: CALayer) -> Int {
         1 + (layer.sublayers ?? []).reduce(0) { $0 + layerCount($1) }
@@ -126,107 +70,28 @@ final class EditorTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate
         if let layer = e.renderObject as? CALayer { return layerCount(layer) }
         return e.children.reduce(0) { $0 + layerCount($1) }
     }
-
-    func flags(_ e: Element) -> String { EditorTreeModel.flags(e) }
-
-    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
-        guard let e = item as? Element else { return nil }
-        let text: String
-        switch tableColumn?.identifier.rawValue {
-        case "frame":
-            let f = preview?.renderedFrame(e) ?? e.frame
-            text = String(format: "%.0f, %.0f  %.0f×%.0f", f.minX, f.minY, f.width, f.height)
-        case "layers":
-            text = "\(EditorTree.layerCount(e))"
-        case "flags":
-            text = flags(e)
-        default:
-            text = label(e)
-        }
-        let identifier = tableColumn?.identifier ?? NSUserInterfaceItemIdentifier("element")
-        let field: NSTextField
-        if let reused = outlineView.makeView(withIdentifier: identifier, owner: self) as? NSTextField {
-            field = reused
-        } else {
-            field = NSTextField(labelWithString: "")
-            field.identifier = identifier
-            field.font = (LoomFont.loomMonospaced(ofSize: 11, weight: identifier.rawValue == "element" ? .medium : .regular) as NSFont)
-            field.lineBreakMode = .byTruncatingTail
-        }
-        field.stringValue = text
-        field.textColor = identifier.rawValue == "flags" || e.style.hidden || !e.rendered ? .secondaryLabelColor : .labelColor
-        return field
-    }
-
-    func outlineViewSelectionDidChange(_ notification: Notification) {
-        guard !revealing else { return }
-        let row = outline.selectedRow
-        selected = row >= 0 ? outline.item(atRow: row) as? Element : nil
-        onSelect?(selected)
-    }
 }
 
 final class PreviewCanvas: NSView {
-    var performanceLabel: NSTextField? {
+    let host = LoomChromeHostView(source: EditorChromeDocuments.previewStage)
+    var onHover: ((CGPoint?) -> Void)?
+    var onPick: ((CGPoint) -> Void)?
+    var stage = PreviewStageState() {
         didSet {
-            if let performanceLabel {
-                performanceLabel.wantsLayer = true
-                performanceLabel.layer?.cornerRadius = 6
-                performanceLabel.layer?.masksToBounds = true
-                addSubview(performanceLabel)
-            }
+            guard stage != oldValue else { return }
+            needsLayout = true
+            if oldValue.picking, !stage.picking { onHover?(nil) }
         }
     }
-
-    private let stageContainer = FlippedStageView()
-    private let chromeHeader = PreviewDeviceChromeView()
-    private let zoomLayerHost = FlippedStageView()
-    private let hudLabel = NSTextField(labelWithString: "")
+    private let slot = FlippedStageView()
+    private let zoomHost = FlippedStageView()
+    private var eventMonitor: Any?
 
     var preview: LoomView? {
         didSet {
             oldValue?.removeFromSuperview()
-            if let p = preview {
-                zoomLayerHost.addSubview(p, positioned: .below, relativeTo: overlay)
-            }
+            if let preview { zoomHost.addSubview(preview) }
             needsLayout = true
-        }
-    }
-
-    var overlay: InspectOverlay? {
-        didSet {
-            oldValue?.removeFromSuperview()
-            if let o = overlay {
-                zoomLayerHost.addSubview(o)
-            }
-            needsLayout = true
-        }
-    }
-
-    var previewWidth: CGFloat? {
-        didSet {
-            if let next = PreviewStageLayout.preset(forWidth: previewWidth, current: preset) { preset = next }
-            needsLayout = true
-        }
-    }
-
-    var preset: LoomPreviewDevicePreset = .fit {
-        didSet {
-            needsLayout = true
-            needsDisplay = true
-        }
-    }
-
-    var zoom: CGFloat = 1.0 {
-        didSet {
-            zoom = PreviewStageLayout.zoom(zoom)
-            needsLayout = true
-        }
-    }
-
-    var deviceTitle: String = "Preview" {
-        didSet {
-            chromeHeader.titleText = deviceTitle
         }
     }
 
@@ -234,73 +99,45 @@ final class PreviewCanvas: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        stageContainer.wantsLayer = true
-        zoomLayerHost.wantsLayer = true
-        addSubview(stageContainer)
-        stageContainer.addSubview(chromeHeader)
-        stageContainer.addSubview(zoomLayerHost)
-
-        hudLabel.font = (LoomFont.loomMonospaced(ofSize: 10.5, weight: .semibold) as NSFont)
-        hudLabel.textColor = .white
-        hudLabel.drawsBackground = true
-        hudLabel.backgroundColor = NSColor(srgbRed: 0.11, green: 0.13, blue: 0.17, alpha: 0.92)
-        hudLabel.wantsLayer = true
-        hudLabel.layer?.cornerRadius = 5
-        hudLabel.layer?.masksToBounds = true
-        hudLabel.isHidden = true
-        addSubview(hudLabel)
+        zoomHost.wantsLayer = true
+        host.loomView.acceptsFocus = false
+        slot.addSubview(zoomHost)
+        host.loomView.media = { [slot] _, _ in LoomHostedControl(slot) }
+        host.onEmit = { [weak self] name, args in self?.receive(name, args) }
+        addSubview(host)
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .mouseMoved, .leftMouseDown]) { [weak self] event in
+            self?.stage.optionHeld = event.modifierFlags.contains(.option)
+            self?.layoutSubtreeIfNeeded()
+            return event
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var isDark: Bool { effectiveAppearance.loomIsDark }
+    deinit { eventMonitor.map(NSEvent.removeMonitor) }
 
-    func showInspectorHUD(_ text: String?, targetRectInPreview: CGRect?) {
-        guard let text, !text.isEmpty, let targetRectInPreview, let preview else {
-            hudLabel.isHidden = true
-            return
-        }
-        hudLabel.stringValue = "  \(text)  "
-        hudLabel.sizeToFit()
-        let converted = preview.convert(targetRectInPreview, to: self)
-        hudLabel.frame = PreviewStageLayout.inspectorLabel(size: hudLabel.frame.size, target: converted, in: bounds.size)
-        hudLabel.isHidden = false
+    @available(macOS 10.14, *)
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        let dark = isDark
-        let style = preset.frameStyle
-        let layout = PreviewStageLayout(bounds: bounds.size, preset: preset, previewWidth: previewWidth, zoom: zoom)
+        stage.size = bounds.size
+        host.frame = bounds
+        for (name, value) in stage.values(dark: effectiveAppearance.loomIsDark) { host.set(name, value) }
+        host.flush()
+        zoomHost.frame = slot.bounds
+        zoomHost.bounds = stage.layout.bodyBounds
+        preview?.frame = stage.layout.preview
+    }
 
-        stageContainer.frame = layout.stage
-        chromeHeader.isHidden = layout.header.height == 0
-        chromeHeader.style = style
-        chromeHeader.isDarkAppearance = dark
-        chromeHeader.frame = layout.header
-
-        LoomLayerTransaction.begin(animated: false)
-        zoomLayerHost.frame = layout.body
-        zoomLayerHost.bounds = layout.bodyBounds
-        preview?.frame = layout.preview
-        overlay?.frame = layout.preview
-
-        stageContainer.layer?.cornerRadius = layout.corner
-        stageContainer.layer?.masksToBounds = false
-        stageContainer.layer?.borderWidth = style == .none ? 0 : 1
-        stageContainer.layer?.borderColor = EditorDesignPalette.separator(dark: dark).color.withAlphaComponent(dark ? 0.9 : 0.95).cgColor
-        stageContainer.layer?.shadowColor = NSColor.black.cgColor
-        stageContainer.layer?.shadowOpacity = style == .none ? 0 : (dark ? 0.45 : 0.16)
-        stageContainer.layer?.shadowRadius = style == .floatingPanel || style == .widget ? 18 : 10
-        stageContainer.layer?.shadowOffset = CGSize(width: 0, height: -4)
-
-        zoomLayerHost.layer?.cornerRadius = layout.bodyCorner
-        zoomLayerHost.layer?.masksToBounds = style != .none
-        LoomLayerTransaction.commit()
-
-        if let label = performanceLabel, !label.isHidden {
-            label.frame = PreviewStageLayout.performanceLabel(width: label.intrinsicContentSize.width, in: bounds.size)
+    private func receive(_ name: String, _ args: [Value]) {
+        switch stage.handle(name, args) {
+        case let .hover(point): onHover?(point)
+        case let .pick(point): onPick?(point)
+        case .none: break
         }
     }
 
@@ -311,108 +148,12 @@ final class PreviewCanvas: NSView {
     }
 
     func windowRect(fromPreviewRect rect: CGRect) -> NSRect {
-        zoomLayerHost.convert(rect, to: nil)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let dark = isDark
-        EditorDesignPalette.canvasBackground(dark: dark).color.setFill()
-        dirtyRect.fill()
-        guard preset.frameStyle != .none else { return }
-        let dotColor = EditorDesignPalette.muted(dark: dark).color.withAlphaComponent(dark ? 0.16 : 0.22)
-        dotColor.setFill()
-        let step: CGFloat = 18
-        let startX = floor(dirtyRect.minX / step) * step
-        let startY = floor(dirtyRect.minY / step) * step
-        var y = startY
-        while y <= dirtyRect.maxY {
-            var x = startX
-            while x <= dirtyRect.maxX {
-                NSRect(x: x, y: y, width: 1, height: 1).fill()
-                x += step
-            }
-            y += step
-        }
+        zoomHost.convert(rect, to: nil)
     }
 }
 
 private final class FlippedStageView: NSView {
     override var isFlipped: Bool { true }
-}
-
-private final class PreviewDeviceChromeView: NSView {
-    var style: LoomPreviewFrameStyle = .floatingPanel { didSet { needsDisplay = true } }
-    var titleText: String = "Preview" { didSet { needsDisplay = true } }
-    var isDarkAppearance: Bool = false { didSet { needsDisplay = true } }
-
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let dark = isDarkAppearance
-        let radius: CGFloat = style == .floatingPanel ? 14 : 10
-        let path = NSBezierPath()
-        path.move(to: NSPoint(x: 0, y: bounds.height))
-        path.line(to: NSPoint(x: 0, y: radius))
-        path.appendArc(withCenter: NSPoint(x: radius, y: radius), radius: radius, startAngle: 180, endAngle: 270, clockwise: false)
-        path.line(to: NSPoint(x: bounds.width - radius, y: 0))
-        path.appendArc(withCenter: NSPoint(x: bounds.width - radius, y: radius), radius: radius, startAngle: 270, endAngle: 0, clockwise: false)
-        path.line(to: NSPoint(x: bounds.width, y: bounds.height))
-        path.close()
-        EditorDesignPalette.chromeBackground(dark: dark).color.setFill()
-        path.fill()
-
-        EditorDesignPalette.separator(dark: dark).color.setFill()
-        NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
-
-        if style == .floatingPanel {
-            let colors: [NSColor] = [EditorDesign.color(0xFF5F57), EditorDesign.color(0xFEBC2E), EditorDesign.color(0x28C840)]
-            for (i, c) in colors.enumerated() {
-                c.setFill()
-                NSBezierPath(ovalIn: NSRect(x: 11 + CGFloat(i) * 14, y: bounds.midY - 4.5, width: 9, height: 9)).fill()
-            }
-        }
-        let title = LoomCoreTextBackend.Label(titleText, font: .systemFont(ofSize: 11, weight: .semibold),
-                                               color: EditorDesignPalette.secondary(dark: dark).color.cgColor, alignment: .center, lineBreak: .byTruncatingMiddle)
-        let insetX: CGFloat = style == .floatingPanel ? 58 : 12
-        title.draw(in: NSRect(x: insetX, y: bounds.midY - 7, width: max(20, bounds.width - insetX * 2), height: 15))
-    }
-}
-
-final class InspectOverlay: NSView {
-    var inspecting = false {
-        didSet { window?.invalidateCursorRects(for: self) }
-    }
-    var onHover: ((CGPoint?) -> Void)?
-    var onPick: ((CGPoint) -> Void)?
-    private var tracking: NSTrackingArea?
-
-    override var isFlipped: Bool { true }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard inspecting || NSEvent.modifierFlags.contains(.option) else { return nil }
-        return super.hitTest(point)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let t = tracking { removeTrackingArea(t) }
-        let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(t)
-        tracking = t
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        guard inspecting || event.modifierFlags.contains(.option) else { return onHover?(nil) ?? () }
-        onHover?(event.locationInWindow)
-    }
-
-    override func mouseExited(with event: NSEvent) { onHover?(nil) }
-
-    override func mouseDown(with event: NSEvent) { onPick?(event.locationInWindow) }
-
-    override func resetCursorRects() {
-        if inspecting { addCursorRect(bounds, cursor: .crosshair) }
-    }
 }
 
 extension LoomPreviewSheet {

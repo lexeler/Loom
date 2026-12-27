@@ -30,6 +30,7 @@ final class NavigationHostTests: HeldMotionTestCase {
         override var enableBack: Bool { true }
         override func firstResponder() -> LoomFocusTarget? { usualField.flatMap(document.textInputResponder) }
         override func invokeNavigationBack() -> Bool { allowsBack }
+        override func nextKeyAction() -> KeyHandlerResult { events.append("next"); return .invoked }
         override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); events.append("willAppear") }
         override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); events.append("didAppear") }
         override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); events.append("willDisappear") }
@@ -62,8 +63,12 @@ final class NavigationHostTests: HeldMotionTestCase {
     override func setUpWithError() throws {
         let bar = try LoomCompiler.compile(Self.bar)
         NavigationBarStyle.skinned = { _, _ in bar }
+        try start()
+    }
+
+    private func start(isPrimary: ((LoomScreenHost) -> Bool)? = nil) throws {
         root = try Screen("Chats", Self.list)
-        navigation = LoomNavigationHost(root, window)
+        navigation = LoomNavigationHost(root, window, isPrimary: isPrimary)
         navigation._frameRect = window.root.bounds
         window.root.addSubview(navigation.view)
         navigation.viewDidAppear(false)
@@ -337,13 +342,68 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testEscapeGoesBackOnlyInTheKeyWindow() throws {
         _ = try open("keys")
-        let event = InputEventStub()
-        (event.eventKind, event.keyCode) = (.keyDown, 53)
         window.isKeyWindow = false
-        XCTAssertFalse(window.send(event))
+        XCTAssertFalse(press(53))
         window.isKeyWindow = true
-        XCTAssertTrue(window.send(event))
+        XCTAssertTrue(press(53))
         XCTAssertTrue(navigation.controller === root)
+    }
+
+    @discardableResult
+    private func press(_ code: UInt16) -> Bool {
+        defer { settle() }
+        return window.send(InputEventStub(.keyDown, in: window, key: code))
+    }
+
+    func testArrowsStayInTheFieldThatHasTheKeyboard() throws {
+        navigation.viewWillDisappear(false)
+        navigation.view.removeFromSuperview()
+        try start { _ in true }
+        let form = try Screen("Form", "state name = \"ab\"\nstate query = \"\"\nVStack { TextField(text: $name).frame(width: 200, height: 30).id(\"name\") SearchField(\"Search\", text: $query).frame(width: 200, height: 30).id(\"query\") }")
+        form.didSetReady = true
+        navigation.push(form)
+        settle()
+        for id in ["name", "query"] {
+            XCTAssertTrue(form.document.focusField(id: id))
+            settle()
+            press(123)
+            press(124)
+            XCTAssertTrue(navigation.controller === form && !form.events.contains("next"), id)
+        }
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), frame: CGRect(x: 0, y: 400, width: 200, height: 40), trust: .app), editor = LoomTypesetEditor()
+        form.document.addSubview(view)
+        editor.attach(to: view)
+        XCTAssertTrue(window.makeFirstResponder(view))
+        press(124)
+        XCTAssertEqual(form.events.last, "next")
+        editor.insert("hi", replacing: NSRange(location: NSNotFound, length: 0))
+        press(123)
+        press(123)
+        editor.insert("o", replacing: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(editor.string, "ohi")
+        press(124)
+        XCTAssertTrue(navigation.controller === form)
+        XCTAssertEqual(form.events.filter { $0 == "next" }.count, 1)
+        editor.insert("", replacing: NSRange(location: 0, length: 3))
+        press(123)
+        XCTAssertTrue(navigation.controller === root)
+    }
+
+    func testAPageStillSlidingInGoesBackOnce() throws {
+        let first = try open("first"), second = try open("second", settles: false)
+        pass(0.05)
+        let page = try XCTUnwrap(second.page?.view), shown = page.shownFrame.minX
+        XCTAssertGreaterThan(shown, 0)
+        for _ in 0..<2 {
+            navigation.back()
+            XCTAssertTrue(navigation.controller === first)
+            XCTAssertEqual(page.shownFrame.minX, shown, accuracy: 1)
+        }
+        settle()
+        XCTAssertNil(second.view.window)
+        XCTAssertEqual(first.page?.view.shownFrame.minX, 0)
+        XCTAssertFalse(navigation.isLocked)
+        XCTAssertEqual(navigation.stack.count, 2)
     }
 
     func testAFieldGetsItsFocusBackWithItsPage() throws {
@@ -378,6 +438,21 @@ final class NavigationHostTests: HeldMotionTestCase {
         XCTAssertTrue(navigation.controller === root)
         screen.readyOnce()
         XCTAssertTrue(navigation.controller === screen)
+    }
+
+    func testAWayBackDropsAPageThatIsStillWaiting() throws {
+        for key: UInt16 in [53, 65533] {
+            let screen = try Screen("slow", Self.detail)
+            navigation.push(screen)
+            XCTAssertTrue(press(key))
+            screen.readyOnce()
+            XCTAssertTrue(navigation.controller === root)
+            XCTAssertFalse(press(key), "nothing waits, so the window closes")
+        }
+        navigation.push(try Screen("late", Self.detail))
+        XCTAssertTrue(press(53))
+        _ = try open("next")
+        XCTAssertEqual(navigation.stack.count, 2)
     }
 
     func testANativeSlotHoldsAHostViewWhereItsElementIs() {

@@ -101,8 +101,4 @@ extension LoomView {
         guard let t = element.renderObject as? TextLayer else { return nil }
         return t.beginLetters()
     }
-
-    public func activeLetters(_ element: Element) -> LoomLetters? {
-        (element.renderObject as? TextLayer)?.letters
-    }
 }

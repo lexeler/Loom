@@ -94,6 +94,13 @@ public struct ReorderDrag {
     }
 }
 
+public enum LoomAutoscroll {
+    public static let interval = 0.05
+    static let longestStep: CGFloat = 24
+
+    public static func step(past distance: CGFloat) -> CGFloat { min(longestStep, max(-longestStep, distance)) }
+}
+
 public enum ReorderMove: CaseIterable {
     case back
     case forward

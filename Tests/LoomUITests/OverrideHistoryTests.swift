@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomUI
 @testable import LoomTools
 
-final class OverrideHistoryTests: XCTestCase {
+final class OverrideHistoryTests: OverrideTestCase {
     let key = Data((0..<32).map { UInt8($0 &* 7 &+ 3) })
     var build = "100"
     let abi = String(repeating: "b", count: 64)
@@ -20,20 +20,6 @@ final class OverrideHistoryTests: XCTestCase {
         Toggle(value: on)
     }
     """
-
-    override func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-        build = "100"
-        LoomScreenResolver.lockedScreen = nil
-        LoomScreenResolver.versioning = nil
-    }
-
-    override func tearDown() {
-        LoomScreenResolver.versioning = nil
-        LoomScreenResolver.lockedScreen = nil
-        super.tearDown()
-    }
 
     func testPreviewWithoutScenarioActionsDeliversZeroDelayMocks() throws {
         let root = tempDir()

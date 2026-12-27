@@ -28,12 +28,7 @@ final class OverrideReconcilerTests: XCTestCase {
     override func setUp() {
         super.setUp()
         LoomCompilation.useCompiler { _ in nil }
-        build = "100"
-        abi = String(repeating: "a", count: 64)
-        revision = 0
-        served = [:]
         bases = ["s": v1]
-        LoomScreenResolver.versioning = LoomOverrideVersioning(flavour: "beta", build: "100", abi: abi, revision: { [unowned self] in self.revision }, screen: { [unowned self] in self.served[$0] ?? "" })
         refreshVersioning()
     }
 

@@ -3,9 +3,7 @@ import LoomCore
 
 enum LoomRevealFlashGeometry {
     static func scrollAncestor(_ e: Element) -> Element? {
-        var p = e.layoutParent
-        while let x = p, x.kind != .scroll { p = x.layoutParent }
-        return p
+        sequence(first: e, next: \.layoutParent).dropFirst().first { $0.kind == .scroll }
     }
 
     static func revealRowFrame(_ row: Element, absoluteFrame: (Element) -> CGRect) -> CGRect {
@@ -19,12 +17,7 @@ enum LoomRevealFlashGeometry {
     }
 
     static func revealCard(_ row: Element, below scroll: Element?) -> Element? {
-        var p = row.layoutParent
-        while let x = p, x !== scroll {
-            if x.style.clip && x.style.cornerRadius > 0 { return x }
-            p = x.layoutParent
-        }
-        return nil
+        sequence(first: row, next: \.layoutParent).dropFirst().prefix { $0 !== scroll }.first { $0.style.clip && $0.style.cornerRadius > 0 }
     }
 
     static func placement<Host>(row: Element, scroll: Element?, boundsWidth: CGFloat, content: Host,

@@ -2,6 +2,7 @@ import Foundation
 
 public enum LoomFingerReach {
     case scrolls
+    case pressesAtOnce
     case dragsAtOnce
     case dragsAfterHold
 
@@ -12,7 +13,7 @@ public enum LoomFingerReach {
             self = slides ? .dragsAtOnce : .scrolls
             return
         }
-        if let (loop, row) = hit({ _ in true })?.reorderableRow, let index = loop.reorderIndex(of: row), loop.movableRange(around: index) != nil {
+        if let (loop, row) = RowDrag.row(isInteractive: isInteractive, hit: hit), let index = loop.reorderIndex(of: row), loop.movableRange(around: index) != nil {
             self = .dragsAfterHold
             return
         }
@@ -21,7 +22,9 @@ public enum LoomFingerReach {
             self = .scrolls
             return
         }
-        self = !isInScroll && hit { $0.style.onMenu != nil && !$0.style.disabled || $0.scrollsContent } == nil ? .dragsAtOnce : .dragsAfterHold
+        let holds = dragged.style.onLongPress != nil
+        let waits = isInScroll || hit { $0.scrollsContent || !holds && $0.style.onMenu != nil && !$0.style.disabled } != nil
+        self = waits ? .dragsAfterHold : holds ? .pressesAtOnce : .dragsAtOnce
     }
 }
 
@@ -42,51 +45,32 @@ public struct LoomFingerDrag {
         case cancel
     }
 
-    private enum Phase {
-        case free
-        case holds(CGPoint)
-        case drags(CGPoint)
-    }
-
     static let slop: CGFloat = 8
 
-    private var phase = Phase.free
+    private var claim: (point: CGPoint, slop: CGFloat, isPressed: Bool)?
 
     public init() {}
 
-    public var isClaimed: Bool {
-        if case .free = phase { return false }
-        return true
-    }
+    public var isClaimed: Bool { claim != nil }
 
     public mutating func follow(_ event: Event, at point: CGPoint, reach: (CGPoint) -> LoomFingerReach) -> [Step] {
-        let last = phase
-        switch (event, last) {
-        case (.down, _):
-            phase = reach(point) == .dragsAtOnce ? .drags(point) : .free
-            return isClaimed ? [.press(point, lifts: false)] : []
-        case (.held, _):
-            phase = reach(point) == .dragsAfterHold ? .holds(point) : .free
-            return []
-        case let (.moved, .holds(start)):
-            guard hypot(point.x - start.x, point.y - start.y) > Self.slop else { return [] }
-            phase = .drags(point)
-            return [.press(start, lifts: true), .move(point)]
-        case (.moved, .drags):
-            phase = .drags(point)
-            return [.move(point)]
-        case let (.up, .holds(start)):
-            phase = .free
-            return [.menu(start)]
-        case let (.up, .drags(last)):
-            phase = .free
-            return last == point ? [.release(point)] : [.move(point), .release(point)]
-        case (.cancelled, .drags):
-            phase = .free
-            return [.cancel]
-        case (.cancelled, _), (.moved, .free), (.up, .free):
-            phase = .free
-            return []
+        if event == .down || event == .held {
+            let reach = reach(point), isPressed = event == .down
+            let claims = isPressed ? reach == .pressesAtOnce || reach == .dragsAtOnce : reach == .dragsAfterHold
+            claim = claims ? (point, reach == .dragsAtOnce ? 0 : Self.slop, isPressed) : nil
+            return claims && isPressed ? [.press(point, lifts: false)] : []
+        }
+        guard let (last, slop, isPressed) = claim else { return [] }
+        let leaves = hypot(point.x - last.x, point.y - last.y) > slop
+        if event != .moved { claim = nil }
+        switch event {
+        case .cancelled: return isPressed ? [.cancel] : []
+        case .up where !isPressed: return [.menu(last)]
+        case .up: return leaves ? [.move(point), .release(point)] : [.release(last)]
+        default:
+            guard leaves else { return [] }
+            claim = (point, 0, true)
+            return isPressed ? [.move(point)] : [.press(last, lifts: true), .move(point)]
         }
     }
 }

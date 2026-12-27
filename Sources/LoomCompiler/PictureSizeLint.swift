@@ -78,7 +78,7 @@ extension Codegen {
                 }
             }
         }
-        warnAtNodeSites(found)
+        warnAtNodeSites(found, lint: "unsized-picture")
     }
 
     private func isInvisiblePictureNode(_ node: Node) -> Bool {

@@ -591,11 +591,7 @@ final class CompilerSymbolScanTests: XCTestCase {
     func testIncrementalCompletionTokensMatchFreshLexingThroughRandomEdits() {
         let block = "state name = \"a\"\r\nVStack(spacing: 5%) {\n    Text(\"\\(name) и 👩🏽‍💻\") // note\n    Text(\"\"\"\n  raw\n  \"\"\")\n    /* over\n lines */\n    name.count + 1.5\n}\n"
         let parts = ["a", "name", " ", "\"", "\"\"\"", "/*", "*/", "//", "\\(", ")", "{", "}", "5%", "§", "\n", "\r\n", "\n\n\n", "и", "👩🏽‍💻", "\u{301}", "", "", "", "Text(\"x\")\nlet b = 2\n"]
-        var seed: UInt64 = 5
-        func roll(_ count: Int) -> Int {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(seed >> 33) % count
-        }
+        var roll = SeededNumbers(state: 5)
         for _ in 0..<4 {
             var characters = Array(String(repeating: block, count: 12)), source = String(characters)
             var snapshot = CompletionTokenSnapshot.scan(source)

@@ -32,25 +32,8 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         return (view, window, scroll, layer)
     }
 
-    private func event(_ dy: CGFloat, dx: CGFloat = 0, phase: Int64, momentum: Int64 = 0, scrollCount: Int64 = 0, at time: Double) throws -> NSEvent {
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: dx == 0 ? 1 : 2, wheel1: Int32(dy.rounded()), wheel2: Int32(dx.rounded()), wheel3: 0))
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        cg.setIntegerValueField(.scrollWheelEventScrollCount, value: scrollCount)
-        cg.timestamp = CGEventTimestamp(time * 1e9)
-        var e = try XCTUnwrap(NSEvent(cgEvent: cg))
-        if abs(e.timestamp - time) > 0.001 {
-            var info = mach_timebase_info()
-            mach_timebase_info(&info)
-            cg.timestamp = CGEventTimestamp(time * 1e9 * Double(info.denom) / Double(info.numer))
-            e = try XCTUnwrap(NSEvent(cgEvent: cg))
-        }
-        return e
-    }
-
     private func send(_ view: LoomView, _ dy: CGFloat, dx: CGFloat = 0, phase: Int64 = 0, momentum: Int64 = 0, scrollCount: Int64 = 0) throws {
-        let e = try event(dy, dx: dx, phase: phase, momentum: momentum, scrollCount: scrollCount, at: clock)
+        let e = try event(dy, dx: dx, phase: phase, momentum: momentum, scrollCount: scrollCount, at: clock, exact: true)
         XCTAssertEqual(e.momentumPhase.rawValue, UInt(momentum == 3 ? 8 : momentum == 2 ? 4 : momentum == 1 ? 1 : 0))
         view.scrollWheel(with: e, at: CGPoint(x: 100, y: 100))
     }
@@ -405,7 +388,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     func testADragPastTheEdgeSwitchesToTheUnacceleratedDeltaOnceStretched() throws {
         let (view, _, scroll, layer) = try make()
         layer.contentsScale = 2
-        let probe = try event(10, phase: 2, scrollCount: 50, at: clock)
+        let probe = try event(10, phase: 2, scrollCount: 50, at: clock, exact: true)
         XCTAssertEqual(probe.scrollingDeltaY, 15, "a scroll count of 50 accelerates the 10 pt point delta by half")
         let geometry = ScrollRubberBandModel.Geometry(minimumOffset: 0, maximumOffset: Double(scroll.maxScrollOffset), clipHeight: Double(scroll.frame.height))
         try send(view, 0, phase: 128)

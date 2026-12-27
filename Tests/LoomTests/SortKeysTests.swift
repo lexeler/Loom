@@ -3,15 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class SortKeysTests: XCTestCase {
-    private struct Dice {
-        var state: UInt64
-
-        mutating func roll(_ sides: Int) -> Int {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(state >> 33) % sides
-        }
-    }
-
     private func today(_ keys: [Value]) -> [Int] {
         keys.indices.sorted { VM.precedes(keys[$0], keys[$1], earlier: $0 < $1) }
     }
@@ -48,12 +39,12 @@ final class SortKeysTests: XCTestCase {
         let plain = ["a", "B", "z", "0", " ", "", "\0", "~", "й", "Ё", "и", "я", "é", "ÿ", "ß", "ơ", "ʿ", "ӿ", "«", "\u{a0}", "—", "\u{200d}", "漢", "你", "🎉", "\u{fe0f}"]
         let rare = ["e\u{301}", "\u{301}", "и\u{306}", "😀", "각", "\u{212B}", "\u{387}", "ω", "س", "\u{5b0}", "a\u{323}\u{302}", "a\u{302}\u{323}", "\u{2000}", "\u{2029}"]
         let numbers: [Value] = [.int(0), .double(-0.0), .double(0), .double(0.5), .int(1 << 53), .double(9_007_199_254_740_992), .double(.infinity), .double(-.infinity), .double(1e300), .int(-1), .double(-1), .double(-7.25)]
-        var dice = Dice(state: 11), quick = 0
+        var dice = SeededNumbers(state: 11), quick = 0
         for round in 0 ..< 400 {
-            let count = 28 + dice.roll(30), isText = round % 2 == 0, hasRare = dice.roll(4) == 0, isLong = dice.roll(2) == 0
+            let count = 28 + dice(30), isText = round % 2 == 0, hasRare = dice(4) == 0, isLong = dice(2) == 0
             let keys: [Value] = (0 ..< count).map { _ in
-                guard isText else { return hasRare && dice.roll(9) == 0 ? .int((1 << 53) + 1) : numbers[dice.roll(numbers.count)] }
-                let words = (0 ..< dice.roll(6)).map { _ in hasRare && dice.roll(9) == 0 ? rare[dice.roll(rare.count)] : plain[dice.roll(plain.count)] }
+                guard isText else { return hasRare && dice(9) == 0 ? .int((1 << 53) + 1) : numbers[dice(numbers.count)] }
+                let words = (0 ..< dice(6)).map { _ in hasRare && dice(9) == 0 ? rare[dice(rare.count)] : plain[dice(plain.count)] }
                 return .string((isLong ? "Письмо " : "") + words.joined())
             }
             if try check(keys, "round \(round)") { quick += 1 }
@@ -69,10 +60,10 @@ final class SortKeysTests: XCTestCase {
             [.double(0), .double(-0.0), .int(0), .double(.infinity), .double(0.1), .int(.max)], [.int(3), .int(-3), .int(.min), .int(.max), .int(0)],
             [.double(.nan), .double(1), .int(2), .null, .string("й"), .string("a"), .bool(true)],
         ]
-        var dice = Dice(state: 5)
+        var dice = SeededNumbers(state: 5)
         for round in 0 ..< 4_000 {
-            let kind = kinds[round % kinds.count], count = [31, 32, 33, 64][dice.roll(4)]
-            let keys = (0 ..< count).map { _ in kind[dice.roll(kind.count)] }
+            let kind = kinds[round % kinds.count], count = [31, 32, 33, 64][dice(4)]
+            let keys = (0 ..< count).map { _ in kind[dice(kind.count)] }
             if let order = LoomSortKeys.order(of: keys) { XCTAssertEqual(order, today(keys), "round \(round)") }
             XCTAssertEqual(LoomSortKeys.order(of: Array(keys.prefix(31))) == nil, true)
         }
@@ -81,13 +72,13 @@ final class SortKeysTests: XCTestCase {
     func testListsThatTakeTheQuickWayHaveTodaysOrder() throws {
         let names = ["Zoe", "Анна", "«Анна»", "Борис — друг", "ёлка", "Ёлка", "漢字", "你好", "Иван 🎉", "Ольга ❤\u{fe0f}", "⭐ Анна", "✅ Борис", "Қазақстан", "Việt Nam", "𝓐𝓷𝓷𝓪", "", "é", "Анна\u{a0}Б"].map(Value.string)
         let numbers: [Value] = [.int(3), .double(0.5), .double(-0.0), .int(0), .double(0), .double(.infinity), .double(-1e300), .int(-(1 << 53)), .double(3)]
-        var dice = Dice(state: 23)
+        var dice = SeededNumbers(state: 23)
         for round in 0 ..< 600 {
-            let count = 64 + dice.roll(137), isText = round % 2 == 0, kind = isText ? names : numbers
-            var keys = (0 ..< count).map { _ in kind[dice.roll(kind.count)] }
+            let count = 64 + dice(137), isText = round % 2 == 0, kind = isText ? names : numbers
+            var keys = (0 ..< count).map { _ in kind[dice(kind.count)] }
             if round % 3 == 0 {
                 keys = today(keys).map { keys[$0] }
-                for _ in 0 ..< dice.roll(4) { keys.swapAt(count - 1 - dice.roll(6), dice.roll(4) == 0 ? dice.roll(count) : count - 1 - dice.roll(6)) }
+                for _ in 0 ..< dice(4) { keys.swapAt(count - 1 - dice(6), dice(4) == 0 ? dice(count) : count - 1 - dice(6)) }
             }
             keys[0] = isText ? .string("Adam") : .int(7)
             keys[isText ? count / 2 : count - 1] = isText ? .string("Яна") : .double(2.25)

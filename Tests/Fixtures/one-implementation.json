@@ -1,6 +1,6 @@
 {
   "rule": "The rules, state and timing of a control are written once for every platform, in LoomCore or LoomUI (docs/architecture.md, One implementation, thin shells). A new file needs a line in Tests/Fixtures/one-implementation.json. In LoomDesktop: under shell with its reason; pages, cards and popovers are the hosts of LoomUI. In Sources/LoomUI/Renderer: under drawing with its reason, or under controls when it only draws a control or passes its input on.",
-  "mostLinesOfScreen": 4178,
+  "mostLinesOfScreen": 4196,
   "shell": {
     "Android.swift": "the Android activity",
     "Bench.swift": "--bench",

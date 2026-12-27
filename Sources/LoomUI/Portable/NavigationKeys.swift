@@ -15,19 +15,16 @@ enum NavigationKey: UInt16 {
 }
 
 struct NavigationKeyRoute: Equatable {
-    private let consumes: Bool
-    private let forwards: Bool
-    private let pops: Bool
+    private let plan: LoomRecord
 
     init(locked: Bool, covered: Bool, depth: Int) {
-        let plan = ContainerLayout.evaluate("navigationKey", [.bool(locked), .bool(covered), .int(depth)])
-        consumes = plan["consume"] == .bool(true)
-        forwards = plan["forward"] == .bool(true)
-        pops = plan["pop"] == .bool(true)
+        plan = ContainerLayout.evaluate("navigationKey", [.bool(locked), .bool(covered), .int(depth)])
     }
 
+    private func says(_ step: String) -> Bool { plan[step] == .bool(true) }
+
     private var early: KeyHandlerResult? {
-        consumes ? .invoked : forwards ? .invokeNext : nil
+        says("consume") ? .invoked : says("forward") ? .invokeNext : nil
     }
 
     func back(_ action: () -> KeyHandlerResult, goBack: () -> Void) -> KeyHandlerResult {
@@ -35,7 +32,7 @@ struct NavigationKeyRoute: Equatable {
         let result = action()
         guard result == .rejected else { return result }
         goBack()
-        return pops ? .invoked : .rejected
+        return says("pop") ? .invoked : .rejected
     }
 
     func next(_ action: () -> KeyHandlerResult) -> KeyHandlerResult {

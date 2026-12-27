@@ -26,7 +26,7 @@ final class InputLookupTests: XCTestCase {
     func testAPressReachesAFieldBesideItOrTwoLevelsBelow() throws {
         let root = try root("""
         VStack {
-            HStack { Rect().id("icon"); HStack { Rect().id("deep"); TextField("a").id("a") }.id("inner") }.id("row")
+            HStack { Rect().id("icon"); HStack { TextField("Hidden").id("hidden") }.hidden(true); HStack { Rect().id("deep"); TextField("a").id("a") }.id("inner") }.id("row")
             VStack { Rect().id("far") }.id("other")
         }.id("form")
         """)
@@ -41,9 +41,10 @@ final class InputLookupTests: XCTestCase {
 
     func testAFieldThatCannotOpenGivesTheParentOneMoreTry() throws {
         let root = try root("""
-        HStack { TextField("a").id("a"); HStack { Rect().id("gap"); TextField("b").id("b") }.id("inner") }
+        HStack { Pager(selection: 1) { HStack { Rect().id("back"); TextField("Off").id("off") }; TextField("a").id("a") }; HStack { Rect().id("gap"); TextField("b").id("b") }.id("inner") }
         """)
         var asked: [String] = []
+        XCTAssertNil(LoomInputLookup.near(try element("back", in: root)) { asked.append($0.style.id); return $0 })
         let found = LoomInputLookup.near(try element("inner", in: root)) { field -> String? in
             asked.append(field.style.id)
             return field.style.id == "a" ? "a" : nil
@@ -60,7 +61,7 @@ final class InputLookupTests: XCTestCase {
 
     func testTheFirstInputIsEnabledAndCanOpen() throws {
         let root = try root("""
-        VStack { TextField("a").id("a").disabled(true); HStack { TextField("b").id("b"); TextField("c").id("c") }; TextField("d").id("d") }
+        VStack { TextField("a").id("a").disabled(true); Pager(selection: 1) { TextField("Off").id("off"); HStack { TextField("b").id("b"); TextField("c").id("c") } }; TextField("d").id("d") }
         """)
         XCTAssertEqual(LoomInputLookup.first(in: root) { $0.style.id }, "b")
         XCTAssertEqual(LoomInputLookup.first(in: root) { $0.style.id == "b" ? nil : $0.style.id }, "c")

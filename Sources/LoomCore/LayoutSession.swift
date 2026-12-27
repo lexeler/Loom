@@ -40,6 +40,7 @@ public final class LoomLayoutSession {
     private var margins: LoomRowMargins
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
+    private var fonts = LoomTextShapers.revision
     private var hiddenPins: [LoomScrollPin] = []
     private var unpinned: Set<ObjectIdentifier> = []
     public private(set) var awaitsRows = false
@@ -108,6 +109,11 @@ public final class LoomLayoutSession {
             runtime.root.invalidateSubtreeLayout()
         }
         layoutScale = engine.scale
+        guard fonts != LoomTextShapers.revision else { return }
+        fonts = LoomTextShapers.revision
+        let asksAgain = engine.measurer.forgetShapes()
+        runtime.invalidate(where: engine.measurer.isOutdated)
+        if asksAgain { runtime.refreshEnvironment() }
     }
 
     public func insetTopLists(by inset: CGFloat, atTop: (Element) -> Bool) -> (list: Element?, changed: Bool) {
@@ -144,11 +150,11 @@ public final class LoomLayoutSession {
     }
 
     public func layout(in viewport: CGSize) -> Element {
+        let shown = capturePins(in: viewport)
         prepareLayout()
         let movesRows = nextCurve != nil
         (asked, nextCurve) = (nextCurve, nil)
         listMoves = LoomNotedListMoves()
-        let shown = capturePins(in: viewport)
         let result = update(followsLists: followsLists)
         askedMotion = (result.animation, result.animationCurve)
         lastUpdate = LoomHostClock.now
@@ -409,7 +415,7 @@ public final class LoomLayoutSession {
         defer { unpinned = [] }
         guard visibleRowsOnly else { return [] }
         var pins: [LoomScrollPin] = []
-        let changes = limit == 1 || runtime.hasPendingChanges
+        let changes = limit == 1 || runtime.hasPendingChanges || fonts != LoomTextShapers.revision
         for rows in runtime.lazyForEaches where (changes || rows.layoutParent?.kind != .hlist) && LoomScrollPin.hasPlacedRows(rows) && !rows.isConcealed {
             guard let (scroll, top) = rows.listPlace, !kept.contains(ObjectIdentifier(scroll)), !unpinned.contains(ObjectIdentifier(scroll)), !hiddenPins.contains(where: { $0.scroll === scroll }),
                   let window = RowWindow(rows, in: viewport), window.length.isFinite else { continue }
@@ -504,12 +510,7 @@ struct RowWindow {
 
 extension Element {
     var isConcealed: Bool {
-        var node: Element? = self
-        while let current = node {
-            if current.style.hidden { return true }
-            node = current.parent
-        }
-        return isInactiveAlternative
+        nearest { $0.style.hidden } != nil || isInactiveAlternative
     }
 }
 

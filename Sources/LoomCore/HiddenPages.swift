@@ -26,10 +26,22 @@ extension Element {
         return page
     }
 
-    var topmostParent: Element {
+    package var topmostParent: Element {
         var node = self
         while let parent = node.parent { node = parent }
         return node
+    }
+
+    package func nearest(where matches: (Element) -> Bool) -> Element? {
+        var node: Element? = self
+        while let e = node, !matches(e) { node = e.parent }
+        return node
+    }
+
+    package var enclosingRow: Element {
+        var row = self
+        while let parent = row.parent, !parent.isLazy { row = parent }
+        return row
     }
 
     private var scrollsRows: Bool { kind.isScroll || kind == .list || kind == .hlist }

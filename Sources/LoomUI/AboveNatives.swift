@@ -101,11 +101,7 @@ extension Renderer {
     }
 
     private func loweredTarget(_ e: Element, _ existing: LoomRaisedAnchor?) -> CALayer? {
-        var p = e.parent
-        while let x = p {
-            if LoomOverMediaMarks.liftStops(x) || x.style.aboveNatives || x.style.belowNatives { return nil }
-            p = x.parent
-        }
+        if e.parent?.nearest(where: { LoomOverMediaMarks.liftStops($0) || $0.style.aboveNatives || $0.style.belowNatives }) != nil { return nil }
         return existing?.layer.superlayer ?? loweredHost?()
     }
 

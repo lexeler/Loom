@@ -24,14 +24,33 @@ struct EditorPaletteState {
     private var allEntries: [EditorPaletteEntry] = []
     private(set) var filtered: [EditorPaletteEntry] = []
     private(set) var selectedIndex = 0
+    private(set) var query = ""
+
+    enum Outcome: Equatable {
+        case none, filtered, moved(Int), confirm, close, pass
+    }
+
+    mutating func handle(_ event: String, _ args: [Value]) -> Outcome {
+        switch (event, args.first) {
+        case let ("query", .string(text)?): applyFilter(text)
+        case let ("move", step?): return step.asInt.map { move($0) ? .moved($0) : .none } ?? .none
+        case let ("pick", row?): return row.asInt.map { select($0) ? .confirm : .none } ?? .none
+        case ("confirm", _): return .confirm
+        case ("close", _): return .close
+        case ("pass", _): return .pass
+        default: return .none
+        }
+        return .filtered
+    }
 
     mutating func setEntries(_ entries: [EditorPaletteEntry]) {
         allEntries = entries
     }
 
     mutating func applyFilter(_ raw: String) {
-        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        filtered = bestMatches(for: query)
+        query = raw
+        let needle = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        filtered = bestMatches(for: needle)
         selectedIndex = 0
     }
 

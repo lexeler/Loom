@@ -52,10 +52,7 @@ extension LoomEditorView {
         pane.prepare(selected)
         switch selected {
         case .properties:
-            pane.addButton("Pick", checked: inspecting) { [weak self] in
-                guard let self else { return }
-                self.setInspecting(!self.inspecting)
-            }
+            pane.addButton("Pick", checked: inspecting) { [weak self] in self?.setInspecting(self?.inspecting != true) }
         case .presentation:
             pane.addMenu(["Display", "1×", "2×", "3×"], selected: rasterScale.map { Int($0) } ?? 0, description: "Raster scale") { [weak self] in
                 self?.setDemoRasterScale($0 > 0 ? CGFloat($0) : nil)
@@ -64,32 +61,18 @@ extension LoomEditorView {
                 self?.setDemoLocale($0)
             }
             pane.addButton("RTL", checked: rtl) { [weak self] in self?.toggleDemoDirection() }
-            pane.addButton("Keys", checked: localizationOverlay) { [weak self] in
-                guard let self else { return }
-                self.localizationOverlay.toggle()
-                self.updatePresentation()
-            }
-            pane.addButton("Bounds", checked: boundsOverlay) { [weak self] in
-                guard let self else { return }
-                self.setDemoBoundsOverlay(!self.boundsOverlay)
-            }
-            pane.addButton("Perf", checked: performanceOverlay) { [weak self] in
-                guard let self else { return }
-                self.setDemoPerformanceOverlay(!self.performanceOverlay)
-            }
+            pane.addButton("Keys", checked: localizationOverlay) { [weak self] in self?.localizationOverlay.toggle(); self?.updatePresentation() }
+            pane.addButton("Bounds", checked: boundsOverlay) { [weak self] in self?.setDemoBoundsOverlay(self?.boundsOverlay != true) }
+            pane.addButton("Perf", checked: performanceOverlay) { [weak self] in self?.setDemoPerformanceOverlay(self?.performanceOverlay != true) }
         case .store:
             let key = pane.addField("Key")
             let value = pane.addField("JSON value")
-            pane.addButton("Set") { [weak self, weak key, weak value] in
-                guard let self, let key = key?.stringValue, let value = value?.stringValue else { return }
-                do { try self.writeDemoStore(key, json: value) }
-                catch { self.toolPane.text = String(describing: error) }
-            }
-            pane.addButton("Delete") { [weak self, weak key] in
+            let write = { [weak self, weak key] (json: String?) in
                 guard let self, let key = key?.stringValue else { return }
-                do { try self.writeDemoStore(key, json: nil) }
-                catch { self.toolPane.text = String(describing: error) }
+                do { try self.writeDemoStore(key, json: json) } catch { self.toolPane.text = String(describing: error) }
             }
+            pane.addButton("Set") { [weak value] in write(value?.stringValue ?? "") }
+            pane.addButton("Delete") { write(nil) }
         case .tasks:
             pane.addButton("Cancel timers") { [weak self] in self?.preview?.runtime.cancelScheduledActions(); self?.refreshDemoTool() }
             pane.addButton("Cancel awaits") { [weak self] in self?.preview?.cancelPendingAwaits(); self?.refreshDemoTool() }
@@ -132,14 +115,8 @@ extension LoomEditorView {
 
     func refreshDemoTool() {
         guard let tool else { return }
-        if tool == .bytecode {
-            refreshBytecodeView()
-            return
-        }
-        if tool == .diagnostics {
-            refreshDiagnosticsView()
-            return
-        }
+        if tool == .bytecode { return refreshBytecodeView() }
+        if tool == .diagnostics { return refreshDiagnosticsView() }
         let view = preview
         let content: String
         switch tool {
@@ -257,11 +234,10 @@ extension LoomEditorView {
     }
 
     func refreshPerformanceOverlay() {
-        performanceLabel.isHidden = !performanceOverlay
-        guard performanceOverlay, let metrics = preview?.metrics else { return }
-        performanceLabel.stringValue = DemoToolReport.performance(frameMs: displayFrameMs, updateMs: metrics.lastFlush + metrics.lastLayout + metrics.lastRender,
-                                                                  instructions: sampledInstructions, layers: metrics.liveLayers)
-        canvas.needsLayout = true
+        guard performanceOverlay else { return canvas.stage.performance = nil }
+        guard let metrics = preview?.metrics else { return }
+        canvas.stage.performance = DemoToolReport.performance(frameMs: displayFrameMs, updateMs: metrics.lastFlush + metrics.lastLayout + metrics.lastRender,
+                                                        instructions: sampledInstructions, layers: metrics.liveLayers)
     }
 
     public func writeDemoStore(_ key: String, json: String?) throws {
@@ -334,14 +310,8 @@ extension LoomEditorView {
     public var demoRecordedTest: String? { replay.test }
 
     public func runDemoAgent(_ name: String, arguments: String) {
-        guard let agent = config.demoTools?.agent?() else {
-            toolPane.text = "This host has no agent tool connection"
-            return
-        }
-        guard let args = LoomJSON.decodeUTF8(Data(arguments.utf8), maxBytes: 1 << 20, maxNodes: 32_768)?.json as? [String: Any] else {
-            toolPane.text = "Arguments must be a JSON object"
-            return
-        }
+        guard let agent = config.demoTools?.agent?() else { return toolPane.text = "This host has no agent tool connection" }
+        guard let args = LoomJSON.decodeUTF8(Data(arguments.utf8), maxBytes: 1 << 20, maxNodes: 32_768)?.json as? [String: Any] else { return toolPane.text = "Arguments must be a JSON object" }
         let result = agent.call(name, args)
         let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
         toolPane.text = data.map { String(decoding: $0, as: UTF8.self) } ?? "No response"

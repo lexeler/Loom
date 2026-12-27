@@ -102,12 +102,7 @@ extension LoomView {
     }
 
     private func touches(_ e: Element, _ dirty: Set<ObjectIdentifier>) -> Bool {
-        var x: Element? = e
-        while let y = x {
-            if let layer = y.renderObject as? LoomLayer, dirty.contains(ObjectIdentifier(layer)) { return true }
-            x = y.parent
-        }
-        return false
+        e.nearest { ($0.renderObject as? LoomLayer).map { dirty.contains(ObjectIdentifier($0)) } == true } != nil
     }
 
     private struct SharedMove {
@@ -359,13 +354,7 @@ extension LoomView {
     }
 
     func hasStaticScale(from start: Element) -> Bool {
-        var x: Element? = start
-        while let element = x {
-            let style = element.style
-            if style.scale != 1 || style.scaleX != 1 || style.scaleY != 1 { return true }
-            x = element.parent
-        }
-        return false
+        start.nearest { $0.style.scale != 1 || $0.style.scaleX != 1 || $0.style.scaleY != 1 } != nil
     }
 
     func mediaContainerFrame(_ scroll: Element) -> CGRect {

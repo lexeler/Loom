@@ -47,13 +47,7 @@ final class LazyRowRecycleTests: XCTestCase {
                   children: e.children.map(transient))
     }
 
-    private func first(_ kind: NodeKind, _ root: Element) -> Element? {
-        if root.kind == kind { return root }
-        for child in root.children {
-            if let found = first(kind, child) { return found }
-        }
-        return nil
-    }
+    private func first(_ kind: NodeKind, _ root: Element) -> Element? { root.firstElement(kind) }
 
     private func paint(_ e: Element) {
         e.rendered = true

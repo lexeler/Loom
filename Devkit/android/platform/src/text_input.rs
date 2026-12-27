@@ -2,6 +2,7 @@ use crate::{activity, ime, ime::ImeCommand};
 use gpui::{FocusId, PlatformInputHandler};
 use safer_ffi::prelude::*;
 use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
 
 const MULTILINE: u32 = 1;
 const SECURE: u32 = 4;
@@ -70,6 +71,74 @@ fn delete(handler: &mut PlatformInputHandler, before: usize, after: usize, code_
     };
     if before > 0 {
         handler.replace_text_in_range(Some(around.start - before..around.start), "");
+    }
+}
+
+fn boundary(text: &str, offset: usize, up: bool) -> (usize, usize) {
+    let mut at = 0;
+    for (byte, cluster) in text.grapheme_indices(true) {
+        let next = at + units(cluster);
+        if offset <= at { return (byte, at) }
+        if offset < next {
+            return if up { (byte + cluster.len(), next) } else { (byte, at) };
+        }
+        at = next;
+    }
+    (text.len(), at)
+}
+
+fn visible_text(handler: &mut PlatformInputHandler, secure: bool) -> Option<String> {
+    if secure { return None }
+    let length = handler.text_length_utf16()?;
+    let mut adjusted = None;
+    let text = handler.text_for_range(0..length, &mut adjusted)?;
+    (units(&text) == length && adjusted.is_none_or(|range| range == (0..length))).then_some(text)
+}
+
+fn replacement_bounds(text: &str, range: &Range<usize>) -> (usize, usize, usize) {
+    let (from, start) = boundary(text, range.start, false);
+    let to = if range.is_empty() { from } else { boundary(text, range.end, true).0 };
+    (from, to, start)
+}
+
+fn committed_caret(before: Option<&str>, after: Option<&str>, range: &Range<usize>, end: usize, cursor: i32) -> usize {
+    let mut start = range.start.min(end);
+    let mut inserted_end = end;
+    if let (Some(before), Some(after)) = (before, after) {
+        let (from, to, aligned) = replacement_bounds(before, range);
+        let (prefix, suffix) = (&before[..from], &before[to..]);
+        if after.len() >= prefix.len() + suffix.len() && after.starts_with(prefix) && after.ends_with(suffix) {
+            start = aligned;
+            inserted_end = units(&after[..after.len() - suffix.len()]);
+        }
+    }
+    let length = after.map_or(i32::MAX as usize, units);
+    let desired = ime::caret::after_edit(start, inserted_end, cursor, length);
+    after.map_or(desired, |text| boundary(text, desired, cursor > 1).1)
+}
+
+fn commit(handler: &mut PlatformInputHandler, range: Option<Range<usize>>, text: &str, cursor: i32, secure: bool) {
+    if range.is_none() && cursor == 1 {
+        handler.replace_text_in_range(range, text);
+        return;
+    }
+    let selection = handler.selected_text_range(true).map(|s| s.range);
+    let marked = handler.marked_text_range();
+    let target = range.clone().or_else(|| marked.clone()).or_else(|| selection.clone());
+    let before = visible_text(handler, secure);
+    handler.replace_text_in_range(range, text);
+    let (Some(target), Some(current)) = (target, handler.selected_text_range(true)) else { return };
+    let after = visible_text(handler, secure);
+    if !text.is_empty() && before == after && selection.as_ref() == Some(&current.range) && marked == handler.marked_text_range() {
+        let identical = before.as_ref().is_some_and(|before| {
+            let (from, to, _) = replacement_bounds(before, &target);
+            &before[from..to] == text
+        });
+        if !identical { return }
+    }
+    let caret = committed_caret(before.as_deref(), after.as_deref(), &target, current.range.end, cursor);
+    if current.range != (caret..caret) {
+        handler.set_selected_text_range(caret..caret);
     }
 }
 
@@ -159,7 +228,7 @@ impl TextInput {
         }
         match command {
             ImeCommand::Compose { text, cursor, .. } => compose(handler, &text, cursor),
-            ImeCommand::Commit { text, .. } => handler.replace_text_in_range(None, &text),
+            ImeCommand::Commit { text, cursor, .. } => commit(handler, None, &text, cursor, self.flags & SECURE != 0),
             ImeCommand::ComposeRegion { start, end, .. } => compose_region(handler, start, end),
             ImeCommand::FinishCompose { .. } => {
                 if handler.marked_text_range().is_some() {
@@ -170,9 +239,9 @@ impl TextInput {
                 let [start, end] = [start.min(end), start.max(end)].map(|at| at.max(0) as usize);
                 handler.set_selected_text_range(start..end);
             }
-            ImeCommand::Replace { start, end, text, .. } => {
+            ImeCommand::Replace { start, end, text, cursor, .. } => {
                 let [start, end] = [start.min(end), start.max(end)].map(|at| at.max(0) as usize);
-                handler.replace_text_in_range(Some(start..end), &text);
+                commit(handler, Some(start..end), &text, cursor, self.flags & SECURE != 0);
             }
             ImeCommand::Delete { before, after, code_points, .. } => delete(handler, before.max(0) as usize, after.max(0) as usize, code_points),
             ImeCommand::Batch { .. } | ImeCommand::Action { .. } | ImeCommand::Dismiss { .. } => {}
@@ -225,5 +294,32 @@ impl TextInput {
         let text = char_p::new(self.shown.text.replace('\0', "").as_str());
         ime::loom_android_ime_state(self.session, self.flags, 0, text.as_ref(), selection.0, selection.1, marked.0, marked.1, 0, self.applied, restart);
         self.acknowledged = self.applied;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn committed_caret_uses_the_text_that_the_editor_accepted() {
+        assert_eq!(committed_caret(Some("abZZ"), Some("axbZZ"), &(1..1), 2, 2), 3);
+        assert_eq!(committed_caret(Some("abc def"), Some(" def"), &(0..3), 4, 1), 0);
+        assert_eq!(committed_caret(Some("abcd"), Some("ab()cd"), &(2..2), 4, 0), 2);
+    }
+
+    #[test]
+    fn caret_offsets_respect_utf16_and_graphemes() {
+        assert_eq!(committed_caret(Some("ab🌙z"), Some("ab()🌙z"), &(2..2), 4, 2), 6);
+        assert_eq!(committed_caret(Some("e\u{301}z"), Some("e\u{301}xz"), &(2..2), 3, -1), 0);
+        assert_eq!(committed_caret(Some("x🇸z"), Some("x🇺🇸z"), &(1..1), 5, 2), 5);
+        assert_eq!(committed_caret(Some("a🌙b"), Some("aXb"), &(2..3), 2, 0), 1);
+    }
+
+    #[test]
+    fn secure_caret_needs_only_positions() {
+        assert_eq!(committed_caret(None, None, &(3..3), 5, 0), 3);
+        assert_eq!(committed_caret(None, None, &(3..3), 5, i32::MIN), 0);
+        assert_eq!(committed_caret(None, None, &(3..3), 5, i32::MAX), i32::MAX as usize);
     }
 }

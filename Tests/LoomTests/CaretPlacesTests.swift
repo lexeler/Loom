@@ -34,11 +34,7 @@ final class CaretPlacesTests: XCTestCase {
     }
 
     func testEveryPlaceIsReachedOnceFromLeftToRight() {
-        var state: UInt64 = 7
-        func next(_ limit: Int) -> Int {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(state >> 33) % limit
-        }
+        var next = SeededNumbers(state: 7)
         for _ in 0..<20_000 {
             let base = next(2)
             var level = base, text: [Int] = []

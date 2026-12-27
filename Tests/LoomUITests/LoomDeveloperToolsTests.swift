@@ -279,32 +279,35 @@ final class LoomDeveloperToolsTests: XCTestCase {
         defer { window.orderOut(nil) }
         editor.rasterScale = 1
         editor.layoutSubtreeIfNeeded()
-        func button(_ title: String, in view: NSView) -> NSButton? {
-            if let button = view as? NSButton, button.title == title { return button }
-            return view.subviews.lazy.compactMap { button(title, in: $0) }.first
+        func press(_ title: String) throws {
+            let index = try XCTUnwrap(editor.toolPane.state.controls.firstIndex { $0.title == title })
+            editor.toolPane.receive("press", [.int(index)])
         }
-        let capture = try XCTUnwrap(button("Capture", in: editor.toolPane))
-        let setGolden = try XCTUnwrap(button("Use as golden", in: editor.toolPane))
-        let compare = try XCTUnwrap(button("Compare", in: editor.toolPane))
         let preview = try XCTUnwrap(editor.preview)
         preview.updateNow()
-        capture.performClick(nil)
-        setGolden.performClick(nil)
+        try press("Capture")
+        try press("Use as golden")
         let first = try XCTUnwrap(editor.snapshot)
 
         preview.runtime.set("caption", .string("Edited title"))
         preview.updateNow()
-        capture.performClick(nil)
-        compare.performClick(nil)
+        try press("Capture")
+        try press("Compare")
         let second = try XCTUnwrap(editor.snapshot)
         let difference = try DemoArtifacts.compare(second, golden: first)
         XCTAssertGreaterThan(difference.count, 0, editor.demoToolText)
         XCTAssertEqual(editor.demoToolText, difference.text)
 
-        setGolden.performClick(nil)
-        capture.performClick(nil)
-        compare.performClick(nil)
+        try press("Use as golden")
+        try press("Capture")
+        try press("Compare")
         XCTAssertEqual(editor.demoToolText, "0 / \(second.width * second.height) pixels differ · max channel delta 0/255")
+
+        let saved = NSPasteboard.general.string(forType: .string)
+        defer { LoomHostPasteboard.copy(saved ?? "") }
+        editor.toolPane.text = (1...10_000).map { "line \($0)\r\n\n" }.joined()
+        editor.toolPane.receive("copy", [])
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), editor.toolPane.text)
     }
 
     func testShotKeepsContentAroundGlassSegments() throws {

@@ -81,11 +81,7 @@ final class LocalizedFormatStyleTests: XCTestCase {
         for locale in ["en_US", "ru_RU", "de_DE", "ja_JP", "ar_EG"] {
             for zone in [0, 4 * 3600, -7 * 3600] {
                 let env = ZonedEnvironment(locale, zone: zone)
-                let formatter = DateFormatter()
-                formatter.locale = Locale(identifier: locale)
-                formatter.timeZone = env.loomTimeZone
-                formatter.dateStyle = .medium
-                formatter.timeStyle = .medium
+                let formatter = referenceFormatter(locale, env.loomTimeZone, date: .medium, time: .medium)
                 for timestamp in [1_700_000_000, 1_791_626_405, 946_684_799] {
                     XCTAssertEqual(try eval("formatDate(\(timestamp), \"dateTimeSeconds\")", env: env).asString,
                                    formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp))), "\(locale) \(zone) \(timestamp)")

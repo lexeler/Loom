@@ -19,7 +19,6 @@ final class LoomPurgeableImages {
     private static let sliceAlignment = 64
 
     let slices: [Slice]
-    let regionSize: Int
     private let storage: NSPurgeableData
     private let lock = NSLock()
     private var discarded = false
@@ -71,7 +70,6 @@ final class LoomPurgeableImages {
             }
         }
         self.slices = slices
-        self.regionSize = storage.length
         self.storage = storage
         storage.endContentAccess()
     }

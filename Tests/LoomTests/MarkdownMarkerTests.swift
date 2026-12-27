@@ -27,11 +27,7 @@ final class MarkdownMarkerTests: XCTestCase {
 
     func testTheScanNeverMissesWhatTheSearchFinds() {
         let pieces = markers + ["~", "|", "**", "](", "a", " ", "привет", "é", "e\u{301}", "\u{301}", "\u{1FEF}", "\u{1FEE}", "⭐", "👩‍👩‍👧‍👧", "\u{FE0F}", "\u{20E3}", "שלום", "\r\n", "＊", "ὯὯ", "\u{0}"]
-        var state: UInt64 = 9
-        func next(_ limit: Int) -> Int {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int((state >> 33) % UInt64(limit))
-        }
+        var next = SeededNumbers(state: 9)
         for _ in 0..<20_000 { assertScanCovers((0..<next(7)).map { _ in pieces[next(pieces.count)] }.joined()) }
     }
 
@@ -94,11 +90,7 @@ final class MarkdownMarkerTests: XCTestCase {
 
     func testBoldAndLinksKeepTheirPlacesInMixedScripts() {
         let words = ["bold", "привет", "你好", "🔥 x", "👍🏽", "e\u{301}", "שלום", "“q”", "€ 5", "a\u{0}b", " "]
-        var state: UInt64 = 5
-        func next(_ limit: Int) -> Int {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int((state >> 33) % UInt64(limit))
-        }
+        var next = SeededNumbers(state: 5)
         for _ in 0..<2_000 {
             var source = "", string = "", bold: [NSRange] = [], links: [NSRange] = []
             for _ in 0..<1 + next(8) {

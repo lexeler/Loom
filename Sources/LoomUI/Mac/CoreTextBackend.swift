@@ -46,10 +46,6 @@ extension TextSystem {
         shapeAttributedText(text, maxWidth: maxWidth, alignment: centered ? .center : .leading, mode: .singleLine)
     }
 
-    public static func prepareParagraph(_ text: NSAttributedString, maxWidth: CGFloat, centered: Bool) -> LoomHostTextLayout? {
-        return shapeAttributedText(text, maxWidth: maxWidth, alignment: centered ? .center : .leading)
-    }
-
     public static func shapeAttributedText(_ text: NSAttributedString, maxWidth: CGFloat, alignment: AttributedTextAlignment, lineLimit: Int? = nil, truncation: CTLineTruncationType = .end, mode: LoomTextLineMode = .standard, vouchedKeys: Set<String> = []) -> LoomHostTextLayout? {
         let shaped = mode == .textView
             ? (text.length > 0 && maxWidth.isFinite && maxWidth > 0 && LoomFont.attribute(text.attribute(.font, at: 0, effectiveRange: nil)) != nil
@@ -172,16 +168,6 @@ extension LoomCoreTextBackend.Label {
     public func draw(in rect: CGRect) { storage.draw(in: rect) }
 }
 
-extension LoomCoreTextBackend.LabelLayout {
-    public func drawFirstLine(in context: CGContext, at origin: CGPoint, filter: LoomHostTextContentFilter? = nil) {
-        guard let (line, frame) = firstLine else { return }
-        TextBox.configureGlyphDrawing(in: context, smooth: context.smoothsFontsAtItsScale)
-        context.textPosition = CGPoint(x: origin.x + penOffset(line, width: size.width), y: origin.y + frame.minY)
-        if let filter { filter.draw(line, in: context) }
-        else { CTLineDraw(line, context) }
-    }
-}
-
 extension LoomCoreTextBackend {
 
     public static func line(_ text: String, font: LoomFont? = nil, ink: CGColor? = nil, kern: CGFloat? = nil, fromContext: Bool = false) -> CTLine {
@@ -195,12 +181,6 @@ extension LoomCoreTextBackend {
 
     static func ink(_ attributes: NSDictionary) -> Any? {
         attributes[kCTForegroundColorAttributeName] ?? attributes[NSAttributedString.Key.foregroundColor.rawValue]
-    }
-
-    public static func glyphColor(_ run: CTRun) -> CGColor? {
-        guard let value = ink(CTRunGetAttributes(run) as NSDictionary) else { return nil }
-        if let color = value as? NSColor { return color.cgColor }
-        return CFGetTypeID(value as CFTypeRef) == CGColor.typeID ? (value as! CGColor) : nil
     }
 }
 

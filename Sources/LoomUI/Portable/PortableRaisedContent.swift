@@ -28,6 +28,23 @@ extension LoomView {
 
     @_spi(LoomDesktop) public func raises(_ element: Element) -> Bool { wantedSpace(of: element) != nil }
 
+    @_spi(LoomDesktop) public var raisesInForeground: Bool { (documentLayer as? LoomLayerHostRootLayer)?.host?.foreground.superlayer != nil }
+
+    @_spi(LoomDesktop) public var viewsInRaisedParts: [(part: Element, view: LoomHostView)] {
+        guard runtime.document.uses(.aboveNatives) else { return [] }
+        let lifted = hostedViews.compactMap { element, view -> (element: Element, part: Element, view: LoomHostView)? in
+            var part: Element?
+            for x in sequence(first: element, next: \.parent) where x.style.aboveNatives {
+                if case .root? = raisedSpace(of: x) { part = x }
+            }
+            return part.map { (element, $0, view) }
+        }
+        guard lifted.count > 1 else { return lifted.map { ($0.part, $0.view) } }
+        let hosts = Set(lifted.map { ObjectIdentifier($0.element) })
+        let ranks = HostedPaintOrder(from: runtime.root, hosts: { hosts.contains(ObjectIdentifier($0)) }, isDrawn: { _ in false }).ranks
+        return lifted.sorted { ranks[ObjectIdentifier($0.element), default: 0] < ranks[ObjectIdentifier($1.element), default: 0] }.map { ($0.part, $0.view) }
+    }
+
     private func wantedSpace(of e: Element) -> LoomRaisedSpace? {
         if e.style.aboveNatives {
             return LoomRaisedSpace.aboveNatives(e, inScrolls: raisesInScrolls, liftsOverMedia: liftsOverMedia, scrollsDown: Self.scrollsDown)

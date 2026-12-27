@@ -140,52 +140,11 @@ final class RevealAlignmentTests: XCTestCase {
     }
 
     func testTargetOffsetTopAndBottomEdges() {
-        let top = LoomMinimalRevealMath.targetOffset(
-            rowMinY: 320,
-            rowHeight: 40,
-            viewportMinY: 100,
-            viewportHeight: 200,
-            scrollOffsetY: 100,
-            contentSizeHeight: 1000,
-            insetTop: 20,
-            insetBottom: 10,
-            maxScrollOffset: 800,
-            edge: .top,
-            previousHeight: 30
-        )
-        XCTAssertEqual(top.offset, 270)
-        XCTAssertTrue(top.canAnimate)
-
-        let bottom = LoomMinimalRevealMath.targetOffset(
-            rowMinY: 320,
-            rowHeight: 40,
-            viewportMinY: 100,
-            viewportHeight: 200,
-            scrollOffsetY: 100,
-            contentSizeHeight: 1000,
-            insetTop: 20,
-            insetBottom: 10,
-            maxScrollOffset: 800,
-            edge: .bottom,
-            previousHeight: 30
-        )
-        XCTAssertEqual(bottom.offset, 200)
-        XCTAssertTrue(bottom.canAnimate)
-
-        let clampedZero = LoomMinimalRevealMath.targetOffset(
-            rowMinY: 50,
-            rowHeight: 40,
-            viewportMinY: 100,
-            viewportHeight: 200,
-            scrollOffsetY: 0,
-            contentSizeHeight: 1000,
-            insetTop: 20,
-            insetBottom: 0,
-            maxScrollOffset: 800,
-            edge: .top,
-            previousHeight: 10
-        )
-        XCTAssertEqual(clampedZero.offset, 0)
-        XCTAssertFalse(clampedZero.canAnimate)
+        for (edge, row, scrolled, bottom, before, offset, animates) in [(LoomRevealEdge.top, 320, 100, 10, 30, 270, true), (.bottom, 320, 100, 10, 30, 200, true), (.top, 50, 0, 0, 10, 0, false)] as [(LoomRevealEdge, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, Bool)] {
+            let target = LoomMinimalRevealMath.targetOffset(rowMinY: row, rowHeight: 40, viewportMinY: 100, viewportHeight: 200, scrollOffsetY: scrolled, contentSizeHeight: 1000,
+                                                            insetTop: 20, insetBottom: bottom, maxScrollOffset: 800, edge: edge, previousHeight: before)
+            XCTAssertEqual(target.offset, offset)
+            XCTAssertEqual(target.canAnimate, animates)
+        }
     }
 }

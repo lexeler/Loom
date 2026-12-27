@@ -51,9 +51,6 @@ final class FieldEditModelTests: XCTestCase {
         let negativeCodePointDelete = editor.deleteSurroundingTextInCodePoints(beforeCodePoints: 0, afterCodePoints: -2, session: 1)
         XCTAssertTrue(negativeCodePointDelete.rejected)
         XCTAssertEqual(editor.text, "hi😀")
-
-        XCTAssertEqual(editor.textBeforeCursor(maxUTF16: -5), "")
-        XCTAssertEqual(editor.textAfterCursor(maxUTF16: -5), "")
     }
 
     func testLatinAutocorrectionSingleFinalCommit() {
@@ -408,22 +405,10 @@ final class FieldEditModelTests: XCTestCase {
         XCTAssertEqual(editor.text, before.text)
     }
 
-    func testSurroundingTextQueriesDoNotSplitSurrogates() {
+    func testSelectedTextBetweenSurrogates() {
         var editor = LoomFieldEditor(text: "a😀b😀c", sessionID: 6)
         _ = editor.setSelection(utf16Start: 3, utf16End: 4, session: 6)
         XCTAssertEqual(editor.selectedText, "b")
-        XCTAssertEqual(editor.textBeforeCursor(maxUTF16: 1), "")
-        XCTAssertEqual(editor.textBeforeCursor(maxUTF16: 2), "😀")
-        XCTAssertEqual(editor.textBeforeCursor(maxUTF16: 3), "a😀")
-        XCTAssertEqual(editor.textAfterCursor(maxUTF16: 1), "")
-        XCTAssertEqual(editor.textAfterCursor(maxUTF16: 2), "😀")
-        XCTAssertEqual(editor.textAfterCursor(maxUTF16: 3), "😀c")
-
-        let surrounding = editor.surroundingText(beforeUTF16: 2, afterUTF16: 2)
-        XCTAssertEqual(surrounding.text, "😀b😀")
-        XCTAssertEqual(surrounding.offset, 1)
-        XCTAssertEqual(surrounding.selectionStart, 2)
-        XCTAssertEqual(surrounding.selectionEnd, 3)
     }
 
     func testStaleCallbacksRejectedAcrossFiftyFocusSwaps() {

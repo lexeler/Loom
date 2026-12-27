@@ -8,6 +8,20 @@ final class PinnedHeaderTests: XCTestCase {
     private let size = CGSize(width: 200, height: 200)
     private var events: [String] = []
 
+    private static func headed(_ head: String) -> String {
+        """
+        state rows = []
+        ScrollView {
+            List(spacing: 0) {
+                for row in rows key row.id {
+                    if row.head { \(head).sticky() }
+                    else { Rect().fillWidth().frame(height: 40).onTap { emit("row", row.id) } }
+                }
+            }
+        }.fillWidth().fillHeight()
+        """
+    }
+
     private static func list(_ modifiers: String = ".sticky()", header: String = ".onTap { emit(\"header\", row.id) }", tail: String = "", row: String = "") -> String {
         """
         state rows = []
@@ -93,17 +107,7 @@ final class PinnedHeaderTests: XCTestCase {
     }
 
     func testAClickBesideTheLabelOfAClearHeaderReachesTheRow() throws {
-        let screen = try open("""
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    if row.head { HStack(spacing: 0) { Rect().fill(.red).frame(width: 60, height: 30); Spacer() }.fillWidth().sticky() }
-                    else { Rect().fillWidth().frame(height: 40).onTap { emit("row", row.id) } }
-                }
-            }
-        }.fillWidth().fillHeight()
-        """)
+        let screen = try open(Self.headed(#"HStack(spacing: 0) { Rect().fill(.red).frame(width: 60, height: 30); Spacer() }.fillWidth()"#))
         _ = paint(screen, at: 100)
         click(screen, 5)
         XCTAssertEqual(events, [])
@@ -113,17 +117,7 @@ final class PinnedHeaderTests: XCTestCase {
 
     func testAClickBesideTheTextOfAWideHeaderReachesTheRow() throws {
         prepareDesktopText()
-        let screen = try open("""
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    if row.head { Text("Head").fillWidth().frame(height: 30).sticky() }
-                    else { Rect().fillWidth().frame(height: 40).onTap { emit("row", row.id) } }
-                }
-            }
-        }.fillWidth().fillHeight()
-        """)
+        let screen = try open(Self.headed(#"Text("Head").fillWidth().frame(height: 30)"#))
         _ = paint(screen, at: 100)
         click(screen, 15, x: 5)
         XCTAssertEqual(events, [])
@@ -180,17 +174,7 @@ final class PinnedHeaderTests: XCTestCase {
 
     func testOnlyTheVisibleEdgeOfAnEmptyHeaderBlocksRows() throws {
         for (decoration, blocksEdge) in [(".border(.red, width: 2)", true), (".border(.red, top: 2)", true), (".border(.clear, width: 2)", false), (".hoverColor(.clear)", false), (".border(.red, width: 2).hoverColor(.clear)", true)] {
-            let screen = try open("""
-            state rows = []
-            ScrollView {
-                List(spacing: 0) {
-                    for row in rows key row.id {
-                        if row.head { ZStack {}.fillWidth().frame(height: 30).background(.clear)\(decoration).sticky() }
-                        else { Rect().fillWidth().frame(height: 40).onTap { emit("row", row.id) } }
-                    }
-                }
-            }.fillWidth().fillHeight()
-            """)
+            let screen = try open(Self.headed("ZStack {}.fillWidth().frame(height: 30).background(.clear)\(decoration)"))
             _ = paint(screen, at: 90)
             click(screen, 1)
             XCTAssertEqual(events, blocksEdge ? [] : ["row 2"], decoration)
@@ -202,17 +186,7 @@ final class PinnedHeaderTests: XCTestCase {
 
     func testAnEmptyHeaderBlocksRowsWhileItsHoverColorShows() throws {
         for (decoration, blocks) in [(".hoverColor(.red)", true), (".border(.accent, width: 2).hoverColor(.red)", true), (".hoverColor(.clear)", false)] {
-            let screen = try open("""
-            state rows = []
-            ScrollView {
-                List(spacing: 0) {
-                    for row in rows key row.id {
-                        if row.head { ZStack {}.fillWidth().frame(height: 30)\(decoration).sticky() }
-                        else { Rect().fillWidth().frame(height: 40).onTap { emit("row", row.id) } }
-                    }
-                }
-            }.fillWidth().fillHeight()
-            """)
+            let screen = try open(Self.headed("ZStack {}.fillWidth().frame(height: 30)\(decoration)"))
             _ = paint(screen, at: 90)
             screen.move(CGPoint(x: 50, y: 10), held: false)
             click(screen, 10)

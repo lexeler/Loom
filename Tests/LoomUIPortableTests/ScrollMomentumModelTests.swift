@@ -9,7 +9,6 @@ private struct MomentumFixture: Decodable {
         let inputs, scalars, pos, speed, vector: Data
         let edge, pos120: Data?
         let ms, velMs: [Int]
-        let rubberMs: Set<Int>
 
         var model: LoomScrollMomentum {
             let numbers = decodeDoubles(inputs)
@@ -109,19 +108,6 @@ final class ScrollMomentumModelTests: XCTestCase {
         }
     }
 
-    func testRubberBandingRunsMatchAppKit() throws {
-        for fixture in try loadMomentumFixture() where fixture.source != "probe" {
-            let model = fixture.model
-            for millisecond in fixture.ms {
-                XCTAssertEqual(
-                    model.isRubberBanding(at: Double(millisecond) / 1000),
-                    fixture.rubberMs.contains(millisecond),
-                    "\(fixture.id) at \(millisecond) ms"
-                )
-            }
-        }
-    }
-
     func testAtOrAfterDurationShowsDestinationOrigin() throws {
         for fixture in try loadMomentumFixture() {
             let model = fixture.model, positions = decodeDoubles(fixture.pos)
@@ -163,7 +149,6 @@ final class ScrollMomentumModelTests: XCTestCase {
         let atDocumentStart = LoomScrollMomentum(initialOrigin: 0, velocity: 0, documentHeight: 50, clipHeight: 0, constrainedMinOrigin: 0)
         XCTAssertEqual(atDocumentStart.durationUntilStop, 0)
         XCTAssertEqual(atDocumentStart.destinationOrigin, 0)
-        XCTAssertFalse(atDocumentStart.isRubberBanding(at: 0))
 
         let insideDocument = LoomScrollMomentum(initialOrigin: 400, velocity: 1, documentHeight: 2000, clipHeight: 0, constrainedMinOrigin: 0)
         XCTAssertEqual(insideDocument.durationUntilStop, 0.64453125)
@@ -195,6 +180,5 @@ final class ScrollMomentumModelTests: XCTestCase {
         XCTAssertEqual(model.durationUntilStop, 0)
         XCTAssertEqual(model.destinationOrigin, 300)
         XCTAssertEqual(model.position(at: 0), 300)
-        XCTAssertFalse(model.isRubberBanding(at: 0))
     }
 }

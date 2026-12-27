@@ -11,12 +11,6 @@ final class LoomActionlessDelegate: NSObject, CALayerDelegate {
     }
 }
 
-@inline(__always)
-func loomFloorPixels(_ value: CGFloat, scale: CGFloat) -> CGFloat {
-    let s = max(1, scale)
-    return (value * s).rounded(.down) / s
-}
-
 typealias LoomGravity = LoomContentsGravity
 
 extension LoomContentsGravity {
@@ -2604,7 +2598,6 @@ final class ImageLayer: LoomLayer {
         fixed = nil
         plainKey = nil
         if !keepContents, contents != nil { contents = nil }
-        bakesTransforms = false
         stateImage = nil
         stateTint = nil
         shownTint = nil
@@ -2661,8 +2654,6 @@ final class ImageLayer: LoomLayer {
         layer.sublayers?.forEach { endRequests(under: $0) }
     }
 
-    var bakesTransforms = false
-
     static func gravity(_ mode: String) -> CALayerContentsGravity {
         if mode.hasPrefix("slice") || mode.hasPrefix("nine") || mode.hasPrefix("viewport") { return .resize }
         return ordinaryGravity(mode)
@@ -2703,7 +2694,6 @@ final class ImageLayer: LoomLayer {
         if appliedGravity != gravity { contentsGravity = gravity }
         if !transforms, ImageLayer.clips(mode), !modelMasksToBounds { masksToBounds = true }
         let options = transforms ? ImageLayer.options(e) : LoomImageOptions()
-        bakesTransforms = transforms
         if transforms {
             if modelCornerRadius != 0 { cornerRadius = 0 }
             let morphology = surface?.morphology?.filters
@@ -2903,7 +2893,6 @@ final class ImageLayer: LoomLayer {
             if !e.style.holdsFirst, let held = picture.letGo() { applyLoaded(held.image, animated: false) }
             return
         }
-        bakesTransforms = false
         if isSourceBacked || request != nil {
             removeAnimation(forKey: "contents")
             reset()
@@ -3719,10 +3708,6 @@ final class ScrollLayer: LoomLayer {
         if indicator.frame != knob { indicator.frame = knob }
     }
 
-    static let knobWidth = LoomScroller.width
-    static let expandedKnobWidth = LoomScroller.hoverWidth
-    static let squeezedKnob = LoomScroller.squeezed
-
     private(set) var indicatorExpanded = false
 
     func setIndicatorExpanded(_ expanded: Bool) {
@@ -4054,10 +4039,7 @@ final class ScrollLayer: LoomLayer {
     }
 
     private func dropIndicatorFlash() {
-        guard indicatorHideAt.isFinite else { return }
-        indicatorHideAt = 0
-        stopIndicatorFade()
-        if indicator.opacity != 0 { indicator.opacity = 0 }
+        if indicatorHideAt.isFinite { hideIndicator() }
     }
 
     private func stopIndicatorFade() {

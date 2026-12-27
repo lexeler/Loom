@@ -71,8 +71,10 @@ enum Desktop {
         if options.shot != nil, Shot.start == nil { Shot.begin(at: LoomHostClock.now, date: Date().timeIntervalSince1970, drivesTimers: pause == nil) }
         GlassHost.capturing = options.shot != nil
         PressFades.areInstant = options.shot != nil
+        Screen.rollsWheel = options.shot == nil
         defer {
             Shot.end()
+            Screen.rollsWheel = false
             PressFades.areInstant = false
         }
         if let shot = options.shot {
@@ -123,7 +125,7 @@ enum Desktop {
 func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     defer { RunLoopAlarm.follow() }
     let size = CGSize(width: Double(width), height: Double(height))
-    Desktop.size = size
+    Desktop.window.size = size
     SystemDisplay.followRenderer()
     RenderWindows.parts[RenderWindows.current.id] = nil
     if let draw = Desktop.draw { return draw(Double(scale)) }
@@ -131,8 +133,8 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     Shot.advance(to: now)
     Desktop.drawsFrames = true
     RenderWindows.followFocus()
-    Desktop.window.glide(at: now)
     Desktop.stepFrames()
+    Desktop.window.glide(at: now)
     PointerLock.frame(scale: Double(scale))
     Desktop.documents?.arrange(in: size, scale: Double(scale), time: now)
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)
@@ -234,6 +236,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         if PointerLock.takesKey(name, modifiers: modifiers) { return }
         if Desktop.stage?.menuTakesKey(name, modifiers: modifiers) == true { return }
         if name == "enter", modifiers & 32 != 0, Desktop.documents?.top is DocumentQuestion { return }
+        if name == "enter" || name == "space", Desktop.documents?.ignores(repeat: modifiers & 32 != 0) == true { return }
         if name == "menu" {
             if modifiers & 32 == 0, Desktop.stage?.openFocusedMenu() != true { Desktop.screen?.openFocusedMenu() }
             return
@@ -241,11 +244,11 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         if Desktop.stage?.offersKey(name, modifiers: modifiers) == true { return }
         if name == "tab", Desktop.documents?.takesTab(modifiers) == true { return }
         let isTyping = Desktop.stage?.takesTyping == true
+        if name == "space", modifiers & 30 == 0, isTyping || Desktop.screen?.editing == true { return typeText(modifiers & 32 == 0 ? 0 : Screen.repeatedText, session: 0, text: " ") }
         if !isTyping || !["a", "c", "x", "z"].contains(name), Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
         if name == "escape" {
             if let screen = Desktop.screen, screen.keepsShortcuts { return screen.key(name, modifiers: modifiers) }
-            if Desktop.screen?.cancelDrag() == true { return }
-            if Desktop.documents?.takesEscape(modifiers) == true { return }
+            if Desktop.screen?.cancelDrag() == true || Desktop.documents?.takesEscape(modifiers) == true { return }
         }
         if let stage = Desktop.stage, stage.asksFocusedViewFirst, let screen = Desktop.screen, screen === stage.screen, screen.editing, name != "escape", Screen.fieldKey(name) != nil {
             return screen.key(name, modifiers: modifiers) { stage.takesKey(name, modifiers: modifiers) }
@@ -270,6 +273,7 @@ func letterOffered(_ kind: UInt32, _ text: String) -> Bool {
 }
 
 func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) {
+    if kind == 0, session == 0, text.count > 1 { return text.forEach { typeText(kind, session: 0, text: String($0)) } }
     defer { RunLoopAlarm.follow() }
     if kind == 0, Desktop.stage?.isOffered(session) == true, !text.isEmpty, text.allSatisfy(\.isWhitespace), let space = Screen.keys.firstIndex(of: "space") {
         return key(0, UInt32(space), 0)

@@ -1,5 +1,5 @@
 import Foundation
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class ChartLegendChipTests: XCTestCase {
@@ -63,7 +63,7 @@ final class ChartLegendChipTests: XCTestCase {
             XCTAssertEqual(rendered, measurements)
             XCTAssertEqual(rendered.filter { names.contains($0) }, names)
             XCTAssertEqual(chips.map(\.frame), layout.frames)
-            let titles = names.map { name in ChartLegendLayout.fittedTitle(name, width: width) { CGFloat($0.count) * 8 } }
+            let titles = ChartLegendLayout.arrange(names, width: width, title: { $0 }, measureTextWidth: { CGFloat($0.count) * 8 }) { _, _, title in title }.items
             XCTAssertEqual(chips.map(\.title), [titles[0], "✓ " + titles[1], "✓ " + titles[2]])
         }
     }

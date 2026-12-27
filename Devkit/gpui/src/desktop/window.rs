@@ -76,7 +76,10 @@ thread_local! {
     static SHADERS: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     #[cfg(target_os = "windows")]
     static PREPARED: Cell<Option<ManuallyDrop<Rc<dyn Platform>>>> = const { Cell::new(None) };
-    static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    static PASTE: Cell<Option<extern "C" fn(bool)>> = const { Cell::new(None) };
+    static PICTURE: Cell<Option<extern "C" fn(u32, u32, u32)>> = const { Cell::new(None) };
+    static HANDED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static ASKED: RefCell<Asked> = RefCell::default();
     static PRESENCE: RefCell<Vec<extern "C" fn(bool, bool)>> = const { RefCell::new(Vec::new()) };
     static LOW_MEMORY: RefCell<Vec<extern "C" fn()>> = const { RefCell::new(Vec::new()) };
     static SCROLL_START: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
@@ -201,7 +204,80 @@ pub fn share(kept: &mut Kept) {
     });
 }
 
+const PICTURE_LIFE: Duration = Duration::from_millis(100);
+
+#[derive(Default)]
+struct Asked(Vec<(u32, Instant)>);
+
+impl Asked {
+    #[cfg(any(feature = "capture", test))]
+    fn add(&mut self, id: u32, now: Instant) {
+        if !self.0.iter().any(|(asked, _)| *asked == id) {
+            self.0.push((id, now));
+        }
+    }
+
+    fn take(&mut self, id: u32) -> Option<Instant> {
+        Some(self.0.remove(self.0.iter().position(|(asked, _)| *asked == id)?).1)
+    }
+
+    fn expired(&mut self, now: Instant) -> Vec<u32> {
+        let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0).into_iter().partition(|(_, at)| now.duration_since(*at) >= PICTURE_LIFE);
+        self.0 = kept;
+        old.into_iter().map(|(id, _)| id).collect()
+    }
+}
+
+fn no_picture(id: u32) {
+    if let Some(done) = PICTURE.get() {
+        done(id, 0, 0);
+    }
+}
+
+pub fn picture_unasked(id: u32) {
+    if ASKED.with_borrow_mut(|asked| asked.take(id)).is_some() {
+        no_picture(id);
+    }
+}
+
+fn picture_expired() {
+    for id in ASKED.with_borrow_mut(|asked| asked.expired(Instant::now())) {
+        no_picture(id);
+    }
+}
+
+#[cfg(any(feature = "capture", test))]
+fn hand(done: extern "C" fn(u32, u32, u32), id: u32, width: u32, height: u32, pixels: Vec<u8>) {
+    HANDED.set(pixels);
+    done(id, width, height);
+    HANDED.take();
+}
+
+#[cfg(feature = "capture")]
+fn hand_frame(window: &Window) {
+    let id = panes::id_of(window).unwrap_or_else(panes::current);
+    let Some(asked) = ASKED.with_borrow_mut(|asked| asked.take(id)) else { return };
+    let Some(done) = PICTURE.get() else { return };
+    if asked.elapsed() >= PICTURE_LIFE {
+        return no_picture(id);
+    }
+    match window.render_to_image() {
+        Ok(image) => {
+            let size = image.size();
+            hand(done, id, size.width.0 as u32, size.height.0 as u32, image.into_bytes());
+        }
+        Err(error) => {
+            eprintln!("Loom frame picture: {error:#}");
+            no_picture(id);
+        }
+    }
+}
+
+#[cfg(not(feature = "capture"))]
+fn hand_frame(_: &Window) {}
+
 fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<stage::Scene> {
+    hand_frame(window);
     media::sweep(cx, window);
     text::install(window.text_system().clone());
     glass::set_window_effects(window.supports_backdrop_effects() && glass::is_allowed());
@@ -212,7 +288,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     place::report(window, cx);
     let drawn = surface::measure(w, h);
     if drawn {
-        let time = now();
+        let time = frame_time(cx);
         STAGED_AT.set(time);
         PACED.set(None);
         LINKED.set(None);
@@ -353,11 +429,12 @@ fn follow(window: &mut Window, cx: &App) {
         window.on_next_frame(|window, cx| {
             panes::enter(window);
             FOLLOWING.set(false);
+            let time = frame_time(cx);
             let frame = PACED.get().into_iter().chain(LINKED.get()).reduce(f64::min);
             match frame.into_iter().chain(next_look()).reduce(f64::min) {
-                Some(due) if now() < due => follow(window, cx),
+                Some(due) if time < due => follow(window, cx),
                 Some(_) if !STAGING.get() && surface::request_redraw() => {
-                    if frame.is_some_and(|due| due <= now()) {
+                    if frame.is_some_and(|due| due <= time) {
                         return advance(window, cx);
                     }
                     turn_scene(window, cx);
@@ -423,8 +500,7 @@ fn restage(window: &mut Window, cx: &mut App) {
         surface::unchanged();
         settle(window, cx);
     } else {
-        let is_kept = !window.is_a11y_active() && !shown.scene.has_parts() && !scene.has_parts();
-        let steps = is_kept.then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);
+        let steps = (!window.is_a11y_active()).then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);
         if steps.is_some() {
             cx.notify(shown.view);
         } else {
@@ -450,7 +526,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
     if STAGING.get() || NEXT.with_borrow(Option::is_some) {
         return;
     }
-    let time = now();
+    let time = frame_time(cx);
     let Some(shown) = SHOWN.with_borrow(Option::clone)
         .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && !window.is_a11y_active())
         .filter(|s| s.scene.turns_by(time))
@@ -519,6 +595,14 @@ enum Step {
 }
 
 fn now() -> f64 {
+    time_at(Instant::now)
+}
+
+fn frame_time(cx: &App) -> f64 {
+    time_at(|| cx.background_executor().now())
+}
+
+fn time_at(instant: impl FnOnce() -> Instant) -> f64 {
     #[cfg(test)]
     if let Some(time) = TEST_TIME.get() {
         return time;
@@ -527,7 +611,7 @@ fn now() -> f64 {
     if let Some(time) = TICK_TIME.get() {
         return time;
     }
-    START.with(|s| s.elapsed().as_secs_f64())
+    START.with(|start| instant().saturating_duration_since(*start).as_secs_f64())
 }
 
 fn hooks(f: impl FnOnce(Hooks)) {
@@ -579,9 +663,9 @@ fn button(b: MouseButton) -> u32 {
     }
 }
 
-fn paste(cx: &mut App) {
+fn paste(plain: bool, cx: &mut App) {
     if let Some(paste) = PASTE.get() {
-        paste();
+        paste(plain);
     } else if let Some(text) = cx.read_clipboard(gpui::ClipboardKind::Standard).and_then(|item| item.text()) {
         field::paste(&text);
     }
@@ -623,10 +707,12 @@ pub fn ask(wait: f64) {
 
 pub fn settle(window: &mut Window, cx: &mut App) {
     panes::enter(window);
+    picture_expired();
+    hand_frame(window);
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     super::window_icon::show(panes::current(), window);
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
-        paste(cx);
+        paste(false, cx);
     }
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste_selection)) {
         if let Some(text) = selected(cx) {
@@ -775,7 +861,7 @@ fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
 
 fn typed(event: &KeyDownEvent) -> Option<&str> {
     let held = event.keystroke.modifiers;
-    let text = event.keystroke.key_char.as_deref().filter(|_| !held.platform && !held.function && !field::active())?;
+    let text = event.keystroke.key_char.as_deref().filter(|_| !held.platform && !held.function && !field::takes_text())?;
     let types = if event.prefer_character_input {
         alt_gr(held) && text.chars().all(|c| c.is_lowercase() || c.is_uppercase())
     } else {
@@ -802,7 +888,8 @@ fn canonical(stroke: &Keystroke, shift_held: bool, shifted: impl Fn(&str) -> Str
         }
         key if !shift_held && !stroke.modifiers.shift && letter_shortcut(stroke.modifiers) && (key == "'" || !NAMED.contains(&key)) => {
             let with_shift = shifted(key);
-            (NAMED[39..49].iter().copied().find(|digit| *digit == with_shift).unwrap_or(key), stroke.modifiers)
+            let fallback = if key == "+" && stroke.modifiers == control { "=" } else { key };
+            (NAMED[39..49].iter().copied().find(|digit| *digit == with_shift).unwrap_or(fallback), stroke.modifiers)
         }
         key => (key, stroke.modifiers),
     }
@@ -838,13 +925,13 @@ impl Render for Screen {
                 });
                 let is_character = event.prefer_character_input;
                 if !is_character && key == "v" && letter_shortcut(modifiers) {
-                    paste(cx);
+                    paste(modifiers.shift, cx);
                 } else if let Some(code) = code(key, modifiers).filter(|_| !is_character) {
                     held_keys::press(event, NAMED[code as usize]);
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
                 } else if let Some(text) = typed(event) {
                     held_keys::press(event, text);
-                    field::type_without_field(text, event.is_held);
+                    held_keys::with_letter_key(&event.keystroke.key, || field::type_before_paint(text, event.is_held));
                 } else {
                     return;
                 }
@@ -1224,6 +1311,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
             tell_presence_after_the_next_window(window, cx);
         }
         #[cfg(target_os = "linux")]
+        super::activation::heard();
+        #[cfg(target_os = "linux")]
         super::monitors::follow(pane, window, cx);
         if !window.is_window_active() && held_keys::release_all() {
             settle(window, cx);
@@ -1291,6 +1380,8 @@ fn attend() {
 
 #[ffi_export]
 pub fn loom_host_identify(id: char_p::Ref<'_>) {
+    #[cfg(target_os = "linux")]
+    super::player::identify(id.to_str());
     IDENTITY.set(Some(id.to_str().to_owned()));
 }
 
@@ -1310,6 +1401,41 @@ pub fn loom_host_attend(work: extern "C" fn()) {
     ATTEND.set(Some(work));
     #[cfg(target_os = "windows")]
     prepare(|| gpui_platform::current_platform(false));
+}
+
+#[ffi_export]
+pub fn loom_host_on_frame_picture(done: extern "C" fn(u32, u32, u32)) {
+    PICTURE.set(Some(done));
+}
+
+#[ffi_export]
+pub fn loom_host_frame_picture_read(mut bytes: c_slice::Mut<'_, u8>) -> bool {
+    HANDED.with_borrow(|pixels| {
+        let fits = !pixels.is_empty() && pixels.len() == bytes.len();
+        if fits {
+            bytes.copy_from_slice(pixels);
+        }
+        fits
+    })
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_host_ask_frame_picture() -> bool {
+    let id = panes::current();
+    if PICTURE.get().is_none() || !panes::is_open(id) {
+        return false;
+    }
+    ASKED.with_borrow_mut(|asked| asked.add(id, Instant::now()));
+    loom_host_wake(PICTURE_LIFE.as_secs_f64());
+    loom_host_signal();
+    true
+}
+
+#[cfg(not(feature = "capture"))]
+#[ffi_export]
+pub fn loom_host_ask_frame_picture() -> bool {
+    false
 }
 
 #[ffi_export]
@@ -1360,6 +1486,7 @@ pub(super) fn open_asked(cx: &mut App) {
         let window = cx.open_window(options, move |window, cx| {
             let screen = cx.new(|cx| pane_view(asked.id, window, cx));
             place::opened(bounds);
+            place::stand(asked.id, window);
             screen
         });
         await_later(asked.id, window, cx);
@@ -1389,7 +1516,7 @@ fn floating_options(id: u32, frame: Bounds<Pixels>, kind: WindowKind) -> WindowO
         display_id,
         window_bounds: Some(WindowBounds::Windowed(frame)),
         titlebar: None,
-        focus: false,
+        focus: wm::takes_keyboard(id),
         kind,
         is_resizable,
         window_min_size: wm::least(id).filter(|_| is_resizable),
@@ -1475,6 +1602,8 @@ pub fn loom_host_run(
             cx.set_shader_cache_directory(folder);
         }
         load_fonts(cx);
+        #[cfg(target_os = "android")]
+        super::fonts::watch(cx);
         #[cfg(target_os = "windows")]
         super::displays::watch(cx);
         #[cfg(target_os = "windows")]
@@ -1861,6 +1990,17 @@ pub fn loom_host_activate() {
 }
 
 #[ffi_export]
+pub fn loom_host_activate_window(id: u32) {
+    if panes::is_open(id) {
+        let old = panes::loom_host_select_window(id);
+        loom_host_activate();
+        panes::loom_host_select_window(old);
+    } else {
+        wm::take_keyboard(id);
+    }
+}
+
+#[ffi_export]
 pub fn loom_host_activate_main() {
     activate(stay::comes_back(!drops::lands()));
 }
@@ -1908,7 +2048,7 @@ pub fn loom_host_on_tick(tick: extern "C" fn() -> f64) {
 }
 
 #[ffi_export]
-pub fn loom_host_on_paste(paste: extern "C" fn()) {
+pub fn loom_host_on_paste(paste: extern "C" fn(bool)) {
     PASTE.set(Some(paste));
 }
 
@@ -2001,10 +2141,21 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
+    #[test]
+    fn a_bare_window_made_key_before_it_opens_takes_the_keyboard() {
+        let frame = Bounds::new(gpui::point(px(40.), px(20.)), size(px(160.), px(90.)));
+        let takes = |id| floating_options(id, frame, WindowKind::Normal).focus;
+        wm::loom_host_bare_window(97);
+        wm::loom_host_bare_window(98);
+        loom_host_activate_window(97);
+        assert!(takes(97));
+        assert!(!takes(98));
+    }
+
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Received {
         Key(&'static str, u32),
-        Paste,
+        Paste(bool),
     }
 
     thread_local! {
@@ -2048,8 +2199,8 @@ mod tests {
     extern "C" fn key(_: u32, key: u32, modifiers: u32) {
         RECEIVED.with_borrow_mut(|r| r.push(Received::Key(NAMED[key as usize], modifiers)));
     }
-    extern "C" fn paste() {
-        RECEIVED.with_borrow_mut(|r| r.push(Received::Paste));
+    extern "C" fn paste(plain: bool) {
+        RECEIVED.with_borrow_mut(|r| r.push(Received::Paste(plain)));
     }
 
     #[test]
@@ -2288,6 +2439,64 @@ mod tests {
         forget();
         surface::recycle();
         counts
+    }
+
+    thread_local! { static ANSWERS: RefCell<Vec<(u32, u32)>> = const { RefCell::new(Vec::new()) }; }
+
+    extern "C" fn answered(id: u32, width: u32, _: u32) {
+        ANSWERS.with_borrow_mut(|answers| answers.push((id, width)));
+    }
+
+    extern "C" fn fetched(_: u32, width: u32, height: u32) {
+        let mut pixels = vec![0; (width * height * 4) as usize];
+        assert!(!loom_host_frame_picture_read(pixels[1..].as_mut().into()));
+        assert!(loom_host_frame_picture_read(pixels.as_mut_slice().into()));
+        ANSWERS.with_borrow_mut(|answers| answers.push((width, u32::from(pixels[5]))));
+    }
+
+    #[test]
+    fn the_pixels_of_a_picture_are_there_only_while_it_is_handed_over() {
+        ANSWERS.take();
+        hand(fetched, 1, 1, 2, (0..8).collect());
+        assert_eq!(ANSWERS.take(), vec![(1, 5)]);
+        assert!(!loom_host_frame_picture_read(vec![0; 8].as_mut_slice().into()));
+    }
+
+    #[test]
+    fn a_picture_asked_by_one_window_is_taken_by_that_window_only() {
+        let (mut asked, now) = (Asked::default(), Instant::now());
+        asked.add(1, now);
+        assert!(asked.take(2).is_none());
+        assert!(asked.take(1).is_some());
+        asked.add(1, now);
+        asked.add(2, now);
+        assert!(asked.take(2).is_some() && asked.take(1).is_some());
+    }
+
+    #[test]
+    fn a_picture_asked_twice_is_one_picture_and_an_old_ask_is_expired() {
+        let (mut asked, now) = (Asked::default(), Instant::now());
+        asked.add(1, now);
+        asked.add(1, now + PICTURE_LIFE);
+        asked.add(2, now + PICTURE_LIFE);
+        assert_eq!(asked.expired(now + PICTURE_LIFE), vec![1]);
+        assert!(asked.take(1).is_none() && asked.take(2).is_some());
+    }
+
+    #[test]
+    fn a_window_that_closes_or_waits_too_long_is_answered_without_a_picture_once() {
+        ANSWERS.take();
+        PICTURE.set(Some(answered));
+        ASKED.with_borrow_mut(|asked| {
+            asked.add(1, Instant::now());
+            asked.add(2, Instant::now() - PICTURE_LIFE);
+        });
+        picture_unasked(1);
+        picture_unasked(1);
+        picture_expired();
+        picture_expired();
+        assert_eq!(ANSWERS.take(), vec![(1, 0), (2, 0)]);
+        PICTURE.set(None);
     }
 
     #[test]
@@ -2555,11 +2764,11 @@ mod tests {
     #[test]
     fn alternate_editing_shortcuts_reach_the_screen_as_the_usual_ones() {
         let usual = received(&["ctrl-shift-z", "ctrl-c", "ctrl-v", "ctrl-x"]);
-        assert_eq!(usual, [[Received::Key("z", 19)], [Received::Key("c", 18)], [Received::Paste], [Received::Key("x", 18)]]);
+        assert_eq!(usual, [[Received::Key("z", 19)], [Received::Key("c", 18)], [Received::Paste(false)], [Received::Key("x", 18)]]);
         let keys = ["ctrl-y", "ctrl-insert", "shift-insert", "shift-delete"];
         assert_eq!(
             received(&keys),
-            [[Received::Key("y", 18)], [Received::Key("c", 18)], [Received::Paste], [Received::Key("delete", 1)]]
+            [[Received::Key("y", 18)], [Received::Key("c", 18)], [Received::Paste(false)], [Received::Key("delete", 1)]]
         );
         field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         assert_eq!(received(&keys), usual);
@@ -2579,6 +2788,12 @@ mod tests {
         assert_eq!(received(&keys), usual);
         assert!(received(&["alt-copy", "ctrl-cut", "shift-paste"]).iter().all(Vec::is_empty));
         field::reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn shift_with_the_paste_key_asks_for_plain_text() {
+        assert_eq!(received(&["ctrl-shift-v", "ctrl-v"]), [[Received::Paste(true)], [Received::Paste(false)]]);
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -2637,6 +2852,22 @@ mod tests {
         );
         assert!(received(&["f", "shift-f", "1", "alt-f", "ctrl-alt-f", "ctrl-alt-0", "ctrl-alt-=", "ctrl-alt-shift-2", "ctrl-alt-."]).iter().all(Vec::is_empty));
         assert!(NAMED.iter().enumerate().all(|(at, name)| NAMED.iter().position(|n| n == name) == Some(at)));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_plus_zooms_with_a_dedicated_plus_or_the_keypad() {
+        let plus = Keystroke::parse("ctrl-+").unwrap();
+        for shifted in ["*", "?", "+"] {
+            assert_eq!(canonical(&plus, false, |_| shifted.to_owned()), ("=", Modifiers::control()));
+        }
+        let us = |key: &str| if key == "=" { "+".to_owned() } else { key.to_owned() };
+        assert_eq!(canonical(&plus, true, us), ("=", Modifiers::control_shift()));
+        assert_eq!(received(&["ctrl-+", "ctrl-=", "ctrl-shift-="]), [[Received::Key("=", 18)], [Received::Key("=", 18)], [Received::Key("=", 19)]]);
+        for key in ["+", "ctrl-alt-+", "alt-+", "shift-+"] {
+            let stroke = Keystroke::parse(key).unwrap();
+            assert_eq!(canonical(&stroke, false, us), ("+", stroke.modifiers));
+        }
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -3030,7 +3261,10 @@ mod tests {
         let mut press = |key: &str, text: Option<&str>, modifiers: Modifiers| {
             let keystroke = Keystroke { modifiers, key: key.into(), key_char: text.map(Into::into) };
             let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: text.is_some() && modifiers.alt };
-            cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx)).unwrap();
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx)
+            }).unwrap();
             TYPED.take()
         };
         assert_eq!(press("/", Some("/"), Modifiers::default()), [(0, 0)]);

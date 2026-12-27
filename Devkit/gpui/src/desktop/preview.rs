@@ -171,6 +171,29 @@ mod tests {
     }
 
     #[test]
+    fn the_next_file_brings_the_preview_in_front_of_other_windows() {
+        let _guard = crate::desktop::media::tests::exclusive();
+        if preview_handler_clsid(".rtf").is_none() {
+            return;
+        }
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let file = std::env::temp_dir().join(format!("loom_front_preview_{stamp}.rtf"));
+        fs::write(&file, br"{\rtf1\ansi In front.\par}").unwrap();
+        let [preview, other] = [(); 2].map(|()| PreviewHost::start(|_| {}).unwrap());
+        let comes_forward = |host: &PreviewHost, title: &str| {
+            let (tx, rx) = mpsc::channel();
+            let path = file.to_string_lossy().into_owned();
+            assert!(host.show(path, title.to_owned(), 0, 96, move |shown| tx.send(shown).unwrap()));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(true));
+            HWND::GetForegroundWindow().is_some_and(|front| front.GetWindowText().is_ok_and(|text| text == title))
+        };
+        let allowed = comes_forward(&preview, "One") && comes_forward(&other, "Two");
+        let front = comes_forward(&preview, "Three");
+        let _ = fs::remove_file(&file);
+        assert!(!allowed || front);
+    }
+
+    #[test]
     fn ffi_previews_real_rtf_and_hides_cleanly() {
         let _guard = crate::desktop::media::tests::exclusive();
         if preview_handler_clsid(".rtf").is_none() {

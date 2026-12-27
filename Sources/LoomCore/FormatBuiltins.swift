@@ -225,7 +225,19 @@ public enum LoomLocaleFormatters {
 
     private static func localizedPattern(_ template: String, locale: Locale) -> String {
         let template = template.contains("w") ? template : template.replacingOccurrences(of: "Y", with: "y")
-        return DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale) ?? template
+        return spaced(DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale) ?? template)
+    }
+
+    #if canImport(Darwin)
+    static func spaced(_ text: String) -> String { text }
+    #else
+    static func spaced(_ text: String) -> String { text.replacingOccurrences(of: "\u{202F}", with: "\u{A0}") }
+    #endif
+
+    static func formatter(_ locale: Locale, _ timeZone: TimeZone?) -> DateFormatter {
+        let f = DateFormatter()
+        (f.locale, f.timeZone) = (locale, timeZone)
+        return f
     }
 
     static func formatTemplate(_ date: Date, template: String, locale: Locale, timeZone: TimeZone) -> String {

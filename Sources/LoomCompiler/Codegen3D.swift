@@ -782,7 +782,7 @@ extension Codegen {
             if terrain && label == "type" && choice != "static" { terrainNonStatic = true }
             return .literal(.string(terrain && label == "type" ? "static" : choice))
         }
-        if terrainNonStatic { warnings.append(error("Terrain uses a static heightfield body", m.loc)) }
+        if terrainNonStatic { warnings.append(error("Terrain uses a static heightfield body", m.loc).linted("terrain-static")) }
         if !fields.contains(where: { $0.0 == "type" }) { fields.append(("type", .literal(.string(terrain ? "static" : "dynamic")))) }
         return .record(fields)
     }

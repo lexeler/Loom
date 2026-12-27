@@ -60,7 +60,9 @@ final class WallpaperPatternLayerTests: XCTestCase {
 
     func testADarkPatternWithoutPixelsStaysBlack() throws {
         let context = try XCTUnwrap(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        drawBg(.background(image: LoomImage(size: CGSize(width: 4, height: 4)), intensity: 50, colors: [CGColor.white], rotation: nil), isDark: true, bubbled: true, rect: NSRect(x: 0, y: 0, width: 4, height: 4), in: context)
+        var drawing = LoomPictureDrawing(size: CGSize(width: 4, height: 4))
+        drawing.drawBackground(.background(image: LoomImage(size: CGSize(width: 4, height: 4)), intensity: 50, colors: [CGColor.white], rotation: nil), isDark: true, bubbled: true)
+        drawing.draw(in: context)
         let bytes = try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
         XCTAssertEqual(Array(bytes.prefix(4)), [0, 0, 0, 255])
     }

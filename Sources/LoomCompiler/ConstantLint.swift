@@ -75,7 +75,7 @@ extension Codegen {
         guard collectsWarnings, let use else { return }
         for text in Codegen.constantTexts(e) {
             guard let problem = use.problem(in: text) else { continue }
-            reportLostInput("\(subject()) \(problem)", at: loc, scope: scope, strict: false)
+            reportLostInput("\(subject()) \(problem)", at: loc, scope: scope, strict: false, lint: "bad-constant")
         }
     }
 

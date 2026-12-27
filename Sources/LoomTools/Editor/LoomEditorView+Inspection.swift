@@ -59,7 +59,7 @@ extension LoomEditorView {
 
     public func setInspecting(_ on: Bool) {
         inspecting = on
-        overlay.inspecting = on
+        canvas.stage.inspecting = on
         if !on { hover(nil) }
         refreshOutlines()
         syncChromeBars()
@@ -73,16 +73,13 @@ extension LoomEditorView {
     public func hover(previewPoint: CGPoint) {
         guard let e = element(atPreviewPoint: previewPoint) else {
             hoverNode = nil
-            canvas.showInspectorHUD(nil, targetRectInPreview: nil)
+            canvas.stage.note = nil
             refreshOutlines()
             return
         }
         hoverNode = e
         refreshOutlines()
-        if let preview {
-            let frame = preview.renderedFrame(e)
-            canvas.showInspectorHUD(String(format: "%@ · %.0f × %.0f", tree.label(e), frame.width, frame.height), targetRectInPreview: frame)
-        }
+        canvas.stage.note = preview.map { PreviewStageState.Note(label: EditorTreeModel.label(e), target: $0.renderedFrame(e)) }
     }
 
     public func selectTheme(_ index: Int) {

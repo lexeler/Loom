@@ -373,11 +373,7 @@ final class ParagraphTests: XCTestCase {
         let styles = [LoomClusterStyle(font: font), kerned, spaced, LoomClusterStyle(font: small), picture]
         let letters = ["a", "b", " ", "1", "-", "\u{301}", "\r", "\n", "\u{1F468}", "\u{200D}", "\u{1F469}", "\u{1F1FA}", "\u{1F1E6}", "\u{1100}", "\u{1161}",
                        "\u{11A8}", "\u{5D0}", "\u{5B0}", "\u{663}", "\u{65E5}", "\u{A0}", "\u{AD}"]
-        var seed: UInt64 = 7
-        func next(_ below: Int) -> Int {
-            seed = seed &* 6364136223846793005 &+ 1442695040888963407
-            return Int(seed >> 33) % below
-        }
+        var next = SeededNumbers(state: 7)
         var runs: [LoomClusterText.Run] = [], earlier: LoomClusterBreaker?
         for step in 0..<1500 {
             switch next(runs.isEmpty ? 2 : 16) {
@@ -532,6 +528,25 @@ final class ParagraphTests: XCTestCase {
     }
 
     #if !(canImport(AppKit) && canImport(CoreText))
+    func testACoverLiesOnTheHiddenGlyphsAndOnNoOther() {
+        let rows: [(text: String, hidden: String, flush: CGFloat, quoted: Bool)] = [
+            ("הקוד הוא 48213 תודה", "48213", 0, false), ("رمز هو 48213 شكرا", "48213", 0, false), ("رمز sunflower است", "sunflower", 0, false), ("טלפון +972-50 שלי", "+972-50", 0, false),
+            ("I met דניאל today", "דניאל", 0, false), ("48213 הוא הקוד", "48213", 0, false), ("הקוד לדלת הזאת הוא 48213 תודה", "הוא 48213", 0, false), ("הקוד הוא סוד גדול", "סוד", 0, true),
+            ("סוד גדול\nשורה ארוכה יותר", "סוד", 1, false), ("The secret\nand a longer line", "secret", 0.5, false), ("cafe\u{301}", "e", 0, false), ("See you\nThe door code is 48213, come in", "The door code is 48213, come in", 0.5, false)]
+        for (text, hidden, flush, quoted) in rows {
+            let content = content(text), hidden = (text as NSString).range(of: hidden, options: .literal)
+            var options = LoomParagraphOptions()
+            (options.penFlush, options.lineLimit) = (flush, 2)
+            let shape = LoomParagraph(content, shaped: content, blocks: quoted ? [block(0, content.length)] : []).shape(width: 200, options: options)
+            for (line, origin) in zip(shape.lines, shape.glyphOrigins()) {
+                for glyph in line.line.glyphs where !glyph.isToken {
+                    let middle = CGPoint(x: origin.x + glyph.x + glyph.advance / 2, y: line.frame.minY - 4)
+                    XCTAssertEqual(shape.coverRects(for: hidden).contains { $0.rect.contains(middle) }, NSLocationInRange(glyph.range.location, hidden), "\(text) \(glyph.range)")
+                }
+            }
+        }
+    }
+
     func testPortableParagraphMatchesReferenceFontCapCentres() {
         let text = content("one two three")
         let paragraph = LoomParagraph(text, shaped: text)

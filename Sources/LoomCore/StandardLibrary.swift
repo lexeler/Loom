@@ -798,7 +798,7 @@ enum LoomFormatters {
         formatDate(date, locale: locale, timeZone: timeZone, fixed: FixedDate(style: style))
     }
 
-    private static func set(_ style: DateStyle, on f: DateFormatter) {
+    static func set(_ style: DateStyle, on f: DateFormatter) {
         switch style {
         case .short: f.dateStyle = .short
         case .medium: f.dateStyle = .medium
@@ -810,6 +810,9 @@ enum LoomFormatters {
         case .longDateTime: f.dateStyle = .long; f.timeStyle = .short
         case .mediumDateTime, .dateTimeSeconds: f.dateStyle = .medium; f.timeStyle = .medium
         }
+        #if !canImport(Darwin)
+        f.dateFormat = LoomLocaleFormatters.spaced(f.dateFormat)
+        #endif
     }
 
     static func formatDate(_ date: Date, locale: Locale, timeZone: TimeZone, fixed: FixedDate) -> String {
@@ -820,14 +823,12 @@ enum LoomFormatters {
         lock.lock()
         defer { lock.unlock() }
         let formatter = fixedDateCache.value(for: key) {
-            let f = DateFormatter()
-            f.locale = locale
+            let f = LoomLocaleFormatters.formatter(locale, timeZone)
             if fixed.gregorian {
                 var calendar = Calendar(identifier: .gregorian)
                 calendar.timeZone = timeZone
                 f.calendar = calendar
             }
-            f.timeZone = timeZone
             if let pattern = fixed.pattern { f.dateFormat = pattern } else { set(fixed.style, on: f) }
             return f
         }

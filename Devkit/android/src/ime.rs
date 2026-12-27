@@ -14,6 +14,9 @@ use std::{
     time::Instant,
 };
 
+#[path = "caret.rs"]
+pub(crate) mod caret;
+
 thread_local! {
     static DISPATCH_TEXT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
@@ -341,11 +344,7 @@ fn replace_range_shadow(shared: &mut ImeShared, start_u16: usize, end_u16: usize
     }
     let total_u16 = utf16_len(&shared.text);
     let end_actual_u16 = start_aligned_u16 + insert_u16;
-    let desired = if cursor > 0 {
-        end_actual_u16.saturating_add((cursor - 1) as usize).min(total_u16)
-    } else {
-        start_aligned_u16.saturating_sub((-cursor) as usize)
-    };
+    let desired = caret::after_edit(start_aligned_u16, end_actual_u16, cursor, total_u16);
     let (_, pos_u16) = snap_cluster_byte(&shared.text, desired, cursor > 1);
     shared.sel_start = pos_u16;
     shared.sel_end = pos_u16;
@@ -1150,6 +1149,15 @@ mod tests {
 
     fn snapshot(shared: &ImeShared) -> (&str, (usize, usize), Option<(usize, usize)>) {
         (&shared.text, selected_range(shared), composing_span(shared))
+    }
+
+    #[test]
+    fn commit_cursor_uses_utf16_relative_to_the_insert() {
+        for (cursor, expected) in [(0, 2), (-1, 1), (1, 4), (2, 6), (i32::MIN, 0), (i32::MAX, 7)] {
+            let mut shared = field("ab🌙z", 2, 0);
+            replace_range_shadow(&mut shared, 2, 2, "()", cursor, false);
+            assert_eq!(snapshot(&shared), ("ab()🌙z", (expected, expected), None));
+        }
     }
 
     #[test]

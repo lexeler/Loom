@@ -468,8 +468,8 @@ fn process_commands(hwnd: HWND) {
                     if !was_visible || was_minimized {
                         let shown = if was_minimized { SW_RESTORE } else { SW_SHOWNORMAL };
                         let _ = unsafe { ShowWindow(hwnd, shown) };
-                        let _ = unsafe { SetForegroundWindow(hwnd) };
                     }
+                    let _ = unsafe { SetForegroundWindow(hwnd) };
                     let mut live_rect = RECT::default();
                     if unsafe { GetClientRect(hwnd, &mut live_rect) }.is_ok() {
                         let _ = unsafe { handler.SetRect(&live_rect) };

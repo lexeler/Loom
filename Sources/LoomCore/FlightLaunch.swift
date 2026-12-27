@@ -214,11 +214,6 @@ extension Element {
     }
 
     public var flightHandler: (element: Element, action: Int32)? {
-        var holder: Element? = self
-        while let current = holder {
-            if let action = current.style.onFlight { return (current, action) }
-            holder = current.parent
-        }
-        return nil
+        nearest { $0.style.onFlight != nil }.flatMap { holder in holder.style.onFlight.map { (holder, $0) } }
     }
 }

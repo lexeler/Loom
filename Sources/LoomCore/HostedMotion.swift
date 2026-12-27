@@ -107,12 +107,7 @@ public struct LoomHostedMotion: Equatable {
     }
 
     package static func owner(of element: Element) -> Element? {
-        var current: Element? = element
-        while let candidate = current {
-            if candidate.style.transition.contains("|") { return candidate }
-            current = candidate.parent
-        }
-        return nil
+        element.nearest { $0.style.transition.contains("|") }
     }
 
     package static func moveCurve(of owner: Element) -> LoomCurve? {

@@ -130,6 +130,11 @@ public struct LoomTimePickerState {
         return right ? (current + 1 < count ? current + 1 : 0) : (current > 0 ? current - 1 : count - 1)
     }
 
+    public func tabsOut(forward: Bool) -> Bool {
+        guard let field = focusedField else { return false }
+        return !time.fields.indices.contains(field + (forward ? 1 : -1))
+    }
+
     public mutating func type(_ digit: Int, busy: Bool = false, enabled: Bool = true) -> Entry? {
         guard enabled, !busy, let field = focusedField, let current = time.field(at: field) else { return nil }
         guard !replaces, current < 10 else {

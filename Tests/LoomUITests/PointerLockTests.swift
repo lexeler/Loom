@@ -100,12 +100,7 @@ final class PointerLockTests: LoomUITestCase {
                                        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
     }
 
-    private func scrollEvent(_ dy: Int32, phase: Int64) throws -> NSEvent {
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0))
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        return try XCTUnwrap(NSEvent(cgEvent: cg))
-    }
+    private func scrollEvent(_ dy: Int32, phase: Int64) throws -> NSEvent { try event(CGFloat(dy), phase: phase) }
 
     private func number(_ view: LoomView, _ name: String) -> Double {
         view.runtime.value(of: name)?.asDouble ?? .nan

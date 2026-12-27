@@ -1,7 +1,7 @@
 import LoomCore
 
 extension Codegen {
-    mutating func warnAtNodeSites(_ found: [(node: Int32, message: String)]) {
+    mutating func warnAtNodeSites(_ found: [(node: Int32, message: String)], lint: String) {
         guard !found.isEmpty else { return }
         let sites = Dictionary(recorder.nodeSites.map { ($0.node, $0.site) }, uniquingKeysWith: { $1 })
         var warned: Set<String> = []
@@ -16,7 +16,7 @@ extension Codegen {
             guard let site, warned.insert("\(site.description) \(component)\(message)").inserted else { continue }
             var warning = error(component + message, Location(line: site.line, column: site.column))
             warning.file = site.file == sourceID ? nil : site.file
-            warnings.append(warning)
+            warnings.append(warning.linted(lint))
         }
     }
 }

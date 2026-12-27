@@ -39,13 +39,14 @@ extension Codegen {
         }
     }
 
-    mutating func reportLostInput(_ message: String, at loc: Location, scope: Scope, strict: Bool = true) {
+    mutating func reportLostInput(_ message: String, at loc: Location, scope: Scope, strict: Bool = true, lint: String? = nil) {
         guard collectsWarnings else { return }
         let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
         guard loc.offset < LoomCompiler.preludeBase || importedFile != nil else { return }
         var warning = error(message, loc)
         warning.file = importedFile
         warning.strict = strict
+        warning.lint = lint
         guard lintedInput.insert(ThemeLintSite(module: scope.module, offset: loc.offset, name: message)).inserted else { return }
         warnings.append(warning)
     }
@@ -156,7 +157,7 @@ extension Codegen {
         let advice = background == "accent" ? " A title-form Button is filled with .accent by default; a plain text button is .background(.clear).color(.accent)." : ""
         var warning = error("Button(\"title\") draws its title in .\(color) on a .\(background) fill, so the title is invisible.\(advice)", at)
         warning.file = importedFile
-        warnings.append(warning)
+        warnings.append(warning.linted("invisible-button"))
     }
 
     static let textTransitions: Set<String> = ["textMorph", "stream", "push", "pushUp", "pushDown", "pushNumeric"]
@@ -178,7 +179,7 @@ extension Codegen {
                 : ".contentTransition(\"\(name)\") animates the string of a Text; on \(view) it only fades children that are swapped. Put it on the Text whose string changes"
             var warning = error(message, m.loc)
             warning.file = importedFile
-            warnings.append(warning)
+            warnings.append(warning.linted("text-transition"))
         }
     }
 }

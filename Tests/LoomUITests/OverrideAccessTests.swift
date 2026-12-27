@@ -10,7 +10,20 @@ func tempDir() -> URL {
     return url
 }
 
-final class OverrideAccessTests: XCTestCase {
+class OverrideTestCase: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        LoomCompilation.useInProcessCompiler()
+    }
+
+    override func tearDown() {
+        LoomScreenResolver.versioning = nil
+        LoomScreenResolver.lockedScreen = nil
+        super.tearDown()
+    }
+}
+
+final class OverrideAccessTests: OverrideTestCase {
     let key = Data((0..<32).map { UInt8($0 &* 7 &+ 3) })
     var bases: [String: String] = [:]
     var served: [String: String] = [:]
@@ -28,16 +41,8 @@ final class OverrideAccessTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        LoomCompilation.useInProcessCompiler()
         bases = ["player": base, "locked.screen": base]
-        build = "100"
         refreshVersioning()
-    }
-
-    override func tearDown() {
-        LoomScreenResolver.versioning = nil
-        LoomScreenResolver.lockedScreen = nil
-        super.tearDown()
     }
 
     func refreshVersioning() {

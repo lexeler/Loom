@@ -21,6 +21,7 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | `… goes through the whole list … again for every item` | A row, or the function of a `filter` or a `map`, searches the list it comes from | A `let` before the loop, or a dictionary from `groupBy` ([Search a list once](#search-a-list-once)) |
 | A loop warning about records without an id | Rows that move or animate need a stable key | `for item in list key item.id` |
 | `… in every row of a List` | Glass, a backdrop, `blur`, `shadow(path: false)` or an animated shader is drawn again for each visible row | The replacement in the message (the `lists` topic, Effects in rows) |
+| `This sorts, filters or joins a list on every frame of a scroll, drag or animation` | An expression that reads a scroll offset, a geometry position or a slot set in `on tick`, or an `on tick`, `.onScroll` or `.onDrag` block, sorts, filters or joins a list | Compute it once in a `let` or a state slot that depends only on the data (the `lists` topic, Work on every frame) |
 | `This list row changes height … when its appearance request returns` | The row is shorter or taller while it loads, so the rows around it move | One height for both states ([Rows that wait for a request](#rows-that-wait-for-a-request)) |
 | `these keyframes end at opacity 0, but the view itself has opacity 1` (also `scale`, `x`, `y`, `rotation`, `blur`) | When keyframes end, the view shows its own values again, so a view that faded out flashes | The modifier in the message (the `specialised` topic, A timeline that ends) |
 | `a picture without a size/width/height or a placeholder` | A host-loaded `Image` has no reserved size on one or both axes and no sized `ZStack` placeholder | Give it `.frame(width: …, height: …)`, `.fillWidth().aspect(…)`, or a sized `ZStack` placeholder (the `views` topic, Picture size) |
@@ -37,6 +38,8 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | `regexMatches can't read this pattern and always returns nil` | The pattern uses syntax that Loom doesn't have | The message names the reason and the character; the `stdlib` topic lists what a pattern may contain |
 | `time.tick keeps waking the app …` (also `time.now`) | A clock runs while the screen is open, but nothing on the screen reads its state | The replacement in the message (the `state` topic, A clock nothing reads) |
 | A warning about `.frame(...)` followed by `.padding(...)` | Padding on a fixed axis is inside the frame | Use `margin` for space outside |
+| A warning about translated text in a fixed width and height | A longer language wraps to more lines than the frame holds | Drop the fixed height, or add `.lineLimit(n)` (the `text` topic) |
+| A `loomc check` warning about an animated size, padding or spacing on a view with a large subtree | The number animates the layout of 12 or more views, which are laid out again on every frame | `.offset(x:y:)`, `.scale(…)` or `.opacity(…)` on the view, or the number on a small view; `.clip()` for a section that opens (`animation` topic, Size changes) |
 | `skipped: <screen> does not compile` | The test or mock file's screen has an error | Fix the error reported under the screen |
 
 ## Rows that wait for a request
@@ -145,6 +148,43 @@ Nor does it warn about one that calls a host function, compares with `<` or `!=`
 It misses a search in a function that also gets the row, such as `steps(task.id)`, and any search in a document with code nested more than 64 levels deep.
 
 An ordinary compile doesn't run it. A host that checks the text of an editor passes `performanceChecks: true`.
+
+## Exempt a place that is right on purpose
+
+A warning is right in most places and wrong in a few. A place that is right on purpose is exempted on its line, with a reason, so the warning stays for every other place:
+
+```loom
+VStack {
+    Text(l10n("Badge.Count")).frame(width: 24, height: 24) // loom check: allow fixed-text: a number in a round badge
+    Text(l10n("Settings.Title")).frame(width: 80, height: 18)
+}
+```
+
+The exemption is a comment, `// loom check: allow <check>: <reason>`, on the line of the place or alone on the line above it.
+`<check>` is the name `loomc check --json` gives the warning in `check`. These are the names:
+`fixed-text`, `frame-work`, `animated-layout`, `eager-loop`, `unscrolled-list`, `row-height`, `row-effect`, `unsized-picture`,
+`frame-padding`, `dropped-modifiers`, `invisible-button`, `text-transition`, `idle-clock`, `timeline-end`, `repeated-search`, `string-escape`, `bad-constant`, `terrain-static` and `svg`.
+
+It drops that one warning at that place and nothing else: another check on the same line still warns, and so does the same check on the next line. `loomc check --fix` leaves an exempted place as it is.
+
+`loomc check` warns about an exemption of its own when it has no reason, when its name is not one of the above or when it is not written in this form, and when it matches nothing, so a stale one doesn't pile up. A wrong one doesn't exempt anything:
+
+```loom
+VStack {
+    Text(l10n("Settings.Title")).frame(width: 80, height: 18) // loom check: allow fixed-text
+    Text("12:30").frame(width: 80, height: 18) // loom check: allow fixed-text: not translated, so nothing to exempt
+}
+```
+
+The first line warns twice, once for the text and once for the missing reason; the second warns that nothing there needed it. Write the reason instead:
+
+```loom
+VStack {
+    Text(l10n("Settings.Title")).frame(width: 80, height: 18) // loom check: allow fixed-text: the label is a fixed icon-sized chip
+}
+```
+
+Errors can't be exempted. An exemption is read in the checked document and, for a warning in an imported file, in that file; only the checked document is searched for stale ones. An ordinary compile reads no exemptions.
 
 ## Test messages
 

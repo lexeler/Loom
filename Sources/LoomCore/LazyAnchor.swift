@@ -22,18 +22,12 @@ public struct LoomLazyAnchor {
     }
 
     public static func isAttached(_ element: Element, in runtime: LoomRuntime) -> Bool {
-        var current = element
-        while let parent = current.parent { current = parent }
-        return current === runtime.root
+        element.topmostParent === runtime.root
     }
 
     public static func rowKey(above element: Element, in runtime: LoomRuntime) -> Value? {
-        var current = element
-        while let parent = current.parent {
-            if parent.isLazy { return runtime.rowKey(of: current) }
-            current = parent
-        }
-        return nil
+        let row = element.enclosingRow
+        return row.parent == nil ? nil : runtime.rowKey(of: row)
     }
 
     public func resolve(current: Element?, in runtime: LoomRuntime) -> Element {

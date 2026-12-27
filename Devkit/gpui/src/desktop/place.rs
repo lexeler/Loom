@@ -8,7 +8,7 @@ use gpui::{
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -33,7 +33,6 @@ struct Start {
     place: Option<LoomWindowPlace>,
     in_content: bool,
     buttons: Option<Point<Pixels>>,
-    floats: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -48,6 +47,7 @@ pub struct Screen {
 struct Area {
     work: Bounds<Pixels>,
     is_lent: bool,
+    scaled_minimum: Option<Size<Pixels>>,
 }
 
 #[derive(Default)]
@@ -65,6 +65,8 @@ thread_local! {
     static MOVED: Cell<Option<extern "C" fn(f32, f32)>> = const { Cell::new(None) };
     static WORK_AREA: Cell<Option<extern "C" fn(u32, LoomWindowPlace)>> = const { Cell::new(None) };
     static STARTS: RefCell<HashMap<u32, Start>> = RefCell::default();
+    static FLOATS: RefCell<HashSet<u32>> = RefCell::default();
+    static CORNERED: RefCell<HashSet<u32>> = RefCell::default();
     static MOVES: RefCell<HashMap<u32, LoomWindowPlace>> = RefCell::default();
     static SCALES: RefCell<HashMap<u32, f32>> = RefCell::default();
     static AREAS: RefCell<HashMap<u32, Area>> = RefCell::default();
@@ -232,7 +234,7 @@ fn is_wayland(_: &Window) -> bool {
 }
 
 pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
-    let start = STARTS.with_borrow_mut(|starts| if starts.get(&id)?.floats || wm::is_bare(id) { starts.remove(&id) } else { None })?;
+    let start = STARTS.with_borrow_mut(|starts| if floats(id) || wm::is_bare(id) { starts.remove(&id) } else { None })?;
     let place = start.place.unwrap_or_default();
     let frame = LoomWindowPlace { width: place.width.max(1.), height: place.height.max(1.), ..place }.frame()?;
     if wm::is_bare(id) {
@@ -240,7 +242,7 @@ pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
     }
     let work = work_area(panes::front_id());
     if let Some(work) = work {
-        AREAS.with_borrow_mut(|areas| areas.insert(id, Area { work, is_lent: true }));
+        AREAS.with_borrow_mut(|areas| areas.insert(id, Area { work, is_lent: true, scaled_minimum: None }));
     }
     let frame = scaled(frame, asked_scale(id), work);
     let parent = panes::front(cx, |window| (window.window_handle(), corner(window), window.content_scale(), is_wayland(window)));
@@ -250,9 +252,18 @@ pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
     })
 }
 
+pub fn floats(id: u32) -> bool {
+    FLOATS.with_borrow(|floats| floats.contains(&id))
+}
+
+fn minimum(id: u32) -> Option<Size<Pixels>> {
+    let least = wm::least(id)?;
+    Some(extent(least.width.into(), least.height.into()))
+}
+
 pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App) -> (WindowBounds, Option<Size<Pixels>>, Option<DisplayId>) {
     let start = STARTS.with_borrow_mut(|starts| starts.remove(&id)).unwrap_or_default();
-    let minimum = wm::least(id).map(|least| self::extent(least.width.into(), least.height.into()));
+    let minimum = minimum(id);
     let least = minimum.unwrap_or_default();
     let place = start.place.unwrap_or_default();
     let Some(mut frame) = place.frame() else {
@@ -261,6 +272,7 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
     let screens = listed(cx);
     let works: Vec<_> = screens.iter().map(|screen| screen.work).collect();
     if start.in_content {
+        CORNERED.with_borrow_mut(|cornered| cornered.insert(id));
         let work = most(frame, works.iter().map(|work| (*work, *work))).or_else(|| work_area(panes::front_id()));
         if let Some(work) = work {
             tell(id, work);
@@ -276,7 +288,10 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
 }
 
 fn tell(id: u32, work: Bounds<Pixels>) {
-    AREAS.with_borrow_mut(|areas| areas.insert(id, Area { work, is_lent: false }));
+    AREAS.with_borrow_mut(|areas| {
+        let scaled_minimum = areas.get(&id).and_then(|area| area.scaled_minimum);
+        areas.insert(id, Area { work, is_lent: false, scaled_minimum });
+    });
     if let Some(told) = WORK_AREA.get() {
         told(id, LoomWindowPlace::of(WindowBounds::Windowed(work)));
     }
@@ -296,13 +311,63 @@ pub fn tell_work_area(id: u32, window: &Window, cx: &App) {
 }
 
 pub fn scale(id: u32, window: &mut Window, cx: &mut App) {
-    window.set_content_scale(asked_scale(id), cx);
+    let scale = asked_scale(id);
+    if scale != 1. || scale != window.content_scale() {
+        fit(id, scale, window, cx);
+    }
+    window.set_content_scale(scale, cx);
+}
+
+fn fit(id: u32, scale: f32, window: &mut Window, cx: &App) {
+    let Some(area) = AREAS.with_borrow(|areas| areas.get(&id).copied()) else { return };
+    if area.is_lent || (scale == 1. && area.scaled_minimum.is_none()) {
+        return;
+    }
+    let least = minimum(id);
+    if (least.is_none() && area.scaled_minimum.is_none()) || wm::settles(id) || !window.is_resizable() {
+        return;
+    }
+    let frame = window.bounds();
+    let current = content(window);
+    let border = frame.size - current;
+    let decorations = window.window_decorations();
+    let mut available = (area.work.size - border).max(&size(px(1.), px(1.)));
+    if is_wayland(window) && matches!(decorations, gpui::Decorations::Server) {
+        available = available.min(&current);
+    }
+    let least = least.map(|size| size.map(|side| (side * scale).ceil()).min(&available));
+    let next = least.filter(|_| scale != 1.);
+    if area.scaled_minimum == next || window.is_fullscreen() || window.is_maximized()
+        || matches!(decorations, gpui::Decorations::Client { tiling } if tiling.is_tiled())
+    {
+        return;
+    }
+    AREAS.with_borrow_mut(|areas| {
+        if let Some(area) = areas.get_mut(&id) {
+            area.scaled_minimum = next;
+        }
+    });
+    window.set_min_size(least);
+    let Some(least) = least else { return };
+    let grown = current.max(&least);
+    if grown != current && !is_wayland(window) {
+        let size = grown + border;
+        let origin = area.work.origin + offset(window, cx);
+        let room = (area.work.size - size).max(&Size::default());
+        let limit = origin + point(room.width, room.height);
+        let moved = frame.origin.clamp(&origin, &limit);
+        if moved != frame.origin {
+            window.set_bounds(Bounds::new(moved, size), None);
+        }
+    }
 }
 
 pub fn closed(id: u32) {
     AREAS.with_borrow_mut(|areas| areas.remove(&id));
     SCALES.with_borrow_mut(|scales| scales.remove(&id));
     STARTS.with_borrow_mut(|starts| starts.remove(&id));
+    FLOATS.with_borrow_mut(|floats| floats.remove(&id));
+    CORNERED.with_borrow_mut(|cornered| cornered.remove(&id));
 }
 
 #[cfg(target_os = "linux")]
@@ -325,6 +390,17 @@ fn corner(window: &Window) -> Point<Pixels> {
     frame.origin + decoration(frame.size, content(window))
 }
 
+pub fn stand(id: u32, window: &mut Window) {
+    if !CORNERED.with_borrow_mut(|cornered| cornered.remove(&id)) || window.is_maximized() || window.is_fullscreen() {
+        return;
+    }
+    let frame = window.bounds();
+    let shift = decoration(frame.size, content(window));
+    if shift != Point::default() {
+        window.set_bounds(Bounds::new(frame.origin - shift, frame.size), None);
+    }
+}
+
 pub fn move_asked(cx: &mut App) {
     let moves = MOVES.take();
     if moves.is_empty() {
@@ -342,8 +418,9 @@ pub fn move_asked(cx: &mut App) {
     });
 }
 
-pub fn moved(window: &Window, cx: &App) {
+pub fn moved(window: &mut Window, cx: &App) {
     DISPLAY.set(None);
+    fit(panes::current(), window.content_scale(), window, cx);
     report(window, cx);
 }
 
@@ -424,7 +501,8 @@ pub fn loom_host_place_window(id: u32, place: LoomWindowPlace) {
 #[ffi_export]
 pub fn loom_host_float_window(id: u32) {
     if !panes::is_open(id) {
-        STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().floats = true);
+        STARTS.with_borrow_mut(|starts| _ = starts.entry(id).or_default());
+        FLOATS.with_borrow_mut(|floats| floats.insert(id));
     }
 }
 
@@ -661,6 +739,41 @@ mod tests {
     }
 
     #[test]
+    fn the_minimum_follows_the_interface_scale_and_fits_the_work_area() {
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, _| gpui::Empty);
+        cx.update_window(window.into(), |_, window, cx| {
+            let small = bounds(900., 130., 380., 550.);
+            tell(90, bounds(0., 0., 1280., 960.));
+            limit(90, 380., 550.);
+            window.set_bounds(small, None);
+            loom_host_scale_window(90, 2.);
+            scale(90, window, cx);
+            assert_eq!(window.bounds(), bounds(520., 0., 760., 960.));
+            loom_host_scale_window(90, 1.);
+            scale(90, window, cx);
+            assert_eq!(content(window), extent(760., 960.));
+            window.set_bounds(small, None);
+            window.zoom_window();
+            loom_host_scale_window(90, 1.5);
+            scale(90, window, cx);
+            assert_eq!(window.bounds(), small);
+            window.zoom_window();
+            scale(90, window, cx);
+            assert_eq!(content(window), extent(570., 825.));
+            limit(90, 420., 550.);
+            scale(90, window, cx);
+            assert_eq!(content(window), extent(630., 825.));
+            limit(90, 0., 0.);
+            scale(90, window, cx);
+            assert_eq!(content(window), extent(630., 825.));
+            closed(90);
+            wm::closed(90);
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn a_start_is_used_once_and_keeps_the_minimum() {
         TestAppContext::single().update(|cx| {
             loom_host_place_window(90, LoomWindowPlace { state: 1, x: 10., y: 20., width: 300., height: 200. });
@@ -761,6 +874,38 @@ mod tests {
         });
         for (told, real) in SEEN.take() {
             assert!(real.is_some_and(|real| (told.x - real.x).abs() <= px(1.) && (told.y - real.y).abs() <= px(1.)), "{told:?} instead of {real:?}");
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_window_positioned_again_opens_where_its_content_was() {
+        thread_local! { static SEEN: RefCell<Vec<(Point<Pixels>, Point<Pixels>)>> = const { RefCell::new(Vec::new()) }; }
+        gpui_platform::application().run(|cx| {
+            cx.spawn(async move |cx| {
+                let mut asked = point(px(160.), px(120.));
+                for id in 41..44 {
+                    loom_host_reframe_window(id, LoomWindowPlace { state: 0, x: asked.x.into(), y: asked.y.into(), width: 400., height: 300. });
+                    crate::desktop::panes::loom_host_open_window(id, c"Call".try_into().unwrap(), 400., 300.);
+                    cx.update(|cx| crate::desktop::window::open_asked(cx));
+                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    cx.update(|cx| {
+                        panes::each_open(cx, |open, window| {
+                            if open == id {
+                                SEEN.with_borrow_mut(|seen| seen.push((asked, corner(window))));
+                                asked = corner(window);
+                            }
+                        });
+                    });
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        let seen = SEEN.take();
+        assert_eq!(seen.len(), 3);
+        for (asked, got) in seen {
+            assert!((got.x - asked.x).abs() <= px(1.) && (got.y - asked.y).abs() <= px(1.), "{got:?} instead of {asked:?}");
         }
     }
 

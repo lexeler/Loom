@@ -192,7 +192,7 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
 #if LOOM_PORTABLE
         backgroundColor = CodeEditorInk.color(EditorDesignPalette.canvasBackground(dark: isDark))
 #else
-        canvas.deviceTitle = configuration.title
+        canvas.stage.title = configuration.title
         canvas.frame = bounds
         if canvas.superview == nil { addSubview(canvas) }
 #endif

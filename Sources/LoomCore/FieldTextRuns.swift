@@ -35,7 +35,7 @@ public struct LoomFieldTextRuns: Equatable, Sendable {
     public init(_ text: String, lineStarts: [Int], isBackwards: (_ line: Int, _ bytes: Range<Int>) -> Bool = { _, _ in false }) {
         var runs: [Run] = []
         var line = 0, byte = 0, offset = 0
-        var opensLine = true, followsWord = false
+        var opensLine = true, followed = 0
 
         func open(backwards: Bool) {
             runs.append(Run(line: line, joinsPrevious: !opensLine, isBackwards: backwards, bytes: byte..<byte, offset: offset))
@@ -53,8 +53,8 @@ public struct LoomFieldTextRuns: Equatable, Sendable {
             reachLine()
             var backwards = runs.last?.isBackwards ?? false
             if !isBreak { backwards = isBackwards(line, byte..<byte + character.utf8.count) }
-            let isWord = LoomTextEdit.isWord(text, index), startsWord = isWord && !followsWord
-            followsWord = isWord
+            let kind = LoomTextEdit.wordKind(text, index), startsWord = kind != 0 && kind != followed
+            followed = kind
             for (piece, size) in Self.pieces(character).enumerated() {
                 if opensLine || runs.last?.isBackwards != backwards || runs.last?.characters.count == Self.longestRun { open(backwards: backwards) }
                 let last = runs.count - 1

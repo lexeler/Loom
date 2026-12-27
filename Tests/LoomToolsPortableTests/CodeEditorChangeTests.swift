@@ -8,18 +8,6 @@ import LoomUI
 import XCTest
 
 final class CodeEditorChangeTests: XCTestCase {
-    private struct Dice: RandomNumberGenerator {
-        var state: UInt64
-
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-    }
-
     private static let loom = """
     import ui
     state total = 1
@@ -44,7 +32,7 @@ final class CodeEditorChangeTests: XCTestCase {
 
     private var hasFailed: Bool { testRun?.totalFailureCount ?? 0 > 0 }
 
-    private func change(_ code: inout CodeBuffer, _ parts: [String], _ dice: inout Dice) {
+    private func change(_ code: inout CodeBuffer, _ parts: [String], _ dice: inout LoomParticleRandom) {
         let at = Int.random(in: 0...code.length, using: &dice), length = Bool.random(using: &dice) ? 0 : Int.random(in: 0...min(Int.random(in: 0..<20, using: &dice) == 0 ? 700 : 12, code.length - at), using: &dice)
         switch Int.random(in: 0..<16, using: &dice) {
         case 0: code.undo()
@@ -66,7 +54,7 @@ final class CodeEditorChangeTests: XCTestCase {
     }
 
     private func checkChanges(_ source: String, _ syntax: CodeTyping.Syntax, _ parts: [String], seed: UInt64, count: Int) {
-        var dice = Dice(state: seed), code = CodeBuffer(String(repeating: source, count: 6), syntax: syntax)
+        var dice = LoomParticleRandom(seed), code = CodeBuffer(String(repeating: source, count: 6), syntax: syntax)
         var tokens = CodeTokenPages(code.text, syntax: syntax, libraries: ["ui"]), layout = CodeLayout(code, width: 300, advance: 7.5)
         for step in 0..<count {
             let before = code.text
@@ -102,7 +90,7 @@ final class CodeEditorChangeTests: XCTestCase {
 
     func testChangesKeepTheMatchesOfAWholeSearch() {
         for (seed, query) in ["total", "T", "e", "\"", "漢", "\n", "5%"].enumerated() {
-            var dice = Dice(state: UInt64(seed)), code = CodeBuffer(String(repeating: Self.loom, count: 4)), matches = CodeMatches(query, in: code)
+            var dice = LoomParticleRandom(UInt64(seed)), code = CodeBuffer(String(repeating: Self.loom, count: 4)), matches = CodeMatches(query, in: code)
             for step in 0..<150 {
                 change(&code, Self.loomParts, &dice)
                 if let change = code.takeChange() { matches.replace(change, in: code) }
@@ -119,7 +107,7 @@ final class CodeEditorChangeTests: XCTestCase {
     }
 
     func testAWholePassFollowsTheTokensOfTheLanguage() {
-        var dice = Dice(state: 7), code = CodeBuffer(String(repeating: Self.loom, count: 4))
+        var dice = LoomParticleRandom(7), code = CodeBuffer(String(repeating: Self.loom, count: 4))
         for _ in 0..<300 {
             change(&code, Self.loomParts, &dice)
             let expected = LoomSyntax.tokens(code.text).filter { $0.kind != .identifier }.map(\.range)
@@ -160,7 +148,7 @@ final class CodeEditorChangeTests: XCTestCase {
         let edited = editors[0], fresh = editors[1], names = ["rows", "numbers", "fills", "boxes", "swatches", "contentHeight", "text", "selection", "caret"]
         for editor in editors { send(editor, LoomKeyEntry.focus(true)) }
         edited.setText(String(repeating: Self.loom, count: 5), language: .loom)
-        var dice = Dice(state: 3)
+        var dice = LoomParticleRandom(3)
         for step in 0..<120 {
             let count = edited.text.count, at = Int.random(in: 0...count, using: &dice)
             send(edited, LoomKeyEntry.select(at..<min(count, at + (Int.random(in: 0..<3, using: &dice) == 0 ? Int.random(in: 0..<60, using: &dice) : 0))))

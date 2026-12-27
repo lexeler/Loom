@@ -1,8 +1,34 @@
 import Foundation
+import LoomCompiler
+import LoomCore
+import LoomUI
 import XCTest
 @testable import LoomTools
 
 final class EditorMinimapPortableTests: XCTestCase {
+    func testDocumentShowsTheViewportAndScrollsFromThePressAndDrag() throws {
+        let size = CGSize(width: 68, height: 300)
+        let view = LoomView(document: try LoomCompiler.compile(EditorChromeDocuments.minimap, trust: .app),
+                            frame: CGRect(origin: .zero, size: size), trust: .app)
+        let raster = EditorMinimap.Raster(text: String(repeating: "Text(1)\n", count: 2400), boundsWidth: size.width)
+        let layout = EditorMinimap.Layout(renderedLines: raster.lineCount, bounds: size)
+        let visible = CGRect(x: 0, y: 200, width: 400, height: 100)
+        let images = LoomPickedImages(limit: 1)
+        view.images = images
+        view.runtime.set("image", .string(images.add(try XCTUnwrap(raster.image(dark: false)))))
+        view.runtime.set("contentHeight", .double(layout.contentHeight))
+        view.runtime.set("thumb", layout.thumb(documentHeight: 1000, visible: visible, dark: false))
+        view.updateNow()
+        let thumb = try XCTUnwrap(view.element(id: "minimap.thumb"))
+        XCTAssertEqual(view.renderedFrame(thumb), layout.sliderRect(documentHeight: 1000, visible: visible))
+        let strip = try XCTUnwrap(view.element(id: "editor.minimap"))
+        var positions: [Value] = []
+        view.onEmit = { name, args in if name == "scroll" { positions += args } }
+        view.runtime.perform(action: try XCTUnwrap(strip.style.onPress), on: strip, arguments: [true, 30, 60])
+        view.runtime.perform(action: try XCTUnwrap(strip.style.onDrag), on: strip, arguments: [0, 40, false, 30, 60, 0, 0, true, []])
+        XCTAssertEqual(positions.compactMap { $0.asDouble }, [60, 100])
+    }
+
     func testEmptyDocumentAndDefaultWidth() {
         let raster = EditorMinimap.Raster(text: "", boundsWidth: 0)
         var rows = 0

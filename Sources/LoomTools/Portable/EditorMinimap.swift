@@ -1,4 +1,6 @@
 import Foundation
+import LoomCore
+import LoomUI
 
 enum EditorMinimap {
     static let defaultWidth: CGFloat = 68
@@ -87,6 +89,23 @@ enum EditorMinimap {
             }
         }
 
+        func image(dark: Bool) -> LoomPixelImage? {
+            let colors: [Role: LoomColor] = [
+                .normal: LoomTheme.rgb(CodeColors.text(dark: dark), 0.32),
+                .keyword: LoomTheme.rgb(CodeColors.token(.keyword, dark: dark), 0.55),
+                .view: LoomTheme.rgb(CodeColors.token(.view, dark: dark), 0.58),
+                .string: LoomTheme.rgb(CodeColors.token(.string, dark: dark), 0.52),
+                .comment: LoomTheme.rgb(CodeColors.token(.comment, dark: dark), 0.35)
+            ]
+            return LoomRaster.image(in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight), scale: 1, space: LoomRasterSpace.sRGB) { context in
+                context.scaleBy(x: scaleX, y: scaleY)
+                forEachRow { rect, role in
+                    context.setFillColor(colors[role]!)
+                    context.fill(rect)
+                }
+            }
+        }
+
         private func role(for text: Substring) -> Role {
             if text.hasPrefix("//") { return .comment }
             if text.first?.isUppercase == true { return .view }
@@ -124,6 +143,20 @@ enum EditorMinimap {
             let y = topFraction * contentHeight
             let height = max(18, min(contentHeight - y, heightFraction * contentHeight))
             return CGRect(x: 2, y: y, width: bounds.width - 4, height: height)
+        }
+
+        func marks(_ diagnostics: [CodeDiagnosticMark], dark: Bool) -> Value {
+            let ink = CodeEditorInk(isDark: dark)
+            return .list(diagnostics.compactMap { mark in
+                guard let rect = diagnosticRect(line: mark.line) else { return nil }
+                return ["y": .double(rect.minY), "width": .double(rect.width), "ink": .string(ink.diagnostic(isError: mark.isError, alpha: 0.85))]
+            })
+        }
+
+        func thumb(documentHeight: CGFloat, visible: CGRect, dark: Bool) -> Value {
+            let rect = sliderRect(documentHeight: documentHeight, visible: visible)
+            let edge = CodeEditorInk.hex(EditorDesignPalette.accent(dark: dark), alpha: dark ? 0.36 : 0.28)
+            return ["y": .double(rect.minY), "width": .double(rect.width), "height": .double(rect.height), "edge": .string(edge)]
         }
 
         func scrollOffset(pointY: CGFloat, documentHeight: CGFloat, visibleHeight: CGFloat) -> CGFloat {

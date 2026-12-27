@@ -130,28 +130,26 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     static func joinsWords(_ c: Character) -> Bool {
-        switch c {
-        case "'", "\u{2019}", ".", ",", ";", "\"", "\u{5F3}", "\u{5F4}", "\u{66B}", "\u{66C}", "\u{AD}", "\u{B7}": return true
-        default: return false
-        }
+        switch c { case "'", "\u{2019}", ".", ",", ";", "\"", "\u{5F3}", "\u{5F4}", "\u{66B}", "\u{66C}", "\u{AD}", "\u{B7}": return true; default: return false }
     }
 
     private static func isHebrew(_ c: Character) -> Bool {
         c.unicodeScalars.first.map { (0x5D0...0x5F2).contains($0.value) || (0xFB1D...0xFB4F).contains($0.value) } ?? false
     }
 
+    public static func isEmoji(_ c: Character) -> Bool { c.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.value > 0x7F && $0.properties.isEmoji && c.unicodeScalars.count > 1 } }
+
+    public static func wordKind<Text: BidirectionalCollection<Character>>(_ characters: Text, _ at: Text.Index) -> Int { isWord(characters, at) ? 1 : isEmoji(characters[at]) ? 2 : 0 }
+
     public func word(from offset: Int, forward: Bool) -> Int {
         var at = index(character(at: offset))
         if !forward, at < index(offset) { at = text.index(after: at) }
-        func skip(_ letters: Bool) {
-            while forward ? at < text.endIndex : at > text.startIndex {
-                let next = forward ? at : text.index(before: at)
-                guard Self.isWord(text, next) == letters else { return }
-                at = forward ? text.index(after: at) : next
-            }
+        var run = 0
+        while let next = forward ? at < text.endIndex ? at : nil : at > text.startIndex ? text.index(before: at) : nil {
+            let kind = Self.wordKind(text, next)
+            guard kind == run || run == 0 else { break }
+            (run, at) = (kind, forward ? text.index(after: at) : next)
         }
-        skip(false)
-        skip(true)
         return at.utf16Offset(in: text)
     }
 
@@ -163,16 +161,9 @@ public struct LoomTextEdit: Equatable, Sendable {
         var start = index(character(at: offset))
         if start > text.startIndex, start == text.endIndex || kind(start) == 0 { start = text.index(before: start) }
         let found = start < text.endIndex ? kind(start) : 0
-        guard found != 0 else {
-            let empty = snapped(offset)
-            return empty..<empty
-        }
+        guard found != 0 else { return snapped(offset..<offset) }
         var end = text.index(after: start)
-        while start > text.startIndex {
-            let before = text.index(before: start)
-            guard kind(before) == found else { break }
-            start = before
-        }
+        while start > text.startIndex, kind(text.index(before: start)) == found { start = text.index(before: start) }
         while end < text.endIndex, kind(end) == found { end = text.index(after: end) }
         return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
     }
@@ -193,12 +184,8 @@ public struct LoomTextEdit: Equatable, Sendable {
     public mutating func reset(_ value: String) {
         guard !Self.same(value, text) else { return }
         text = value
-        marked = nil
-        origin = nil
-        compositionSource = nil
-        run = nil
-        undo = []
-        future = []
+        (marked, origin, compositionSource, run) = (nil, nil, nil, nil)
+        (undo, future) = ([], [])
         caret = snapped(caret)
         anchor = snapped(anchor)
         if groupStart != nil { groupStart = snapshot }

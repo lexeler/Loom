@@ -17,41 +17,9 @@ final class LazyTextFindSupportTests: XCTestCase {
     }
 
     func testSupportsStyleRequiresAllFlagsClean() {
-        XCTAssertTrue(LoomLazyTextFindSupport.supportsStyle(
-            secretTextEmpty: true,
-            counterEmpty: true,
-            rollIsNull: true,
-            hasNonShapeEffects: false,
-            hasKeyframes: false,
-            aboveNatives: false,
-            belowNatives: false
-        ))
-        XCTAssertFalse(LoomLazyTextFindSupport.supportsStyle(
-            secretTextEmpty: false,
-            counterEmpty: true,
-            rollIsNull: true,
-            hasNonShapeEffects: false,
-            hasKeyframes: false,
-            aboveNatives: false,
-            belowNatives: false
-        ))
-        XCTAssertFalse(LoomLazyTextFindSupport.supportsStyle(
-            secretTextEmpty: true,
-            counterEmpty: true,
-            rollIsNull: true,
-            hasNonShapeEffects: true,
-            hasKeyframes: false,
-            aboveNatives: false,
-            belowNatives: false
-        ))
-        XCTAssertFalse(LoomLazyTextFindSupport.supportsStyle(
-            secretTextEmpty: true,
-            counterEmpty: true,
-            rollIsNull: true,
-            hasNonShapeEffects: false,
-            hasKeyframes: true,
-            aboveNatives: false,
-            belowNatives: false
-        ))
+        for (secretTextEmpty, hasEffects, hasKeyframes) in [(true, false, false), (false, false, false), (true, true, false), (true, false, true)] {
+            XCTAssertEqual(LoomLazyTextFindSupport.supportsStyle(secretTextEmpty: secretTextEmpty, counterEmpty: true, rollIsNull: true, hasNonShapeEffects: hasEffects,
+                                                                 hasKeyframes: hasKeyframes, aboveNatives: false, belowNatives: false), secretTextEmpty && !hasEffects && !hasKeyframes)
+        }
     }
 }

@@ -295,7 +295,7 @@ final class LibraryStandardHelpersTests: XCTestCase {
             f.doesRelativeDateFormatting = true
             f.dateStyle = .medium
             f.timeStyle = .short
-            return f.string(from: Date(timeIntervalSince1970: ts))
+            return LoomLocaleFormatters.spaced(f.string(from: Date(timeIntervalSince1970: ts)))
         }()
         let expectedTime = {
             let f = DateFormatter()
@@ -303,7 +303,7 @@ final class LibraryStandardHelpersTests: XCTestCase {
             f.timeZone = .autoupdatingCurrent
             f.dateStyle = .none
             f.timeStyle = .short
-            return f.string(from: Date(timeIntervalSince1970: ts))
+            return LoomLocaleFormatters.spaced(f.string(from: Date(timeIntervalSince1970: ts)))
         }()
         XCTAssertEqual(libs.callPure("format.dateTime", [.double(ts)]), .string(expectedDateTime))
         XCTAssertEqual(libs.callPure("format.time", [.double(ts)]), .string(expectedTime))

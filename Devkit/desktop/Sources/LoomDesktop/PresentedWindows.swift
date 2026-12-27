@@ -12,6 +12,7 @@ final class PresentedWindows: LoomWindowPresenter {
     private var runs = false
     private var waiting: [LoomPresentedWindow] = []
     private var shown: [ObjectIdentifier: HostWindow] = [:]
+    private var framePictures: [UInt32: [(LoomPixelImage?) -> Void]] = [:]
     private var owners: [LoomViewWindow] { [main].compactMap { $0 } + shown.values.filter { !$0.floats }.compactMap(\.presented) }
     private var opener: LoomViewWindow? { owners.first(where: \.isKeyWindow) ?? shown.values.first { $0.presented?.isKeyWindow == true }?.owner ?? owners.first }
     private var windows: [LoomViewWindow] { ([main] + shown.values.map(\.presented)).compactMap { $0 } }
@@ -24,6 +25,7 @@ final class PresentedWindows: LoomWindowPresenter {
         LoomWindowScale.shared.show = { Desktop.percent = $0 }
         if let window = main as? LoomPresentedWindow { prepare(Desktop.main, for: window) }
         loom_host_on_close { PresentedWindows.shared.allowsClosing(Desktop.windows[$0]) }
+        loom_host_on_frame_picture { PresentedWindows.shared.handed($0, width: Int($1), height: Int($2)) }
         let early = waiting
         waiting = []
         for window in early where window !== main { present(window) }
@@ -85,12 +87,23 @@ final class PresentedWindows: LoomWindowPresenter {
         host.ended()
     }
 
+    func lastFrame(of window: LoomPresentedWindow, _ done: @escaping (LoomPixelImage?) -> Void) {
+        guard let host = host(of: window), host.perform({ loom_host_ask_frame_picture() }) else { return done(nil) }
+        framePictures[host.id, default: []].append(done)
+    }
+
+    private func handed(_ id: UInt32, width: Int, height: Int) {
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let image = loom_host_frame_picture(&pixels, pixels.count) ? LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: pixels) : nil
+        framePictures.removeValue(forKey: id)?.forEach { $0(image) }
+    }
+
     func hidesInTray(_ window: LoomPresentedWindow) -> Bool { window === main && loom_host_hide_in_tray() }
 
     func activate(_ window: LoomPresentedWindow) {
         guard let host = host(of: window) else { return }
         becameKey(window)
-        host.whenOpen { loom_host_activate() }
+        loom_host_activate_window(host.id)
     }
 
     func place(_ window: LoomPresentedWindow, _ frame: CGRect) {

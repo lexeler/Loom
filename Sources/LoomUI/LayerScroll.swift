@@ -28,7 +28,7 @@ final class LoomLayerScrollMotion {
     private var rateHoldEnd: TimeInterval = 0
     private var lastDirectStep: TimeInterval = 0
     weak var latched: Element?
-    private var knobDrag: (element: Element, grabFraction: CGFloat)?
+    private let hold = LoomScrollerHold()
     private weak var hovered: ScrollLayer?
     var pending: Pending?
     private var tracking = false
@@ -383,7 +383,7 @@ final class LoomLayerScrollMotion {
     }
 
     func hover(at p: CGPoint?) {
-        guard knobDrag == nil else { return }
+        guard hold.element == nil else { return }
         let target = p.flatMap { scrollerTarget(at: $0)?.1 }
         guard hovered !== target else { return }
         hovered?.setIndicatorExpanded(false)
@@ -399,30 +399,48 @@ final class LoomLayerScrollMotion {
         }
         l.setIndicatorExpanded(true)
         let knob = track.rect(at: e.scrollOffset.y, expanded: l.indicatorExpanded, scale: max(1, l.contentsScale)).offsetBy(dx: r.minX, dy: r.minY)
+        hold.point = p
         switch LoomScrollerPress(at: p.y, knob: knob.minY, length: knob.height, jumps: LoomView.input.modifiers.contains(.option), page: e.pageDistance) {
         case let .holds(grab, moves):
-            knobDrag = (e, grab)
+            hold.take(e, grab: grab)
             return !moves || scrollerMouseDragged(at: p)
         case let .pages(distance):
+            hold.take(e)
             view.scroll(e, toOffset: e.scrollOffset.y + distance, animated: true)
+            pageOn(after: LoomScrollerHold.pause)
+            view.installDragEscape()
             return true
         }
     }
 
-    func scrollerMouseDragged(at p: CGPoint) -> Bool {
-        guard let view, let drag = knobDrag else { return false }
-        let e = drag.element
-        guard let l = e.renderObject as? ScrollLayer, let track = l.scrollTrack(contentSize: e.contentSize) else { knobDrag = nil; return false }
-        let offset = track.offset(at: p.y - view.rect(of: e).minY, grab: drag.grabFraction, from: e.scrollOffset.y, scale: max(1, l.contentsScale))
+    private func pageOn(after delay: Double = 0.1) {
+        hold.pagesOn(after: delay) { [weak self] in if self?.followHold(pages: true) == true { self?.pageOn() } }
+    }
+
+    @discardableResult
+    func followHold(pages: Bool = false) -> Bool {
+        guard let view, let e = hold.element else { return false }
+        let l = e.renderObject as? ScrollLayer, holds = !view.isBusy(e) && (!pages || LoomView.primaryButtonDown())
+        guard let offset = hold.offset(on: holds ? l?.scrollTrack(contentSize: e.contentSize) : nil, at: hold.point.y - view.rect(of: e).minY,
+                                       scale: l.map { max(1, $0.contentsScale) }, pages: pages) else { return false }
         view.scroll(e, toOffset: offset, animated: false)
-        l.showIndicator()
+        l?.showIndicator()
         return true
     }
 
+    func stopsPaging() -> Bool { hold.stopsPaging() }
+
+    func scrollerMouseDragged(at p: CGPoint) -> Bool {
+        hold.point = p
+        followHold()
+        return hold.element != nil
+    }
+
     func scrollerMouseUp(at p: CGPoint) -> Bool {
-        guard let drag = knobDrag else { return false }
-        knobDrag = nil
-        (drag.element.renderObject as? ScrollLayer)?.flashIndicator()
+        view?.removeDragEscape()
+        guard let e = hold.element else { return false }
+        hold.take(nil)
+        (e.renderObject as? ScrollLayer)?.flashIndicator()
         hover(at: p)
         return true
     }

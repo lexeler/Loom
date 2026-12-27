@@ -38,6 +38,14 @@ final class AnnouncementTests: ScreenTestCase {
         XCTAssertEqual(announcements.nodes(at: 0, on: screen).nodes.count, 0)
     }
 
+    func testAFrameWithoutATreeUpdateKeepsAnnouncementsForAScreenReader() throws {
+        let screen = try screen(), host = TestRenderWindow()
+        for (screenReader, kept) in [(true, ["Kept"]), (false, [])] {
+            host.perform { host.announcements.add("Kept"); XCTAssertNil(screen.describe(at: 0, screenReader: screenReader)) }
+            XCTAssertEqual(host.announcements.nodes(at: 0, on: screen).nodes.map(\.label), kept)
+        }
+    }
+
     func testAnAnnouncementGoesToTheActiveWindow() throws {
         let windows = Desktop.windows, known = Screen.isWindowActive
         defer {

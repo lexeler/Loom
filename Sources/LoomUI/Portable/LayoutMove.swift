@@ -32,14 +32,6 @@ enum LoomLayoutMove: Equatable {
     var movesRow: Bool { self == .implicit || self == .residual }
 }
 
-extension Element {
-    var enclosingRow: Element {
-        var row = self
-        while let parent = row.parent, !parent.isLazy { row = parent }
-        return row
-    }
-}
-
 extension LoomRowMotionOrigin {
     static func blockShift(of element: Element, in origins: [ObjectIdentifier: LoomRowMotionOrigin]) -> CGFloat? {
         let row = element.enclosingRow

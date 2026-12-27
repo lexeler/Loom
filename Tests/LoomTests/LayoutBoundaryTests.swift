@@ -343,6 +343,17 @@ final class LayoutBoundaryTests: XCTestCase {
     }
     """
 
+    @discardableResult
+    private func matches(_ rt: LoomRuntime, _ doc: Document, _ state: [String: Value], _ size: CGSize, _ message: String = "", line: UInt = #line) -> Bool {
+        let fresh = LoomRuntime(document: doc, initialState: state)
+        LayoutEngine(measurer: M()).layout(fresh.root, in: size)
+        var a: [CGRect] = [], b: [CGRect] = []
+        frames(rt.root, &a)
+        frames(fresh.root, &b)
+        XCTAssertEqual(a, b, message, line: line)
+        return a == b
+    }
+
     func clear(_ e: Element) {
         e.touched = false
         e.dirty = []
@@ -611,13 +622,7 @@ final class LayoutBoundaryTests: XCTestCase {
             clear(rt.root)
             var state: [String: Value] = [:]
             for name in ["tick", "wide", "hide", "count"] { state[name] = rt.value(of: name) }
-            let fresh = LoomRuntime(document: doc, initialState: state)
-            LayoutEngine(measurer: M()).layout(fresh.root, in: size)
-            var a: [CGRect] = [], b: [CGRect] = []
-            frames(rt.root, &a)
-            frames(fresh.root, &b)
-            XCTAssertEqual(a, b, "step \(step)")
-            if a != b { break }
+            if !matches(rt, doc, state, size, "step \(step)") { break }
         }
         XCTAssertGreaterThan(recorded, 0)
     }
@@ -655,12 +660,7 @@ final class LayoutBoundaryTests: XCTestCase {
         XCTAssertLessThanOrEqual(le.measureCount - m0, 3 * 7)
         XCTAssertEqual(vstack.frame, before)
         XCTAssertTrue(rt.root.touched)
-        let fresh = LoomRuntime(document: doc, initialState: ["tick": .int(1)])
-        LayoutEngine(measurer: M()).layout(fresh.root, in: size)
-        var a: [CGRect] = [], b: [CGRect] = []
-        frames(rt.root, &a)
-        frames(fresh.root, &b)
-        XCTAssertEqual(a, b)
+        matches(rt, doc, ["tick": .int(1)], size)
     }
 
     func testBaselineReachableFirstChildIsNotABoundary() throws {
@@ -682,12 +682,7 @@ final class LayoutBoundaryTests: XCTestCase {
         _ = rt.flush()
         XCTAssertEqual(rt.root.boundaryCount, 0)
         le.layout(rt.root, in: size)
-        let fresh = LoomRuntime(document: doc, initialState: ["t": .string("ab!")])
-        LayoutEngine(measurer: M()).layout(fresh.root, in: size)
-        var a: [CGRect] = [], b: [CGRect] = []
-        frames(rt.root, &a)
-        frames(fresh.root, &b)
-        XCTAssertEqual(a, b)
+        matches(rt, doc, ["t": .string("ab!")], size)
     }
 
     func testTextSizeIgnoresTheProposedHeightOnlyWhenItCannotDependOnIt() throws {
@@ -740,12 +735,7 @@ final class LayoutBoundaryTests: XCTestCase {
         XCTAssertEqual(le.size(free, CGSize(width: 200, height: 40)).height, 40)
         XCTAssertEqual(le.measureCount, m1 + 2)
         le.layout(rt.root, in: CGSize(width: 200, height: 300))
-        let fresh = LoomRuntime(document: doc)
-        LayoutEngine(measurer: M()).layout(fresh.root, in: CGSize(width: 200, height: 300))
-        var x: [CGRect] = [], y: [CGRect] = []
-        frames(rt.root, &x)
-        frames(fresh.root, &y)
-        XCTAssertEqual(x, y)
+        matches(rt, doc, [:], CGSize(width: 200, height: 300))
     }
 
     func touchLikeRendererDetach(_ removed: [Element]) {
@@ -796,12 +786,7 @@ final class LayoutBoundaryTests: XCTestCase {
             rt.set("tick", .int(step * 5 + 3))
             let r2 = rt.flush()
             if r2.needsLayout { le.layout(rt.root, in: size) }
-            let fresh = LoomRuntime(document: doc, initialState: ["left": .list(move.0), "right": .list(move.1), "tick": .int(step * 5 + 3)])
-            LayoutEngine(measurer: M()).layout(fresh.root, in: size)
-            var a: [CGRect] = [], b: [CGRect] = []
-            frames(rt.root, &a)
-            frames(fresh.root, &b)
-            XCTAssertEqual(a, b, "step \(step)")
+            matches(rt, doc, ["left": .list(move.0), "right": .list(move.1), "tick": .int(step * 5 + 3)], size, "step \(step)")
             clear(rt.root)
         }
     }
@@ -902,13 +887,7 @@ final class LayoutBoundaryTests: XCTestCase {
             clear(rt.root)
             var state: [String: Value] = [:]
             for name in ["tick", "narrow"] { state[name] = rt.value(of: name) }
-            let fresh = LoomRuntime(document: doc, initialState: state)
-            LayoutEngine(measurer: M()).layout(fresh.root, in: size)
-            var a: [CGRect] = [], b: [CGRect] = []
-            frames(rt.root, &a)
-            frames(fresh.root, &b)
-            XCTAssertEqual(a, b, "step \(step)")
-            if a != b { break }
+            if !matches(rt, doc, state, size, "step \(step)") { break }
         }
         XCTAssertGreaterThan(recorded, 0)
     }
@@ -1043,13 +1022,7 @@ final class LayoutBoundaryTests: XCTestCase {
             clear(rt.root)
             var state: [String: Value] = [:]
             for name in ["tick", "narrow", "wide"] { state[name] = rt.value(of: name) }
-            let fresh = LoomRuntime(document: doc, initialState: state)
-            LayoutEngine(measurer: M()).layout(fresh.root, in: size)
-            var a: [CGRect] = [], b: [CGRect] = []
-            frames(rt.root, &a)
-            frames(fresh.root, &b)
-            XCTAssertEqual(a, b, "step \(step)")
-            if a != b { break }
+            if !matches(rt, doc, state, size, "step \(step)") { break }
         }
         XCTAssertGreaterThan(recorded, 0)
     }

@@ -238,7 +238,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         guard let (line, _, start, top) = place(at: character) else {
             return TextEditorLine(range: NSRange(location: 0, length: 0), rect: lastEmptyLine, used: used)
         }
-        return TextEditorLine(range: line.range.moved(start), rect: line.frame.rect.offsetBy(dx: 0, dy: top), used: line.frame.used.offsetBy(dx: 0, dy: top))
+        return TextEditorLine(range: line.range.moved(start), rect: line.frame.rect.offsetBy(dx: 0, dy: top), used: line.frame.used.offsetBy(dx: 0, dy: top), typeset: line)
     }
 
     func segments(of range: NSRange) -> [TextEditorSegment] {
@@ -253,6 +253,12 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
                 continues: NSMaxRange(range) > NSMaxRange(line.range) + start))
         }
         return segments
+    }
+
+    func boxes(of range: NSRange) -> [CGRect]? {
+        guard let (line, _, start, top) = place(at: range.location), line.containsRightToLeft else { return nil }
+        let used = line.frame.used.offsetBy(dx: 0, dy: top), part = range.moved(-start)
+        return line.cells.filter { NSIntersectionRange($0.range, part).length > 0 }.map { CGRect(x: $0.minX, y: used.minY, width: $0.maxX - $0.minX, height: used.height) }
     }
 
     func glyphOrigin(at character: Int) -> CGPoint {
@@ -281,10 +287,13 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     }
 
     func bidiLine(_ range: NSRange, in line: TextEditorLine) -> LoomBidiLine? {
-        guard range.length > 0, characters.substring(with: range).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript),
-              let (typeset, _, start, _) = place(at: range.location) else { return nil }
+        guard range.length > 0, let typeset = line.typeset else { return nil }
+        let start = line.range.location - typeset.range.location
+        guard range.location == line.range.location && typeset.isRightToLeft ||
+            (range == typeset.visible.moved(start) ? typeset.hasRightToLeftScript :
+                characters.substring(with: range).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript)) else { return nil }
         let runs = typeset.rightToLeftRuns.map { NSIntersectionRange($0.moved(start), range) }.filter { $0.length > 0 }
-        return LoomBidiLine(range: range, full: line.range, rightToLeftBase: isRightToLeft(at: range.location), rightToLeftRuns: runs) { typeset.caret(at: $0 - start) }
+        return LoomBidiLine(range: range, full: line.range, rightToLeftBase: typeset.isRightToLeft, rightToLeftRuns: runs) { typeset.caret(at: $0 - start) }
     }
 
     func isRightToLeft(at index: Int) -> Bool { LoomWritingDirection.paragraphIsRightToLeft(storage, characters: characters, at: index) ?? false }

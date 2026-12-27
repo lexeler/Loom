@@ -663,12 +663,7 @@ extension LoomView {
     }
 
     private func accessibilityViewportContains(_ point: NSPoint, element: Element) -> Bool {
-        var ancestor = element.layoutParent
-        while let parent = ancestor {
-            if parent.kind.isScroll && !rect(of: parent).contains(point) { return false }
-            ancestor = parent.layoutParent
-        }
-        return true
+        !sequence(first: element, next: \.layoutParent).dropFirst().contains { $0.kind.isScroll && !rect(of: $0).contains(point) }
     }
 
     public override func accessibilityPerformPress() -> Bool {

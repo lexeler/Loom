@@ -14,12 +14,7 @@ public enum LoomGlassTouchPlan {
     }
 
     public static func target(_ e: Element) -> Element? {
-        var next: Element? = e
-        while let x = next {
-            if isInteractive(x) { return x }
-            next = x.parent
-        }
-        return ancestorPressed(e)
+        e.nearest(where: isInteractive) ?? ancestorPressed(e)
     }
 
     public static func answer(to e: Element) -> LoomGlassPressAnswer {

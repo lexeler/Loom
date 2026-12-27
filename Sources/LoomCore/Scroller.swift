@@ -64,6 +64,41 @@ public enum LoomScrollerPress: Equatable {
     }
 }
 
+public final class LoomScrollerHold {
+    public static let pause = 0.4
+
+    public private(set) weak var element: Element?
+    public private(set) var grab: CGFloat?
+    public var point = CGPoint.zero
+    private var next: DispatchWorkItem? { willSet { next?.cancel() } }
+
+    public init() {}
+    deinit { next?.cancel() }
+
+    public func take(_ e: Element?, grab: CGFloat? = nil) { (element, self.grab, next) = (e, grab, nil) }
+
+    public func offset(on track: LoomScrollTrack?, at y: CGFloat, scale: CGFloat? = nil, pages: Bool = false) -> CGFloat? {
+        guard let e = element, grab != nil || pages else { return nil }
+        guard let track else { take(nil); return nil }
+        let now = e.scrollOffset.y, knob = track.rect(at: now, expanded: false, scale: scale)
+        let offset = grab.map { track.offset(at: y, grab: $0, from: now, scale: scale) }
+            ?? e.clampedScrollOffset(y < knob.minY ? now - e.pageDistance : y > knob.maxY ? now + e.pageDistance : now)
+        return abs(offset - now) > 0.01 ? offset : nil
+    }
+
+    public func stopsPaging() -> Bool {
+        defer { next = nil }
+        return next != nil
+    }
+
+    public func pagesOn(after delay: Double = 0.1, _ page: @escaping () -> Void) {
+        guard element != nil, grab == nil else { return }
+        let work = DispatchWorkItem(block: page)
+        next = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+}
+
 public struct LoomScrollTrack {
     public let width: CGFloat, top: CGFloat, length: CGFloat
     public let style: LoomScrollIndicator.Style?

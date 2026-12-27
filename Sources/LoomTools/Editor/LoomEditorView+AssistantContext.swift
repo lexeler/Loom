@@ -41,7 +41,7 @@ extension LoomEditorView: AssistantContextProviding {
                     mapped = current.parent
                 }
                 let chosen = mapped ?? hit
-                let elementName = tree.label(chosen)
+                let elementName = EditorTreeModel.label(chosen)
                 let rawFrame = preview.renderedFrame(chosen)
                 let canvasRect = canvas.convert(canvas.bounds, to: nil)
                 let elementRect = rawFrame.isEmpty ? canvasRect : canvas.windowRect(fromPreviewRect: rawFrame).intersection(canvasRect)

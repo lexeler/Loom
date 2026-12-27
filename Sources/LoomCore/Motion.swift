@@ -623,8 +623,6 @@ public struct LoomMatchedViews<Place> {
     }
 
     private func isInside(_ e: Element?) -> Bool {
-        guard var top = e else { return false }
-        while let parent = top.parent { top = parent }
-        return top === root
+        e.map { $0.topmostParent === root } ?? false
     }
 }

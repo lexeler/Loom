@@ -3,14 +3,6 @@ import XCTest
 import LoomCore
 
 final class ScopeTableTests: XCTestCase {
-    private struct Steps {
-        var state: UInt64
-        mutating func next(_ count: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(count))
-        }
-    }
-
     private static let alike = (0..<24).map { "a\(100 + $0)z" }
 
     func testNamesWithOneMarkAreToldApart() {
@@ -27,16 +19,16 @@ final class ScopeTableTests: XCTestCase {
     func testATableAnswersLikeADictionary() {
         let names = ["", "x", "é", "日本", "e\u{301}", "K", "\u{212A}", "$arguments"] + Self.alike + (0..<24).map { "name\($0)" }
         for seed in 1...40 {
-            var steps = Steps(state: UInt64(seed) &* 0x9E37_79B9_7F4A_7C15)
-            let used = Array(names.prefix(3 + steps.next(names.count - 2)))
+            var steps = SeededNumbers(state: UInt64(seed) &* 0x9E37_79B9_7F4A_7C15)
+            let used = Array(names.prefix(3 + steps(names.count - 2)))
             var table = ScopeTable<Int>(), model: [String: Int] = [:]
             for step in 0..<300 {
-                let name = used[steps.next(used.count)]
-                let value = steps.next(3) == 0 ? nil : step
+                let name = used[steps(used.count)]
+                let value = steps(3) == 0 ? nil : step
                 table[name] = value
                 model[name] = value
                 XCTAssertEqual(table.isEmpty, model.isEmpty)
-                let asked = used[steps.next(used.count)]
+                let asked = used[steps(used.count)]
                 XCTAssertEqual(table[asked], model[asked], "\(asked) after \(step) steps from \(seed)")
             }
             XCTAssertEqual(table.entries.count, model.count)

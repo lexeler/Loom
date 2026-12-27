@@ -35,6 +35,11 @@ final class DesktopStageTests: LayerWindowTestCase {
         withExtendedLifetime(stage) { XCTAssertNil(marker) }
     }
 
+    func testAViewFindsTheStageOfItsOwnWindow() throws {
+        let made = try ["One", "Two"].map { try makeStage("Rect()", size: CGSize(width: 60, height: 40), title: $0) }
+        for (_, view, stage) in made { XCTAssertTrue(DesktopStage.holding(view) === stage) }
+    }
+
     func testContentStandsUnderTheBarOfAWindowWithItsOwnFrame() {
         let size = CGSize(width: 900, height: 640)
         XCTAssertEqual(DesktopStage.content(of: size, under: 36), CGRect(x: 0, y: 36, width: 900, height: 604))
@@ -63,7 +68,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); events.append("hidden") }
     }
 
-    private final class Pane: LoomHostView, PlacedPane {
+    private final class Pane: LoomHostView, NativePane {
+        var coverage = (areas: [CGRect](), isReachable: true)
         var places: [String] = []
         func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { places.append([frame, clip].map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }.joined(separator: " in ")) }
         func unplace() { places.append("gone") }
@@ -85,7 +91,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func slotted(_ source: String) throws -> (stage: DesktopStage, view: LoomView, slot: LoomViewSlot) {
         let window = LoomViewWindow(size: CGSize(width: 100, height: 100)), slot = LoomViewSlot(LoomHostView(frame: .zero))
-        prepareDesktopText()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, media: { _, _ in slot }, trust: .app)
         window.root.addSubview(view)
@@ -95,9 +100,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testADelayedActionOfAPageThatLeftDoesNotRunWhenThePageIsBack() throws {
         let (stage, view, _) = try slotted("state ticks = 0\non run { after(1) { ticks += 1 } every(1) { ticks += 1 } }\nText(str(ticks))")
         let root = try XCTUnwrap(view.superview), size = CGSize(width: 100, height: 100)
-        func draw(_ time: Double) {
-            stage.draw(in: size, at: time)
-        }
+        func draw(_ time: Double) { stage.draw(in: size, at: time) }
         draw(0)
         XCTAssertTrue(view.runtime.handle("run", []))
         draw(1.5)
@@ -113,9 +116,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func drawFrames(of stage: DesktopStage) {
-        for _ in 0 ..< 3 {
-            stage.draw(in: CGSize(width: 100, height: 100))
-        }
+        for _ in 0 ..< 3 { stage.draw(in: CGSize(width: 100, height: 100)) }
     }
 
     func testAMeasuredFrameReachesTheDocumentAndItsSlotBeforeTheFirstFrame() throws {
@@ -227,7 +228,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testEveryRowScrolledIntoALongListHasItsSlotInPlace() throws {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
-        prepareDesktopText()
         let window = LoomViewWindow(size: CGSize(width: 100, height: 100))
         let source = "ScrollView { List { for i in range(200) key i { Media(\"row\").frame(width: 20, height: 20).id(\"r\\(i)\") } } }"
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, media: { _, _ in LoomViewSlot(LoomHostView(frame: .zero)) }, trust: .app)
@@ -303,6 +303,26 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(pane.places.suffix(2), ["20,20 200x160 in 20,40 200x100", "gone"])
     }
 
+    func testAPageIsCutWhereAMenuOrANoticeIsDrawnOverIt() throws {
+        size = CGSize(width: 200, height: 100)
+        let pane = Pane(frame: CGRect(origin: .zero, size: size)), upper = Pane(frame: pane.frame)
+        let panel = LoomMenuPanel(content: LoomHostView(frame: CGRect(x: 0, y: 0, width: 30, height: 20)), backdrop: .veil, fill: .white)
+        func cuts(by menu: EditMenu? = nil) -> [CGRect] {
+            stage.screen.painter.menu = menu
+            stage.arrange(in: size, scale: 2, time: 0)
+            return pane.coverage.areas
+        }
+        try openWindow("Panes", with: pane, panel, upper)
+        XCTAssertEqual(cuts(), [CGRect(x: 0, y: 0, width: 60, height: 40)])
+        XCTAssertEqual(upper.coverage.areas, [], "what lies under the page")
+        let notice = LoomModalView.present(LoomHostView(frame: .zero), size: CGSize(width: 60, height: 40), in: window.root, animated: false), menu = EditMenu(at: .zero, enabled: [], in: size)
+        XCTAssertEqual(cuts(by: menu), [CGRect(x: 0, y: 0, width: 60, height: 40), CGRect(x: 140, y: 60, width: 120, height: 80), menu.frame.applying(.init(scaleX: 2, y: 2))])
+        XCTAssertTrue(pane.coverage.isReachable)
+        panel.removeFromSuperview()
+        notice.close(.noneDelayed(0))
+        XCTAssertEqual(cuts(), [])
+    }
+
     func testShownOpacityCarriesAnInterruptedFadeIntoItsReplacement() throws {
         let source = """
             state captured = -1.0
@@ -355,7 +375,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testALabelBecomesAPicture() throws {
-        prepareDesktopText()
         let label = LoomCoreTextBackend.Label("Hi", font: LoomFont.systemFont(ofSize: 20), color: LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
         let picture = try XCTUnwrap(label.picture(size: CGSize(width: 40, height: 30), at: CGPoint(x: 1, y: 1), scale: 2))
         XCTAssertEqual([picture.width, picture.height], [80, 60])
@@ -384,7 +403,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testALabelPictureIsPlacedFromTheBottomLeft() throws {
-        prepareDesktopText()
         let label = LoomCoreTextBackend.Label("Hi", font: LoomFont.systemFont(ofSize: 20), color: .black), side = 60
         let picture = try XCTUnwrap(label.picture(size: CGSize(width: side, height: side), at: CGPoint(x: 6, y: 4), scale: 1))
         let inked = (0 ..< side * side).filter { picture.pixels[$0 * 4 + 3] > 128 }
@@ -566,11 +584,12 @@ final class DesktopStageTests: LayerWindowTestCase {
         mouse(0, 80, 30, 1, 0, 0)
         mouse(2, 80, 30, 0, 1, 0)
         XCTAssertEqual(sheet.log, ["mouse 1 5,10", "mouse 0 70,10", "mouse 2 70,10"])
-        sheet.log = []
+        (sheet.log, sheet.scrolls) = ([], false)
         mouse(1, 80, 30, 0, 1, 0)
         scroll(80, 30, 0, -40, false)
         XCTAssertEqual(sheet.log, ["mouse 3 70,10", "blur"])
         XCTAssertNil(window.focusTarget)
+        XCTAssertFalse(stage.scrollsPane(at: CGPoint(x: 15, y: 30), dx: 0, dy: -40, modifiers: 0))
     }
 
     func testTheWindowHearsAPressOnAPaneFirstAndCanKeepIt() throws {
@@ -583,8 +602,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             }
         }
         for button: UInt32 in 0...2 {
-            mouse(1, 15, 30, button, 1, 0)
-            mouse(2, 15, 30, button, 1, 0)
+            for kind: UInt32 in 1...2 { mouse(kind, 15, 30, button, 1, 0) }
         }
         XCTAssertEqual(heard, ["primaryDown 15,30", "secondaryDown 15,30"])
         XCTAssertEqual(sheet.log.filter { $0 == "mouse 1 5,10" }.count, 3)
@@ -686,8 +704,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         navigation.view.autoresizingMask = [.width, .height]
         window.root.addSubview(navigation.view)
         navigation.viewDidAppear(false)
-        stage = try DesktopStage(window, title: "Stage")
-        stage.show()
+        try openWindow("Stage", in: window)
         settle()
     }
 
@@ -809,60 +826,105 @@ final class DesktopStageTests: LayerWindowTestCase {
         func modalFirstResponder() -> LoomFocusTarget? { document }
     }
 
-    private static let chrome = """
-    state requested = nil
-    state bw = 0
-    state bh = 0
-    state moves = nil
-    on present(steps, layer) { moves = ["done": "chrome", "chrome": ["duration": 0.2, "opacity": [0, 1]]] }
-    on dismiss(kind, layer) { moves = ["done": "chrome", "chrome": ["duration": 0.2, "opacity": [1, 0]]] }
-    ZStack {
-        Rect().fill("#00000050").fillWidth().fillHeight().onTap { emit("background", x, y) }.id("dim")
-        ZStack(alignment: .topLeading) {
-            Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
-            Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
-        }.id("modal.container")
-    }.frame(width: bw, height: bh)
-    """
+    private static let chrome = modalChrome(
+        present: "[\"done\": \"chrome\", \"chrome\": [\"duration\": 0.2, \"opacity\": [0, 1]]]", dismiss: "[\"done\": \"chrome\", \"chrome\": [\"duration\": 0.2, \"opacity\": [1, 0]]]",
+        back: "Rect().fill(\"#00000050\").fillWidth().fillHeight().onTap { emit(\"background\", x, y) }.id(\"dim\")")
+    private static let growing = modalChrome(front: "Rect().fill(\"#ffff00\").frame(width: requested[0], height: 30).aboveNatives().id(\"header\")")
+
+    private static func modalChrome(present: String = "nil", dismiss: String = "nil", back: String = "", front: String = "") -> String {
+        """
+        state requested = nil
+        state bw = 0
+        state bh = 0
+        state moves = nil
+        state morphing = false
+        on present(steps, layer) { moves = \(present) }
+        on dismiss(kind, layer) { moves = \(dismiss) }
+        ZStack {
+            \(back)
+            ZStack(alignment: .topLeading) {
+                Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
+                Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
+                \(front)
+            }.id("modal.container")
+        }.frame(width: bw, height: bh)
+        """
+    }
 
     func testAModalCoversThePageTakesClicksAndClosesWithEscape() throws {
-        let root = try startList()
+        let root = try startList(), pane = Pane(frame: window.root.bounds)
+        window.root.addSubview(pane, positioned: .below, relativeTo: nil)
+        window.makeFirstResponder(pane)
         var picked = 0
         let button = LoomView(document: try LoomCompiler.compile("ZStack { Rect().frame(width: 100, height: 40).onTap { emit(\"ok\") }.id(\"ok\") }.fillWidth().fillHeight()"), context: root.document.context, trust: .app, rendersInitially: false)
         button.onEmit = { name, _ in if name == "ok" { picked += 1 } }
-        let modal = LoomDocumentModal(content: Card(button, try LoomCompiler.compile(Self.chrome)), window: window)
+        root.document.hostAccessibilityIsElement = { true }
+        let card = Card(button, try LoomCompiler.compile(Self.chrome))
+        let modal = LoomDocumentModal(content: card, window: window)
+        func isDrawn(after seconds: Double) -> Bool {
+            draw(after: seconds)
+            let isDrawn = stage.screen.nestedScreens.contains { $0 === button.surface }
+            XCTAssertEqual(pane.coverage.areas, isDrawn ? [CGRect(x: 100, y: 240, width: 200, height: 120)] : [], "the page is cut in the frames that draw the modal")
+            return isDrawn
+        }
+        XCTAssertFalse(isDrawn(after: 0))
         modal.show()
+        XCTAssertTrue(isDrawn(after: 0.05))
         settle()
-        XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === button.surface })
+        XCTAssertTrue(isDrawn(after: 0))
+        XCTAssertEqual(stage.screen.accessNodes().map(\.role), [.dialog, .button, .button])
+        XCTAssertFalse(pane.coverage.isReachable)
+        window.makeFirstResponder(pane)
+        stage.follow(active: false)
+        stage.follow(active: true)
+        _ = stage.takesKey("tab", modifiers: 0)
+        XCTAssertEqual(pane.steps, [], "Reactivating the window and pressing Tab stay in the modal")
+        window.makeFirstResponder(button)
         try click("ok", in: button)
         XCTAssertEqual(picked, 1)
         try click("second", in: root.document)
         XCTAssertTrue(navigation.controller === root, "the page under the modal gets no clicks")
         XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
-        settle()
-        XCTAssertFalse(stage.screen.nestedScreens.contains { $0 === button.surface })
+        XCTAssertEqual((0 ..< 6).map { _ in isDrawn(after: 0.05) }.suffix(2), [false, false])
+        XCTAssertTrue(pane.coverage.isReachable)
+        XCTAssertTrue(window.focusTarget === pane)
         XCTAssertTrue(modal.isClosing)
         XCTAssertNil(button.window)
+        (card.modalTraits.redirectsMouse, card.modalTraits.focus) = (true, nil)
+        let toast = LoomDocumentModal(content: card, window: window, animated: false, isOverlay: true)
+        toast.show()
+        XCTAssertTrue(isDrawn(after: 0.05))
+        XCTAssertTrue(pane.coverage.isReachable, "clicks beside a toast go to the page")
+        toast.dismiss(.noneDelayed(duration: 0))
     }
 
     func testEnterAndSpacePressTheControlWithTheFocusAndNothingUnderAModal() throws {
         let source = "VStack { TextField(\"Name\").id(\"field\") Text(\"Go\").onTap { emit(\"go\") } }"
         var pressed: [String] = []
-        for focus in [true, false, nil] as [Bool?] {
-            let page = try fieldView(source)
-            let form = LoomView(document: try LoomCompiler.compile(source), context: page.context, trust: .app)
+        var opened: [LoomDocumentModal] = []
+        for (focus, isToast) in [(true, false), (false, false), (nil, false), (nil, true)] as [(Bool?, Bool)] {
+            let page = try fieldView(source), heard = spoken().count
+            let form = LoomView(document: try LoomCompiler.compile(isToast ? "Text(\"Copied\")" : source), context: page.context, trust: .app)
             let card = Card(form, try LoomCompiler.compile(Self.chrome))
-            card.modalTraits.focus = focus
+            (card.modalTraits.focus, card.modalTraits.redirectsMouse) = (focus, isToast)
             page.onEmit = { _, _ in pressed.append("page") }
             form.onEmit = { _, _ in pressed.append("modal") }
             for name in ["tab", "enter"] { try press(name) }
-            let modal = LoomDocumentModal(content: card, window: window)
+            let modal = LoomDocumentModal(content: card, window: window, isOverlay: isToast)
             modal.show()
             settle()
-            for name in ["enter", "space", "tab", "tab", "enter", "space"] { try press(name) }
-            modal.dismiss(.noneDelayed(duration: 0))
+            XCTAssertEqual(spoken().count, heard + (isToast ? 1 : 0), "a toast is read beside the page, a modal instead of it")
+            for name in ["enter", "space", "tab", "tab", "enter", "space"].prefix(isToast ? 2 : 6) { try press(name) }
+            if isToast { opened.append(modal) } else { modal.dismiss(.noneDelayed(duration: 0)) }
         }
-        XCTAssertEqual(pressed, ["page", "modal", "modal", "page", "modal", "modal", "page", "modal", "modal"])
+        let content = LoomView(document: try LoomCompiler.compile("Text(\"Delete?\")"), context: context(.standard), trust: .app)
+        opened.append(LoomDocumentModal(content: Card(content, try LoomCompiler.compile(Self.chrome)), window: window))
+        opened.last?.show()
+        settle()
+        for name in ["enter", "tab", "enter"] { try press(name) }
+        XCTAssertEqual(pressed, ["page", "modal", "modal", "page", "modal", "modal", "page", "modal", "modal", "page", "page", "page"])
+        XCTAssertEqual(Set(spoken()), ["Copied", "Delete?"])
+        opened.reversed().forEach { $0.dismiss(.noneDelayed(duration: 0)) }
     }
 
     func testAModalShownBeforeTheFirstFrameFillsTheWindowWithItsContent() throws {
@@ -883,23 +945,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(modal.size, window.root.bounds.size)
         modal.dismiss(.noneDelayed(duration: 0))
     }
-
-    private static let growing = """
-    state requested = nil
-    state bw = 0
-    state bh = 0
-    state moves = nil
-    state morphing = false
-    on present(steps, layer) { moves = nil }
-    on dismiss(kind, layer) { moves = nil }
-    ZStack {
-        ZStack(alignment: .topLeading) {
-            Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
-            Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
-            Rect().fill("#ffff00").frame(width: requested[0], height: 30).aboveNatives().id("header")
-        }.id("modal.container")
-    }.frame(width: bw, height: bh)
-    """
 
     private func grow(protected: Bool = false) throws -> (modal: LoomDocumentModal, control: LoomView, pixel: (CGFloat, CGFloat) throws -> [UInt8]) {
         func solid(_ color: String, _ frame: CGRect) throws -> LoomView {
@@ -988,7 +1033,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func fieldView(_ source: String, keys: [String] = []) throws -> LoomView {
-        prepareDesktopText()
         let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
         libraries.declare(LoomLibrary(name: "ui", summary: "", functions: [LoomFunction("pass", [], kind: .action, access: .app, summary: "")]))
         libraries.implementAction("ui.pass") { _, call in (call.origin as? LoomView)?.passEvent() }
@@ -1308,7 +1352,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testEscapeCancelsMarkedTextBeforeTheModalHandler() throws {
-        prepareDesktopText()
         let view = LoomView(document: try LoomCompiler.compile("Rect()"), frame: CGRect(origin: .zero, size: size), trust: .app)
         let editor = LoomTypesetEditor()
         editor.attach(to: view)
@@ -2350,9 +2393,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let row = SpokenRow("Passcode", children: [SpokenRow("4321", children: [SpokenRow("4321")]), button])
         (row.read.isSecure, row.read.value, row.read.help) = (true, "4321", "Four digits")
         view.hostedAccessibilityList = LoomHostedAccessibilityList(rows: { [row] })
-        for readsSensitive in [false, true] {
-            XCTAssertEqual(stage.screen.accessNodes(readsSensitive: readsSensitive).map { [$0.label, $0.value, $0.help] }, [["Passcode", "", "Four digits"]])
-        }
+        for readsSensitive in [false, true] { XCTAssertEqual(stage.screen.accessNodes(readsSensitive: readsSensitive).map { [$0.label, $0.value, $0.help] }, [["Passcode", "", "Four digits"]]) }
         view.hostedAccessibilityList = nil
         (view.accessibility.isSecure, view.accessibility.label, view.accessibility.value) = (true, "Passcode", "4321")
         for isElement in [true, false] {
@@ -2576,7 +2617,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual([heard.first, heard.last], ["content", "content"])
     }
 
-    private func showDrops(_ source: String, over hosted: String, _ inner: String = "Rect()") throws -> (view: LoomView, drag: (CGFloat, CGFloat) -> [String], drop: (CGFloat, CGFloat) -> [String], leave: () -> [String]) {
+    private func showDrops(_ source: String, over hosted: String, _ inner: String = "Rect()") throws -> (view: LoomView, hear: (() -> Void) -> [String], drag: (CGFloat, CGFloat) -> [String], drop: (CGFloat, CGFloat) -> [String], leave: () -> [String]) {
         var heard: [String] = []
         func load(_ name: String, _ source: String, _ media: LoomView?) throws -> LoomView {
             let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
@@ -2600,7 +2641,7 @@ final class DesktopStageTests: LayerWindowTestCase {
                 body(CGPoint(x: x, y: y))
             }
         }
-        return (view, { at($0, $1) { screen.dragFiles(to: $0) } }, { at($0, $1) { screen.dropFiles(at: $0) } }, { hear { screen.dragFiles(to: nil) } })
+        return (view, hear, { at($0, $1) { screen.dragFiles(to: $0) } }, { at($0, $1) { screen.dropFiles(at: $0) } }, { hear { screen.dragFiles(to: nil) } })
     }
 
     private static let dropTarget = ".fillWidth().fillHeight().onDropHover { emit(\"over\", hovering) }.onDrop { emit(\"drop\", files) }"
@@ -2624,8 +2665,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             XCTAssertEqual(drops.drop(40, 40), ["page drop [/tmp/a, /tmp/b]", "page card false", "page zone false 2"])
             XCTAssertEqual(drops.leave(), [])
             if hosted.contains("onTap") {
-                mouse(1, 40, 40, 0, 1, 0)
-                mouse(2, 40, 40, 0, 1, 0)
+                for kind: UInt32 in 1...2 { mouse(kind, 40, 40, 0, 1, 0) }
                 XCTAssertEqual(drops.leave(), [])
             }
         }
@@ -2735,23 +2775,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         func place(_ name: String) -> String {
             "Rect().frame(width: 80, height: 20).dropKinds(\"\(name)\").onDropHover { emit(\"\(name)\", hovering, kinds, text) }.onDrop { emit(\"\(name) drop\", kinds, files, text, pasteboard) }"
         }
-        var heard: [String] = []
-        func load(_ name: String, _ source: String, _ hosted: LoomView?) throws -> LoomView {
-            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
-            view.onEmit = { heard.append(([name, $0] + $1.map(\.text)).joined(separator: " ")) }
-            view.media = { _, _ in hosted.map { LoomViewSlot($0) } }
-            return view
-        }
-        let hosted = try load("hosted", "Rect().fillWidth().fillHeight().dropKinds(\"text\").onDrop { emit(\"drop\", kinds, text) }", nil)
-        try show(try load("page", "VStack(spacing: 0) { \(place("files")); \(place("image")); \(place("text")); Media(\"hosted\").frame(width: 80, height: 20) }", hosted))
-        settle()
-        let screen = stage.screen
-        func hear(_ body: () -> Void) -> [String] {
-            heard = []
-            body()
-            settle()
-            return heard
-        }
+        let page = "VStack(spacing: 0) { \(place("files")); \(place("image")); \(place("text")); Media(\"hosted\").frame(width: 80, height: 20) }"
+        let hear = try showDrops(page, over: "Rect().fillWidth().fillHeight().dropKinds(\"text\").onDrop { emit(\"drop\", kinds, text) }").hear, screen = stage.screen
         func drag(_ content: DraggedContent, _ y: CGFloat) -> [String] {
             hear {
                 screen.carry(content)
@@ -2826,6 +2851,31 @@ final class DesktopStageTests: LayerWindowTestCase {
         settle()
         XCTAssertEqual(heard, ["chat [image, text]"])
         XCTAssertEqual(editor.string, "hello")
+    }
+
+    func testTheFormFollowsTheCaretOfAHostedEditor() throws {
+        let editorView = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 200), trust: .app)
+        let editor = LoomTypesetEditor()
+        editor.caretBlinkInterval = 0
+        editor.attach(to: editorView)
+        defer { editor.detach() }
+        editor.setAttributedText(NSAttributedString(string: String(repeating: "a\n", count: 8), attributes: editor.typingAttributes))
+        editor.select(NSRange(location: 0, length: 0))
+        let form = LoomView(document: try LoomCompiler.compile("""
+        ScrollView { Media("editor").frame(width: 80, height: 200) }.fillWidth().fillHeight()
+        """), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        form.media = { _, _ in LoomViewSlot(editorView) }
+        try show(form)
+        try XCTUnwrap(editorView.window).makeFirstResponder(editorView)
+        settle()
+        let scroll = try XCTUnwrap((form.surface as? Screen)?.runtime.root)
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+        editor.select(NSRange(location: (editor.string as NSString).length, length: 0))
+        settle()
+        XCTAssertGreaterThan(scroll.scrollOffset.y, 0)
+        (form.surface as? Screen)?.scroll(CGPoint(x: 40, y: 40), dx: 0, dy: 4000, precise: true)
+        settle()
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
     }
 
     func testAPictureHasTheBoardTypeOfItsFormat() {
@@ -2911,16 +2961,15 @@ final class DesktopStageTests: LayerWindowTestCase {
         try show(view)
         XCTAssertEqual([content.cornerRadius, content.masksToBounds ? 1 : 0], [20, 1])
         let points = [(1, 1), (40, 10), (40, 40), (40, 75), (1, 78)]
-        let paper: [UInt8] = [255, 255, 255, 255], red: [UInt8] = [0, 0, 255, 255], blue: [UInt8] = [255, 0, 0, 255]
-        XCTAssertEqual(try sampledColors(at: points), [paper, red, blue, blue, paper])
-        XCTAssertEqual(try sampledColors(at: points), [paper, red, blue, blue, paper])
+        XCTAssertEqual(try colors(points), ["paper", "red", "blue", "blue", "paper"])
+        XCTAssertEqual(try colors(points), ["paper", "red", "blue", "blue", "paper"])
         view.runtime.set("title", .bool(false))
         settle()
-        XCTAssertEqual(try sampledColors(at: points), [paper, blue, blue, blue, paper])
+        XCTAssertEqual(try colors(points), ["paper", "blue", "blue", "blue", "paper"])
         view.runtime.set("corner", .double(0))
         settle()
         XCTAssertEqual(content.cornerRadius, 0)
-        XCTAssertEqual(try sampledColors(at: points), [blue, blue, blue, blue, blue])
+        XCTAssertEqual(try colors(points), ["blue", "blue", "blue", "blue", "blue"])
     }
 
     func testADocumentIsDrawnOverAViewSunkUnderItAndItsLoweredPartsStayBelow() throws {
@@ -2930,30 +2979,20 @@ final class DesktopStageTests: LayerWindowTestCase {
             ZStack { Rect().fill("#ffff00").frame(width: 80, height: 80) }.belowNatives()
             ZStack(alignment: .topLeading) {
                 Rect().fill("#ff0000").frame(width: 80, height: 20).onTap { emit("header") }
-                Media("sunk").frame(width: 60, height: 80)
-                Media("field").frame(width: 80, height: 20).margin(top: 60)
+                Media("film").frame(width: 60, height: 80)
+                Media("bar").frame(width: 80, height: 20).margin(top: 60)
                 Rect().fill("#00ffff").frame(width: 20, height: 10).margin(top: 70).aboveNatives()
             }.frame(width: 80, height: 80).clip()
         }.fillWidth().fillHeight()
         """
-        func page(_ ink: String, _ name: String) throws -> LoomView {
-            LoomView(document: try LoomCompiler.compile("Rect().fill(\"\(ink)\").fillWidth().fillHeight().onTap { emit(\"\(name)\") }"), context: context(.standard), trust: .app)
-        }
-        let sunk = try page("#0000ff", "history"), field = try page("#00ff00", "field")
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
         var heard: [String] = []
-        for each in [sunk, field, view] { each.onEmit = { name, _ in heard.append(name) } }
-        view.media = { slot, _ in LoomViewSlot(slot.style.image == "sunk" ? sunk : field) }
-        try show(view)
+        let view = try filmPage(source) { heard.append($0) }, sunk = try XCTUnwrap(view.subviews.first)
         let points = [(10, 10), (10, 40), (70, 40), (70, 65), (10, 75)]
-        let red: [UInt8] = [0, 0, 255], blue: [UInt8] = [255, 0, 0], yellow: [UInt8] = [0, 255, 255], green: [UInt8] = [0, 255, 0], cyan: [UInt8] = [255, 255, 0]
-        XCTAssertEqual(try sampledColors(at: points, channels: 3), [blue, blue, yellow, green, cyan])
+        XCTAssertEqual(try colors(points), ["blue", "blue", "yellow", "green", "cyan"])
         sunk.layer?.zPosition = -1
-        for _ in 0 ..< 2 { XCTAssertEqual(try sampledColors(at: points, channels: 3), [red, blue, yellow, green, cyan]) }
-        for y in [Float(10), 40, 65] {
-            press(40, y)
-        }
-        XCTAssertEqual(heard, ["header", "history", "field"])
+        for _ in 0 ..< 2 { XCTAssertEqual(try colors(points), ["red", "blue", "yellow", "green", "cyan"]) }
+        for y in [Float(10), 40, 65] { press(40, y) }
+        XCTAssertEqual(heard, ["header", "film", "bar"])
     }
 
     private enum Hosting: CaseIterable { case view, layer, document }
@@ -2963,8 +3002,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         return parts[0] > 220 && parts[1] < 80 && parts[2] < 60 && parts.dropFirst(3).allSatisfy { $0 == 255 }
     }
 
-    private func blue(_ source: String, _ hosting: Hosting, of page: String = "Rect().fill(\"#0000ff\").fillWidth().fillHeight()", overflows: Bool = false, at points: [(Int, Int)], after change: (LoomView) -> Void = { _ in }) throws -> [Bool] {
+    private func blue(_ contents: String, _ hosting: Hosting, of page: String = "Rect().fill(\"#0000ff\").fillWidth().fillHeight()", overflows: Bool = false, at points: [(Int, Int)], after change: (LoomView) -> Void = { _ in }) throws -> [Bool] {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
+        let source = "ZStack(alignment: .topLeading) {\n\(contents)\n}.fillWidth().fillHeight()"
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
         let content = LoomView(document: try LoomCompiler.compile(page), context: context(.standard), trust: .app)
         switch hosting {
@@ -2989,17 +3029,15 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAHostedDocumentThatDoesNotClipKeepsItsColorInItsFrame() throws {
-        let slot = "ZStack(alignment: .topLeading) { Media(\"slot\").frame(width: 80, height: 80).margin(leading: 20, top: 20) }.fillWidth().fillHeight()", part = "ZStack(alignment: .topLeading) { Rect().fill(\"#0000ff\").frame(width: 20, height: 20).margin(leading: 90) }.fillWidth().fillHeight()"
+        let slot = "Media(\"slot\").frame(width: 80, height: 80).margin(leading: 20, top: 20)", part = "ZStack(alignment: .topLeading) { Rect().fill(\"#0000ff\").frame(width: 20, height: 20).margin(leading: 90) }.fillWidth().fillHeight()"
         XCTAssertEqual(try blue(slot, .document, of: part, overflows: true, at: [(10, 10), (30, 30), (90, 90), (120, 30), (120, 90)]), [false, true, true, true, false])
     }
 
     func testAHostedLayerLiesWhereThePageNamesIt() throws {
         let source = """
-        ZStack(alignment: .topLeading) {
-            Rect().fill("#00ff00").frame(width: 60, height: 60)
-            Media("slot").frame(width: 80, height: 80).margin(leading: 20, top: 20)
-            Rect().fill("#00ff00").frame(width: 20, height: 20).margin(leading: 50, top: 50)
-        }.fillWidth().fillHeight()
+        Rect().fill("#00ff00").frame(width: 60, height: 60)
+        Media("slot").frame(width: 80, height: 80).margin(leading: 20, top: 20)
+        Rect().fill("#00ff00").frame(width: 20, height: 20).margin(leading: 50, top: 50)
         """
         for hosting in [Hosting.layer, .document] {
             XCTAssertEqual(try blue(source, hosting, at: [(10, 10), (30, 30), (60, 60), (90, 90), (110, 110)]), [false, true, false, true, false], "\(hosting)")
@@ -3008,9 +3046,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testARoundedCardCutsTheCornersOfAHostedViewThatCoversOnlyItsTop() throws {
         let source = """
-        ZStack(alignment: .topLeading) {
-            VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 30) }.frame(width: 80, height: 80).cornerRadius(20).clip()
-        }.fillWidth().fillHeight()
+        VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 30) }.frame(width: 80, height: 80).cornerRadius(20).clip()
         """
         for hosting in Hosting.allCases {
             XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (78, 1), (40, 1), (1, 25), (1, 48), (78, 48), (40, 55)]), [false, false, true, true, true, true, false], "\(hosting)")
@@ -3019,22 +3055,16 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testEachCornerOfACardCutsAHostedViewByItsOwnRadius() throws {
         let source = """
-        ZStack(alignment: .topLeading) {
-            ZStack { Media("slot").id("slot").frame(width: 80, height: 80) }.frame(width: 80, height: 80).cornerRadius(topLeading: 30, topTrailing: 0, bottomLeading: 0, bottomTrailing: 12).clip()
-        }.fillWidth().fillHeight()
+        ZStack { Media("slot").id("slot").frame(width: 80, height: 80) }.frame(width: 80, height: 80).cornerRadius(topLeading: 30, topTrailing: 0, bottomLeading: 0, bottomTrailing: 12).clip()
         """
-        for hosting in Hosting.allCases {
-            XCTAssertEqual(try blue(source, hosting, at: [(5, 5), (12, 12), (78, 1), (1, 78), (78, 78), (74, 74)]), [false, true, true, true, false, true], "\(hosting)")
-        }
+        for hosting in Hosting.allCases { XCTAssertEqual(try blue(source, hosting, at: [(5, 5), (12, 12), (78, 1), (1, 78), (78, 78), (74, 74)]), [false, true, true, true, false, true], "\(hosting)") }
     }
 
     func testAHostedViewIsCutByTwoRoundedCardsAtOnce() throws {
         let source = """
         ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) { Media("slot").id("slot").frame(width: 100, height: 100) }.frame(width: 100, height: 60).cornerRadius(topLeading: 0, topTrailing: 0, bottomLeading: 20, bottomTrailing: 20).clip()
-            }.frame(width: 80, height: 80).cornerRadius(20).clip()
-        }.fillWidth().fillHeight()
+            ZStack(alignment: .topLeading) { Media("slot").id("slot").frame(width: 100, height: 100) }.frame(width: 100, height: 60).cornerRadius(topLeading: 0, topTrailing: 0, bottomLeading: 20, bottomTrailing: 20).clip()
+        }.frame(width: 80, height: 80).cornerRadius(20).clip()
         """
         for hosting in Hosting.allCases {
             XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (78, 1), (1, 58), (78, 58), (40, 30), (40, 70)]), [false, false, false, true, true, false], "\(hosting)")
@@ -3043,11 +3073,9 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testARoundedListCutsAHostedViewAsItScrollsUnderTheEdge() throws {
         let source = """
-        ZStack(alignment: .topLeading) {
-            ScrollView(axis: .vertical) {
-                VStack(spacing: 0, alignment: .leading) { Rect().fill("#00ff00").frame(width: 80, height: 30); Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 100) }
-            }.id("list").frame(width: 80, height: 80).cornerRadius(20).clip()
-        }.fillWidth().fillHeight()
+        ScrollView(axis: .vertical) {
+            VStack(spacing: 0, alignment: .leading) { Rect().fill("#00ff00").frame(width: 80, height: 30); Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 100) }
+        }.id("list").frame(width: 80, height: 80).cornerRadius(20).clip()
         """
         let points = [(1, 1), (1, 31), (1, 78), (40, 78), (40, 1), (40, 45)]
         for hosting in Hosting.allCases {
@@ -3058,11 +3086,9 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAHostedViewKeepsItsOwnCornersWhilePartOfItIsScrolledAway() throws {
         let source = """
-        ZStack(alignment: .topLeading) {
-            ScrollView(axis: .vertical) {
-                VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 60).cornerRadius(20).clip(); Rect().fill("#00ff00").frame(width: 80, height: 100) }
-            }.id("list").frame(width: 80, height: 80)
-        }.fillWidth().fillHeight()
+        ScrollView(axis: .vertical) {
+            VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 60).cornerRadius(20).clip(); Rect().fill("#00ff00").frame(width: 80, height: 100) }
+        }.id("list").frame(width: 80, height: 80)
         """
         for hosting in Hosting.allCases {
             XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (1, 30), (1, 58), (78, 58)]), [false, true, false, false], "\(hosting)")
@@ -3100,14 +3126,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         return view
     }
 
-    private func inks(_ points: [(Int, Int)]) throws -> [String] {
-        let names: [[UInt8]: String] = [[0, 0, 255]: "red", [255, 0, 0]: "blue", [0, 255, 0]: "green", [0, 255, 255]: "yellow", [255, 0, 255]: "pink", [255, 255, 255]: "paper"]
-        return try sampledColors(at: points, channels: 3, settled: true).map { names[$0] ?? "\($0)" }
-    }
-
-    private func press(_ x: Float, _ y: Float) {
-        for kind: UInt32 in 0...2 { mouse(kind, x, y, 0, kind == 0 ? 0 : 1, 0) }
-    }
+    private func press(_ x: Float, _ y: Float) { for kind: UInt32 in 0...2 { mouse(kind, x, y, 0, kind == 0 ? 0 : 1, 0) } }
 
     func testContentOverAHostedViewOfAScrollLiesOverItAndTakesItsPresses() throws {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
@@ -3129,18 +3148,18 @@ final class DesktopStageTests: LayerWindowTestCase {
         }.fillWidth().fillHeight()
         """) { heard.append($0) }
         let points = [(10, 30), (40, 30), (10, 52), (10, 62)]
-        XCTAssertEqual(try inks(points), ["blue", "blue", "blue", "green"])
+        XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "blue", "green"])
         press(10, 30)
         XCTAssertEqual(heard, ["film"])
         view.mediaFollowsScroll = true
-        XCTAssertEqual(try inks(points), ["blue", "blue", "blue", "green"])
+        XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "blue", "green"])
         view.liftsContentOverMedia = true
-        XCTAssertEqual(try inks(points), ["red", "blue", "pink", "green"])
+        XCTAssertEqual(try colors(points, settled: true), ["red", "blue", "pink", "green"])
         heard = []
         for (x, y) in [(10, 30), (40, 30), (10, 52), (10, 62)] as [(Float, Float)] { press(x, y) }
         XCTAssertEqual(heard, ["label", "film", "bar"])
         view.scroll(id: "page", toOffset: 15, animated: false)
-        XCTAssertEqual(try inks([(10, 5), (10, 15), (10, 30), (10, 40), (10, 62)]), ["paper", "red", "blue", "pink", "green"])
+        XCTAssertEqual(try colors([(10, 5), (10, 15), (10, 30), (10, 40), (10, 62)], settled: true), ["paper", "red", "blue", "pink", "green"])
         heard = []
         press(10, 5)
         press(10, 15)
@@ -3148,7 +3167,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(heard, ["label", "film"])
         view.scroll(id: "page", toOffset: 0, animated: false)
         view.liftsContentOverMedia = false
-        XCTAssertEqual(try inks(points), ["blue", "blue", "blue", "green"])
+        XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "blue", "green"])
     }
 
     func testRowsDrawnBeforeAreLiftedOverTheirHostedViewsToo() throws {
@@ -3168,16 +3187,16 @@ final class DesktopStageTests: LayerWindowTestCase {
         }.id("page").frame(width: 80, height: 80)
         """) { _ in }
         let points = [(10, 5), (40, 5), (10, 45), (40, 45)]
-        XCTAssertEqual(try inks(points), ["blue", "blue", "blue", "blue"])
+        XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "blue", "blue"])
         view.mediaFollowsScroll = true
         view.liftsContentOverMedia = true
-        XCTAssertEqual(try inks(points), ["red", "blue", "red", "blue"])
+        XCTAssertEqual(try colors(points, settled: true), ["red", "blue", "red", "blue"])
         view.scroll(id: "page", toOffset: 20, animated: false)
-        XCTAssertEqual(try inks([(10, 5), (10, 25), (10, 65)]), ["blue", "red", "red"])
+        XCTAssertEqual(try colors([(10, 5), (10, 25), (10, 65)], settled: true), ["blue", "red", "red"])
         view.runtime.set("shown", .bool(false))
-        XCTAssertEqual(try inks([(10, 25), (40, 25)]), ["red", "paper"])
+        XCTAssertEqual(try colors([(10, 25), (40, 25)], settled: true), ["red", "paper"])
         view.runtime.set("shown", .bool(true))
-        XCTAssertEqual(try inks([(10, 25), (40, 25)]), ["red", "blue"])
+        XCTAssertEqual(try colors([(10, 25), (40, 25)], settled: true), ["red", "blue"])
     }
 
     func testAPartAboveTheNativesOfAScrollIsRaisedOnlyWhenTheViewAllowsIt() throws {
@@ -3197,15 +3216,15 @@ final class DesktopStageTests: LayerWindowTestCase {
         }.fillWidth().fillHeight()
         """) { heard.append($0) }
         let points = [(10, 15), (40, 15), (10, 5), (75, 5)]
-        XCTAssertEqual(try inks(points), ["blue", "blue", "green", "pink"])
+        XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "green", "pink"])
         press(10, 15)
         view.aboveNativesInScrolls = true
-        XCTAssertEqual(try inks(points), ["red", "blue", "green", "pink"])
+        XCTAssertEqual(try colors(points, settled: true), ["red", "blue", "green", "pink"])
         press(10, 15)
         press(40, 15)
         XCTAssertEqual(heard, ["film", "label", "film"])
         view.scroll(id: "page", toOffset: 10, animated: false)
-        XCTAssertEqual(try inks([(10, 5), (10, 15), (10, 25)]), ["green", "red", "blue"])
+        XCTAssertEqual(try colors([(10, 5), (10, 15), (10, 25)], settled: true), ["green", "red", "blue"])
     }
 
     func testAViewRoundsOnlyTheCornersItsMaskNames() throws {
@@ -3217,14 +3236,13 @@ final class DesktopStageTests: LayerWindowTestCase {
         let placed = try XCTUnwrap(shown("id").first { $0["hosts"] == .bool(true) })
         XCTAssertEqual([placed["radiusTL"], placed["radiusTR"], placed["radiusBR"], placed["radiusBL"]], [.double(20), .double(20), .double(0), .double(0)])
         let points = [(1, 1), (78, 1), (1, 78), (78, 78), (40, 40)]
-        let clear: [UInt8] = [0, 0, 0, 0], blue: [UInt8] = [255, 0, 0, 255]
-        XCTAssertEqual(try sampledColors(at: points), [clear, clear, blue, blue, blue])
+        XCTAssertEqual(try colors(points), ["clear", "clear", "blue", "blue", "blue"])
         view.maskedCorners = .all
         settle()
-        XCTAssertEqual(try sampledColors(at: points), [clear, clear, clear, clear, blue])
+        XCTAssertEqual(try colors(points), ["clear", "clear", "clear", "clear", "blue"])
         view.maskedCorners = []
         settle()
-        XCTAssertEqual(try sampledColors(at: points), [blue, blue, blue, blue, blue])
+        XCTAssertEqual(try colors(points), ["blue", "blue", "blue", "blue", "blue"])
     }
 
     func testALayerRoundsOnlyTheCornersItsMaskNames() throws {
@@ -3297,14 +3315,15 @@ final class DesktopStageTests: LayerWindowTestCase {
         return (view, content, try XCTUnwrap(view.element(id: "part")))
     }
 
-    private func colors(_ points: [(x: Int, y: Int)]) throws -> [String] {
-        let names: [[UInt8]: String] = [[0, 255, 255, 255]: "yellow", [0, 255, 0, 255]: "green", [0, 0, 255, 255]: "red", [255, 0, 0, 255]: "blue", [255, 255, 255, 255]: "paper"]
-        return try sampledColors(at: points).map { names[$0] ?? "\($0)" }
+    private func colors(_ points: [(Int, Int)], settled: Bool = false) throws -> [String] {
+        let names: [[UInt8]: String] = [[0, 255, 255, 255]: "yellow", [0, 255, 0, 255]: "green", [0, 0, 255, 255]: "red", [255, 0, 0, 255]: "blue", [255, 0, 255, 255]: "pink", [255, 255, 0, 255]: "cyan",
+                                         [255, 255, 255, 255]: "paper", [0, 0, 0, 0]: "clear"]
+        return try sampledColors(at: points, settled: settled).map { names[$0] ?? "\($0)" }
     }
 
     func testAPresentedElementIsDrawnOnceInItsHostWithItsHostedViewUnderItsForeground() throws {
         let (view, content, part) = try presented(), page = try XCTUnwrap(view.superview)
-        let here = [(x: 15, y: 40), (x: 15, y: 15), (x: 40, y: 40), (x: 40, y: 15)], there = here.map { (x: $0.x + 90, y: $0.y + 200) }
+        let here = [(15, 40), (15, 15), (40, 40), (40, 15)], there = here.map { ($0.0 + 90, $0.1 + 200) }
         XCTAssertEqual(try colors(here + there), ["green", "red", "blue", "red", "paper", "paper", "paper", "paper"])
         let host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
         page.addSubview(host)
@@ -3312,12 +3331,80 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(content.superview?.superview === host || content.superview === host)
         XCTAssertEqual(try colors(here + there), ["yellow", "yellow", "yellow", "yellow", "green", "red", "blue", "red"])
         host.frame.origin.x = 60
-        XCTAssertEqual(try colors([(x: 65, y: 240), (x: 120, y: 240)]), ["green", "paper"])
+        XCTAssertEqual(try colors([(65, 240), (120, 240)]), ["green", "paper"])
         host.isHidden = true
         XCTAssertEqual(try colors(here), ["yellow", "yellow", "yellow", "yellow"])
         host.isHidden = false
         view.setPresentationHosts([])
         XCTAssertEqual(try colors(here + there), ["green", "red", "blue", "red", "paper", "paper", "paper", "paper"])
+    }
+
+    func testTheFrontPartsOfAHostedPageAreDrawnWhereItsForegroundIs() throws {
+        let front = "Rect().fill(\"#0000ff\").frame(width: 20, height: 20).aboveNatives()"
+        let host = try layerHost("ZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 60, height: 20)\n\(front) }")
+        let root = LoomHostView(frame: CGRect(origin: .zero, size: size)), cover = SimpleLayer(frame: CGRect(x: 10, y: 10, width: 40, height: 20))
+        let slots = [LoomLayerHostSlot(plane: .content, name: "back"), LoomLayerHostSlot(plane: .foreground, name: "front")], points = [(20, 20), (40, 20), (60, 20)]
+        cover.backgroundColor = LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
+        for layer in [slots[0].layer, cover, slots[1].layer] { try XCTUnwrap(root.layer).addSublayer(layer) }
+        for slot in slots { (slot.layer.frame, slot.host) = (CGRect(x: 10, y: 10, width: 60, height: 20), host) }
+        try show(root)
+        XCTAssertEqual(try colors(points), ["blue", "green", "red"])
+        slots[1].host = nil
+        XCTAssertEqual(try colors(points), ["green", "green", "red"])
+    }
+
+    func testTheFrontOfAHostedPageInsideAnotherPageIsInFrontOfWhatIsBetween() throws {
+        for cover in ["Rect().fill(\"#00ff00\").frame(width: 40, height: 20)", "Media(\"cover\").frame(width: 40, height: 20)"] {
+            let front = "Rect().fill(\"#0000ff\").frame(width: 20, height: 20)"
+            let host = try layerHost("ZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 60, height: 20)\nZStack { \(front) }.aboveNatives() }")
+            let slots = [LoomLayerHostSlot(plane: .content, name: "back"), LoomLayerHostSlot(plane: .foreground, name: "front")], between = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 20))
+            between.backgroundColor = LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
+            let source = """
+            ZStack(alignment: .topLeading) {
+                Media("back").frame(width: 60, height: 20).margin(leading: 10, top: 10)
+                ZStack { \(cover) }.margin(leading: 10, top: 10)
+                Media("front").frame(width: 100, height: 60)
+            }.frame(width: 100, height: 60)
+            """
+            let page = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 100, height: 60),
+                                layers: { $0.style.image == "back" ? slots[0] : $0.style.image == "front" ? slots[1] : $0.style.image == "cover" ? LoomHostedArtwork(between) : nil }, trust: .app)
+            for slot in slots { slot.host = host }
+            try show(page)
+            XCTAssertEqual(try colors([(20, 20), (40, 20), (60, 20)]), ["blue", "green", "red"], cover)
+        }
+    }
+
+    func testAViewInARaisedPartIsInFrontOfTheRaisedPartsBeforeItAndUnderThoseAfterIt() throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ff0000").frame(width: 60, height: 20).aboveNatives()
+            ZStack(alignment: .topLeading) { Media("page").frame(width: 40, height: 20) }.aboveNatives()
+            Rect().fill("#0000ff").frame(width: 20, height: 20).aboveNatives()
+        }
+        """
+        let inner = LoomView(document: try LoomCompiler.compile("Rect().fill(\"#00ff00\").fillWidth().fillHeight()"), context: context(.standard), trust: .app)
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 60, height: 20), trust: .app)
+        view.media = { _, _ in LoomViewSlot(inner) }
+        try show(view)
+        XCTAssertEqual(try colors([(10, 10), (30, 10), (50, 10)]), ["blue", "green", "red"])
+    }
+
+    func testAPictureInAFrontPartOfAHostedPageIsInFrontToo() throws {
+        for isMasked in [false, true] {
+            let picture = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20)), mask = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+            picture.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
+            mask.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 0, alpha: 1)
+            if isMasked { picture.mask = mask }
+            let source = "ZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 60, height: 20)\nZStack { Media(\"gift\").frame(width: 20, height: 20) }.aboveNatives() }"
+            let host = LoomLayerHost(document: try LoomCompiler.compile(source), size: CGSize(width: 60, height: 20), layers: { $0.kind == .media ? LoomHostedArtwork(picture) : nil }, trust: .app)
+            let root = LoomHostView(frame: CGRect(origin: .zero, size: size)), cover = SimpleLayer(frame: CGRect(x: 10, y: 10, width: 40, height: 20))
+            let slots = [LoomLayerHostSlot(plane: .content, name: "back"), LoomLayerHostSlot(plane: .foreground, name: "front")]
+            cover.backgroundColor = LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
+            for layer in [slots[0].layer, cover, slots[1].layer] { try XCTUnwrap(root.layer).addSublayer(layer) }
+            for slot in slots { (slot.layer.frame, slot.host) = (CGRect(x: 10, y: 10, width: 60, height: 20), host) }
+            try show(root)
+            XCTAssertEqual(try colors([(20, 20), (40, 20), (60, 20)]), ["blue", "green", "red"], "masked \(isMasked)")
+        }
     }
 
     func testAnElementOverOrBesideASunkViewIsStillDrawnOnlyInItsHost() throws {
@@ -3329,7 +3416,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             page.addSubview(host)
             view.setPresentationHosts([(part, host)])
             settle()
-            XCTAssertEqual(try colors([(x: 15, y: 40), (x: 15, y: 15), (x: 105, y: 240), (x: 105, y: 215)]), ["yellow", "yellow", "green", "red"], extra)
+            XCTAssertEqual(try colors([(15, 40), (15, 15), (105, 240), (105, 215)]), ["yellow", "yellow", "green", "red"], extra)
         }
     }
 
@@ -3350,14 +3437,13 @@ final class DesktopStageTests: LayerWindowTestCase {
         let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview), host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
         page.addSubview(host, positioned: .below, relativeTo: view)
         view.setPresentationHosts([(part, host)])
-        let points = [(x: 105, y: 240), (x: 105, y: 215), (x: 130, y: 240)]
+        let points = [(105, 240), (105, 215), (130, 240)]
         XCTAssertEqual(try colors(points), ["green", "red", "blue"])
         view.isHidden = true
         XCTAssertEqual(try colors(points), ["green", "red", "blue"])
     }
 
     private func presentedCounter(_ text: String, _ order: LoomHostView.Order) throws -> (view: LoomView, screen: Screen, word: Element) {
-        prepareDesktopText()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let view = LoomView(document: try LoomCompiler.compile("""
         state open = "a1234"
@@ -3666,7 +3752,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         draw(after: 0.5)
         let shown = host.shownFrame.minX, passed = LoomHostMotion.now() - start
         XCTAssertEqual(Double(shown), 10 + 100 * passed, accuracy: 15)
-        XCTAssertEqual(try colors([(x: Int(shown) + 5, y: 40), (x: Int(shown) - 5, y: 40)]), ["green", "yellow"])
+        XCTAssertEqual(try colors([(Int(shown) + 5, 40), (Int(shown) - 5, 40)]), ["green", "yellow"])
     }
 
     func testAFilmOfAPresentedElementIsDrawnOnceInItsHost() throws {
@@ -3683,17 +3769,16 @@ final class DesktopStageTests: LayerWindowTestCase {
         page.addSubview(view)
         try show(page)
         settle()
-        XCTAssertFalse(try ["yellow", "paper"].contains(colors([(x: 30, y: 30)])[0]))
+        XCTAssertFalse(try ["yellow", "paper"].contains(colors([(30, 30)])[0]))
         let host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
         page.addSubview(host)
         view.setPresentationHosts([(try XCTUnwrap(view.element(id: "part")), host)])
         settle()
         draw()
-        let image = try XCTUnwrap(stage.screen.picture(of: XCTUnwrap(stage.screen.runtime.root), scale: 1))
-        for x in [102, 120, 138] {
-            for (level, wanted) in zip(image.pixels[(230 * image.bytesPerRow + x * 4)...].prefix(3), [255, 128, 128]) { XCTAssertEqual(Int(level), wanted, accuracy: 2, "\(x)") }
+        for color in try sampledColors(at: [(102, 230), (120, 230), (138, 230)], channels: 3) {
+            for (level, wanted) in zip(color, [255, 128, 128]) { XCTAssertEqual(Int(level), wanted, accuracy: 2, "\(color)") }
         }
-        XCTAssertEqual(try colors([(x: 30, y: 30), (x: 98, y: 230), (x: 142, y: 230)]), ["yellow", "paper", "paper"])
+        XCTAssertEqual(try colors([(30, 30), (98, 230), (142, 230)]), ["yellow", "paper", "paper"])
     }
 
     func testAPictureOfThePresentedElementStillShowsIt() throws {
@@ -3716,23 +3801,27 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testALetterTypedWithoutAFieldIsAKeyOfTheWindow() throws {
         try show(LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app))
         var heard: [String] = []
-        let monitor = LoomPortableInput.shared.monitor([.keyDown]) { event in
+        let monitor = LoomPortableInput.shared.monitor([.keyDown, .keyUp]) { event in
             heard.append("\(event.keyCode) \(event.characters ?? "") \(event.eventModifiers.contains(.shift)) \(event.isARepeat)")
             return event.characters != "h"
         }
+        defer { DesktopStage.letterKey = { loom_host_letter_key() } }
         XCTAssertTrue(stage.takesText(0, session: 0, text: "g"))
         XCTAssertTrue(stage.takesText(9, session: 0, text: "G"))
         XCTAssertFalse(stage.takesText(0, session: 0, text: "h"))
         for text in ["@", "🙂"] { XCTAssertTrue(stage.takesText(0, session: 0, text: text)) }
         XCTAssertFalse(stage.takesText(1, session: 0, text: "g"))
-        XCTAssertEqual(heard, ["5 g false false", "5 G true true", "4 h false false"] + ["@", "🙂"].map { "\(LoomKeyNames.otherLetter) \($0) false false" })
+        DesktopStage.letterKey = { Unicode.Scalar("f").value }
+        XCTAssertTrue(stage.takesText(0, session: 0, text: "А"))
+        XCTAssertTrue(stage.offersKeyUp("а"))
+        XCTAssertEqual(heard, ["5 g false false", "5 G true true", "4 h false false"] + ["@", "🙂"].map { "\(LoomKeyNames.otherLetter) \($0) false false" } + ["3 А true false", "3 а true false"])
         monitor.cancel()
     }
 
     func testALetterTypedAtAControlGoesToTheNextFieldThatTakesText() throws {
         let view = try fieldView("""
         VStack(spacing: 0) {
-            TextField("Name").id("field"); Button("Photo") { }.id("photo")
+            HStack { TextField("Hidden first").id("early") }.hidden(true); TextField("Name").id("field"); Button("Photo") { }.id("photo")
             TextField("Hidden").hidden(true).id("hidden"); TextField("Off").disabled(true).id("off")
             TextField("About").id("about"); Button("Done") { }.id("done")
         }
@@ -4257,10 +4346,8 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAnOverlayCountsTheDrawnFramesOfItsShader() throws {
         XCTAssertTrue(LoomShaders.isAvailable)
-        let document = try LoomCompiler.compile("""
-        state on = true
-        Rect().fill(.accent).frame(width: 40, height: 40).layerEffect(on ? "scatter" : null, [4], [0.5], [1, 0], [40], null, [0.2, 0.3], animated: true, clock: ["since": 1000000000000.0]).id("effect")
-        """)
+        let effect = #"layerEffect(on ? "scatter" : null, [4], [0.5], [1, 0], [40], null, [0.2, 0.3], animated: true, clock: ["since": 1000000000000.0]).id("effect")"#
+        let document = try LoomCompiler.compile("state on = true\nRect().fill(.accent).frame(width: 40, height: 40).\(effect)")
         let host = LoomLayerHost(document: document, size: CGSize(width: 40, height: 40), trust: .app), page = LoomHostView(frame: CGRect(x: 30, y: 20, width: 100, height: 100)), below = LoomHostView(frame: page.bounds)
         below.backgroundColor = .white
         page.addSubview(below)
@@ -4380,15 +4467,11 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAnEditorOfAViewTakesKeysTextCompositionsAndPresses() throws {
-        prepareDesktopText()
         let view = LoomView(document: try LoomCompiler.compile("state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
-        let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
         try show(view)
-        window.root.addSubview(plain)
-        let editor = LoomTypesetEditor()
+        let (plain, editor) = try plainEditor(at: 200)
         var copied = ""
         hold(Screen.copy, { copied = $0; return true }) { Screen.copy = $0 }
-        editor.attach(to: plain)
         settle()
         XCTAssertFalse(stage.isTyping)
         XCTAssertTrue(view.focusField(id: "field"))
@@ -4434,8 +4517,14 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertNil(stage.caret(session))
     }
 
+    private func plainEditor(at y: Double) throws -> (view: LoomView, editor: LoomTypesetEditor) {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: y, width: 200, height: 100), trust: .app), editor = LoomTypesetEditor()
+        window.root.addSubview(view)
+        editor.attach(to: view)
+        return (view, editor)
+    }
+
     private func typedEditor() throws -> (editor: LoomTypesetEditor, session: UInt32) {
-        prepareDesktopText()
         let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
         try show(view)
         let editor = LoomTypesetEditor()
@@ -4443,6 +4532,22 @@ final class DesktopStageTests: LayerWindowTestCase {
         window.makeFirstResponder(view)
         settle()
         return (editor, Screen.nextSession() - 1)
+    }
+
+    func testLettersTypedBeforeTheNextFrameGoWhereTheFocusWent() throws {
+        let editor = try typedEditor().editor, page = try XCTUnwrap(window.focusTarget)
+        defer { editor.detach() }
+        let view = LoomView(document: try LoomCompiler.compile("state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
+        window.root.addSubview(view)
+        settle()
+        XCTAssertTrue(view.focusField(id: "field"))
+        settle()
+        let session = Screen.nextSession() - 1
+        typeText(0, session: session, text: "a")
+        window.makeFirstResponder(page)
+        typeText(0, session: session, text: "b")
+        typeText(0, session: Screen.nextSession() - 1, text: "c")
+        XCTAssertEqual([view.runtime.value(of: "name")?.asString, editor.string], ["a", "bc"])
     }
 
     func testACompositionThatTheProgramEndsStartsANewInputSession() throws {
@@ -4460,9 +4565,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(editor.string, "draft")
         session = Screen.nextSession() - 1
         XCTAssertTrue(stage.publishText(on: stage.screen))
-        XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: " two", selected: nil))
-        settle()
-        XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: "!", selected: nil))
+        for text in [" two", "!"] { XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: text, selected: nil), text); settle() }
         XCTAssertEqual(editor.string, "draft two!")
     }
 
@@ -4478,15 +4581,11 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAnEditorAndSelectedTextShareThePressesAndTheKeys() throws {
-        prepareDesktopText()
         let words = LoomView(document: try LoomCompiler.compile("VStack(spacing: 0) { Text(\"plain words\").id(\"words\").selectable() }"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
-        let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
         try show(words)
-        window.root.addSubview(plain)
-        let editor = LoomTypesetEditor()
+        let (plain, editor) = try plainEditor(at: 200)
         var copied: [String] = []
         hold(Screen.copy, { copied.append($0); return true }) { Screen.copy = $0 }
-        editor.attach(to: plain)
         editor.setAttributedText(NSAttributedString(string: "one two", attributes: editor.typingAttributes))
         settle()
         for kind: UInt32 in 1...2 { mouse(kind, 60, 220, 0, 1, 0) }
@@ -4552,15 +4651,24 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertNil(stranger.hostText(spans()))
     }
 
+    private var textEvents: [String] = []
+    private let actionText = #"VStack { Text(spans: text).id("hosted").onTextAction { emit("text", phase, id, payload) } }"#
+
+    private func showText(_ text: String, links: [(NSRange, String)] = [], actions: [LoomHostTextAction] = [],
+                          in source: String = #"VStack { Text(spans: text).id("hosted") }.onLink { emit("open", url) }"#) throws -> (LoomView, Element, Screen) {
+        let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), label = LoomCoreTextBackend.Label(text, font: .systemFont(ofSize: 20), color: .black)
+        let layout = try XCTUnwrap(label.layout(width: 1000)).withLinks(links, paletteIdentity: 0).withActions(actions).withFixedColors()
+        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: text)
+        let view = try shownView("state text = nil\n" + source, initialState: ["text": spans], hostTextRegistry: registry)
+        view.onEmit = { [unowned self] in textEvents.append(([$0] + $1.map(\.text)).joined(separator: " ")) }
+        return (view, try XCTUnwrap(view.element(id: "hosted")), try XCTUnwrap(view.surface as? Screen))
+    }
+
     func testAHostSelectsTextAndDecidesWhatIsCopied() throws {
-        prepareDesktopText()
-        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true), font = LoomFont.systemFont(ofSize: 20)
-        let label = LoomCoreTextBackend.Label("caf\u{e9} \u{1F600} open it", font: font, color: .black)
-        let layout = try XCTUnwrap(label.layout(width: 1000)).withLinks([(NSRange(location: 8, length: 4), "loom:open")], paletteIdentity: 0).withFixedColors()
-        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
-        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"hosted\").selectable() Text(\"plain words\").id(\"plain\").selectable() Text(\"fixed\").id(\"fixed\") }"
-        let view = try shownView(source, CGRect(x: 0, y: 0, width: 200, height: 100), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans], hostTextRegistry: registry)
-        let hosted = try XCTUnwrap(view.element(id: "hosted")), plain = try XCTUnwrap(view.element(id: "plain")), screen = try XCTUnwrap(view.surface as? Screen)
+        let label = LoomCoreTextBackend.Label("caf\u{e9} \u{1F600} open it", font: .systemFont(ofSize: 20), color: .black)
+        let source = #"VStack(spacing: 0) { Text(spans: text).id("hosted").selectable() Text("plain words").id("plain").selectable() Text("fixed").id("fixed") }"#
+        let (view, hosted, screen) = try showText(label.string, links: [(NSRange(location: 8, length: 4), "loom:open")], in: source)
+        let plain = try XCTUnwrap(view.element(id: "plain"))
         view.setTextSelection(hosted, NSRange(location: 5, length: 2))
         XCTAssertEqual(view.selectedTextRange, NSRange(location: 5, length: 2))
         XCTAssertEqual(view.selectedText, "\u{1F600}")
@@ -4586,10 +4694,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(view.selectedText, "it")
 
         var copied: [String] = []
-        view.copyText = {
-            copied.append($0)
-            return true
-        }
+        view.copyText = { copied.append($0); return true }
         screen.key("c", modifiers: 4)
         XCTAssertEqual(copied, ["it"])
         var permits = true
@@ -4604,18 +4709,25 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertNil(view.selectedText)
     }
 
+    func testALinkThatMixesDirectionsOpensUnderItsOwnWordsAlone() throws {
+        let source = #"VStack { Text(spans: text).id("hosted").selectable() }.onLink { emit("open", url) }"#
+        let (view, hosted, screen) = try showText("we met דוד ורות today", links: [(NSRange(location: 0, length: 10), "loom:open")], in: source)
+        view.setTextSelection(hosted, NSRange(location: 0, length: 9))
+        let text = screen.type.selectable(hosted), selection = try XCTUnwrap(screen.painter.selection)
+        XCTAssertTrue(text is HostedText.Placed)
+        XCTAssertEqual(view.selectedText, "we met דו")
+        XCTAssertEqual(text.selectionRects(selection.range), text.selectionRects(0..<7) + text.selectionRects(7..<11))
+        view.clearTextSelection()
+        for word in ["met", "ורות", "דוד"] {
+            press(try self.word(word, of: hosted, in: view))
+            XCTAssertEqual(textEvents, word == "ורות" ? [] : ["open loom:open"], word)
+            textEvents = []
+        }
+    }
+
     func testAHostReadsItsTextLinksAndOpensThem() throws {
-        prepareDesktopText()
-        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true), font = LoomFont.systemFont(ofSize: 20)
-        let label = LoomCoreTextBackend.Label("read one and two now", font: font, color: .black)
-        let layout = try XCTUnwrap(label.layout(width: 1000))
-            .withLinks([(NSRange(location: 5, length: 3), "loom:one"), (NSRange(location: 13, length: 3), "loom:two")], paletteIdentity: 0).withFixedColors()
-        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
-        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"hosted\") }.onLink { emit(\"open\", url) }"
-        let view = try shownView(source, CGRect(x: 0, y: 0, width: 240, height: 100), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans], hostTextRegistry: registry)
-        var opened: [String] = []
-        view.onEmit = { name, arguments in if name == "open", let url = arguments.first?.text { opened.append(url) } }
-        let hosted = try XCTUnwrap(view.element(id: "hosted")), screen = try XCTUnwrap(view.surface as? Screen)
+        let links = [(NSRange(location: 5, length: 3), "loom:one"), (NSRange(location: 13, length: 3), "loom:two")]
+        let (view, hosted, screen) = try showText("read one and two now", links: links)
         let nodes = screen.accessNodes(), place = view.rect(of: hosted)
         XCTAssertEqual(nodes.map(\.role), [.text, .link, .link])
         XCTAssertEqual(nodes.map(\.label), ["read one and two now", "one", "two"])
@@ -4629,24 +4741,16 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertLessThan(nodes[1].frame.maxX, nodes[2].frame.minX)
         screen.perform(nodes[1], .press, value: .nan, text: "")
         screen.perform(nodes[2], .press, value: .nan, text: "")
-        XCTAssertEqual(opened, ["loom:one", "loom:two"])
+        XCTAssertEqual(textEvents, ["open loom:one", "open loom:two"])
     }
 
     func testAHostedTextThatIsOneLinkIsReadAsALink() throws {
-        prepareDesktopText()
-        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true)
-        let label = LoomCoreTextBackend.Label("open it", font: .systemFont(ofSize: 20), color: .black)
-        let layout = try XCTUnwrap(label.layout(width: 1000)).withLinks([(NSRange(location: 0, length: 7), "loom:one")], paletteIdentity: 0).withFixedColors()
-        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
-        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"hosted\") }.onLink { emit(\"open\", url) }"
-        let view = try shownView(source, CGRect(x: 0, y: 0, width: 200, height: 100), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans], hostTextRegistry: registry)
-        var opened: [String] = []
-        view.onEmit = { name, arguments in if name == "open", let url = arguments.first?.text { opened.append(url) } }
-        let screen = try XCTUnwrap(view.surface as? Screen), nodes = screen.accessNodes()
+        let (_, _, screen) = try showText("open it", links: [(NSRange(location: 0, length: 7), "loom:one")])
+        let nodes = screen.accessNodes()
         XCTAssertEqual(nodes.map(\.role), [.link])
         XCTAssertEqual(nodes.map(\.label), ["open it"])
         screen.perform(try XCTUnwrap(nodes.first), .press, value: .nan, text: "")
-        XCTAssertEqual(opened, ["loom:one"])
+        XCTAssertEqual(textEvents, ["open loom:one"])
     }
 
     private func withNewDocument(_ set: (LoomView) -> Void) throws -> (view: LoomView, label: Element) {
@@ -4888,15 +4992,9 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testTheHostHearsActionsInsideItsText() throws {
-        prepareDesktopText()
-        let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), label = LoomCoreTextBackend.Label("at 1:30 stop", font: LoomFont.systemFont(ofSize: 20), color: .black)
-        let layout = try XCTUnwrap(label.layout(width: 1000)).withActions([LoomHostTextAction(range: NSRange(location: 3, length: 4), id: "time", payload: .int(90))]).withFixedColors()
-        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
-        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"text\").onTextAction { emit(\"text\", phase, id, payload) } }"
-        let view = try shownView(source, CGRect(x: 0, y: 0, width: 200, height: 60), initialState: ["text": spans], hostTextRegistry: registry)
-        var heard: [String] = []
-        view.onEmit = { _, arguments in heard.append(arguments.map { $0.asString ?? String($0.asInt ?? 0) }.joined(separator: " ")) }
-        let place = view.rect(of: try XCTUnwrap(view.element(id: "text"))), screen = try XCTUnwrap(view.surface as? Screen)
+        let action = LoomHostTextAction(range: NSRange(location: 3, length: 4), id: "time", payload: .int(90))
+        let (view, hosted, screen) = try showText("at 1:30 stop", actions: [action], in: actionText)
+        let place = view.rect(of: hosted)
         let time = CGPoint(x: place.midX, y: place.midY), far = CGPoint(x: place.minX + 2, y: place.midY)
         XCTAssertEqual(view.textAction(at: time)?.id, "time")
         XCTAssertEqual(view.textAction(at: time)?.cursor, "pointingHand")
@@ -4905,8 +5003,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         screen.click(time)
         screen.click(time, button: 1)
         screen.move(far, held: false)
-        XCTAssertEqual(heard, ["enter time 90", "tap time 90", "menu time 90", "exit time 90"])
-        heard = []
+        XCTAssertEqual(textEvents, ["text enter time 90", "text tap time 90", "text menu time 90", "text exit time 90"])
+        textEvents = []
         let spoken = stage.screen.accessNodes().filter { $0.element.kind == .text }
         XCTAssertEqual(spoken.map(\.label), ["at 1:30 stop", "1:30"])
         XCTAssertEqual(spoken.map(\.role), [.text, .link])
@@ -4914,20 +5012,15 @@ final class DesktopStageTests: LayerWindowTestCase {
         try perform(.press, on: "1:30")
         try perform(.menu, on: "1:30")
         try perform(.press, on: "at 1:30 stop")
-        XCTAssertEqual(heard, ["tap time 90", "menu time 90"])
+        XCTAssertEqual(textEvents, ["text tap time 90", "text menu time 90"])
         XCTAssertEqual(view.snapshotPicture(in: CGRect(x: 0, y: 0, width: 20, height: 10))?.width, 20)
-        XCTAssertEqual(view.renderedImage(ofElement: "text", scale: 2)?.frame, place)
+        XCTAssertEqual(view.renderedImage(ofElement: "hosted", scale: 2)?.frame, place)
     }
 
     func testUnknownTextActionCursorFallsBackToPointingHand() throws {
-        prepareDesktopText()
-        let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), label = LoomCoreTextBackend.Label("tap here", font: LoomFont.systemFont(ofSize: 20), color: .black)
-        let layout = try XCTUnwrap(label.layout(width: 1000)).withActions([LoomHostTextAction(range: NSRange(location: 0, length: 8), id: "act", cursor: "unknown")]).withFixedColors()
-        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
-        let view = LoomView(document: try LoomCompiler.compile("state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"text\").onTextAction { emit(\"act\") } }"),
-                            context: context(.standard), initialState: ["text": spans], frame: CGRect(x: 0, y: 0, width: 200, height: 60), trust: .app, hostTextRegistry: registry)
-        try show(view)
-        let place = view.rect(of: try XCTUnwrap(view.element(id: "text"))), screen = try XCTUnwrap(view.surface as? Screen)
+        let action = LoomHostTextAction(range: NSRange(location: 0, length: 8), id: "act", cursor: "unknown")
+        let (view, hosted, screen) = try showText("tap here", actions: [action], in: actionText)
+        let place = view.rect(of: hosted)
         let hit = CGPoint(x: place.midX, y: place.midY)
         XCTAssertEqual(view.textAction(at: hit)?.cursor, "pointingHand")
         screen.move(hit, held: false)
@@ -4940,7 +5033,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAnImageOfATextHasThePixelsOfTheScreen() throws {
-        prepareDesktopText()
         let scale: CGFloat = 2, size = CGSize(width: 240, height: 60), registry = LoomHostText(limit: 1, keepsTextForRegistration: true)
         let font = LoomFont.systemFont(ofSize: 17), slanted = font.italicized(), source = "state text = nil\nVStack(alignment: .leading) { Text(spans: text).id(\"label\") Spacer() }.frame(width: 240, height: 60)"
         for (string, font) in [("Slanted fjord", slanted), ("Joy \u{1F600}\u{1F44D}\u{1F3FD}", font), ("\u{0645}\u{0631}\u{062D}\u{0628}\u{0627} abc", font)] {
@@ -4963,7 +5055,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testATurnedViewIsDrawnMirrored() throws {
-        prepareDesktopText()
         let view = try shownView("HStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 20, height: 40) Spacer() }.fillWidth()", CGRect(x: 0, y: 0, width: 100, height: 40))
         func isRed(_ x: Int) throws -> Bool {
             let image = try XCTUnwrap(view.snapshotImage(scale: 1)), at = 20 * image.bytesPerRow + x * 4
@@ -4979,7 +5070,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAnOpenPageIsDrawnAndClickedMirroredWhenTheInterfaceTurns() throws {
         defer { LoomView.setInterfaceRightToLeft(false) }
-        prepareDesktopText()
         let view = try shownView("""
         state clicks = 0
         VStack(spacing: 0) {
@@ -5091,7 +5181,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             ("trackpad", { self.stage.screen.scroll(middle, dx: 0, dy: -30, precise: true) }),
             ("wheel", { self.stage.screen.scroll(middle, dx: 0, dy: 1, precise: false) }),
             ("key", { self.stage.screen.key("down", modifiers: 0) }),
-            ("scroll bar", { self.stage.screen.down(edge, button: 0, clicks: 1, modifiers: 0); self.stage.screen.up(edge, button: 0, clicks: 1, modifiers: 0) })
+            ("scroll bar", { self.stage.screen.down(edge, button: 0, clicks: 1, modifiers: 0); self.stage.screen.up(edge, button: 0, clicks: 1, modifiers: 0); arrange(after: 0.01); arrange(after: 1) })
         ]
         for (name, stop) in stops {
             var answers: [Bool] = []
@@ -5216,7 +5306,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAFocusedFieldCanSelectItsTextSoThatTypingReplacesIt() throws {
-        prepareDesktopText()
         let source = """
         state code = "+49"
         state number = "151"
@@ -5242,7 +5331,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAnActionKnowsTheElementThatWasClicked() throws {
-        prepareDesktopText()
         let source = """
         state side = 0
         VStack(spacing: 0) {
@@ -5516,6 +5604,16 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(stage.screen.accessNodes().map(\.label), ["Inner"])
     }
 
+    func testTheRowAKeyShowsIsToldInPlaceOfTheFieldUntilSomethingIsTyped() throws {
+        let view = try shownView("state text = \"\"\nVStack { TextField(\"Name\", text: $text).id(\"q\"); for i in range(2) key i { Text(\"Row \" + str(i)).id(\"r\" + str(i)) } }")
+        XCTAssertTrue(view.focusField(id: "q"))
+        for (key, row, told) in [("down", "r0", "Row 0"), ("down", "r1", "Row 1"), ("down", "r1", "Row 1"), ("left", nil, "Name"), ("up", "r0", "Row 0"), ("a", nil, "Name")] {
+            if key == "a" { stage.screen.type(key) } else { stage.screen.key(key, modifiers: 0) { if let row { view.revealMinimalWhenReady(id: row, edge: "top") }; return true } }
+            draw(after: 0.5)
+            XCTAssertEqual(stage.screen.accessNodes().filter(\.focused).map(\.label), [told], key)
+        }
+    }
+
     func testAMinimalRevealMeetsItsEdgeInAWindowAndTheWheelEndsTheWait() throws {
         let source = "state count = 400\nScrollView { List(spacing: 0) { for i in range(count) key i { Rect().fill(\"#3366cc\").frame(height: 50).fillWidth().id(\"r\" + str(i)) } } }.fillWidth().fillHeight()"
         let view = try shownView(source)
@@ -5580,7 +5678,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     private func pressCopyKeys() throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "c"))), 18) }
 
     private func viewOfSelectableText(_ context: LoomUIContext) throws -> (view: LoomView, body: Element) {
-        prepareDesktopText()
         let view = try shownView("""
         VStack(alignment: .leading, spacing: 10) {
             Text("Read **the** [guide](https://example.com/guide) today", markdown: true).selectable().font(size: 14).id("body")
@@ -5599,16 +5696,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(view.selectedText, "today")
         try pressCopyKeys()
         XCTAssertEqual(visible, ["today"])
-        view.copyText = {
-            plain.append($0)
-            return true
-        }
+        view.copyText = { plain.append($0); return true }
         try pressCopyKeys()
         XCTAssertEqual(plain, ["today"])
-        view.copyAttributedText = {
-            rich.append($0)
-            return true
-        }
+        view.copyAttributedText = { rich.append($0); return true }
         try pressCopyKeys()
         XCTAssertEqual(rich.map(\.string), ["today"])
         XCTAssertEqual(LoomFont.attribute(rich.first?.attribute(.font, at: 0, effectiveRange: nil))?.pointSize, 14)
@@ -5746,12 +5837,9 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testTheFocusFollowsTheTextThatIsSelectedAndTheEditorThatIsPressed() throws {
         let (view, body) = try viewOfSelectableText(LoomUIContext(theme: .light, localize: { $0 })), today = try word("today", of: body, in: view)
-        let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 300, width: 200, height: 100), trust: .app)
-        let editor = LoomTypesetEditor()
+        let (plain, editor) = try plainEditor(at: 300)
         var copied: [String] = []
         hold(Screen.copy, { copied.append($0); return true }) { Screen.copy = $0 }
-        window.root.addSubview(plain)
-        editor.attach(to: plain)
         editor.setAttributedText(NSAttributedString(string: "one two", attributes: editor.typingAttributes))
         settle()
         press(CGPoint(x: 60, y: 320))
@@ -5936,8 +6024,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func scrollAndPress(_ p: CGPoint) {
         stage.screen.scroll(p, dx: 0, dy: -30, precise: true)
-        stage.screen.down(p, button: 0, clicks: 1, modifiers: 0)
-        stage.screen.up(p, button: 0, clicks: 1, modifiers: 0)
+        stage.screen.click(p)
     }
 
     func testAViewThatDeclinesThePointerLeavesWheelAndPressToTheViewBelow() throws {
@@ -6000,8 +6087,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             let p = CGPoint(x: x, y: 20)
             XCTAssertEqual(view.interactiveElement(at: p) != nil, reached)
             XCTAssertEqual(view.click(at: p), reached)
-            stage.screen.down(p, button: 0, clicks: 1, modifiers: 0)
-            stage.screen.up(p, button: 0, clicks: 1, modifiers: 0)
+            stage.screen.click(p)
             XCTAssertEqual(taps, reached ? 2 : 0)
         }
     }
@@ -6568,7 +6654,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testARegionHasExactlyThePixelsOfTheWholeSnapshot() throws {
-        prepareDesktopText()
         func rows(_ image: LoomPixelImage) -> [ArraySlice<UInt8>] {
             let (pixels, stride) = (image.pixels, image.bytesPerRow)
             return (0 ..< image.height).map { pixels[$0 * stride ..< $0 * stride + image.width * 4] }
@@ -6632,9 +6717,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         try XCTUnwrap(view.surface as? Screen).draw { _, _, _ in draws += 1; return true }
         XCTAssertNotNil(view.snapshotImage(scale: 1))
         XCTAssertEqual(draws, 1)
-        for row in 0 ..< 20 {
-            XCTAssertNotNil(view.snapshotPicture(in: CGRect(x: 0, y: row * 10, width: 80, height: 10)))
-        }
+        for row in 0 ..< 20 { XCTAssertNotNil(view.snapshotPicture(in: CGRect(x: 0, y: row * 10, width: 80, height: 10))) }
         XCTAssertEqual(draws, 1)
     }
 
@@ -6698,7 +6781,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         let body = try LoomCompiler.compile("state title = \"Loom\"\nText(title)")
         let view = LoomView(document: body, context: context(.standard), frame: CGRect(x: 0, y: 0, width: 90, height: 32))
         XCTAssertNil(view.snapshotImage(scale: 2))
-        prepareDesktopText()
         Desktop.drawsFrames = true
         let text = try XCTUnwrap(view.snapshotImage(scale: 2))
         XCTAssertTrue(text.pixels.contains { $0 != 0 })
@@ -6996,7 +7078,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAttributedTextHitsOnlyOverLinksAndPassesPlainClicksThrough() throws {
         typealias Label = LoomCoreTextBackend.Label
-        prepareDesktopText()
         size = CGSize(width: 300, height: 80)
 
         let host = LoomHostView(frame: CGRect(origin: .zero, size: size))
@@ -7088,7 +7169,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func walk(_ documents: [(stops: [String], frame: CGRect, accepts: Bool, through: Bool)], size: CGSize = CGSize(width: 600, height: 400)) throws -> Walk {
-        prepareDesktopText()
         let window = LoomViewWindow(size: size)
         var views: [String: LoomView] = [:]
         for document in documents {
@@ -7103,9 +7183,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let (drew, screen, shown) = (Desktop.drawsFrames, Desktop.screen, Desktop.stage)
         addTeardownBlock { (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (drew, screen, shown) }
         (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (true, stage.screen, stage)
-        for _ in 0 ..< 3 {
-            stage.draw(in: size)
-        }
+        for _ in 0 ..< 3 { stage.draw(in: size) }
         return Walk(window: window, stage: stage, views: views)
     }
 
@@ -7165,9 +7243,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             (["b"], CGRect(x: 200, y: 0, width: 100, height: 100), true, false),
         ])
         walk.views["ghost"]?.isHidden = true
-        for _ in 0 ..< 3 {
-            walk.stage.draw(in: CGSize(width: 600, height: 400))
-        }
+        for _ in 0 ..< 3 { walk.stage.draw(in: CGSize(width: 600, height: 400)) }
         try begin(walk, at: "a")
         XCTAssertEqual((try tabStops(walk, 3)), ["b", "a", "b"])
     }
@@ -7179,14 +7255,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         ])
         try begin(walk, at: "field")
         try press("tab")
-        for _ in 0 ..< 4 {
-            walk.stage.draw(in: CGSize(width: 600, height: 400))
-        }
+        for _ in 0 ..< 4 { walk.stage.draw(in: CGSize(width: 600, height: 400)) }
         XCTAssertEqual(holder(walk), "next")
         try press("tab", 1)
-        for _ in 0 ..< 4 {
-            walk.stage.draw(in: CGSize(width: 600, height: 400))
-        }
+        for _ in 0 ..< 4 { walk.stage.draw(in: CGSize(width: 600, height: 400)) }
         XCTAssertEqual(holder(walk), "field")
     }
 
@@ -7197,7 +7269,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testDesktopStageReportsComposingForFieldAndEditorAndResetsCursorForModal() throws {
-        prepareDesktopText()
         DesktopStage.install()
         let size = CGSize(width: 400, height: 300)
         let fieldView = LoomView(document: try LoomCompiler.compile("state text = \"\"\nTextField(text: $text).fillWidth().frame(height: 40).id(\"field\")"),

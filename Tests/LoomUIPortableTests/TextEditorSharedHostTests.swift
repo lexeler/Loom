@@ -21,6 +21,15 @@ final class TextEditorSharedHostTests: XCTestCase {
         }
     }
 
+    func testEndStopsBeforeTheWholeLineBreak() {
+        let editor = ProbeEditor(TextEditorTypesetterLayout(TextEditorSample.plain("a\r\nb\rc\nd\u{2028}e\u{2029}f\r"), width: 200))
+        for (start, end) in [(0, 1), (3, 4), (5, 6), (7, 8), (9, 10), (11, 12), (13, 13)] {
+            editor.select(NSRange(start))
+            XCTAssertTrue(editor.performAction("moveToEndOfLine:", sender: nil))
+            XCTAssertEqual(editor.selection, NSRange(end))
+        }
+    }
+
     func testWritingDirectionResolutionAndParagraphAlignmentRules() {
         XCTAssertFalse(LoomWritingDirection.resolvesRightToLeft(""))
         XCTAssertFalse(LoomWritingDirection.resolvesRightToLeft("hello 123"))
@@ -92,8 +101,7 @@ final class TextEditorSharedHostTests: XCTestCase {
         for point in [CGPoint(x: 10, y: 10), CGPoint(x: 300, y: 10)] {
             XCTAssertEqual(editor.isVisible(point), view.visibleRect.contains(point))
         }
-        let pointer = InputEventStub()
-        pointer.locationInWindow = CGPoint(x: 24, y: 12)
+        let pointer = InputEventStub(.scroll, at: CGPoint(x: 24, y: 12))
         XCTAssertEqual(editor.location(of: pointer), view.convert(pointer.locationInWindow, from: nil))
 
         editor.invalidations = []

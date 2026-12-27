@@ -71,9 +71,7 @@ extension Screen {
         guard keepsTimers, !playsFixture, !GlassHost.capturing else { return clock.timer(kind, seconds, fire) }
         let timer = KeptTimer(kind, seconds) { [weak self] in
             guard let self else { return }
-            var root = self
-            while let parent = root.parent { root = parent }
-            RenderWindows.holding(root).perform(fire)
+            RenderWindows.holding(top).perform(fire)
         }
         return { timer.cancel() }
     }

@@ -37,10 +37,11 @@ final class LoomTextEditTests: XCTestCase {
             for offset in 0...edit.length {
                 let snapped = edit.snapped(offset), first = edit.characters(before: offset)
                 var right = first, left = edit.character(at: offset) < snapped ? first + 1 : first
-                for letters in [false, true] {
-                    while right < characters.count, LoomTextEdit.isWord(characters, right) == letters { right += 1 }
-                    while left > 0, LoomTextEdit.isWord(characters, left - 1) == letters { left -= 1 }
-                }
+                let kinds = characters.indices.map { LoomTextEdit.wordKind(characters, $0) }
+                right += kinds[right...].prefix { $0 == 0 }.count
+                right += kinds[right...].prefix { $0 == kinds[right] }.count
+                left -= kinds[..<left].reversed().prefix { $0 == 0 }.count
+                left -= kinds[..<left].reversed().prefix { $0 == kinds[left - 1] }.count
                 XCTAssertEqual(edit.word(from: offset, forward: true), edit.offset(character: right))
                 XCTAssertEqual(edit.word(from: offset, forward: false), edit.offset(character: left))
                 var start = first
@@ -92,6 +93,17 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(words.word(from: 12, forward: false), 9)
         XCTAssertEqual(words.word(from: 9, forward: false), 4)
         XCTAssertEqual(words.word(from: 3, forward: true), 7)
+    }
+
+    func testARunOfEmojiIsAWordOfItsOwn() {
+        let mixed = "ab 👍🏽\(family)🇷🇺, cd ❤️"
+        for (text, start, forward, end) in [("qqab 😀😀", 7, false, 5), ("qqab 😀😀", 5, false, 0), ("😀😀", 2, false, 0), ("cd😀", 3, false, 2), ("one, two", 3, true, 8),
+                                            (mixed, 3, true, 6), (mixed, 6, true, 10), (mixed, 12, false, 11), (mixed, 8, false, 3)] {
+            let edit = LoomTextEdit(text)
+            XCTAssertEqual(edit.word(from: edit.offset(character: start), forward: forward), edit.offset(character: end), "\(text) from \(start)")
+        }
+        XCTAssertFalse(["a", "7", "#", ",", " ", "\u{301}", "©"].map(Character.init).contains(where: LoomTextEdit.isEmoji))
+        XCTAssertTrue(["😀", "👍🏽", "🇷🇺", "❤️", family].map(Character.init).allSatisfy(LoomTextEdit.isEmoji))
     }
 
     func testOneBackspaceErasesASignOfASyllableAndAWholeEmoji() {

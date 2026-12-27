@@ -56,10 +56,6 @@ public struct LoomScrollRequest: Equatable, Sendable {
 }
 
 public enum LoomScrollTargeting {
-    public static func clampedOffset(_ offset: CGFloat, contentLength: CGFloat, viewportLength: CGFloat) -> CGFloat {
-        min(max(0, offset), max(0, contentLength - viewportLength))
-    }
-
     public static func isEndAnchor(_ anchor: String) -> Bool {
         switch anchor {
         case "bottom", "trailing", "end": return true

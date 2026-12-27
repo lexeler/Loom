@@ -35,10 +35,6 @@ public enum LoomWritingDirection {
         text.getParagraphStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: index, length: 0))
         return end > start ? NSRange(location: start, length: contentsEnd - start) : nil
     }
-
-    static func edge(of selection: NSRange, right: Bool, rightToLeft: Bool) -> Int {
-        right != rightToLeft ? NSMaxRange(selection) : selection.location
-    }
 }
 
 struct LoomEmptyLine {

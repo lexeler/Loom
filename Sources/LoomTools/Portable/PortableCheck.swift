@@ -10,14 +10,16 @@ public struct LoomCheckIssue: Equatable {
     public let severity: String
     public let message: String
     public let fix: LoomSourceFix?
+    public let check: String?
 
-    public init(file: String, line: Int? = nil, column: Int? = nil, severity: String, message: String, fix: LoomSourceFix? = nil) {
+    public init(file: String, line: Int? = nil, column: Int? = nil, severity: String, message: String, fix: LoomSourceFix? = nil, check: String? = nil) {
         self.file = file
         self.line = line
         self.column = column
         self.severity = severity
         self.message = message
         self.fix = fix
+        self.check = check
     }
 
     public init(_ failure: LoomCompilationFailure, file: String, severity: String) {
@@ -37,6 +39,7 @@ public struct LoomCheckIssue: Equatable {
         if let line { dict["line"] = line }
         if let column { dict["column"] = column }
         if fix != nil { dict["repairable"] = true }
+        if let check { dict["check"] = check }
         return dict
     }
 }
@@ -316,13 +319,28 @@ public enum LoomPortableCheck {
                             found.issues.append(LoomCheckIssue(file: file.path, line: reference.line, severity: "error", message: "unknown localization key \(reference.key)"))
                         }
                     }
+                    let firstIssue = found.issues.count
                     do {
                         let registry = try fixtureRegistry(for: file, base: baseRegistry)
                         let doc = try compileScreen(file, registry: registry, localizationReferences: strings.isEmpty ? nil : checkLocalization) { warning in
-                            found.issues.append(LoomCheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message, fix: warning.file == nil ? warning.fix : nil))
+                            found.issues.append(LoomCheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message, fix: warning.file == nil ? warning.fix : nil, check: warning.strict ? nil : warning.lint))
                         }
                         previousScreen = (file.standardizedFile, doc)
                         found.nodes += doc.nodes.count
+                        let frameSource = (file == group.first ? source : nil) ?? (try? String(contentsOf: file, encoding: .utf8))
+                        let checks: [([LoomSourceSite], String, String)] = [
+                            (FixedTextCheck.sites(doc), FixedTextCheck.message, FixedTextCheck.name),
+                            (FrameWorkCheck.sites(doc, source: frameSource), FrameWorkCheck.message, FrameWorkCheck.name),
+                            (AnimatedLayoutCheck.sites(doc), AnimatedLayoutCheck.message, AnimatedLayoutCheck.name),
+                        ]
+                        for (sites, message, name) in checks {
+                            for site in sites {
+                                let source = site.file.map { URL(fileURLWithPath: $0, relativeTo: file.deletingLastPathComponent()).standardizedFileURL.path } ?? file.path
+                                found.issues.append(LoomCheckIssue(file: source, line: site.line, column: site.column, severity: "warning", message: message, check: name))
+                            }
+                        }
+                        let screenIssues = CheckExemptions.apply(to: Array(found.issues[firstIssue...]), file: file.path, text: frameSource) { try? String(contentsOfFile: $0, encoding: .utf8) }
+                        found.issues.replaceSubrange(firstIssue..., with: screenIssues)
                         let cost = LoomScreenCost.estimate(doc)
                         let budget = try LoomScreenBudget(doc, file: file)
                         found.costs[file.path] = cost

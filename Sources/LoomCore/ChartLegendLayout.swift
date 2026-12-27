@@ -18,14 +18,6 @@ public enum ChartLegendLayout {
         ChartData.parse(x: .null, series: series, includeValues: false).series.map(\.name)
     }
 
-    public static func fittedTitle(
-        _ title: String,
-        width: CGFloat,
-        measureTextWidth: (String) -> CGFloat = ChartLegendLayout.approxTextWidth
-    ) -> String {
-        measuredTitle(title, width: width, measureTextWidth: measureTextWidth).text
-    }
-
     private static func measuredTitle(
         _ title: String,
         width: CGFloat,

@@ -13,12 +13,10 @@ use std::{
         Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 const DEFAULT_DENSITY: u32 = 420;
 const BASE_DENSITY: f32 = 160.;
-const DEFAULT_REFRESH: Duration = Duration::from_micros(16_667);
 
 struct Host {
     app: AndroidApp,
@@ -28,13 +26,13 @@ struct Host {
 
 static HOST: OnceLock<Host> = OnceLock::new();
 static MEMORY_ASKED: AtomicBool = AtomicBool::new(false);
-static SURROUNDINGS: Mutex<Surroundings> = Mutex::new(Surroundings { insets: [0; 4], dark: false, refresh: 0 });
+static APPEARANCE_HEARD: Mutex<Option<extern "C" fn(bool)>> = Mutex::new(None);
+static SURROUNDINGS: Mutex<Surroundings> = Mutex::new(Surroundings { insets: [0; 4], dark: false });
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Surroundings {
     insets: [i32; 4],
     pub dark: bool,
-    refresh: i32,
 }
 
 impl Surroundings {
@@ -44,10 +42,6 @@ impl Surroundings {
 
     pub fn origin(self) -> Point<f32> {
         point(self.insets[0] as f32, self.insets[1] as f32)
-    }
-
-    pub fn refresh_interval(self) -> Duration {
-        if self.refresh > 0 { Duration::from_secs_f64(1000. / f64::from(self.refresh)) } else { DEFAULT_REFRESH }
     }
 }
 
@@ -87,11 +81,22 @@ pub fn in_window(x: f32, y: f32) -> Point<Pixels> {
 }
 
 fn keep(env: &Env<'_>, state: &JIntArray<'_>) -> jni::errors::Result<()> {
-    let mut values = [0; 6];
+    let mut values = [0; 5];
     state.get_region(env, 0, &mut values)?;
-    let [left, top, right, bottom, dark, refresh] = values;
-    *SURROUNDINGS.lock().unwrap_or_else(PoisonError::into_inner) = Surroundings { insets: [left, top, right, bottom], dark: dark != 0, refresh };
+    let [left, top, right, bottom, dark] = values;
+    let next = Surroundings { insets: [left, top, right, bottom], dark: dark != 0 };
+    let last = std::mem::replace(&mut *SURROUNDINGS.lock().unwrap_or_else(PoisonError::into_inner), next);
+    if last.dark != next.dark {
+        tell_appearance();
+    }
     Ok(())
+}
+
+fn tell_appearance() {
+    let heard = APPEARANCE_HEARD.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(changed) = *heard {
+        changed(surroundings().dark);
+    }
 }
 
 extern "system" fn native_host_changed<'local>(mut env: EnvUnowned<'local>, _class: JClass<'local>, state: JIntArray<'local>) {
@@ -191,13 +196,18 @@ pub fn loom_android_restart() {
     unsafe { libc::_exit(0) }
 }
 
+pub fn show_page_color(color: u32) {
+    with_activity(|env, activity| env.call_method(activity, jni_str!("showPageColor"), jni_sig!("(I)V"), &[JValue::Int(color as i32)]).map(drop));
+}
+
 pub fn show_keyboard(visible: bool) {
     with_activity(|env, activity| env.call_method(activity, jni_str!("showKeyboard"), jni_sig!("(Z)V"), &[JValue::Bool(visible)]).map(drop));
 }
 
 #[ffi_export]
-pub fn loom_android_dark() -> bool {
-    surroundings().dark
+pub fn loom_android_appearance(changed: extern "C" fn(bool)) {
+    *APPEARANCE_HEARD.lock().unwrap_or_else(PoisonError::into_inner) = Some(changed);
+    tell_appearance();
 }
 
 #[ffi_export]

@@ -81,8 +81,7 @@ final class TextEditorTypesetLine {
     private let end: CGFloat
     private let shift: CGFloat
     private let gaps: (starts: [CGFloat], width: CGFloat)
-    private let isRightToLeft: Bool
-    private var measured: [Cell]?
+    let isRightToLeft: Bool
 
     init(range: NSRange, visible: NSRange, text: NSString, offset: Int, shaped: LoomShapedLine?, isRightToLeft: Bool, style: TextEditorParagraphStyle, stretches: Bool,
          edges: Edges, end: CGFloat, padding: CGFloat, frame: (_ minX: CGFloat, _ width: CGFloat) -> Frame, piece: (NSRange) -> LoomShapedLine?) {
@@ -128,18 +127,16 @@ final class TextEditorTypesetLine {
         }
     }
 
-    var cells: [Cell] {
-        if let measured { return measured }
+    private(set) lazy var cells: [Cell] = {
         let cells = shaped.map { shaped in
             Self.cells(of: shaped, visible: visible, in: text, offset).map {
                 Cell(range: $0.range, minX: edges.clamp(Self.place($0.minX, shift: shift, gaps: gaps)),
                      maxX: edges.clamp(Self.place($0.maxX, shift: shift, gaps: gaps)), isRightToLeft: $0.isRightToLeft)
             }
         } ?? []
-        let ending = newline(after: cells), result = isRightToLeft ? ending + cells : cells + ending
-        measured = result
-        return result
-    }
+        let ending = newline(after: cells)
+        return isRightToLeft ? ending + cells : cells + ending
+    }()
 
     private func newline(after cells: [Cell]) -> [Cell] {
         guard range.length > visible.length else { return [] }
@@ -168,12 +165,17 @@ final class TextEditorTypesetLine {
         }
     }
 
-    func caret(at character: Int) -> CGFloat {
-        guard let shaped else { return edges.clamp(shift) }
-        return edges.clamp(Self.place(shaped.caret(at: character + offset).primary, shift: shift, gaps: gaps))
+    func caret(at character: Int) -> (primary: CGFloat, secondary: CGFloat) {
+        guard let shaped else { return (edges.clamp(shift), edges.clamp(shift)) }
+        let caret = shaped.caret(at: character + offset)
+        func placed(_ x: CGFloat) -> CGFloat { edges.clamp(Self.place(x, shift: shift, gaps: gaps)) }
+        return (placed(caret.primary), placed(caret.secondary))
     }
 
-    var rightToLeftRuns: [NSRange] { shaped?.directionRuns.filter(\.isRightToLeft).map { $0.range.moved(-offset) } ?? [] }
+    var containsRightToLeft: Bool { shaped?.containsRightToLeft == true }
+
+    private(set) lazy var hasRightToLeftScript = text.substring(with: visible.moved(offset)).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript)
+    private(set) lazy var rightToLeftRuns: [NSRange] = shaped?.directionRuns.filter(\.isRightToLeft).map { $0.range.moved(-self.offset) } ?? []
 
     private static func place(_ x: CGFloat, shift: CGFloat, gaps: (starts: [CGFloat], width: CGFloat)) -> CGFloat {
         x + shift + CGFloat(gaps.starts.prefix { $0 < x - 0.001 }.count) * gaps.width

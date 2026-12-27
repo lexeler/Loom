@@ -278,6 +278,17 @@ final class ShaderLanguageTests: XCTestCase {
         XCTAssertTrue(metal.contains("static float ls_s_f0(float v0, constant LoomUniforms &u, LoomShaderInputs inputs)"), metal)
     }
 
+    func testAMatrixMadeOfOneNumberOrNoneHasAllItsNumbers() throws {
+        func compiled(_ line: String) throws -> LoomShaderProgram {
+            try LoomShaderLanguage.compile("LOOM_FILL(s) { \(line) return half4(half3(m * float3(position, 1)), 1); }", name: "s")
+        }
+        let zero = try compiled("float3x3 m = float3x3(0, 0, 0, 0, 0, 0, 0, 0, 0);")
+        XCTAssertEqual(try compiled("float3x3 m;"), zero)
+        XCTAssertEqual(try compiled("float3x3 m = float3x3();"), zero)
+        XCTAssertEqual(try compiled("float3x3 m = float3x3(1);"), try compiled("float3x3 m = float3x3(1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0);"))
+        XCTAssertEqual(try compiled("float3x3 m = float3x3(sin(position.x));").wgslSource().components(separatedBy: "sin(").count, 2)
+    }
+
     func testDocumentsBelowAppTrustCompileLoomShadersOnly() throws {
         let portable = """
         shader pulse \"\"\"

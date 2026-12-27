@@ -100,12 +100,7 @@ extension LoomKeyframes {
 
 extension Element {
     public var timelineAncestor: Element? {
-        var candidate = parent
-        while let element = candidate {
-            if element.style.keyframes?.timeline != nil { return element }
-            candidate = element.parent
-        }
-        return nil
+        parent?.nearest { $0.style.keyframes?.timeline != nil }
     }
 }
 

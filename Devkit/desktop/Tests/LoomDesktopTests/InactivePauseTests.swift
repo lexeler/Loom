@@ -7,21 +7,11 @@ import LoomCore
 import XCTest
 
 final class InactivePauseTests: OpenStageTestCase {
-    private final class Frames: LoomRenderWindow {
-        let id: UInt32 = 0, isOccluded = false
-        var screen: Screen? { nil }
-        var shown: [Screen] { [] }
-        var stage: DesktopStage? { nil }
-        var announcements = Announcements()
-        var isActive = false
-        var asked: Double?
-
-        func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
-        func retitle(_ title: String) {}
-        func redraw() {}
-        func wake(after seconds: Double) { asked = min(asked ?? seconds, seconds) }
-        func pace(_ seconds: Double) { wake(after: seconds) }
-        func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
+    private final class Frames: TestRenderWindow {
+        var active = false
+        override var isActive: Bool { active }
+        override func wake(after seconds: Double) { wake = min(wake ?? seconds, seconds) }
+        override func pace(_ seconds: Double) { wake(after: seconds) }
     }
 
     private let size = CGSize(width: 200, height: 160), frame = 1.0 / 60
@@ -59,7 +49,7 @@ final class InactivePauseTests: OpenStageTestCase {
 
     private func draw(at time: Double) {
         self.time = time
-        frames.asked = nil
+        frames.wake = nil
         let now = start + time
         LoomHostMotion.now = { now }
         stage.arrange(in: size, scale: 1, time: time)
@@ -68,7 +58,7 @@ final class InactivePauseTests: OpenStageTestCase {
 
     private func run(until end: Double) -> Int {
         var count = 0
-        while let next = frames.asked, time + next < end + 0.001 {
+        while let next = frames.wake, time + next < end + 0.001 {
             draw(at: time + max(next, 0.001))
             count += 1
         }
@@ -98,7 +88,7 @@ final class InactivePauseTests: OpenStageTestCase {
 
     func testAMarkStandsInAWindowThatIsNotInFrontAndGoesOnFromThere() throws {
         let view = try show(column(lane("typing", dot)))
-        XCTAssertEqual(try XCTUnwrap(frames.asked), frame, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(frames.wake), frame, accuracy: 0.0001)
         XCTAssertEqual(Double(run(until: 0.4)), 24, accuracy: 1)
         XCTAssertEqual(try left("typing", of: view), 20, accuracy: 1)
         XCTAssertEqual(requests { window.isKeyWindow = false }, 1)
@@ -106,7 +96,7 @@ final class InactivePauseTests: OpenStageTestCase {
         XCTAssertEqual(run(until: 5), 0)
         XCTAssertEqual(try left("typing", of: view), 20, accuracy: 1)
         draw(at: 5)
-        XCTAssertNil(frames.asked)
+        XCTAssertNil(frames.wake)
         XCTAssertEqual(try left("typing", of: view), 20, accuracy: 1)
         XCTAssertEqual(requests { window.isKeyWindow = true }, 1)
         draw(at: 5)
@@ -123,7 +113,7 @@ final class InactivePauseTests: OpenStageTestCase {
         view.updateNow()
         for time in [1, 1.4, 1.9] {
             draw(at: time)
-            XCTAssertNil(frames.asked, "\(time)")
+            XCTAssertNil(frames.wake, "\(time)")
             XCTAssertEqual(try left("typing", of: view), 0, accuracy: 1, "\(time)")
         }
         window.isKeyWindow = true
@@ -144,7 +134,7 @@ final class InactivePauseTests: OpenStageTestCase {
         XCTAssertEqual(requests { view.inactivePauseRootId = nil }, 1)
         for time in [0.8, 1.6] {
             draw(at: time)
-            XCTAssertNil(frames.asked, "\(time)")
+            XCTAssertNil(frames.wake, "\(time)")
             XCTAssertEqual(try left("inside", of: view), 20, accuracy: 1, "\(time)")
             XCTAssertEqual(try left("outside", of: view), 40, accuracy: 1, "\(time)")
         }
@@ -161,9 +151,9 @@ final class InactivePauseTests: OpenStageTestCase {
         draw(at: 0.2)
         XCTAssertEqual(try left("mark", of: view), 40, accuracy: 1)
         XCTAssertLessThan(try left("card", of: view), 10)
-        XCTAssertNotNil(frames.asked)
+        XCTAssertNotNil(frames.wake)
         XCTAssertLessThan(run(until: 3), 40)
-        XCTAssertNil(frames.asked)
+        XCTAssertNil(frames.wake)
         XCTAssertEqual(try left("card", of: view), 40, accuracy: 1)
     }
 
@@ -181,13 +171,13 @@ final class InactivePauseTests: OpenStageTestCase {
             let earlier = try shown()
             draw(at: 1.7)
             XCTAssertFalse(try shown() == earlier, mark)
-            if !mark.hasPrefix("Spinner") { XCTAssertNotNil(frames.asked, mark) }
+            if !mark.hasPrefix("Spinner") { XCTAssertNotNil(frames.wake, mark) }
             window.isKeyWindow = false
             draw(at: 1.7)
             let held = try shown()
             for time in [1.8, 2.05, 3.1] {
                 draw(at: time)
-                XCTAssertNil(frames.asked, "\(mark) at \(time)")
+                XCTAssertNil(frames.wake, "\(mark) at \(time)")
                 XCTAssertTrue(try shown() == held, "\(mark) at \(time)")
             }
             window.isKeyWindow = true
@@ -200,15 +190,15 @@ final class InactivePauseTests: OpenStageTestCase {
     func testASpinnerThatIsPartOfAPictureAsksForNoFramesWhileItStands() throws {
         _ = try show("Spinner().frame(width: 20, height: 20).blur(3)")
         draw(at: 0.025)
-        XCTAssertEqual(try XCTUnwrap(frames.asked), 0.015, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(frames.wake), 0.015, accuracy: 0.0001)
         window.isKeyWindow = false
         for time in [0.025, 0.5, 3] {
             draw(at: time)
-            XCTAssertNil(frames.asked, "\(time)")
+            XCTAssertNil(frames.wake, "\(time)")
         }
         window.isKeyWindow = true
         draw(at: 3)
-        XCTAssertEqual(try XCTUnwrap(frames.asked), 0.015, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(frames.wake), 0.015, accuracy: 0.0001)
     }
 
     func testARingThatStandsShowsANewFractionAtOnce() throws {
@@ -224,7 +214,7 @@ final class InactivePauseTests: OpenStageTestCase {
         view.runtime.set("progress", .double(0.75))
         view.updateNow()
         XCTAssertEqual(try length(at: 2.1), 0.75, accuracy: 0.001)
-        XCTAssertNil(frames.asked)
+        XCTAssertNil(frames.wake)
     }
 
     func testAFieldHidesItsCaretAndGreysItsSelectionInAWindowThatIsNotInFront() throws {
@@ -235,10 +225,10 @@ final class InactivePauseTests: OpenStageTestCase {
             XCTAssertTrue(view.focusField(id: "field"))
             let screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.painter.field)
             func shown(at time: Double, inFront: Bool, selecting range: Range<Int> = 4 ..< 4) throws -> [UInt8] {
-                frames.isActive = inFront
+                frames.active = inFront
                 field.edit.select(range)
                 draw(at: time)
-                XCTAssertEqual(frames.asked != nil, inFront && range.isEmpty, "\(source) at \(time)")
+                XCTAssertEqual(frames.wake != nil, inFront && range.isEmpty, "\(source) at \(time)")
                 return try picture("field", of: view).pixels
             }
             func isGrey(_ pixels: [UInt8]) -> Bool {
@@ -268,11 +258,11 @@ final class InactivePauseTests: OpenStageTestCase {
         draw(at: 0.4)
         XCTAssertEqual(run(until: 5), 0)
         draw(at: 5)
-        XCTAssertNil(frames.asked)
+        XCTAssertNil(frames.wake)
         XCTAssertEqual(try left("inner", of: host.view), shown, accuracy: 1)
         view.inactivePauseRootId = "holder"
         draw(at: 5.1)
-        XCTAssertNil(frames.asked)
+        XCTAssertNil(frames.wake)
         view.inactivePauseRootId = "elsewhere"
         draw(at: 5.1)
         XCTAssertEqual(Double(run(until: 5.5)), 24, accuracy: 1)
@@ -311,9 +301,9 @@ final class InactivePauseTests: OpenStageTestCase {
         let before = try shown(inFront).lefts, held = try shown(behind)
         XCTAssertEqual(before.count, 3)
         XCTAssertEqual(held.lefts, before)
-        XCTAssertNil(frames.asked)
+        XCTAssertNil(frames.wake)
         XCTAssertGreaterThan(held.replayed, 0)
         XCTAssertEqual(try shown(behind + [(1.3, true), (1.7, true)]).lefts, before.map { $0 + 20 })
-        XCTAssertNotNil(frames.asked)
+        XCTAssertNotNil(frames.wake)
     }
 }

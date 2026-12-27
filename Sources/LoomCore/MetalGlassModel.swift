@@ -546,13 +546,7 @@ public struct MetalGlassVariant: Equatable {
     }
 }
 
-public struct MetalGlassColorMatrix: Equatable {
-    public var rows: [[Double]]
-
-    public static let identity = MetalGlassColorMatrix(rows: [[1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [0, 0, 1, 0, 0]])
-
-    public static let luma: [Double] = [0.2126, 0.7152, 0.0722]
-
+enum MetalGlassColorMatrix {
     struct Rows {
         var first, second, third, fourth: SIMD8<Double>
 
@@ -595,11 +589,6 @@ public struct MetalGlassColorMatrix: Equatable {
             t.third[4] += f[2] * a
         }
         return t
-    }
-
-    public static func yccComposite(white: Double, black: Double, saturation: Double, fill: [Double]?) -> MetalGlassColorMatrix {
-        let t = composite(white: white, black: black, saturation: saturation, fill: fill)
-        return MetalGlassColorMatrix(rows: [t.first, t.second, t.third].map { row in (0..<5).map { row[$0] } })
     }
 }
 

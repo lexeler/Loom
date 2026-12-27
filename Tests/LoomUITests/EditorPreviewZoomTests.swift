@@ -10,11 +10,13 @@ final class EditorPreviewZoomTests: XCTestCase {
         let fixture = try makePreview()
         defer { fixture.window.close() }
         for zoom: CGFloat in [1.0, 0.5, 1.15, 2.0] {
-            fixture.canvas.zoom = zoom
+            fixture.canvas.stage.zoom = zoom
             fixture.canvas.layoutSubtreeIfNeeded()
+            XCTAssertNil(fixture.view.superview?.layer?.mask, "the clip belongs outside the zoomed space")
             fixture.view.runtime.set("presses", .int(0))
             fixture.view.updateNow()
             let frame = try rightButtonFrame(in: fixture.view)
+            XCTAssertEqual(frame.width, 128, accuracy: 5, "the tree and the inspector label show points of the preview")
             let logical = CGPoint(x: frame.midX, y: frame.midY)
             let displayed = try displayedPoint(logical, at: zoom, in: fixture.view)
             CATransaction.flush()
@@ -43,23 +45,21 @@ final class EditorPreviewZoomTests: XCTestCase {
     func testInspectionOverlayReachesTheDisplayedFarEdge() throws {
         let fixture = try makePreview()
         defer { fixture.window.close() }
-        let overlay = InspectOverlay()
-        overlay.inspecting = true
-        fixture.canvas.overlay = overlay
-        fixture.canvas.zoom = 2
+        fixture.canvas.stage.inspecting = true
+        fixture.canvas.stage.zoom = 2
         fixture.canvas.layoutSubtreeIfNeeded()
         fixture.view.updateNow()
         let frame = try rightButtonFrame(in: fixture.view)
         let logical = CGPoint(x: frame.midX, y: frame.midY)
         let displayed = try displayedPoint(logical, at: 2, in: fixture.view)
         var picked: CGPoint?
-        overlay.onPick = { [weak canvas = fixture.canvas] in picked = canvas?.previewPoint(fromWindowPoint: $0) }
+        fixture.canvas.onPick = { picked = $0 }
+        XCTAssertEqual(fixture.canvas.previewPoint(fromWindowPoint: displayed)?.x ?? -1, logical.x, accuracy: 0.01)
 
-        let hit = fixture.canvas.hitTest(fixture.parent.convert(displayed, from: nil))
-        XCTAssertTrue(hit === overlay)
-        if hit === overlay {
-            overlay.mouseDown(with: try mouse(.leftMouseDown, at: displayed, in: fixture.window))
-        }
+        let hit = try XCTUnwrap(fixture.canvas.hitTest(fixture.parent.convert(displayed, from: nil)))
+        XCTAssertTrue(hit === fixture.canvas.host.loomView)
+        hit.mouseDown(with: try mouse(.leftMouseDown, at: displayed, in: fixture.window))
+        hit.mouseUp(with: try mouse(.leftMouseUp, at: displayed, in: fixture.window))
         let actual = try XCTUnwrap(picked)
         XCTAssertEqual(actual.x, logical.x, accuracy: 0.01)
         XCTAssertEqual(actual.y, logical.y, accuracy: 0.01)
@@ -75,7 +75,7 @@ final class EditorPreviewZoomTests: XCTestCase {
         let parent = NSView(frame: frame)
         window.contentView = parent
         let canvas = PreviewCanvas(frame: frame)
-        canvas.preset = .widgetCompact
+        canvas.stage.preset = .widgetCompact
         parent.addSubview(canvas)
         let document = try LoomCompiler.compile("""
         state presses = 0

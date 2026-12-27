@@ -59,9 +59,6 @@ final class ScrollRequestAndNavigationTests: XCTestCase {
     }
 
     func testRevealAndElementTargetingLTRAndRTL() {
-        XCTAssertEqual(LoomScrollTargeting.clampedOffset(-10, contentLength: 200, viewportLength: 100), 0)
-        XCTAssertEqual(LoomScrollTargeting.clampedOffset(150, contentLength: 200, viewportLength: 100), 100)
-        XCTAssertEqual(LoomScrollTargeting.clampedOffset(10, contentLength: 50, viewportLength: 100), 0)
         XCTAssertTrue(LoomScrollTargeting.isEndAnchor("bottom"))
         XCTAssertTrue(LoomScrollTargeting.isEndAnchor("trailing"))
         XCTAssertTrue(LoomScrollTargeting.isEndAnchor("end"))

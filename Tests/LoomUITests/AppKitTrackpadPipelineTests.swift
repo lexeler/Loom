@@ -97,23 +97,8 @@ final class AppKitTrackpadPipelineTests: VisibleWindowTestCase {
         return (view, window, scroll, layer)
     }
 
-    private func event(_ dy: Double, phase: Int64, at time: Double) throws -> NSEvent {
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0))
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.timestamp = CGEventTimestamp(time * 1e9)
-        var e = try XCTUnwrap(NSEvent(cgEvent: cg))
-        if abs(e.timestamp - time) > 0.001 {
-            var info = mach_timebase_info()
-            mach_timebase_info(&info)
-            cg.timestamp = CGEventTimestamp(time * 1e9 * Double(info.denom) / Double(info.numer))
-            e = try XCTUnwrap(NSEvent(cgEvent: cg))
-        }
-        return e
-    }
-
     private func send(_ view: LoomView, _ dy: Double, phase: Int64, at time: Double) throws {
-        view.scrollWheel(with: try event(dy, phase: phase, at: time), at: CGPoint(x: 100, y: 100))
+        view.scrollWheel(with: try event(dy, phase: phase, at: time, exact: true), at: CGPoint(x: 100, y: 100))
     }
 
     private func advance(_ view: LoomView) {

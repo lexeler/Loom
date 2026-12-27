@@ -70,6 +70,10 @@ final class ReorderDragTests: XCTestCase {
         XCTAssertEqual(drag(horizontal: true).autoscroll(at: CGPoint(x: 215, y: 0), in: frame), 5)
     }
 
+    func testARestingPointerScrollsFasterFurtherOutUpToALimit() {
+        XCTAssertEqual([-300, -24, -5, 0, 7, 24, 300].map { LoomAutoscroll.step(past: $0) }, [-24, -24, -5, 0, 7, 24, 24])
+    }
+
     func testADestinationStaysInTheMovableRange() {
         XCTAssertEqual(drag(from: 2, range: 1...3).destination(9) { _ in false }, 3)
         XCTAssertEqual(drag(from: 2, range: 1...3).destination(0) { _ in false }, 1)

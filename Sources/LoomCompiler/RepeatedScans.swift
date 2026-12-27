@@ -146,7 +146,7 @@ struct RepeatedScans {
         for (search, call, isShared) in seen.repeats where warnings.count < 100 && search.utf8.count <= Self.textLimit {
             if isShared { shared[warnings.count] = (search, call.offset, pass.loc.offset, pass.inner) }
             let message = "\(search) goes through the whole list \(list) again for every item of the \(pass.kind) at \(pass.loc.line):\(pass.loc.column). \(Self.advice)"
-            warnings.append(CompileError(message: message, line: call.line, column: call.column))
+            warnings.append(CompileError(message: message, line: call.line, column: call.column).linted("repeated-search"))
         }
         return seen
     }

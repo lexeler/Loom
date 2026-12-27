@@ -208,15 +208,19 @@ public extension LoomView {
         if gradientSpaceStore.remove(name) { gradientSpaceDidChange(name) }
     }
 
-    func autoscroll(_ element: Element, with event: LoomInputEvent) {
-        guard isRendered(element), element.maxScrollOffset > 0 else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        let frame = rect(of: element)
-        let dy = point.y < frame.minY ? point.y - frame.minY : point.y > frame.maxY ? point.y - frame.maxY : 0
-        guard dy != 0 else { return }
+    func autoscroll(_ element: Element, with event: LoomInputEvent) { autoscroll(element, with: event, isResting: false) }
+
+    private func autoscroll(_ element: Element, with event: LoomInputEvent, isResting: Bool) {
+        LoomDragScroll.timer = nil
+        guard window != nil, isRendered(element), element.maxScrollOffset > 0 else { return }
+        let y = convert(event.locationInWindow, from: nil).y, frame = rect(of: element), bars = element.styleScrollerInsets ?? (scrollerInsets.top, scrollerInsets.bottom)
+        let top = frame.minY + max(element.contentInsetTop, bars.top), bottom = frame.maxY - max(element.contentInsetBottom, bars.bottom)
+        let past = y < top ? y - top : max(0, y - bottom)
+        guard past != 0 else { return }
         let before = element.scrollOffset.y
-        scrollByUser(element, by: dy)
+        scrollByUser(element, by: isResting ? LoomAutoscroll.step(past: past) : past)
         if element.scrollOffset.y != before { didAutoscroll(element) }
+        LoomDragScroll.keep { [weak self, weak element] in element.map { self?.autoscroll($0, with: event, isResting: true) } }
     }
 
     @discardableResult

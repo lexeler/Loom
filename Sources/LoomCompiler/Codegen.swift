@@ -1280,7 +1280,7 @@ struct Codegen {
                 if case let .ident(name, _) = items { collection = name } else { collection = "items" }
                 var warning = error("This for loop builds every row at once and its collection has no compile-time bound. Use a List in a ScrollView (or HList, LazyGrid) for long data, or bound it with slice(\(collection), 0, 50) using the largest count the design allows, not the length of your mock data", loc)
                 warning.file = importedFile
-                dynamicRepeatWarnings[node] = warning
+                dynamicRepeatWarnings[node] = warning.linted("eager-loop")
                 if case let .ident(name, _) = items, file.constantNames.contains(name), scope.lookupReference(name) == nil,
                    let slot = slots[name], case .list? = file.state.first(where: { $0.0 == name })?.1, file.sources.allSatisfy({ $0.slot != name }) {
                     constantRepeatSlots[node] = slot
@@ -1561,7 +1561,7 @@ struct Codegen {
             if loc.offset < LoomCompiler.preludeBase || importedFile != nil {
                 var warning = error("This List doesn't scroll by itself, so rows past the visible area are cut off. Put it in a scroll view with a height: ScrollView { List { … } }.grow() (loom docs lists).", loc)
                 warning.file = importedFile
-                unscrolledLists[index] = warning
+                unscrolledLists[index] = warning.linted("unscrolled-list")
             }
         }
         return index
@@ -1938,7 +1938,7 @@ struct Codegen {
         for w in compiled.warnings {
             var warning = error("svg: \(w)", loc)
             warning.file = scope.module == 0 ? nil : modules?.sources[scope.module]
-            warnings.append(warning)
+            warnings.append(warning.linted("svg"))
         }
         if let i = vectorIndex[compiled.vector.digest], vectors[i] == compiled.vector { return i }
         guard vectors.count < 4096 else { throw error("more than 4096 Svg drawings in one document", loc) }
@@ -2133,10 +2133,10 @@ struct Codegen {
     static let horizontalPadding: Set<String> = ["leading", "trailing", "left", "right", "h", "horizontal", "all"]
     static let verticalPadding: Set<String> = ["top", "bottom", "v", "vertical", "all"]
 
-    private mutating func warnOfLoss(_ message: String, _ loc: Location, _ scope: Scope) {
+    private mutating func warnOfLoss(_ message: String, _ loc: Location, _ scope: Scope, lint: String) {
         var warning = error(message, loc)
         if loc.offset >= LoomCompiler.preludeBase { warning.file = site(loc, module: scope.module).file }
-        warnings.append(warning)
+        warnings.append(warning.linted(lint))
     }
 
     private mutating func lintFramePadding(_ modifiers: ArraySlice<Modifier>, _ scope: Scope) {
@@ -2153,7 +2153,7 @@ struct Codegen {
                     return (fixedWidth && Codegen.horizontalPadding.contains(label)) || (fixedHeight && Codegen.verticalPadding.contains(label))
                 }
                 guard hits, lintedPadding.insert("\(scope.module):\(m.loc.offset)").inserted else { continue }
-                warnOfLoss("padding after a fixed .frame(...) is inside the frame: the view keeps the frame's size and its content shrinks. For space outside the view use .margin(...), or put the padding before the frame", m.loc, scope)
+                warnOfLoss("padding after a fixed .frame(...) is inside the frame: the view keeps the frame's size and its content shrinks. For space outside the view use .margin(...), or put the padding before the frame", m.loc, scope, lint: "frame-padding")
                 return
             }
         }
@@ -2185,7 +2185,7 @@ struct Codegen {
         let root = kind == .forEach ? "a for loop" : kind == .group ? "a Group" : "an if"
         let list = names.map { "." + $0 }.joined(separator: ", ")
         let note = names.contains("transition") ? " (.transition keeps only its exit side)" : ""
-        warnOfLoss("\(list) on \(component) \(names.count == 1 ? "is" : "are") dropped\(note): its body is \(root), which has no layer or frame, so the renderer ignores them. Give \(component) a ZStack root or move the modifiers into its branches", loc, scope)
+        warnOfLoss("\(list) on \(component) \(names.count == 1 ? "is" : "are") dropped\(note): its body is \(root), which has no layer or frame, so the renderer ignores them. Give \(component) a ZStack root or move the modifiers into its branches", loc, scope, lint: "dropped-modifiers")
     }
 
     private static let accessibilityLabels: [String: PropKey] = ["label": .accessibilityLabel, "role": .accessibilityRole, "value": .accessibilityValue, "help": .accessibilityHelp, "selected": .accessibilitySelected, "unclippedFrame": .accessibilityUnclippedFrame]

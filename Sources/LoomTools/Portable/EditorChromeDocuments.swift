@@ -193,6 +193,32 @@ enum EditorChromeDocuments {
     }.padding(h: 12, v: 0).fillWidth().fillHeight().background(.background)
     """#
 
+    static let barMenu = #"""
+    state items = []
+    state selected = -1
+    state hovered = -1
+    state checks = false
+    state labelWidth = 640
+    func highlighted(i) = (selected >= 0 ? selected : hovered) == i
+    ScrollView {
+        VStack(spacing: 0) {
+            for item, i in items {
+                if item.separator {
+                    VStack { Rect().fill(.text).opacity(0.12).frame(height: 1).fillWidth() }.frame(height: 11).padding(h: 9)
+                } else {
+                    HStack(spacing: 0) {
+                        if checks { Text(item.checked ? "✓" : "").font(size: 13, weight: .semibold).frame(width: 14).color(highlighted(i) ? .accentText : .text) }
+                        Text(item.title).font(size: 13).lineLimit(1).frame(maxWidth: labelWidth).color(highlighted(i) ? .accentText : .text)
+                        Spacer()
+                    }.padding(left: checks ? 5 : 9, right: 9).frame(height: 22).fillWidth()
+                        .background(highlighted(i) ? .accent : .clear).cornerRadius(5)
+                        .accessibility(item.title, role: "menuItem", selected: item.checked).onTap { emit("menuPick", i) }.id("menu.\(i)")
+                }
+            }
+        }.padding(5)
+    }
+    """#
+
     static let previewBar = #"""
     state inspecting = false
     state presetTitle = "Fit"
@@ -637,8 +663,24 @@ enum EditorChromeDocuments {
     state selectedIndex = 0
     state emptyTitle = "No matches"
     state emptyHint = "Try another search query."
+    state query = ""
+    state placeholder = ""
+
+    on fieldKey(name, id, send, modifiers) {
+        if name == "up" { emit("move", -1) }
+        else if name == "down" { emit("move", 1) }
+        else if name == "escape" { emit("close") }
+        else if name != "tab" { emit("pass") }
+    }
 
     VStack(spacing: 0, alignment: .leading) {
+        HStack(spacing: 8) {
+            Image("magnifyingglass").frame(width: 16, height: 16).color(.secondary)
+            TextField(placeholder, text: $query).font(size: 14).color(.text).background("#00000000").fillWidth().grow(1)
+                .onChange { emit("query", newValue) }.onTap { emit("confirm") }.accessibilityLabel(placeholder).id("palette.search")
+            Text("ESC").font(size: 9.5, weight: .semibold).monospaced().color(.muted)
+        }.padding(h: 14).frame(height: 44).fillWidth()
+        Rect().fill(.separator).frame(height: 1).fillWidth()
         if count(items) == 0 {
             VStack(spacing: 5, alignment: .center) {
                 Spacer()
@@ -646,7 +688,7 @@ enum EditorChromeDocuments {
                 Text(emptyTitle).font(size: 13, weight: .semibold).color(.text)
                 Text(emptyHint).font(size: 11.5).color(.secondary)
                 Spacer()
-            }.fillWidth().fillHeight()
+            }.fillWidth().fillHeight().background(.background)
         } else {
             ScrollView {
                 VStack(spacing: 2, alignment: .leading) {
@@ -676,7 +718,7 @@ enum EditorChromeDocuments {
                             .id("pal.\(idx)")
                     }
                 }.padding(6).fillWidth()
-            }.fillWidth().fillHeight()
+            }.fillWidth().fillHeight().background(.background)
         }
     }.fillWidth().fillHeight().background(.clear)
     """#
@@ -828,5 +870,181 @@ enum EditorChromeDocuments {
                 .disabled(!insertEnabled).cursor("pointingHand").accessibility(insertTitle, role: "button").id("lib.insert")
         }.padding(left: 10, right: 10, top: 6, bottom: 6).frame(height: 34).fillWidth()
     }.fillWidth().fillHeight().background(plate)
+    """#
+
+    static let previewStage = #"""
+    state dots = ""
+    state look = ["plate": "#F4F4F4", "dotInk": "#00000000", "chrome": "#FFFFFF", "rule": "#EAEAEA", "titleInk": "#707579", "edge": "#00000000", "shade": 0, "blur": 10, "title": "Preview", "framed": false, "lights": false, "pointer": "arrow"]
+    state frame = ["x": 0, "y": 0, "width": 0, "height": 0, "header": 0, "bodyWidth": 0, "bodyHeight": 0, "radius": 0, "bodyRadius": 0, "headerRadius": 10, "inset": 12]
+    state picking = false
+    state note = nil
+    state measure = nil
+
+    component Tag(box, size, weight, plate, corner) {
+        Text(box.text).font(size: size, weight: weight).monospaced().color("#FFFFFF").lineLimit(1).textAlign(.center)
+            .frame(width: box.width, height: box.height).background(plate).cornerRadius(corner).aboveNatives()
+    }
+
+    ZStack(alignment: .topLeading) {
+        Rect().fill(look.plate).fillWidth().fillHeight()
+        if dots != "" { Path(dots).contentMode("original").fill(look.dotInk).fillWidth().fillHeight() }
+        VStack(spacing: 0, alignment: .leading) {
+            if frame.header > 0 {
+                ZStack(alignment: .leading) {
+                    Rect().fill(look.chrome).cornerRadius(topLeading: frame.headerRadius, topTrailing: frame.headerRadius)
+                    if look.lights {
+                        HStack(spacing: 5) {
+                            for ink in ["#FF5F57", "#FEBC2E", "#28C840"] key ink { Circle().fill(ink).frame(width: 9, height: 9) }
+                        }.margin(left: 11).id("stage.lights")
+                    }
+                    Text(look.title).font(size: 11, weight: .semibold).color(look.titleInk).lineLimit(1).lineBreak(.middle).textAlign(.center)
+                        .padding(h: frame.inset).frame(width: frame.width).id("stage.title")
+                    Rect().fill(look.rule).frame(height: 1).fillWidth().margin(top: frame.header - 1)
+                }.frame(width: frame.width, height: frame.header)
+            }
+            VStack(spacing: 0) {
+                Media("preview").frame(width: frame.bodyWidth, height: frame.bodyHeight).id("stage.preview")
+            }.cornerRadius(frame.bodyRadius).clip()
+        }.frame(width: frame.width, height: frame.height).background(look.framed ? look.plate : "#00000000").cornerRadius(frame.radius)
+            .shadow(color: "#000000", radius: look.blur, y: -4, opacity: look.shade).margin(left: frame.x, top: frame.y).id("stage.frame")
+        if look.framed {
+            Rect().fill(.clear).frame(width: frame.width, height: frame.height).cornerRadius(frame.radius).border(look.edge, 1)
+                .aboveNatives().hitThrough().margin(left: frame.x, top: frame.y).id("stage.edge")
+        }
+        if picking {
+            Rect().fill(.clear).frame(width: frame.bodyWidth, height: frame.bodyHeight).aboveNatives().cursor(look.pointer)
+                .onTap { emit("pick", x, y) }
+                .onHover { if hovering { emit("hover", x, y) } else { emit("leave") } }
+                .margin(left: frame.x, top: frame.y + frame.header).id("stage.pick")
+        }
+        if note != nil { Tag(box: note, size: 10.5, weight: .semibold, plate: "#1C212BEB", corner: 5).margin(left: note.x, top: note.y).id("stage.note") }
+        if measure != nil { Tag(box: measure, size: 10, weight: .medium, plate: "#1A1F29E0", corner: 6).margin(left: measure.x, top: measure.y).id("stage.measure") }
+    }
+    """#
+
+    static let elementTree = #"""
+    import scroll
+    state rows = []
+    state selected = -1
+    state view = ["width": 0, "height": 0]
+    state y = 0
+    state block = 0
+    state tall = 0
+
+    on showSelected() { if selected >= 0 { scroll.to("row-\(selected)", "nearest", false) } }
+    on key(name, modifiers) {
+        if name == "pageUp" { scroll.by("editor.tree", 22 - view.height) }
+        else if name == "pageDown" { scroll.by("editor.tree", view.height - 22) }
+        else if name == "home" { scroll.toOffset("editor.tree", 0) }
+        else if name == "end" { scroll.toOffset("editor.tree", count(rows) * 22) }
+        else if name == "space" { emit("type", " ") }
+        else if name == "up" || name == "down" || name == "left" || name == "right" { emit("key", name) }
+        else { emit("pass") }
+    }
+
+    component Cell(text, width, tint) {
+        Text(text).font(size: 11).monospaced().color(tint).lineLimit(1).frame(width: width, alignment: .leading)
+    }
+
+    VStack(spacing: 0, alignment: .leading) {
+        HStack(spacing: 6) {
+            Text("Element").font(size: 11, weight: .semibold).color(.secondary).lineLimit(1).grow(1)
+            Cell(text: "Frame", width: 160, tint: .secondary)
+            Cell(text: "Layers", width: 58, tint: .secondary)
+            Cell(text: "Flags", width: 110, tint: .secondary)
+        }.padding(h: 6).frame(height: 22).fillWidth()
+        Rect().fill(.separator).frame(height: 1).fillWidth()
+        ScrollView(offset: $y) {
+            LazyVStack(spacing: 0) {
+                for row, idx in rows key row.id {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 0) {
+                            Text(row.arrow).font(size: 10).color(idx == selected ? .accentText : .secondary).textAlign(.center)
+                                .frame(width: 14, height: 22).onTap { emit("toggle", idx, modifiers) }.id("arrow-\(idx)")
+                            Text(row.name).font(size: 11, weight: .medium).monospaced().color(idx == selected ? .accentText : row.dim ? .secondary : .text).lineLimit(1).grow(1)
+                        }.padding(left: row.depth * 14).grow(1)
+                        Cell(text: row.frame, width: 160, tint: idx == selected ? .accentText : row.dim ? .secondary : .text)
+                        Cell(text: row.layers, width: 58, tint: idx == selected ? .accentText : row.dim ? .secondary : .text)
+                        Cell(text: row.flags, width: 110, tint: idx == selected ? .accentText : .secondary)
+                    }.padding(h: 6).frame(height: 22).fillWidth().background(idx == selected ? .listSelection : .clear)
+                        .onTap { emit("select", idx) }.id("row-\(idx)")
+                }
+            }.fillWidth()
+        }.fillWidth().grow(1).geometry($view).onChange {
+            if floor(y / 440) != block || view.height != tall { emit("seen", floor(y / 440), view.height) }
+        }.onTap { emit("select", -1) }.accessibility("Element tree").id("editor.tree")
+    }.fillWidth().fillHeight().background(.editorBg)
+    """#
+
+    static let minimap = #"""
+    state image = ""
+    state contentHeight = 0
+    state marks = []
+    state thumb = nil
+    ZStack(alignment: .topLeading) {
+        Rect().fill(.separator).frame(width: 1).fillHeight()
+        if image != "" { Image(image).contentMode("stretch").fillWidth().frame(height: contentHeight).id("minimap.lines") }
+        for mark, i in marks key i {
+            Rect().fill(mark.ink).frame(width: mark.width, height: 2).margin(left: 2, top: mark.y)
+        }
+        if thumb != nil {
+            Rect().fill(.accentSoft).cornerRadius(3).border(thumb.edge, 1)
+                .frame(width: thumb.width, height: thumb.height).margin(left: 2, top: thumb.y).id("minimap.thumb")
+        }
+        Rect().fill("#00000000").fillWidth().fillHeight().takesFocus(false).id("editor.minimap")
+            .onPress { if pressed { emit("scroll", y) } }
+            .onDrag { if !ended { emit("scroll", y + dy) } }.dragThreshold(0)
+    }.fillWidth().fillHeight().background(.editorBg).clip().layoutDirection(.leftToRight)
+    """#
+
+    static let toolPane = #"""
+    state help = ""
+    state parts = []
+    state controls = []
+    state first = ""
+    state second = ""
+
+    component Chip(label) {
+        Text(label).font(size: 11, weight: .medium).color(.text).lineLimit(1).frame(maxWidth: 240).padding(h: 8, v: 3)
+            .background(.surface).cornerRadius(5).border(.separator, 0.5)
+    }
+
+    VStack(spacing: 0, alignment: .leading) {
+        VStack(spacing: 6, alignment: .leading) {
+            Text(help).font(size: 11.5).color(.secondary).id("tool.help")
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    for control in controls key control.id {
+                        if control.kind == "field" {
+                            if control.slot == 0 {
+                                TextField(control.label, text: $first).font(size: 11).monospaced().color(.text).background("#00000000")
+                                    .padding(h: 4).frame(width: 180, height: 22).border(.separator, 0.5).cornerRadius(4)
+                                    .onChange { emit("input", control.id, newValue) }.accessibilityLabel(control.label).id("tool.\(control.id)")
+                            } else {
+                                TextField(control.label, text: $second).font(size: 11).monospaced().color(.text).background("#00000000")
+                                    .padding(h: 4).frame(width: 180, height: 22).border(.separator, 0.5).cornerRadius(4)
+                                    .onChange { emit("input", control.id, newValue) }.accessibilityLabel(control.label).id("tool.\(control.id)")
+                            }
+                        } else {
+                            Button { Chip(label: control.label) }.onTap { if control.kind == "menu" { emit("menu", control.id) } else { emit("press", control.id) } }
+                                .tooltip(control.tip).accessibility(control.tip, role: control.role, value: control.choice, selected: control.on).id("tool.\(control.id)")
+                        }
+                    }
+                    if parts.count > 0 {
+                        Button { Chip(label: "Copy") }.onTap { emit("copy") }
+                            .tooltip("Copy the whole report").accessibility("Copy the whole report", role: "button").id("tool.copy")
+                    }
+                }
+            }.fillWidth()
+        }.padding(h: 10, v: 8).fillWidth().background(.background)
+        Rect().fill(.separator).frame(height: 1).fillWidth()
+        ScrollView {
+            LazyVStack(spacing: 0, alignment: .leading) {
+                for part, index in parts key index {
+                    Text(part).font(size: 11.5).monospaced().color(.text).selectable().fillWidth()
+                }
+            }.padding(h: 10, v: 8).fillWidth().layoutDirection(.leftToRight)
+        }.fillWidth().grow(1).background(.editorBg).id("tool.report")
+    }.fillWidth().fillHeight().background(.editorBg)
     """#
 }

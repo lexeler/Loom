@@ -1,7 +1,6 @@
 import Foundation
 import LoomCompiler
 import XCTest
-import LoomCompiler
 @testable import LoomCore
 
 final class ShaderCodeTests: XCTestCase {

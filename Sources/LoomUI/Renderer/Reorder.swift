@@ -12,7 +12,6 @@ final class Reorder: RowDrag {
         }
     }
 
-    var cancelHold: (() -> Void)?
     private let session: LoomLayoutSession
     private let bodies: ElementBodies?
     private let scrollPaths: ScrollPaths?
@@ -95,14 +94,7 @@ final class Reorder: RowDrag {
         return true
     }
 
-    private var scrolls: [Element] {
-        var found: [Element] = [], node: Element? = container
-        while let e = node {
-            if e.kind.isScroll { found.append(e) }
-            node = e.parent
-        }
-        return found
-    }
+    private var scrolls: [Element] { sequence(first: container, next: \.parent).filter(\.kind.isScroll) }
 
     func revert(in screen: Screen) {
         if drag.hasMoved, reconcile(in: screen) { _ = shift(to: drag.from, in: screen) }
@@ -133,14 +125,8 @@ final class Reorder: RowDrag {
 
 extension Screen {
     func rowMoves(_ e: Element) -> [ReorderMove.Action] {
-        guard reorder == nil, let (loop, row) = e.reorderableRow, let index = loop.reorderIndex(of: row), let range = loop.movableRange(around: index, reach: 1) else { return [] }
-        return ReorderMove.actions(from: index, in: range, horizontal: row.layoutChildren.first?.layoutParent?.rowLineIsHorizontal == true) { runtime.environment?.localized($0) }
+        reorder == nil ? runtime.rowMoves(of: e) : []
     }
 
-    public func moveRow(of e: Element, by offset: Int) {
-        guard let (loop, row) = e.reorderableRow, let from = loop.reorderIndex(of: row) else { return }
-        runtime.realize(loop, row: from + offset)
-        guard let range = loop.movableRange(around: from, reach: 1), let to = ReorderMove.destination(from: from, by: offset, in: range), runtime.moveRow(loop, from: from, to: to) else { return }
-        runtime.performMove(loop, from: from, to: to)
-    }
+    public func moveRow(of e: Element, by offset: Int) { _ = runtime.moveRow(of: e, by: offset) }
 }

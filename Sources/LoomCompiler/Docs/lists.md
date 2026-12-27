@@ -201,6 +201,27 @@ The cost of some effects grows with the number of visible rows. `loomc check` wa
 
 There is no warning for an effect that a row shows only at times (in an `if`, or with a condition in `opacity`, `hidden` or its own value), a loop with a fixed number of rows, `.backdrop(material:)`, a plain `.shadow`, a gradient or a still shader.
 
+### Work on every frame
+
+An expression that reads the offset of `ScrollView(offset: $y)`, the `rootX` or `rootY` of a `.geometry($g)` inside a scroll view, or a slot that `on tick` (or an `.onScroll` or `.onDrag` block) sets from its own arguments, is evaluated again on every frame. So is an `on tick` handler, and an `.onScroll` or `.onDrag` block on each event. `loomc check` warns when one of them sorts (`sort`, `sortBy`), filters (`filter`, `filterEq`, `unique`, `groupBy`) or joins a list into text (`join`), also inside a `func` or a lambda it calls. With a long list the frames drop.
+
+Wrong: the list is sorted again at every scroll frame.
+
+<!-- fragment -->
+```loom
+Text(str(sort(items)[0].title) + " " + str(y))
+```
+
+Right: sort in a `let` (or a state slot) that depends only on the data, and read the offset next to it.
+
+<!-- fragment -->
+```loom
+let ordered = sort(items)
+Text(ordered[0].title + " " + str(y))
+```
+
+There is no warning for work that doesn't read the frame, such as `Text(join(items, ", ")).opacity(y / 100)` (the opacity is its own expression), a sort in an `onTap`, or one behind an `if` in `on tick`. In `on tick`, `.onScroll` and `.onDrag` only a list that is data counts, one from a slot no such handler writes: a list the handler keeps itself, such as `bursts = filter(bursts, …)`, is not reported.
+
 ## Sections and sticky headers
 
 ### sticky

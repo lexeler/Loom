@@ -96,11 +96,3 @@ extension LoomWallpaperBackground {
         }
     }
 }
-
-public func drawBg(_ backgroundMode: TableBackgroundMode, isDark: Bool, bubbled: Bool, rect: NSRect, in ctx: CGContext) {
-    var drawing = LoomPictureDrawing(size: rect.size)
-    drawing.drawBackground(backgroundMode, isDark: isDark, bubbled: bubbled)
-    ctx.saveGState()
-    drawing.draw(in: ctx)
-    ctx.restoreGState()
-}

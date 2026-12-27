@@ -9,7 +9,9 @@ struct ScreenNavigation<Screen: AnyObject> {
 
     var stack: ScreenStack<Screen>
     private(set) var displayed: Screen
-    var isLocked = false
+    var isLocked = false { didSet { isPushing = false } }
+    private var isPushing = false
+    var holdsBack: Bool { isLocked && !isPushing }
     private var number = 0
 
     init(root: Screen) {
@@ -19,9 +21,10 @@ struct ScreenNavigation<Screen: AnyObject> {
 
     var previous: Screen? { stack.screens.dropLast().last }
 
-    mutating func begin(_ screen: Screen) -> Turn {
+    mutating func begin(_ screen: Screen, pushes: Bool = false) -> Turn {
         number &+= 1
         isLocked = true
+        isPushing = pushes
         return Turn(number: number, screen: screen, previous: displayed)
     }
 

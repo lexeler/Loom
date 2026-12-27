@@ -16,6 +16,7 @@ final class Documents {
     private var drawn = false
     private var scale = 1.0
     private var time = 0.0
+    weak var returned: Element?
     private(set) var layers: [OpenedDocument] = [] { didSet { Desktop.layersChanged?() } }
 
     init(_ first: Screen, opens: ((String, [Value]) -> Bool)? = nil) throws {
@@ -112,6 +113,7 @@ final class Documents {
 
     func ask(_ question: DocumentQuestion) {
         let covered = layers
+        covered.forEach { $0.holdFocus() }
         covered.forEach { $0.release(except: question.screen) }
         open(question, animated: !PressFades.areInstant)
         cover(covered)
@@ -132,7 +134,10 @@ final class Documents {
         if let replaced = layers.dropFirst(kept + 1).first(where: { ($0 as? DocumentPopover)?.closesItself == true }) { close(replaced, animated: kind != .popover) }
         if kind == .page { while let card = top, !(card is DocumentPage), close(card, animated: false) {} }
         let covered = layers
-        if kind != .popover || next.meta("acceptsFocus")?.isTruthy == true { layers.forEach { $0.release(except: next) } }
+        if kind != .popover || next.meta("acceptsFocus")?.isTruthy == true {
+            layers.forEach { $0.holdFocus() }
+            layers.forEach { $0.release(except: next) }
+        }
         try open(next, as: kind, at: origin, animated: asPage, goesBack: asPage)
         if layer(of: next)?.focusesOnOpen == true { next.wantFirstField() }
         cover(covered)
@@ -184,6 +189,7 @@ final class Documents {
             for screen in layer.screens { stage.screen.flights?.end(in: screen) }
         }
         settle()
+        returnFocus()
     }
 
     func replace(_ old: Screen, with next: Screen) {

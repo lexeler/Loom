@@ -5,10 +5,9 @@ final class ScrollBar {
     typealias Track = LoomScrollTrack
 
     private(set) weak var shown: Element?
-    private(set) weak var held: Element?
+    let hold = LoomScrollerHold()
+    var held: Element? { hold.grab == nil ? nil : hold.element }
     private(set) var isPressed = false
-    private var grab: CGFloat = 0
-    var pointer = CGPoint.zero
     var isFrozen = false
 
     struct Hits {
@@ -54,28 +53,25 @@ final class ScrollBar {
         return shown
     }
 
-    func press(at p: CGPoint, jumps: Bool, in screen: Screen) -> (element: Element, offset: CGFloat)? {
+    func press(at p: CGPoint, jumps: Bool, in screen: Screen) -> (element: Element, offset: CGFloat, pages: Bool)? {
         release()
         guard let (e, track, at) = target(at: p, in: screen) else { return nil }
         let knob = track.knob
-        (isPressed, pointer) = (true, p)
+        (isPressed, hold.point) = (true, p)
         switch LoomScrollerPress(at: at.y, knob: knob.minY, length: knob.height, jumps: jumps, page: e.pageDistance) {
         case let .holds(fraction, moves):
-            (held, grab) = (e, fraction)
-            return (e, moves ? track.offset(at: at.y, grab: fraction) : e.scrollOffset.y)
+            hold.take(e, grab: fraction)
+            return (e, moves ? track.offset(at: at.y, grab: fraction) : e.scrollOffset.y, false)
         case let .pages(distance):
-            return (e, e.clampedScrollOffset(e.scrollOffset.y + distance))
+            hold.take(e)
+            return (e, e.clampedScrollOffset((screen.scrollActions.destination(of: e) ?? e.scrollOffset.y) + distance), true)
         }
     }
 
-    func offset(at y: CGFloat) -> CGFloat? {
-        guard let held, let track = Track(held) else { return nil }
-        let offset = track.offset(at: y, grab: grab)
-        return abs(offset - held.scrollOffset.y) > 0.01 ? offset : nil
+    func release() {
+        hold.take(nil)
+        (isPressed, isFrozen) = (false, false)
     }
-
-    func letGo() { held = nil }
-    func release() { (held, isPressed, isFrozen) = (nil, false, false) }
 }
 
 extension LoomScrollTrack {

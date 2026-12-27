@@ -1,10 +1,22 @@
 import Foundation
 
 public enum LoomFieldCaret {
+    package static func wordDeletionEdge(in text: NSString, from caret: Int, to edge: Int) -> Int {
+        var start = 0, end = 0, contents = 0
+        text.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: edge > caret ? caret : caret - 1, length: 0))
+        if edge > caret { return caret >= contents ? end : min(contents, edge) }
+        return caret > contents ? contents : max(start, edge)
+    }
+
     package static func paragraphStep(in text: NSString, from caret: Int, forward: Bool) -> Int {
         let at = forward ? caret : max(0, caret - 1)
         let paragraph = text.paragraphRange(for: NSRange(location: at, length: 0))
         return forward ? NSMaxRange(paragraph) : paragraph.location
+    }
+
+    package static func edge(of selection: NSRange, right: Bool, rightToLeft: Bool, delta: CGFloat = 0) -> Int {
+        let reversed = abs(delta) > 0.5 ? delta > 0 : rightToLeft
+        return right != reversed ? NSMaxRange(selection) : selection.location
     }
 
     public static func location(after text: String, replacing previous: String, caret: Range<Int>) -> Int {

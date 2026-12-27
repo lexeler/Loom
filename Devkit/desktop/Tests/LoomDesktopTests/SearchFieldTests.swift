@@ -8,22 +8,11 @@ final class SearchFieldTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 300, height: 30) }
     private let text = CGPoint(x: 100, y: 15), button = CGPoint(x: 282, y: 15)
 
-    private func click(_ screen: Screen, _ down: CGPoint, releasedAt up: CGPoint? = nil) {
-        screen.click(down, to: up ?? down)
-        screen.frame(size, scale: 1, time: 0)
-    }
-
     private func type(_ screen: Screen, _ text: String) {
         for character in text {
             screen.type(String(character))
             screen.frame(size, scale: 1, time: 0)
         }
-    }
-
-    private func value(_ screen: Screen) -> String? {
-        events = []
-        screen.send("read")
-        return events.last
     }
 
     private static let unbound = """
@@ -71,7 +60,7 @@ final class SearchFieldTests: ScreenTestCase {
 
     func testSpacesAroundTheQueryStayOutOfTheValue() throws {
         let screen = try open(Self.unbound)
-        click(screen, text)
+        clickShown(screen, text)
         type(screen, " new york ")
         XCTAssertEqual(events, ["n", "ne", "new", "new y", "new yo", "new yor", "new york"].map { "change " + $0 })
         XCTAssertEqual(screen.accessNodes().first?.value, "new york ")
@@ -79,29 +68,29 @@ final class SearchFieldTests: ScreenTestCase {
 
     func testABoundQueryKeepsTheSpaceBeingTyped() throws {
         let screen = try open(Self.bound(""))
-        click(screen, text)
+        clickShown(screen, text)
         type(screen, "new ")
-        XCTAssertEqual(value(screen), "query new")
+        XCTAssertEqual(readBack(screen), "query new")
         type(screen, "york")
-        XCTAssertEqual(value(screen), "query new york")
+        XCTAssertEqual(readBack(screen), "query new york")
     }
 
     func testReturningToSearchKeepsTheSpaceBeforeTheNextWord() throws {
         let screen = try open(Self.bound("", ".id(\"search\")"))
-        click(screen, text)
+        clickShown(screen, text)
         type(screen, "new ")
         screen.unfocus()
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(screen.accessNodes().first?.value, "new ")
-        XCTAssertEqual(value(screen), "query new")
+        XCTAssertEqual(readBack(screen), "query new")
         XCTAssertTrue(screen.focus(on: "search"))
         screen.type("york")
-        XCTAssertEqual(value(screen), "query new york")
+        XCTAssertEqual(readBack(screen), "query new york")
     }
 
     func testAReplacementWhileAwayWinsOverTheDraft() throws {
         let screen = try open(Self.bound("", ".id(\"search\")"))
-        click(screen, text)
+        clickShown(screen, text)
         type(screen, "new ")
         screen.unfocus()
         screen.change(0) { $0.set("query", .string("other")) }
@@ -112,27 +101,27 @@ final class SearchFieldTests: ScreenTestCase {
 
     func testUnboundSearchResumesWithoutReportingTheSameEditAgain() throws {
         let screen = try open(Self.unbound)
-        click(screen, text)
+        clickShown(screen, text)
         screen.type("hello")
         screen.unfocus()
         screen.frame(size, scale: 1, time: 0)
-        click(screen, text)
+        clickShown(screen, text)
         XCTAssertEqual(screen.accessNodes().first?.value, "hello")
         XCTAssertEqual(events, ["change hello"])
         screen.unfocus()
-        click(screen, button)
+        clickShown(screen, button)
         XCTAssertEqual(events, ["change hello", "change "])
         XCTAssertEqual(screen.accessNodes().first?.value, "")
     }
 
     func testEscapeClearsTheQueryAndEndsTheSearch() throws {
         let screen = try open(Self.unbound)
-        click(screen, text)
+        clickShown(screen, text)
         type(screen, "a")
         screen.key("escape", modifiers: 0)
         XCTAssertEqual(events, ["change a", "change "])
         XCTAssertFalse(screen.editing)
-        click(screen, text)
+        clickShown(screen, text)
         screen.key("escape", modifiers: 0)
         XCTAssertEqual(events, ["change a", "change "])
         XCTAssertFalse(screen.editing)
@@ -140,7 +129,7 @@ final class SearchFieldTests: ScreenTestCase {
 
     func testEscapeKeepsTheTextOfOtherFields() throws {
         let screen = try open("VStack { TextField(\"Name\").onChange { emit(\"change\", newValue) } }")
-        click(screen, text)
+        clickShown(screen, text)
         type(screen, "a ")
         screen.key("escape", modifiers: 0)
         XCTAssertEqual(events, ["change a", "change a "])
@@ -173,36 +162,36 @@ final class SearchFieldTests: ScreenTestCase {
 
     func testTheClearButtonEmptiesTheQueryThenEndsTheSearch() throws {
         let screen = try open(Self.unbound)
-        click(screen, button)
+        clickShown(screen, button)
         XCTAssertTrue(screen.editing)
         type(screen, "a")
-        click(screen, button, releasedAt: text)
-        click(screen, text, releasedAt: button)
+        clickShown(screen, button, releasedAt: text)
+        clickShown(screen, text, releasedAt: button)
         XCTAssertEqual(events, ["change a"])
-        click(screen, button)
+        clickShown(screen, button)
         XCTAssertEqual(events, ["change a", "change "])
         XCTAssertTrue(screen.editing)
-        click(screen, button)
+        clickShown(screen, button)
         XCTAssertEqual(events, ["change a", "change "])
         XCTAssertFalse(screen.editing)
     }
 
     func testTheClearButtonLeavesAnIdleFieldIdle() throws {
         let screen = try open(Self.bound("cat"))
-        click(screen, button)
-        XCTAssertEqual(value(screen), "query ")
+        clickShown(screen, button)
+        XCTAssertEqual(readBack(screen), "query ")
         XCTAssertFalse(screen.editing)
     }
 
     func testLeavingANonemptySearchGivesUpOnlyTheKeyboard() throws {
         let screen = try open(Self.bound("cat", ".id(\"search\").onFocus { emit(\"focus\", focused, responder, focusedField) }"))
-        click(screen, text)
+        clickShown(screen, text)
         screen.unfocus()
         screen.frame(size, scale: 1, time: 0)
         XCTAssertFalse(screen.editing)
         XCTAssertFalse(try XCTUnwrap(screen.accessNodes().first).focused)
         XCTAssertEqual(events, ["focus true true search", "focus true false "])
-        click(screen, CGPoint(x: 18, y: 15))
+        clickShown(screen, CGPoint(x: 18, y: 15))
         XCTAssertTrue(screen.editing)
         XCTAssertEqual(events.last, "focus true true search")
         screen.key("escape", modifiers: 0)
@@ -231,7 +220,7 @@ final class SearchFieldTests: ScreenTestCase {
     func testClearingTheQueryWhileLeavingClosesTheSearchAtOnce() throws {
         for leave in [{ $0.endEditing() }, { $0.unfocus() }] as [(Screen) -> Void] {
             let screen = try open("on leave() { query = \"\" }\n" + Self.bound("cat", ".onFocus { emit(\"focus\", focused, responder) }"))
-            click(screen, text)
+            clickShown(screen, text)
             events = []
             screen.send("leave")
             leave(screen)
@@ -245,7 +234,7 @@ final class SearchFieldTests: ScreenTestCase {
         let screen = try open("""
         ScrollView { List(spacing: 0) { for row in range(200) key row { SearchField("Search").frame(height: 30).onChange { emit("change", row, newValue) } } } }
         """)
-        click(screen, text)
+        clickShown(screen, text)
         screen.type("cat")
         screen.unfocus()
         screen.frame(size, scale: 1, time: 0)
@@ -261,7 +250,7 @@ final class SearchFieldTests: ScreenTestCase {
 
     func testASecureSearchKeepsNoDraft() throws {
         let screen = try open(Self.bound("", ".secure().id(\"search\").onFocus { emit(\"focus\", focused, responder) }"))
-        click(screen, text)
+        clickShown(screen, text)
         type(screen, "pin ")
         let e = try XCTUnwrap(screen.input("search"))
         screen.unfocus()
@@ -273,8 +262,8 @@ final class SearchFieldTests: ScreenTestCase {
 
     func testADisabledFieldKeepsItsQuery() throws {
         let screen = try open(Self.bound("cat", ".disabled(true)"))
-        click(screen, button)
-        XCTAssertEqual(value(screen), "query cat")
+        clickShown(screen, button)
+        XCTAssertEqual(readBack(screen), "query cat")
     }
 
     func testDisablingSearchCancelsAPressEvenIfReenabledBeforeRelease() throws {
@@ -285,15 +274,15 @@ final class SearchFieldTests: ScreenTestCase {
             screen.frame(size, scale: 1, time: 0)
         }
         screen.up(button, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(value(screen), "query cat")
-        click(screen, button)
-        XCTAssertEqual(value(screen), "query ")
+        XCTAssertEqual(readBack(screen), "query cat")
+        clickShown(screen, button)
+        XCTAssertEqual(readBack(screen), "query ")
     }
 
     func testTheTrailingPaddingClearsAFieldWithoutChrome() throws {
         let screen = try open(Self.bound("cat", ".padding(trailing: 50)", chrome: false))
-        click(screen, CGPoint(x: 260, y: 15))
-        XCTAssertEqual(value(screen), "query ")
+        clickShown(screen, CGPoint(x: 260, y: 15))
+        XCTAssertEqual(readBack(screen), "query ")
     }
 
     private func layout(_ source: String, rightToLeft: Bool = false, focused: Bool = false) throws -> FieldLayout {
@@ -353,14 +342,14 @@ final class SearchFieldTests: ScreenTestCase {
 
     func testClearAfterBlurEmptiesThenClosesWithoutTakingTheKeyboard() throws {
         let screen = try open(Self.bound("cat", ".onFocus { emit(\"focus\", focused, responder) }"))
-        click(screen, text)
+        clickShown(screen, text)
         screen.unfocus()
         events = []
-        click(screen, button)
+        clickShown(screen, button)
         XCTAssertTrue(events.isEmpty)
         XCTAssertFalse(screen.editing)
-        XCTAssertEqual(value(screen), "query ")
-        click(screen, button)
+        XCTAssertEqual(readBack(screen), "query ")
+        clickShown(screen, button)
         XCTAssertEqual(events.last, "focus false false")
         XCTAssertFalse(screen.editing)
     }
@@ -372,28 +361,28 @@ final class SearchFieldTests: ScreenTestCase {
             try XCTUnwrap(FieldLayout(e, screen.type, field: nil, texts: screen.painter.texts).search)
         }
         XCTAssertNil(try search().spinner)
-        click(screen, text)
+        clickShown(screen, text)
         screen.unfocus()
         screen.frame(size, scale: 1, time: 0)
         XCTAssertNotNil(try search().spinner)
         XCTAssertNil(try search().clear(scale: 1))
         XCTAssertFalse(try search().cancels(at: CGPoint(x: 271, y: 4), scale: 1))
-        click(screen, button)
-        XCTAssertEqual(value(screen), "query ")
+        clickShown(screen, button)
+        XCTAssertEqual(readBack(screen), "query ")
         XCTAssertNotNil(try search().spinner)
-        click(screen, button)
+        clickShown(screen, button)
         XCTAssertNil(try search().spinner)
         XCTAssertFalse(screen.editing)
     }
 
     func testClickingTheSpinnerCancelsTheSearch() throws {
         let screen = try open(Self.bound("cat", ".loading(true)"))
-        click(screen, text)
+        clickShown(screen, text)
         XCTAssertTrue(screen.editing)
-        click(screen, button)
-        XCTAssertEqual(value(screen), "query ")
+        clickShown(screen, button)
+        XCTAssertEqual(readBack(screen), "query ")
         XCTAssertTrue(screen.editing)
-        click(screen, button)
+        clickShown(screen, button)
         XCTAssertFalse(screen.editing)
     }
 
@@ -411,7 +400,7 @@ final class SearchFieldTests: ScreenTestCase {
 
     func testALeadingBlankOrANewlineIsRefused() throws {
         let screen = try open(Self.unbound)
-        click(screen, text)
+        clickShown(screen, text)
         type(screen, " ")
         screen.type("\n")
         type(screen, "a")
@@ -425,19 +414,19 @@ final class SearchFieldTests: ScreenTestCase {
         let node = try XCTUnwrap(screen.accessNodes().first)
         screen.perform(node, .edit, value: .nan, text: "pass\r\ncode\n")
         XCTAssertEqual(screen.accessNodes().first?.value, "pass code ")
-        XCTAssertEqual(value(screen), "query pass code")
+        XCTAssertEqual(readBack(screen), "query pass code")
     }
 
     func testEachPastedLineBreakLeavesOneSpaceInSearch() throws {
         let screen = try open(Self.bound(""))
-        click(screen, text)
+        clickShown(screen, text)
         screen.paste("one\r\ntwo\n\nthree\n")
         let field = try XCTUnwrap(screen.painter.field)
         XCTAssertEqual(field.edit.text, "one two  three ")
         field.edit.select(0..<field.edit.length)
         screen.edit(4, session: field.session, range: nil, text: "four\n\nfive\n", selected: nil)
         XCTAssertEqual(field.edit.text, "four  five ")
-        XCTAssertEqual(value(screen), "query four  five")
+        XCTAssertEqual(readBack(screen), "query four  five")
     }
 
     func testThePromptSlidesOnlyWhenTheFocusChanges() {

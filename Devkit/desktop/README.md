@@ -80,7 +80,7 @@ A document without a `presentation` opens as a page over the whole window, by th
 
 The pages are screens of LoomUI's `LoomNavigationHost`, which moves them, keeps their order and follows a swipe back. The bar is LoomUI's navigation bar. A click goes to what is under it while a page moves. A page that closes while it still slides in goes at once, and Escape waits for the end of the slide. Escape, the back button and `emit("close")` go back. A two-finger swipe goes back with the fingers, unless a strip, a row with `.reveal` or an earlier page of a `Pager` takes it. On Windows it needs a precision touchpad. With reduced motion a page appears at once and only follows the fingers. A page that rests covers the page below, which isn't drawn and takes no input. With `background = "clear"` a page stands on the background of the window and doesn't show the page below at rest. A page that is opened from a card closes the cards above the current page first. `--shot` draws pages at rest.
 
-A document started by itself or from the list of screens gets the bar, without a back button, only if it has `done`, `rightButton`, `barButtons`, `search` or `sectionScreens`. The title is in the middle of the bar, moves aside for the buttons, and is cut when there is no room left. `--tap navigation.back` and `--tap navigation.action.done` press the buttons; the others are `navigation.action.` with their `id`, or `rightButton`. Not supported: reaching the buttons with Tab. Going back doesn't restore the focused field.
+A document started by itself or from the list of screens gets the bar, without a back button, only if it has `done`, `rightButton`, `barButtons`, `search` or `sectionScreens`. The title is in the middle of the bar, moves aside for the buttons, and is cut when there is no room left. `--tap navigation.back` and `--tap navigation.action.done` press the buttons; the others are `navigation.action.` with their `id`, or `rightButton`. Not supported: reaching the buttons with Tab. When a card with the keyboard or a page closes, the focus goes back to the control or field that had it, a field with its selection. One that is gone or disabled by then gets nothing.
 
 A page with `meta sections = "tabs"` shows a segmented control in the bar in place of the title and a document for each title below it, by the rules of the `screens` topic. `meta sectionScreens` names the documents: a list of records with the name of a document of the same folder as `screen`; the other fields are its initial `state`. A click on a title, Tab and a two-finger swipe turn to another section, write `selected` and run `on section(index)`. Tab goes on from the last section to the first, and Shift+Tab goes the same way, as in the app. Each document keeps its state and its scroll position and can open pages. As in the app, a document runs `on appear()` when it is shown for the first time, `on reappear()` when it is shown again, and `on disappear()` when it leaves; the page itself runs `on appear()` and `on disappear()`. Only the selected one is drawn, and its neighbour during a swipe; a neighbour is laid out once before that, to learn where its content starts. `meta sectionsPaging` names a Bool slot that turns the swipe off, and `meta sectionsBottom` a number slot with the height left to the body of the page at the bottom. A document that is missing leaves its section empty and is reported; the app leaves the document out, so the later ones move up. The `ids` of the slot are not read. `demo/sections.loom` has three sections.
 
@@ -339,7 +339,7 @@ On Windows the program needs a manifest that declares it DPI aware. Without one 
 linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:8388608", "-Xlinker", "/MANIFEST:EMBED", "-Xlinker", "/MANIFESTUAC:NO", "-Xlinker", "/MANIFESTINPUT:" + manifest])]
 ```
 
-With `program.staysInTray = true` the close button hides the first window while the program has an icon in the tray, and the program goes on. Everything that activates the program brings the window back at its place: a click on the icon, its menu, a second start. Without an icon, or when the panel that shows it is gone, closing ends the program as before, and a window hidden earlier comes back. Other windows close as usual, and the application's `quit` ends the program. On Wayland, where a program can't take its window away, the window is minimized instead. If the desktop can't do that, or the window is asked to close once more, it closes. On macOS the setting does nothing.
+With `program.staysInTray = true` the close button hides the first window while the program has an icon in the tray or another window is open, and the program goes on. Menus and tooltips don't count as windows. Everything that activates the program brings the window back at its place: a click on the icon, its menu, a second start. Without an icon the program ends with its last window, also while the first one is hidden. When the panel that shows the icon is gone, a window hidden earlier comes back. Other windows close as usual, and the application's `quit` ends the program. On Wayland, where a program can't take its window away, the window is minimized instead. If the desktop can't do that, or the window is asked to close once more, it closes. On macOS the setting does nothing.
 
 A program that calls `loom_host_start_hidden(true)` before `run` (together with `staysInTray`) starts with its first window hidden, so a start at login shows nothing. On X11 and Windows the window is opened unmapped and is shown by the first thing that activates the program: a click on the icon, its menu, a second start, a notification. On Wayland, where a window can't be left unmapped, it opens shown and is minimized at once where the compositor offers minimize; on one that doesn't, and on the Mac, the first window is shown as in an ordinary start, so no window is ever left that nothing can bring back. If no icon is there after ten seconds, the window is shown. `loom_host_start_hidden` can be called from Swift as it is, since `CLoomHost` is imported.
 
@@ -823,7 +823,7 @@ The handlers of the window hear a press anywhere in the page, also in a frame. O
 
 They hear keys of the page too, on Windows and Linux in the order of the Mac. Escape goes to the window first, and to the page when no handler takes it. While an element of the page fills the screen, Escape only ends that. Ctrl with a letter or a digit goes to the page first, and then to the window unless the page called `preventDefault`. Typing, Tab, the arrows and Ctrl with A, B, C, I, U, V, X, Y or Z stay with the page. Ctrl and the wheel don't change its size. `HostPageKeys.swift` holds this rule for both systems.
 
-The page is a child window, so it lies above everything Loom draws in its place, menus too. It has square corners. On Windows a page in a frame inside another frame can't send messages, and keeps the shortcuts with Ctrl.
+The page is a child window, so it lies above what Loom draws in its place. A modal, a notice or a menu of its window stays visible: `DesktopStage` finds the places that they cover, and `web.rs` cuts them out of the page. While a modal is open, the page takes no clicks, and Tab doesn't go into it. Tooltips, a `LoomPopoverSurface` and what a document raises with `aboveNatives` still lie under the page. The page and the cuts have square corners. On Windows a page in a frame inside another frame can't send messages, and keeps the shortcuts with Ctrl.
 
 `WebViewTests` run the control with local pages from an own scheme and need no network.
 
@@ -848,7 +848,7 @@ profile loom-webkit /opt/LoomDesktop/loom-webkit flags=(unconfined) {
 }
 ```
 
-Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
+Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard, and on Wayland dragging something in a page. A navigation in a frame is reported as one of the page. An address for another program, such as `tg:`, passes only when the page itself asks for it: by a link, a form, a script or a redirect. Before WebKitGTK 2.52 a script of the page can set `location` to one only right after a click in the page. A web address that a frame asks for is a clicked link or a new window only in the ten seconds after a press of a button or a key in the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
 
 `WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
 
@@ -880,7 +880,7 @@ System dialogs that don't name a window belong to the app window: file panels, o
 
 `swift test --filter LinuxPortalTests` skips the native test by default. In a disposable X session with a portal, set `LOOM_PORTAL_SMOKE` to a program that operates the dialog. It receives the step name and the folder.
 
-`Platform.current.application.keepDisplayAwake` asks the Inhibit portal to keep the session from going idle and closes that request when it is cancelled. If the portal restarts, the request is sent again.
+`Platform.current.application.keepDisplayAwake` asks the Inhibit portal to keep the session from going idle and closes that request when it is cancelled. If the portal restarts, the request is sent again. In window managers that portal is often missing or answers without an effect, so the host also holds the screen itself: with `ScreenSaverSuspend` on X11 and with an idle inhibitor on Wayland, which follows the focus between the windows of the app.
 
 Notifications go through `org.freedesktop.Notifications` in the same way. The host accepts signals only from the owner of that name, with at most 64 KiB of text each. `LOOM_NOTIFICATION_SMOKE` names a program that clicks, counts and replies to alerts for the native test.
 
@@ -896,7 +896,7 @@ Tokens also come from the status icon (`ProvideXdgActivationToken`) and from the
 
 In the other direction the host asks the Wayland compositor for a token when the app opens a link, a file, a folder or a preview, so that the other program can come to the front. The token names the last click or key press of the user in a window of the app, at most 5 seconds old. A compositor that doesn't answer within half a second is not waited for, and the link opens without a token.
 
-`wayland_window` in `Devkit/gpui` holds the two calls that need the raw pointers of the window. The native test needs a session bus and a headless sway with `focus_on_window_activation focus`:
+`wayland_window` in `Devkit/gpui` holds the two calls that need the raw pointers of the window. The native tests need a session bus, `wtype` and a headless sway with `focus_on_window_activation focus`:
 
 ```sh
 GPUI_TEST_ISOLATED_DISPLAY=$WAYLAND_DISPLAY dbus-run-session -- cargo test --features capture sway_tests -- --ignored
@@ -936,7 +936,9 @@ python3 -B Tests/search/check.py swift test --filter SearchTests
 
 ## Linux media controls
 
-LoomDesktop also shows the current track to the desktop and receives media keys over MPRIS. The Rust host owns the bus name `org.mpris.MediaPlayer2.telegram.instance<pid>` while something is playing or paused, and `MprisMediaControls` decides which commands reach the player.
+LoomDesktop also shows the current track to the desktop and receives media keys over MPRIS. The Rust host owns the bus name `org.mpris.MediaPlayer2.telegram.instance<pid>` while something is playing or paused, and `MprisMediaControls` decides which commands reach the player. `DesktopEntry` names the desktop file of the app, so the media card has its name and icon, and `Raise` opens its window.
+
+While something plays, the host also asks the Inhibit portal to keep the computer from going to sleep by itself. The screen may still turn off.
 
 ## Linux location
 

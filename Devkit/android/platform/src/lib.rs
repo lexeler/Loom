@@ -9,10 +9,12 @@ mod input;
 mod keys;
 mod pacing;
 mod platform;
+mod signal;
 mod text_input;
 mod window;
 
-pub use activity::{app, cache_path, end, init, install_stamp};
+pub use activity::{app, cache_path, end, init, install_stamp, show_page_color};
+pub use fonts::open_missing_fonts;
 
 use gpui::{Platform, PlatformTextSystem};
 use std::{rc::Rc, sync::Arc};

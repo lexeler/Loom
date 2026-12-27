@@ -13,6 +13,7 @@ public final class LoomNavigationController<Screen: AnyObject> {
         get { state.isLocked }
         set { state.isLocked = newValue }
     }
+    public var holdsBack: Bool { state.holdsBack }
     private let swipe = LoomSwipeBack()
     private var interaction: (active: LoomPage<LoomHost>, previous: LoomPage<LoomHost>)?
     public var onDisplay: ((Screen) -> Void)?
@@ -33,37 +34,26 @@ public final class LoomNavigationController<Screen: AnyObject> {
         state.stack.insert(screen, at: index)
     }
 
-    @discardableResult
-    public func remove(_ screen: Screen) -> Bool {
-        guard state.stack.remove(screen) else { return false }
-        forgetFocus(for: screen)
-        return true
+    private func forgetting(_ removed: [Screen]) -> [Screen] {
+        for screen in removed { focus.forget(screen) }
+        return removed
     }
 
     @discardableResult
-    public func truncate(to count: Int) -> [Screen] {
-        let removed = state.stack.truncate(to: count)
-        for screen in removed { forgetFocus(for: screen) }
-        return removed
-    }
+    public func remove(_ screen: Screen) -> Bool { !forgetting(state.stack.remove(screen) ? [screen] : []).isEmpty }
+
+    @discardableResult
+    public func truncate(to count: Int) -> [Screen] { forgetting(state.stack.truncate(to: count)) }
 
     public func push(_ screen: Screen) {
         insert(screen, at: screens.count)
     }
 
     @discardableResult
-    public func pop() -> Screen? {
-        guard let screen = state.stack.pop() else { return nil }
-        forgetFocus(for: screen)
-        return screen
-    }
+    public func pop() -> Screen? { forgetting(state.stack.pop().map { [$0] } ?? []).first }
 
     @discardableResult
-    public func replace(with screen: Screen, above root: Screen) -> [Screen] {
-        let removed = state.stack.replace(with: screen, above: root)
-        for screen in removed { forgetFocus(for: screen) }
-        return removed
-    }
+    public func replace(with screen: Screen, above root: Screen) -> [Screen] { forgetting(state.stack.replace(with: screen, above: root)) }
 
     @discardableResult
     public func popToRoot() -> [Screen] { truncate(to: 1) }
@@ -97,7 +87,7 @@ public final class LoomNavigationController<Screen: AnyObject> {
                                         geometry: LoomStageGeometry, duration: TimeInterval, interactiveX: CGFloat?,
                                         updateHeaders: () -> Void, departed: @escaping () -> Void, arrived: @escaping () -> Void,
                                         cleanup: @escaping () -> Void) {
-        let turn = state.begin(screen)
+        let turn = state.begin(screen, pushes: push)
         let commit = {
             self.state.show(turn)
             self.onDisplay?(screen)
@@ -134,10 +124,6 @@ public final class LoomNavigationController<Screen: AnyObject> {
 
     public func rememberFocus(for screen: Screen, in page: LoomHost, window: LoomHostWindow) {
         focus.remember(LoomFocusReturn(window.focusTarget, host: window.focusedHost), for: screen, page: page)
-    }
-
-    public func forgetFocus(for screen: Screen) {
-        focus.forget(screen)
     }
 
     public func restoreFocus(for screen: Screen, in page: LoomHost, window: LoomHostWindow, over usual: LoomFocusTarget?) {

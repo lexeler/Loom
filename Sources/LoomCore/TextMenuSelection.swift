@@ -7,13 +7,7 @@ public enum LoomTextMenuKind: Equatable {
     public static func of(_ element: Element, hasLinks: () -> Bool) -> Self? {
         guard element.kind == .text, !element.style.hidden else { return nil }
         if element.style.onLink != nil { return .anywhere }
-        if hasLinks() {
-            var parent = element.parent
-            while let current = parent {
-                if current.style.onLink != nil { return .anywhere }
-                parent = current.parent
-            }
-        }
+        if hasLinks(), element.parent?.nearest(where: { $0.style.onLink != nil }) != nil { return .anywhere }
         return element.style.selectable ? .linksOrSelection : nil
     }
 }

@@ -10,18 +10,6 @@ func prepareDesktopText() {
     XCTAssertNoThrow(try paintedData(CGSize(width: 16, height: 16)) { _ in })
 }
 
-private struct SplitMix: RandomNumberGenerator {
-    var state: UInt64
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var value = state
-        value = (value ^ value >> 30) &* 0xBF58_476D_1CE4_E5B9
-        value = (value ^ value >> 27) &* 0x94D0_49BB_1331_11EB
-        return value ^ value >> 31
-    }
-}
-
 private final class MeasuredShaper: LoomTextShaper {
     private let measure: (String) -> (Int) -> CGFloat
 
@@ -109,12 +97,12 @@ final class TypesetterTests: TypesetterTestCase {
     private static let samples = ["word", "a", "и", "דג", "7", "12", "https://t.me/a/2", "a/b-c", "кто-то", "בן-אדם", "f(x)$", "$(5)", "天气", "。", "👍", ":)", "...", "!", "( a )", "(", "->", "-v", "№5",
                                   "\u{A0}", "\u{202F}", "\u{2007}", "\u{AD}", "co\u{AD}op", "\u{200B}", "\u{3000}", "\u{2009}", "\t", "\n", "\r\n", "a\u{A0}", " \u{A0} "]
 
-    private static func sample(_ random: inout SplitMix) -> String {
+    private static func sample(_ random: inout LoomParticleRandom) -> String {
         (0..<Int.random(in: 1...9, using: &random)).map { _ in samples.randomElement(using: &random)! + ["", "", " ", " ", "  "].randomElement(using: &random)! }.joined()
     }
 
     func testLinesKeptForOtherWidthsAreTheLinesOfAFreshLayout() {
-        var random = SplitMix(state: 5), kept = 0
+        var random = LoomParticleRandom(5), kept = 0
         for _ in 0..<4000 {
             let text = Self.sample(&random), shaper = MeasuredShaper(), width = CGFloat(Double.random(in: 1...260, using: &random))
             let breaker = LoomClusterText([.init(text, style: LoomClusterStyle(font: .systemFont(ofSize: 13)))], shaper: shaper).breaker()
@@ -135,7 +123,7 @@ final class TypesetterTests: TypesetterTestCase {
             let label = LoomClusterText([.init(text, style: LoomClusterStyle(font: .systemFont(ofSize: 13)))], shaper: MeasuredShaper())
             XCTAssertEqual(LoomStackedLines(label, maxWidth: 80)?.size.width, width, text.debugDescription)
         }
-        var random = SplitMix(state: 6)
+        var random = LoomParticleRandom(6)
         for _ in 0..<3000 {
             let text = Self.sample(&random), width = CGFloat(Double.random(in: 20...260, using: &random))
             let narrow = CGFloat([0, -0.4, 10].randomElement(using: &random)!)
@@ -151,7 +139,7 @@ final class TypesetterTests: TypesetterTestCase {
     }
 
     func testABlockServesOnlyWidthsThatAFreshBlockBreaksAlike() {
-        var random = SplitMix(state: 9), served = 0
+        var random = LoomParticleRandom(9), served = 0
         for _ in 0..<1500 {
             let text = Self.sample(&random), width = Double.random(in: 10...240, using: &random), limit = Int.random(in: 0...3, using: &random)
             let truncation = [Typesetter.Truncation.end, .clip, .middle, .start, .balance].randomElement(using: &random)!
@@ -221,7 +209,7 @@ final class TypesetterTests: TypesetterTestCase {
         let parts = ["word", "и", "דג", "7", "12", "https://t.me/a/2", "a/b-c", "кто-то", "בן-אדם", "f(x)$", "(12)%", "$(5)", "$(a)", "1,000.50", "10–15", "24/7", "e.g.", "天气", "。", "👍", ":)", ":-(",
                      "...", "!", "?!", "( a )", "->", "-v", "–b", "/help", "&", "=>", "№5", "100%", "[a]+b", "@name", "#tag", "\u{A0}"]
         let font = CTFontCreateWithName("Menlo" as CFString, 12, nil)
-        var random = SplitMix(state: 3)
+        var random = LoomParticleRandom(3)
         func typesetter(_ text: String) -> CTTypesetter {
             CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [kCTFontAttributeName as NSAttributedString.Key: font]))
         }
@@ -444,7 +432,7 @@ final class TypesetterTests: TypesetterTestCase {
         let bold = Face(family: Palette.system, size: 14, weight: 700)
         let letters = ["a", "word ", " ", "1", "-", "\u{301}", "\r", "\n", "\u{1F468}", "\u{200D}", "\u{1F469}", "\u{1F1FA}", "\u{1F1E6}", "\u{1100}", "\u{1161}",
                        "\u{5E9}\u{5DC}", "\u{644}", "\u{663}", "\u{65E5}", "ffi", "AV"]
-        var random = SplitMix(state: 11), spans: [Span] = []
+        var random = LoomParticleRandom(11), spans: [Span] = []
         for step in 0..<400 {
             if spans.isEmpty || Int.random(in: 0..<6, using: &random) == 0 {
                 spans.append(Span(text: "", face: Bool.random(using: &random) ? face : bold, flags: UInt32.random(in: 0..<2, using: &random),
@@ -585,7 +573,7 @@ final class TypesetterTests: TypesetterTestCase {
     }
 
     func testRandomTextsAreLaidOutAsWithoutTheirPaint() {
-        var random = SplitMix(state: 7)
+        var random = LoomParticleRandom(7)
         let faces = [face, face, face, Face(family: Palette.system, size: 14, weight: 700), Face(family: Palette.system, size: 19, weight: 400)]
         let words = ["the", "AVATAR", "office", "встреча", "на", "مرحبا", "بالعالم", "שלום", "(12:45)", "日本語", "👩‍👩‍👧", "e\u{301}te\u{301}", "-5%", "a\u{a0}b", "\n", "extraordinarily"]
         var shared = 0

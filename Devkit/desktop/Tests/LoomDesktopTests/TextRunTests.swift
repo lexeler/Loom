@@ -17,7 +17,7 @@ final class TextRunTests: XCTestCase {
                 return LoomRun(location: start, length: .random(in: 0...units.count - start, using: &random))
             }
             let rich = Value.spans(LoomParsedSpans(LoomRichText(string: text, runs: runs)))
-            let spans = type.richPlaced(rich, ink: Ink(0, 0, 0), width: .infinity, lines: 0).content.spans
+            let spans = try XCTUnwrap(type.laid(rich, style: Style(), maxWidth: .infinity, lineLimit: nil)).spans
             let expected = runs.map { String(decoding: units[$0.location..<$0.location + $0.length], as: UTF16.self) }
             XCTAssertEqual(spans.map { Array($0.text.utf8) }, expected.map { Array($0.utf8) }, text)
         }

@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 
 final class ChartPointerStateTests: XCTestCase {
-    private enum StepPath: ChartPathBuilder {
+    enum StepPath: ChartPathBuilder {
         static func polyline(_ points: [CGPoint], closed: Bool) -> [CGPoint] { points }
         static func outline(_ line: [CGPoint], step: Bool) -> [CGPoint] { line }
         static func underlay(_ line: [CGPoint], end: CGPoint, start: CGPoint) -> [CGPoint]? { nil }

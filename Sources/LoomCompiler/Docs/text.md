@@ -46,6 +46,14 @@ Tags that aren't four ASCII letters or digits are ignored, and a list with no va
 
 `bold()`, `italic()`, `monospaced()` (SF Mono; `monospaced("digits")` keeps the system font with equal-width digits), `lineLimit(n)` (`lines`), `textAlign(.leading/.center/.trailing)`, `strikethrough()`, `underline()`.
 
+### Translated text in a fixed box
+
+A `Text` with a fixed width and a fixed height wraps a longer translation to more lines than the box holds, and the lines below it are cut without an ellipsis. `loomc check` warns when the text comes from `l10n` or `l10nPlural` and both sizes are numbers, with no `lineLimit`, `lineBreak`, spans, `grow` and no minimum or maximum size. An ordinary compile doesn't run the check.
+
+    Text(l10n("Settings.Title")).frame(width: 80, height: 18)              // warns: a longer language is cut
+    Text(l10n("Settings.Title")).frame(width: 80)                          // the height grows with the lines
+    Text(l10n("Settings.Title")).frame(width: 80, height: 18).lineLimit(1) // one line, with an ellipsis where it ends
+
 ### selectable
 
 `selectable()` lets the user select the text (drag, double click for a word, triple click for a paragraph) and copy it with Cmd+C; `selectable("all")` selects the whole text on a double click.

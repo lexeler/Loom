@@ -58,26 +58,14 @@ final class HostDependentBuiltinTests: XCTestCase {
         var seconds = 1_704_067_200
         for locale in locales {
             for zone in zones {
-                let reference = DateFormatter()
-                reference.locale = Locale(identifier: locale)
-                reference.timeZone = TimeZone(identifier: zone)
-                reference.dateStyle = .medium
-                reference.timeStyle = .medium
-                reference.doesRelativeDateFormatting = false
+                let reference = referenceFormatter(locale, TimeZone(identifier: zone), date: .medium, time: .medium)
                 for _ in 0 ..< 12 {
                     seconds += 2_629_800 + 3_607
                     let expected = reference.string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))
-                    let short = DateFormatter()
-                    short.locale = reference.locale
-                    short.timeZone = reference.timeZone
-                    short.dateStyle = .medium
-                    short.timeStyle = .short
-                    XCTAssertEqual(try run("formatDate(arg, \"dateTime\")", .int(seconds), locale: locale, zone: zone), .string(short.string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))), "\(locale) \(zone)")
-                    for (style, dateStyle) in [("shortDateTime", DateFormatter.Style.short), ("longDateTime", .long)] {
-                        short.dateStyle = dateStyle
+                    for (style, dateStyle) in [("dateTime", DateFormatter.Style.medium), ("shortDateTime", .short), ("longDateTime", .long)] {
+                        let short = referenceFormatter(locale, TimeZone(identifier: zone), date: dateStyle, time: .short)
                         XCTAssertEqual(try run("formatDate(arg, \"\(style)\")", .int(seconds), locale: locale, zone: zone), .string(short.string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))), "\(style) \(locale) \(zone)")
                     }
-                    short.dateStyle = .medium
                     XCTAssertEqual(try run("formatDate(arg, \"mediumDateTime\")", .int(seconds), locale: locale, zone: zone), .string(expected), "\(locale) \(zone)")
                     XCTAssertEqual(try run("formatDate(arg, \"mediumDateTime\", \"\(locale)\", \"\(zone)\")", .int(seconds), locale: "fr", zone: "UTC"), .string(expected), "\(locale) \(zone)")
                 }
@@ -102,7 +90,7 @@ final class HostDependentBuiltinTests: XCTestCase {
                     reference.dateStyle = .medium
                     reference.timeStyle = .none
                 }
-                let expected = days.map { Value.string(reference.string(from: Date(timeIntervalSince1970: TimeInterval($0)))) }
+                let expected = days.map { Value.string(LoomLocaleFormatters.spaced(reference.string(from: Date(timeIntervalSince1970: TimeInterval($0))))) }
                 XCTAssertEqual(try run("map(arg, d => formatDate(d, \(format), \"\(locale)\", \"UTC\"))", .list(days.map { .int($0) })), .list(expected), "\(locale) \(format)")
             }
         }

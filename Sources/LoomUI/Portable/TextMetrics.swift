@@ -8,7 +8,7 @@ public enum LoomTextMetrics {
         LoomTextMeasure.setHostFont(provider, digits: digits)
     }
 
-    public static var fontsRevision: Int { LoomTextMeasure.fontsRevision }
+    public static var fontsRevision: Int { LoomTextMeasure.fontsRevision + LoomTextShapers.revision }
 
     static func font(_ spec: FontSpec, theme: LoomTheme? = nil) -> LoomFont {
         if let theme, theme.fontFamily != nil, spec.designName != "app" {

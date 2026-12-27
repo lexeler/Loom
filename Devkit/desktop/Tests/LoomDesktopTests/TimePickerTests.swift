@@ -104,7 +104,7 @@ final class TimePickerTests: XCTestCase {
         XCTAssertEqual(reported, ["0:5", "4:5", "4:7"])
     }
 
-    func testTabAndArrowsWrapAroundTheFields() throws {
+    func testTabAndArrowsMoveAmongTheFields() throws {
         let screen = try open("[\"hours\": 11, \"minutes\": 12, \"seconds\": 13]")
         try click(screen, field: 1)
         var asked = 0
@@ -113,7 +113,8 @@ final class TimePickerTests: XCTestCase {
             type(screen, "0")
         }
         XCTAssertEqual(asked, 6)
-        XCTAssertEqual(reported, ["11:12:0", "0:12:0", "0:12:0", "0:12:0", "0:12:0", "0:0:0"])
+        XCTAssertEqual(reported, ["11:12:0", "0:12:0", "0:0:0", "0:0:0", "0:0:0"])
+        XCTAssertEqual(screen.text("name"), "0")
     }
 
     func testOtherKeysAndTextLeaveTheTimeAlone() throws {

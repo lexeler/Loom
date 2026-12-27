@@ -172,7 +172,7 @@ extension LoomDocumentModal {
         let subviews = view.subviews
         for modal in presented.reversed() where modal.parentView == nil && modal.presentingWindow.contentView === view {
             let root = modal.rootView
-            if let visible = accessibilityChildren(in: subviews, root: root.view, passive: root.isPassivePreview,
+            if let visible = accessibilityChildren(in: subviews, root: root.view, passive: !modal.blocksContentInteraction,
                                                    hidden: root.view.isHidden, content: modal.content?.view) {
                 return visible
             }
@@ -292,7 +292,7 @@ public final class LoomDocumentModal: NSObject {
     }
 
     private var activeModal: LoomDocumentModal? {
-        Self.stack.last { !$0.isPassive && $0.isPresented(in: stage.window) }
+        Self.stack.last { $0.blocksContentInteraction && $0.isPresented(in: stage.window) }
     }
 
     private func contains(_ host: LoomFocusHost) -> Bool {

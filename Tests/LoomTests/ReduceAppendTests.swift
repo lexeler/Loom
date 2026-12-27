@@ -137,11 +137,7 @@ final class ReduceAppendTests: XCTestCase {
     }
 
     func testRandomBodiesGiveTheValueAndTheStepsOfTheCopyingLoop() {
-        var seed: UInt64 = 7
-        func random(_ count: Int) -> Int {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int((seed >> 33) % UInt64(count))
-        }
+        var random = SeededNumbers(state: 7)
         func instruction(_ last: Int) -> Instr {
             switch random(16) {
             case 0, 1: return .local(Int32(random(3)))

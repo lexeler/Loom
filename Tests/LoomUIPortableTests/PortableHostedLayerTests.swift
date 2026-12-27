@@ -827,14 +827,19 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         }
     }
 
-    func testAnImageLoadFadesOverTheOldPictureInAFifthOfASecond() throws {
-        let load = LoomImageLoad(), old = try solid([255, 0, 0, 255]), new = try solid([0, 0, 255, 255])
+    private func arrival(of picture: LoomPixelImage, over old: LoomPixelImage?, animated: Bool = true) throws -> LoomImageLoad {
+        let load = LoomImageLoad()
         load.layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
         _ = try placed(load.layer)
-        load.image = old
+        if let old { load.image = old }
         var deliver: ((LoomPixelImage?, Bool) -> Void)?
         load.load { deliver = $0; return nil }
-        deliver?(new, true)
+        deliver?(picture, animated)
+        return load
+    }
+
+    func testAnImageLoadFadesOverTheOldPictureInAFifthOfASecond() throws {
+        let load = try arrival(of: solid([0, 0, 255, 255]), over: solid([255, 0, 0, 255]))
         XCTAssertEqual(load.layer.animationKeys(), ["contents"])
         XCTAssertEqual(try pixel(load.layer, 10, 10), [255, 0, 0, 255])
         pass(0.1)
@@ -847,38 +852,21 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
     }
 
     func testAnImageLoadShowsItsFirstPictureWithoutAFade() throws {
-        let load = LoomImageLoad(), picture = try solid([255, 0, 0, 255])
-        load.layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
-        _ = try placed(load.layer)
-        var deliver: ((LoomPixelImage?, Bool) -> Void)?
-        load.load { deliver = $0; return nil }
-        deliver?(picture, true)
+        let load = try arrival(of: solid([255, 0, 0, 255]), over: nil)
         XCTAssertNil(load.layer.animationKeys())
         XCTAssertNil(load.layer.runs?.pose.transition)
         XCTAssertEqual(try pixel(load.layer, 10, 10), [255, 0, 0, 255])
     }
 
     func testAnImageLoadDoesNotFadeWhenTheArrivalIsNotAnimated() throws {
-        let load = LoomImageLoad(), old = try solid([255, 0, 0, 255]), new = try solid([0, 0, 255, 255])
-        load.layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
-        _ = try placed(load.layer)
-        load.image = old
-        var deliver: ((LoomPixelImage?, Bool) -> Void)?
-        load.load { deliver = $0; return nil }
-        deliver?(new, false)
+        let load = try arrival(of: solid([0, 0, 255, 255]), over: solid([255, 0, 0, 255]), animated: false)
         XCTAssertNil(load.layer.animationKeys())
         XCTAssertNil(load.layer.runs?.pose.transition)
         XCTAssertEqual(try pixel(load.layer, 10, 10), [0, 0, 255, 255])
     }
 
     func testSettingAnImageDirectlyEndsAFade() throws {
-        let load = LoomImageLoad(), old = try solid([255, 0, 0, 255]), middle = try solid([0, 0, 255, 255]), last = try solid([0, 255, 0, 255])
-        load.layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
-        _ = try placed(load.layer)
-        load.image = old
-        var deliver: ((LoomPixelImage?, Bool) -> Void)?
-        load.load { deliver = $0; return nil }
-        deliver?(middle, true)
+        let load = try arrival(of: solid([0, 0, 255, 255]), over: solid([255, 0, 0, 255])), last = try solid([0, 255, 0, 255])
         XCTAssertEqual(load.layer.animationKeys(), ["contents"])
         pass(0.1)
         load.image = last
@@ -888,13 +876,7 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
     }
 
     func testClearingAnImageEndsAFade() throws {
-        let load = LoomImageLoad(), old = try solid([255, 0, 0, 255]), new = try solid([0, 0, 255, 255])
-        load.layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
-        _ = try placed(load.layer)
-        load.image = old
-        var deliver: ((LoomPixelImage?, Bool) -> Void)?
-        load.load { deliver = $0; return nil }
-        deliver?(new, true)
+        let load = try arrival(of: solid([0, 0, 255, 255]), over: solid([255, 0, 0, 255]))
         XCTAssertEqual(load.layer.animationKeys(), ["contents"])
         load.clear()
         XCTAssertNil(load.image)

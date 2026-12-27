@@ -185,7 +185,7 @@ private struct ShaderChecker {
 
     func zero(_ t: LoomShaderType) -> LoomShaderExpr {
         switch t.scalar {
-        case .float: t.isScalar ? .float(0) : .construct(t, [.float(0)])
+        case .float: t.isScalar ? .float(0) : .construct(t, Array(repeating: .float(0), count: t.isMatrix ? t.components : 1))
         case .int: t.isScalar ? .int(0) : .construct(t, [.int(0)])
         case .uint: t.isScalar ? .uint(0) : .construct(t, [.uint(0)])
         case .bool: t.isScalar ? .bool(false) : .construct(t, [.bool(false)])
@@ -953,7 +953,9 @@ private struct ShaderChecker {
             if v.t.isScalar, v.t.scalar != .bool || t.scalar == .bool {
                 guard t.scalar != .bool || v.t.scalar == .bool else { throw fail("bool values come from comparisons", e) }
                 let s = scalar(v, to: t.scalar)
-                return Typed(e: t.isScalar ? s : .construct(t, [s]), t: t, literal: t.isScalar && v.literal)
+                guard t.isMatrix else { return Typed(e: t.isScalar ? s : .construct(t, [s]), t: t, literal: t.isScalar && v.literal) }
+                let diagonal = try hold(Typed(e: s, t: .float), e)
+                return Typed(e: .construct(t, (0 ..< t.components).map { $0 % (t.size + 1) == 0 ? diagonal : .float(0) }), t: t)
             }
             if v.t.isVector, t.isVector, v.t.size == t.size, v.t.scalar != .bool, t.scalar != .bool { return Typed(e: .convert(t.scalar, v.e), t: t) }
         }

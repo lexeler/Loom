@@ -32,8 +32,8 @@ final class EditorAssistantSupportTests: XCTestCase {
         let at = (editor.source as NSString).range(of: ".id(\"title\")")
         editor.replaceSource(in: NSRange(location: at.location, length: 0), with: ".color(.accent)")
         XCTAssertTrue(editor.source.contains("Text(\"Title\").color(.accent).id(\"title\")"))
-        editor.compileNow()
-        XCTAssertTrue(editor.compiledCurrentSource)
+        editor.compile(immediately: true)
+        XCTAssertEqual(editor.compilation?.source, editor.source)
         editor.undoManager(for: NSTextView())?.undo()
         XCTAssertEqual(editor.source, source)
     }
@@ -81,7 +81,7 @@ final class EditorAssistantSupportTests: XCTestCase {
         editor.onCompilation = { _ in done.fulfill() }
         editor.setSource("Text(\"New draft\")")
         wait(for: [done], timeout: 5)
-        XCTAssertTrue(editor.compiledCurrentSource)
+        XCTAssertEqual(editor.compilation?.source, editor.source)
         XCTAssertTrue(editor.testResults.isEmpty)
     }
 
@@ -106,11 +106,11 @@ final class EditorAssistantSupportTests: XCTestCase {
         let (editor, window) = makeEditor()
         defer { window.close() }
         editor.setSource("VStack {\n    Txt(\"x\")\n}")
-        editor.compileNow()
+        editor.compile(immediately: true)
         let errors = editor.compileDiagnostics.filter(\.isError)
         XCTAssertEqual(errors.count, 1)
         XCTAssertEqual(errors.first?.line, 2)
-        XCTAssertFalse(editor.compiledCurrentSource)
+        XCTAssertNotEqual(editor.compilation?.source, editor.source)
     }
 
     func testPlainFilesShowTheirLengthAndAreNotCompiled() {

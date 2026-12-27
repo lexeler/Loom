@@ -17,12 +17,7 @@ extension Renderer {
     }
 
     static func stateTarget(_ e: Element) -> Element? {
-        var p: Element? = e
-        while let x = p {
-            if LoomButtonStatePlan.isInteractiveTarget(isButton: x.kind == .button, hasOnTap: x.style.onTap != nil) { return x }
-            p = x.parent
-        }
-        return nil
+        e.nearest { LoomButtonStatePlan.isInteractiveTarget(isButton: $0.kind == .button, hasOnTap: $0.style.onTap != nil) }
     }
 
     func stateContent(_ e: Element) -> (image: String?, tint: CGColor?) {

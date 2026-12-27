@@ -92,6 +92,7 @@ public final class Field {
     private(set) var synced: String
     var shift = 0.0
     var scroll = 0.0
+    var followedEdit: LoomTextEdit?
     var revealed: [CGSize] = []
     var since: Double
     var blinks = true
@@ -176,9 +177,11 @@ public final class Field {
         return range.location..<NSMaxRange(range)
     }
 
-    func word(from offset: Int, forward: Bool) -> Int {
+    func word(from offset: Int, forward: Bool, deleting: Bool) -> Int {
         if hidesWords { return forward ? edit.length : 0 }
-        return edit.dictionaryWord(from: offset, forward: forward)
+        let edge = edit.dictionaryWord(from: offset, forward: forward)
+        guard deleting, edit.multiline, LoomSystem.current != .mac, edge != offset else { return edge }
+        return LoomFieldCaret.wordDeletionEdge(in: edit.text as NSString, from: offset, to: edge)
     }
 
     func place(_ spot: FieldSpot, extending: Bool = false) {

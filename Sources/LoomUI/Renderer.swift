@@ -64,7 +64,6 @@ final class Renderer {
     private var activeCreateMargin: CGFloat = 300
     private(set) var liveLayers = 0
     private(set) var createdLayers = 0
-    var hostedPlaybackChecks = 0
     var hostedPlaybackSkips = 0
     var counters = LoomRenderCounters()
     static var skipsUnchangedRevisits = true
@@ -3221,13 +3220,7 @@ final class Renderer {
     }
 
     static func isLazyRow(_ e: Element) -> Bool {
-        var p = e.parent
-        while let x = p {
-            if x.isLazy { return true }
-            if !x.kind.isTransparent { return false }
-            p = x.parent
-        }
-        return false
+        e.parent?.nearest { $0.isLazy || !$0.kind.isTransparent }?.isLazy == true
     }
 
     func isSourceImage(_ e: Element) -> Bool {

@@ -45,7 +45,7 @@ final class FieldTextRunsTests: XCTestCase {
         }
         let starts = made.runs.indices.flatMap { run in made.runs[run].words.compactMap { made.offset(of: .init(run: run, character: Int($0)))?.offset } }
         XCTAssertEqual(starts, stops.filter { $0 > 0 })
-        XCTAssertEqual(starts, [2, 8, 14, 22, 26, 29])
+        XCTAssertEqual(starts, [2, 8, 14, 19, 22, 26, 29])
     }
 
     func testABreakEndsItsRunAndTheCaretBeforeItStaysOnItsLine() {

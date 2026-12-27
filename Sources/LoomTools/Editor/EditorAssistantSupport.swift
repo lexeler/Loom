@@ -17,16 +17,8 @@ extension LoomEditorView {
         return diagnostics.map { LoomEditorDiagnostic(line: $0.line, column: $0.column, message: $0.message, isError: isError && failed) }
     }
 
-    public var compiledCurrentSource: Bool {
-        compilation?.source == source
-    }
-
     public var statusText: String {
         statusLineText
-    }
-
-    public func compileNow() {
-        compile(immediately: true)
     }
 
     public func replaceSource(in range: NSRange, with text: String, reveal: Bool = true) {

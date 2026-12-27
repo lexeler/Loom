@@ -35,8 +35,6 @@ final class ColorHexTests: XCTestCase {
 
         let device = NSColor(deviceRed: 0.2, green: 0.4, blue: 0.6, alpha: 0.5)
         XCTAssertEqual(device.loomHex(in: .deviceRGB), "#33669980")
-        XCTAssertEqual(device.loomDeviceRGBHex(uppercase: false), "#33669980")
-        XCTAssertEqual(pattern.loomDeviceRGBHex(uppercase: false, fallback: "text"), "text")
     }
 
     func testColorPickerHexFormatting() {

@@ -200,11 +200,7 @@ final class RecordTests: XCTestCase {
     }
 
     func testRandomPairsMatchADictionaryAndKeepTheFirstSpelling() {
-        var state: UInt64 = 11
-        func random(_ limit: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int(state >> 33) % limit
-        }
+        var random = SeededNumbers(state: 11)
         let names = ["", "a", "ab", "\u{E9}", "e\u{301}", "z\u{323}\u{301}", "z\u{301}\u{323}", "\u{44F}", "\u{1F600}"] + (0..<90).map { "field\($0)" }
         for _ in 0..<1_500 {
             let few = random(3) > 0

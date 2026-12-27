@@ -88,7 +88,7 @@ final class HapticTests: XCTestCase {
         for _ in 0..<6 { view.handle("tap", [.string("generic")], directInput: true) }
         taps += 6
         XCTAssertEqual(performer.played.count, min(taps, LoomHapticBudget.plugin.tapsPerSecond))
-        XCTAssertEqual(view.hapticGate?.refusedTaps, taps - LoomHapticBudget.plugin.tapsPerSecond)
+        XCTAssertEqual(view.hapticState?.gate.refusedTaps, taps - LoomHapticBudget.plugin.tapsPerSecond)
     }
 
     func testAppDocumentsNeedNoUserAction() throws {

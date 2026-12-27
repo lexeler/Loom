@@ -60,9 +60,7 @@ final class ElementPictures {
 
     private func picture(_ id: String, _ form: Form, for consumer: Element, scale: Double, in painter: Painter) -> (held: Held, moves: Bool)? {
         painter.spoil()
-        var root = consumer
-        while let parent = root.parent { root = parent }
-        guard let source = LoomElementTexture.source(id, for: consumer, in: root), !source.kind.isTransparent,
+        guard let source = LoomElementTexture.source(id, for: consumer, in: consumer.topmostParent), !source.kind.isTransparent,
               let pixels = LoomElementTexture.pixels(source.layerFrame.size, scale: scale) else { return nil }
         let key = Key(element: ObjectIdentifier(source), form: form), known = pictures[key].flatMap { $0.link === source.link ? $0 : nil }
         let held = known ?? Held(source.link, form)

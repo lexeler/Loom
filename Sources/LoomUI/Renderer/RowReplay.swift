@@ -110,7 +110,7 @@ extension Painter {
         guard c.clips.isEmpty, c.blend == nil, c.frame == nil, c.mixing == nil, lively.isEmpty || !lively.contains(ObjectIdentifier(e)) else { return nil }
         let ancestry = ancestry(of: e)
         guard !ancestry.isHovered else { return nil }
-        return RowRecording.Setting(place: Affine(a: c.t.a, d: c.t.d), alpha: c.alpha, fade: c.fade, scale: c.scale, palette: type.generation, icons: images.generation, foreground: ancestry.foreground, reducesMotion: reducesMotion)
+        return RowRecording.Setting(place: Affine(a: c.t.a, d: c.t.d), alpha: c.alpha, fade: c.fade, scale: c.scale, palette: type.generation + LoomTextShapers.revision, icons: images.generation, foreground: ancestry.foreground, reducesMotion: reducesMotion)
     }
 
     private func ancestry(of e: Element) -> (isHovered: Bool, foreground: ColorRef?) {

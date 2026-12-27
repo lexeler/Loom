@@ -29,7 +29,8 @@ public class LoomHostActivity extends LoomActivity {
     private FrameLayout frame;
     private ClipboardManager clipboard;
     private volatile boolean attached = false;
-    private volatile int[] state = new int[6];
+    private volatile int[] state = new int[5];
+    private boolean hasPageColor = false;
 
     private static native void nativeHostChanged(int[] state);
     private static native void nativeMemoryAsked();
@@ -96,10 +97,23 @@ public class LoomHostActivity extends LoomActivity {
         publish(left, top, right, bottom, state[4]);
     }
 
-    @SuppressWarnings("deprecation")
+    private boolean isNight() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
     private void showAppearance() {
-        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        frame.setBackgroundColor(dark ? DARK_BACKGROUND : LIGHT_BACKGROUND);
+        boolean night = isNight();
+        if (!hasPageColor) {
+            paintBars(getPreferences(MODE_PRIVATE).getInt(night ? "night" : "day", night ? DARK_BACKGROUND : LIGHT_BACKGROUND));
+        }
+        int[] last = state;
+        publish(last[0], last[1], last[2], last[3], night ? 1 : 0);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void paintBars(int color) {
+        frame.setBackgroundColor(color);
+        boolean dark = Color.luminance(color) < 0.5f;
         View decor = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= 30) {
             int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -109,14 +123,10 @@ public class LoomHostActivity extends LoomActivity {
             int bars = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             decor.setSystemUiVisibility(dark ? layout : layout | bars);
         }
-        int[] last = state;
-        publish(last[0], last[1], last[2], last[3], dark ? 1 : 0);
     }
 
-    @SuppressWarnings("deprecation")
     private void publish(int left, int top, int right, int bottom, int dark) {
-        int refresh = Math.round(getWindowManager().getDefaultDisplay().getRefreshRate() * 1000);
-        state = new int[] {left, top, right, bottom, dark, refresh};
+        state = new int[] {left, top, right, bottom, dark};
         if (attached) {
             nativeHostChanged(state);
         }
@@ -178,6 +188,14 @@ public class LoomHostActivity extends LoomActivity {
 
     public void restart() {
         startActivity(Intent.makeRestartActivityTask(getComponentName()));
+    }
+
+    public void showPageColor(int color) {
+        runOnUiThread(() -> {
+            hasPageColor = true;
+            getPreferences(MODE_PRIVATE).edit().putInt(isNight() ? "night" : "day", color).apply();
+            paintBars(color);
+        });
     }
 
     public void showKeyboard(boolean visible) {

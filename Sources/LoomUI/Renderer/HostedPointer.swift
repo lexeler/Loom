@@ -6,7 +6,7 @@ import LoomUI
 #endif
 
 extension Screen {
-    var pointerCursorKind: UInt32 { shownCursors.first ?? 0 }
+    var pointerCursorKind: UInt32 { editorKind ?? shownCursors.first ?? 0 }
 
     private var shownCursors: [UInt32] { underPointer.flatMap(\.shownCursors) + [shownCursor ?? nil].compactMap { $0 } }
 

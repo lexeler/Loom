@@ -29,12 +29,7 @@ final class DocumentEventsTests: VisibleWindowTestCase {
         return (view, window)
     }
 
-    private func gesture(_ dy: Int32, phase: Int64 = 2) throws -> NSEvent {
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0))
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        return try XCTUnwrap(NSEvent(cgEvent: cg))
-    }
+    private func gesture(_ dy: Int32, phase: Int64 = 2) throws -> NSEvent { try event(CGFloat(dy), phase: phase) }
 
     private func list(_ view: LoomView, _ name: String) -> [[Value]] {
         (view.runtime.value(of: name)?.asList ?? []).map { $0.asList ?? [] }

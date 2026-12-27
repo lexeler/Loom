@@ -96,7 +96,7 @@ extension Screen {
         }
         func placed(_ node: Access.Node) -> [Access.Node] {
             guard node.marksHost, let screen = node.screen, let view = screen.hostingView else { return [node] }
-            return screen.hostedNodes(of: view, (inside[ObjectIdentifier(view)] ?? []).flatMap(placed), in: node.frame, readsSensitive: readsSensitive)
+            return !view.isReachable ? [] : screen.hostedNodes(of: view, (inside[ObjectIdentifier(view)] ?? []).flatMap(placed), in: node.frame, readsSensitive: readsSensitive)
         }
         return outside.flatMap(placed)
     }

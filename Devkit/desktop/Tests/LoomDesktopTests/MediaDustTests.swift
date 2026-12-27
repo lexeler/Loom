@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class MediaDustTests: ScreenTestCase {
+final class MediaDustTests: DesktopTextTestCase {
     func testMediaDustSurvivesAStyleUpdateOnALeaf() throws {
         let size = CGSize(width: 120, height: 80)
         let screen = try open("""
@@ -101,5 +101,36 @@ final class MediaDustTests: ScreenTestCase {
         XCTAssertEqual(sample(1, false, nil, [hole]), all.filter { !hole.contains(CGPoint(x: $0.midX, y: $0.midY)) })
         XCTAssertLessThanOrEqual(sample(1, false, 300, []).count, 300)
         XCTAssertTrue(sample(1, true, nil, []).allSatisfy { bounds.contains($0) })
+    }
+
+    func testClippedOverlaysRestUntilTheyReturn() throws {
+        let emitter = "ZStack { Rect() }.particles(birthRate: 30, lifetime: 0.5, velocity: 20, size: 4)"
+        let media = "ZStack { Rect() }.particles(style: \"spoiler\", revealed: shown)"
+        let text = "Text { Span(\"Hidden words\").spoiler() }.font(20)"
+        for view in [emitter, media, text] {
+            let stage = try PaintStage("""
+            state shift = 75
+            state shown = false
+            VStack {
+                ZStack(alignment: .topLeading) {
+                    \(view).frame(width: 120, height: 40).offset(y: shift)
+                }.frame(width: 120, height: 40).clip()
+            }
+            """)
+            XCTAssertNil(stage.frame(0) ?? stage.painter.paced, view)
+            if view != text { XCTAssertNotNil(stage.frame(0.1, ["shift": .double(45)]) ?? stage.painter.paced, view) }
+            XCTAssertNotNil(stage.frame(0.2, ["shift": .double(0)]) ?? stage.painter.paced, view)
+            if view == emitter { continue }
+            stage.painter.reducesMotion = true
+            let still = try stage.shot(1)
+            XCTAssertNil(stage.frame(1), view)
+            XCTAssertEqual(try stage.shot(3), still, view)
+            if view == media {
+                XCTAssertNotNil(stage.frame(3.1, ["shown": .bool(true)]))
+                XCTAssertNil(stage.frame(3.2, ["shift": .double(75)]))
+                XCTAssertNil(stage.frame(3.6, ["shift": .double(0)]))
+                XCTAssertNotEqual(try stage.shot(3.6), still)
+            }
+        }
     }
 }

@@ -49,12 +49,25 @@ func stageFrames(_ size: CGSize, _ count: Int = 1, step: Double) {
 class ScreenTestCase: XCTestCase {
     var size: CGSize { CGSize(width: 200, height: 200) }
     var holdsClock: Bool { false }
+    var stepsClock: Bool { false }
     var events: [String] = []
     var time = 0.0
+
+    func clickShown(_ screen: Screen, _ down: CGPoint, releasedAt up: CGPoint? = nil) {
+        screen.click(down, to: up ?? down)
+        screen.frame(size, scale: 1, time: 0)
+    }
+
+    func readBack(_ screen: Screen) -> String? {
+        events = []
+        screen.send("read")
+        return events.last
+    }
 
     func make(_ source: String, _ state: [String: Value] = [:], size: CGSize? = nil, rightToLeft: Bool = false, trust: LoomTrust = .app, held: Bool = false) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size ?? self.size, state: state, rightToLeft: rightToLeft, trust: trust)
         if held || holdsClock { screen.clock.uptime = { 0 } }
+        if stepsClock { screen.clock.uptime = { [unowned self] in time } }
         screen.hear { [unowned self] name, arguments in events.append(([name] + arguments.map(\.text)).joined(separator: " ")) }
         (events, time) = ([], 0)
         return screen
@@ -70,6 +83,15 @@ class ScreenTestCase: XCTestCase {
         screen.frame(size ?? self.size, scale: 1, time: 0)
         return screen
     }
+
+    func pass(_ screen: Screen, _ seconds: Double = 1) {
+        time += seconds
+        screen.frame(size, scale: 1, time: time)
+    }
+
+    func press(_ screen: Screen, _ x: Double, _ y: Double, modifiers: UInt32 = 0) { screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: modifiers) }
+    func drag(_ screen: Screen, _ x: Double, _ y: Double) { screen.move(CGPoint(x: x, y: y), held: true) }
+    func release(_ screen: Screen, _ x: Double, _ y: Double) { screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }
 }
 
 class SceneTestCase: ScreenTestCase {
@@ -182,7 +204,7 @@ final class TestSheet: LoomHostView, PaintedPane {
     var picture: UInt32?
     let cursor: UInt32 = 2
     var text: PaneText?
-    var edits: [PaneEdit] = []
+    var edits: [PaneEdit] = [], scrolls = true
     var log: [String] = [], heard: [UInt32] = []
     func edit(_ change: PaneEdit) { edits.append(change) }
     func place(_: CGRect, clip _: CGRect, in _: UInt32) {}
@@ -193,7 +215,7 @@ final class TestSheet: LoomHostView, PaintedPane {
         heard.append(kind)
         log.append("mouse \(kind) \(Int(p.x)),\(Int(p.y))")
     }
-    func scroll(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) { log.append("scroll \(Int(p.x)),\(Int(p.y)) \(Int(dy))") }
+    func scroll(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool { log.append("scroll \(Int(p.x)),\(Int(p.y)) \(Int(dy))"); return scrolls }
 }
 
 class HostedEditorTestCase: OpenStageTestCase {
@@ -244,7 +266,9 @@ extension DesktopStage {
     }
 }
 
-final class TestRenderWindow: LoomRenderWindow {
+class TestRenderWindow: LoomRenderWindow {
+    var isActive: Bool { loom_host_active() }
+    func pace(_ seconds: Double) { loom_host_pace(seconds) }
     let id: UInt32
     var isOccluded = false
     var screen: Screen?

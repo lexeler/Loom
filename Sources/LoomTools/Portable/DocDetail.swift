@@ -25,21 +25,7 @@ enum EditorTint: Equatable {
         }
     }
 
-    init(_ kind: LoomDocEntry.Kind) {
-        switch kind {
-        case .view, .source: self = .teal
-        case .component, .async: self = .purple
-        case .modifier: self = .blue
-        case .token, .action: self = .orange
-        case .state, .field: self = .green
-        case .keyword, .timer: self = .pink
-        case .stdlib, .pure: self = .indigo
-        case .string: self = .red
-        case .value, .enumCase: self = .brown
-        case .library: self = Self.library
-        case .type: self = Self.type
-        }
-    }
+    init(_ kind: LoomDocEntry.Kind) { self.init(LoomCompletionItem.Kind(rawValue: kind.rawValue) ?? .function) }
 
     init(access: LoomAccess?, permission: String?) {
         if let permission, !permission.isEmpty {

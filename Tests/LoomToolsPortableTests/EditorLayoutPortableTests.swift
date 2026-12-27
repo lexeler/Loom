@@ -92,6 +92,9 @@ final class EditorLayoutPortableTests: XCTestCase {
         ]
         XCTAssertEqual(LoomPreviewDevicePreset.allCases, expected.map { $0.0 })
         for (preset, title, short, icon, size, frame) in expected {
+            let rows = EditorBarAction.presets(preset)
+            XCTAssertEqual(rows.filter(\.checked).map(\.action), [.preset(preset)])
+            XCTAssertEqual(rows.filter { !$0.entry.separator }.map(\.action), expected.map { .preset($0.0) })
             XCTAssertEqual(preset.title, title)
             XCTAssertEqual(preset.shortTitle, short)
             XCTAssertEqual(preset.symbolName, icon)

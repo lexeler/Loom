@@ -42,6 +42,8 @@ final class TimeEntry {
         return key
     }
 
+    func tabsOut(_ name: String, back: Bool) -> Bool { name == "tab" && state.tabsOut(forward: !back) }
+
     func type(_ text: String, busy: Bool) -> Value? {
         state.typeText(text, busy: busy, enabled: element?.style.disabled == false)?.value
     }

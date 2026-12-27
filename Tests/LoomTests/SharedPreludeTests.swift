@@ -113,10 +113,9 @@ final class SharedPreludeTests: XCTestCase {
         let expected = try Self.works.enumerated().map { outcome($0.element, try unshared($0.offset)) }
         XCTAssertEqual(expected.filter { $0.error == nil }.count, 20)
         let shared = try LoomCompiler.PreparedPrelude(Self.bundle.text)
-        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        var next = SeededNumbers(state: 0x9E37_79B9_7F4A_7C15)
         for _ in 0..<600 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            let index = Int((state >> 33) % UInt64(Self.works.count))
+            let index = next(Self.works.count)
             XCTAssertEqual(outcome(Self.works[index], shared), expected[index], Self.works[index].source)
         }
         let finished = DispatchGroup()
@@ -159,10 +158,9 @@ final class SharedPreludeTests: XCTestCase {
             return summary(parts)
         }
         XCTAssertEqual(Set(expected).count, choices.count)
-        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        var next = SeededNumbers(state: 0x9E37_79B9_7F4A_7C15)
         for _ in 0..<400 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            let choice = Int((state >> 33) % UInt64(choices.count))
+            let choice = next(choices.count)
             XCTAssertEqual(summary(try index.combined(choices[choice])), expected[choice])
         }
         XCTAssertEqual(index.keptCombinations, PreludeFamilyIndex.maximumCombinations)

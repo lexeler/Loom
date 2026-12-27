@@ -38,10 +38,6 @@ extension NSColor {
     public func loomSRGBHex(uppercase: Bool = true, fallback: String = "#00000000") -> String {
         loomHex(in: .sRGB, uppercase: uppercase) ?? fallback
     }
-
-    public func loomDeviceRGBHex(uppercase: Bool = true, fallback: String = "#00000000") -> String {
-        loomHex(in: .deviceRGB, uppercase: uppercase) ?? fallback
-    }
 }
 
 public extension NSScreen {
@@ -109,12 +105,6 @@ public extension NSView {
         let image = NSImage(size: region.size)
         image.addRepresentation(rep)
         return image
-    }
-
-    private func displayLayersForSnapshot() {
-        layer?.setNeedsDisplay()
-        layer?.displayIfNeeded()
-        subviews.forEach { $0.displayLayersForSnapshot() }
     }
 
     var backingScaleFactor: CGFloat {

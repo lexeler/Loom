@@ -6,10 +6,16 @@ public struct CompileError: Error, CustomStringConvertible {
     public let column: Int
     public var file: String? = nil
     public var strict = false
+    public var lint: String? = nil
     public var fix: LoomSourceFix? = nil
     var isLocated = false
     package internal(set) var isViewlessModule = false
     public var description: String { "\(line):\(column): \(message)" }
+    func linted(_ name: String) -> CompileError {
+        var found = self
+        found.lint = name
+        return found
+    }
     public var failure: LoomCompilationFailure { LoomCompilationFailure(message: message, line: line, column: column, file: file, fix: fix) }
 }
 
@@ -555,7 +561,7 @@ package struct Lexer {
                         default:
                             if n.isASCII, n.isLetter || n.isNumber {
                                 let code = n.unicodeScalars.first?.value ?? 0
-                                warnings.append(CompileError(message: "\\\(n) is not a string escape: the backslash is dropped and the text keeps \"\(n)\". For a regular expression write \\\\\(n); for a character by its code use fromCodepoints([\(code)])", line: escapeLine, column: escapeColumn))
+                                warnings.append(CompileError(message: "\\\(n) is not a string escape: the backslash is dropped and the text keeps \"\(n)\". For a regular expression write \\\\\(n); for a character by its code use fromCodepoints([\(code)])", line: escapeLine, column: escapeColumn).linted("string-escape"))
                             }
                             s.append(n)
                         }

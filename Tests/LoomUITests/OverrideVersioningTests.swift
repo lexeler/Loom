@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomUI
 @testable import LoomTools
 
-final class OverrideVersioningTests: XCTestCase {
+final class OverrideVersioningTests: OverrideTestCase {
     let key = Data((0..<32).map { UInt8($0 &* 5 &+ 1) })
     var build = "100"
     var abi = String(repeating: "a", count: 64)
@@ -27,20 +27,8 @@ final class OverrideVersioningTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        LoomCompilation.useInProcessCompiler()
-        build = "100"
-        abi = String(repeating: "a", count: 64)
-        revision = 0
-        served = [:]
         bases = ["s": v1]
-        LoomScreenResolver.versioning = LoomOverrideVersioning(flavour: "beta", build: "100", abi: abi, revision: { [unowned self] in self.revision }, screen: { [unowned self] in self.served[$0] ?? "" })
         refreshVersioning()
-    }
-
-    override func tearDown() {
-        LoomScreenResolver.versioning = nil
-        LoomScreenResolver.lockedScreen = nil
-        super.tearDown()
     }
 
     func refreshVersioning() {

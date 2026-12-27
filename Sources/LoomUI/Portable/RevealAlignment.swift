@@ -15,11 +15,13 @@ public final class LoomPendingReveal {
     public let id: String
     public let mode: LoomRevealMode
     public var waitingForLazyRows = false
+    public static var keyWalks = false, keyRow: String?
     private var placementCompletion: (() -> Void)?
 
     public init(id: String, mode: LoomRevealMode, placementCompletion: (() -> Void)? = nil) {
         self.id = id
         self.mode = mode
+        if Self.keyWalks, mode != .centered(flash: true) { Self.keyRow = id }
         self.placementCompletion = placementCompletion
     }
 

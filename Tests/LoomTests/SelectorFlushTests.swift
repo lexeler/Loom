@@ -3,15 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class SelectorFlushTests: XCTestCase {
-    private struct Dice {
-        var state: UInt64
-
-        mutating func roll(_ sides: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(sides))
-        }
-    }
-
     private static let rows = [
         "Rect().hidden(pick == it.id)",
         "Rect().hidden(it.id != pick)",
@@ -134,7 +125,7 @@ final class SelectorFlushTests: XCTestCase {
         for (number, source) in Self.rows.enumerated() {
             let document = try document(source)
             for seed in 0..<60 {
-                var dice = Dice(state: UInt64(number * 1_000_003 + seed))
+                var dice = SeededNumbers(state: UInt64(number * 1_000_003 + seed))
                 let flushesAlways = seed % 3 == 1, changesList = seed % 2 == 0
                 let live = LoomRuntime(document: document, initialState: ["items": numbered(0..<14), "cells": numbered(0..<4)], trust: .app)
                 var nextID = 14
@@ -145,12 +136,12 @@ final class SelectorFlushTests: XCTestCase {
                     return record["id"]
                 }
                 for _ in 0..<80 {
-                    let index = dice.roll(14), list = try rows(live)
-                    switch dice.roll(changesList ? 18 : 14) {
+                    let index = dice(14), list = try rows(live)
+                    switch dice(changesList ? 18 : 14) {
                     case 0, 1, 2:
-                        for _ in 0...dice.roll(4) { live.set("pick", .int(dice.roll(14))) }
+                        for _ in 0...dice(4) { live.set("pick", .int(dice(14))) }
                     case 3, 4:
-                        let state = Self.states[dice.roll(Self.states.count)]
+                        let state = Self.states[dice(Self.states.count)]
                         live.set(state, value(of: state, index))
                     case 5, 6, 7, 8: live.realize(list, row: index)
                     case 9, 10: live.unrealize(list, row: index)
@@ -165,7 +156,7 @@ final class SelectorFlushTests: XCTestCase {
                     case 16:
                         if let key = key(index), currentItems().count > 6 { live.applyListOps("items", [.remove(key: key)]) }
                     default:
-                        if let key = key(index) { live.applyListOps("items", [.move(key: key, to: dice.roll(currentItems().count))]) }
+                        if let key = key(index) { live.applyListOps("items", [.move(key: key, to: dice(currentItems().count))]) }
                     }
                     if flushesAlways { _ = live.flush() }
                 }

@@ -55,35 +55,37 @@ final class FontFamilyTests: DesktopStageTextTestCase {
         rounded.fontName = "Fira Sans"
         rounded.rounded = true
         let rich = Value.spans(LoomParsedSpans(LoomRichText(string: "plainnamedcoderun", runs: [LoomRun(location: 0, length: 5), named, code, rounded])))
-        let spans = type.richPlaced(rich, ink: Ink(0, 0, 0), width: .infinity, lines: 0).content.spans
+        let spans = try XCTUnwrap(type.laid(rich, style: Style(), maxWidth: .infinity, lineLimit: nil)).spans
         XCTAssertEqual(spans.map(\.face.family), [Palette.system, "Fira Sans", Palette.monospaced, Palette.rounded])
         XCTAssertEqual(spans[2].face.size, spans[0].face.size - 1)
         XCTAssertEqual(spans[1].face.size, spans[0].face.size)
-        var host = FontSpec(size: 15)
-        host.family = "Fira Sans"
-        XCTAssertEqual(type.richPlaced(rich, style: host, ink: Ink(0, 0, 0), width: .infinity, lines: 0).content.spans.map(\.face.family),
+        var host = Style()
+        host.font = FontSpec(size: 15)
+        host.font.family = "Fira Sans"
+        XCTAssertEqual(type.laid(rich, style: host, maxWidth: .infinity, lineLimit: nil)?.spans.map(\.face.family),
                        ["Fira Sans", "Fira Sans", Palette.monospaced, Palette.rounded])
     }
 
     func testAFamilyThatIsNotInstalledStillDrawsAndMeasuresTextWithTheFallbackFont() throws {
         let type = try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
-        func placed(_ name: String?) -> Typesetter.Placed {
+        func laid(_ name: String?) throws -> LaidText {
             var run = LoomRun(location: 0, length: 11)
             run.fontName = name
             let rich = Value.spans(LoomParsedSpans(LoomRichText(string: "Hello world", runs: [run])))
-            return type.richPlaced(rich, ink: Ink(0, 0, 0), width: .infinity, lines: 0)
+            return try XCTUnwrap(type.laid(rich, style: Style(), maxWidth: .infinity, lineLimit: nil))
         }
-        let plain = placed(nil), unknown = placed("No Such Family Installed 4f1c")
-        XCTAssertEqual(unknown.content.spans.map(\.face.family), ["No Such Family Installed 4f1c"])
+        let plain = try laid(nil), unknown = try laid("No Such Family Installed 4f1c")
+        XCTAssertEqual(unknown.spans.map(\.face.family), ["No Such Family Installed 4f1c"])
         XCTAssertGreaterThan(unknown.block.size.width, 20)
         XCTAssertGreaterThan(unknown.block.size.height, 8)
         XCTAssertEqual(unknown.block.size.width, plain.block.size.width, accuracy: 0.5, "no installed font of that name: the fallback font sets the text")
         XCTAssertEqual(unknown.block.size.height, plain.block.size.height, accuracy: 0.5)
-        var spec = FontSpec(size: 15)
-        spec.family = "No Such Family Installed 4f1c"
+        var style = Style()
+        style.font = FontSpec(size: 15)
+        style.font.family = "No Such Family Installed 4f1c"
         let palette = try Palette(file: nil, name: "Day")
-        XCTAssertEqual(palette.face(spec).family, "No Such Family Installed 4f1c")
-        XCTAssertGreaterThan(type.richPlaced(.spans(LoomParsedSpans(LoomRichText(string: "Hello", runs: []))), style: spec, ink: Ink(0, 0, 0), width: .infinity, lines: 0).block.size.width, 10)
+        XCTAssertEqual(palette.face(style.font).family, "No Such Family Installed 4f1c")
+        XCTAssertGreaterThan(try XCTUnwrap(type.laid("Hello", style: style, maxWidth: .infinity, lineLimit: nil)).block.size.width, 10)
     }
 }
 #endif

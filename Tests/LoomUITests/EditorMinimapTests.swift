@@ -1,4 +1,5 @@
 import AppKit
+@_spi(LoomTools) import LoomUI
 import XCTest
 @testable import LoomTools
 
@@ -59,13 +60,6 @@ final class EditorMinimapTests: XCTestCase {
     private func snapshot(_ source: String, in code: LoomCodeTextView, minimap: CodeMinimapView) throws -> Data {
         code.string = source
         minimap.scheduleRender(immediate: true)
-        let image = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(minimap.bounds.width),
-                                                    pixelsHigh: Int(minimap.bounds.height), bitsPerSample: 8, samplesPerPixel: 4,
-                                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: image))
-        minimap.draw(minimap.bounds)
-        return try XCTUnwrap(image.representation(using: .png, properties: [:]))
+        return try XCTUnwrap(minimap.host.loomView.snapshotPNG(scale: 1))
     }
 }

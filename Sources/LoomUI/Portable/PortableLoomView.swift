@@ -35,6 +35,8 @@ public protocol LoomViewSurface: AnyObject {
     func capturesGesture(_ kind: LoomEventKind, at point: CGPoint) -> Bool
     func deliverGesture(_ event: LoomInputEvent, at point: CGPoint)
     func passEvent()
+    func routeTextDrag(at point: CGPoint?, text: String?) -> Bool?
+    func endTextTransfer()
     var isComposingText: Bool { get }
     func conceal(_ element: Element, _ hidden: Bool)
     func press(_ element: Element, _ pressed: Bool)
@@ -203,6 +205,8 @@ public extension LoomViewSurface {
     func capturesGesture(_ kind: LoomEventKind, at point: CGPoint) -> Bool { false }
     func deliverGesture(_ event: LoomInputEvent, at point: CGPoint) {}
     func passEvent() {}
+    func routeTextDrag(at point: CGPoint?, text: String?) -> Bool? { nil }
+    func endTextTransfer() {}
     var isComposingText: Bool { false }
     func conceal(_ element: Element, _ hidden: Bool) {}
     func press(_ element: Element, _ pressed: Bool) {}
@@ -434,7 +438,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private enum HostedLayerLookup {
         case unused
         case scanned
-        case indexed([ObjectIdentifier: Int])
+        case indexed([ObjectIdentifier: LoomMountedLayer])
     }
     private var hostedLayerLookup = HostedLayerLookup.unused
     var mountedEmoji: [ObjectIdentifier: LoomMountedEmoji] = [:]
@@ -532,6 +536,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var effectBudget: LoomEffectBudget?
     public var onHostPrimaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostSecondaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
+    @_spi(LoomDesktop) public var opensForPaste: (() -> Void)?
     public var onHostScrollWheel: ((LoomInputEvent) -> Bool)?
     @_spi(LoomDesktop) public var onHostFieldCommand: ((LoomFieldCommand) -> Bool)?
     public var onHostAppearanceChange: (() -> Void)?
@@ -599,7 +604,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var usesWindowPointerForPressTarget: ((Element) -> Bool)?
     public var scalesHostLayerOnPress = false
     public var nativesFollowPaintOrder = false
-    public var structuralAnimation = 0.0 { didSet { adoptHostSettings() } }
+    public var structuralAnimation = 0.0 { didSet { if structuralAnimation != oldValue { surface.session.structuralAnimation = structuralAnimation } } }
     public var mediaMeasure: LoomNativeControlMeasure? {
         didSet {
             adoptHostSettings()
@@ -724,6 +729,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func viewDidHide() {
         anchoredPopover?.close(.noneDelayed(0))
         onHostHide?()
+        endTextTransfer()
         surface.resetPointerTransforms()
         refreshInlinePlayback()
         (documentTextInput as? LoomTextEditor)?.visibilityChanged()
@@ -989,7 +995,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         retired.stopSources()
         retired.cancelPendingAwaits()
         retired.delegate = nil
-        (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
+        endHostPresses()
         contextEnvironment = ContextEnvironment(context)
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
         surface.report(to: self)
@@ -1188,38 +1194,19 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     func childDocumentControl(of element: Element) -> LoomChildDocumentControl? { slots?.control(of: element) as? LoomChildDocumentControl }
 
     public func nativeView(for element: Element) -> LoomHostView? { slots?.host(of: element)?.hostView }
-    func element(mounting view: LoomHostView) -> Element? {
+    package func element(mounting view: LoomHostView) -> Element? {
         slots?.element(of: view) ?? (view as? LoomLayerView)?.hosted.hostedMount?.element ?? released.values.first { $0.view === view }?.element
     }
 
     public func hostsContent(of element: Element) -> Bool {
         if nativeView(for: element) != nil { return true }
-        if mountedLayers.count <= 32 {
-            return mountedLayers.contains { $0.element === element && $0.isCurrent }
+        if case .scanned = hostedLayerLookup {
+            let layers = mountedLayers.lazy.map { (ObjectIdentifier($0.element), $0) }
+            hostedLayerLookup = .indexed(Dictionary(layers, uniquingKeysWith: { $1 }))
         }
-        return indexedMountedLayer(for: element)
-    }
-
-    private func indexedMountedLayer(for element: Element) -> Bool {
-        let positions: [ObjectIdentifier: Int]
-        switch hostedLayerLookup {
-        case .unused:
-            hostedLayerLookup = .scanned
-            return hasMountedLayer(for: element)
-        case .scanned:
-            var built = [ObjectIdentifier: Int](minimumCapacity: mountedLayers.count)
-            for index in mountedLayers.indices { built[ObjectIdentifier(mountedLayers[index].element)] = index }
-            hostedLayerLookup = .indexed(built)
-            positions = built
-        case .indexed(let known):
-            positions = known
-        }
-        guard let index = positions[ObjectIdentifier(element)] else { return false }
-        return mountedLayers[index].isCurrent
-    }
-
-    private func hasMountedLayer(for element: Element) -> Bool {
-        mountedLayers.contains { $0.element === element && $0.isCurrent }
+        if case let .indexed(layers) = hostedLayerLookup { return layers[ObjectIdentifier(element)]?.isCurrent == true }
+        if mountedLayers.count > 32 { hostedLayerLookup = .scanned }
+        return mountedLayers.contains { $0.element === element && $0.isCurrent }
     }
 
     @_spi(LoomDesktop) public func inHitShape(_ element: Element, _ point: CGPoint) -> Bool {
@@ -1244,6 +1231,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     func flushForTextInputLookup() { updateIfPending() }
     func directTextInputResponder(for element: Element) -> LoomFocusTarget? { slots?.focusTarget(of: element) }
     func fallbackTextInputResponder(for element: Element) -> LoomFocusTarget? { inputTarget(of: element) }
+
+    @_spi(LoomDesktop) public func mountsTextEditor(_ editor: LoomView) -> Bool {
+        mountedControls.contains { element in
+            guard element.kind == .textField, !element.style.disabled, !element.style.secure, element.style.secretField.isEmpty,
+                  directTextInputResponder(for: element) as? LoomView === editor, let mount = nativeView(for: element) else { return false }
+            return mount.isDescendant(of: self) && editor.isDescendant(of: mount)
+        }
+    }
 
     func regain(_ element: Element) { released[ObjectIdentifier(element)] = nil }
 
@@ -1408,7 +1403,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
     }
 
-    private var hostedViews: [(element: Element, view: LoomHostView)] {
+    var hostedViews: [(element: Element, view: LoomHostView)] {
         let placed = mounted.map { ($0, slots?.host(of: $0)?.hostView) } + mountedLayers.map { ($0.element, $0.view) }
         return placed.compactMap { element, view in
             guard let view, view.superview === self else { return nil }
@@ -1619,10 +1614,20 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return hit as? LoomHostView === self ? accessibilityHitFallback?(point) ?? self : hit
     }
 
+    private func endTextTransfer() {
+        (documentTextInput as? LoomTypesetEditor)?.cancelTextDrag(in: self)
+        surface.endTextTransfer()
+    }
+
+    private func endHostPresses() {
+        endTextTransfer()
+        (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
+    }
+
     public override func viewWillMove(toWindow window: LoomViewWindow?) {
         super.viewWillMove(toWindow: window)
         if self.window !== window {
-            if self.window != nil { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
+            if self.window != nil { endHostPresses() }
             surface.resetPointerTransforms()
         }
         isPointerInside = false

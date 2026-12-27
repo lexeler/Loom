@@ -47,8 +47,6 @@ extension LoomView {
         }
     }
 
-    public var hapticGate: LoomHapticGate? { hapticState?.gate }
-
     private var hapticStateForBudget: LoomHapticState {
         let budget = hapticBudget
         if let state = hapticState, state.gate.budget == budget { return state }

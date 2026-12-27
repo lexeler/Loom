@@ -49,10 +49,9 @@ public final class LoomCoreTextBackend {
         let nativeFaces: NativeFaces?
         let palette: Int
         let fonts: Int
-        let shaper: Int
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.palette == rhs.palette && lhs.fonts == rhs.fonts && lhs.shaper == rhs.shaper && lhs.nativeFont == rhs.nativeFont && lhs.nativeInk == rhs.nativeInk
+            lhs.palette == rhs.palette && lhs.fonts == rhs.fonts && lhs.nativeFont == rhs.nativeFont && lhs.nativeInk == rhs.nativeInk
                 && lhs.nativeFaces == rhs.nativeFaces && lhs.request == rhs.request
                 && (lhs.request.text === rhs.request.text || lhs.request.text.string.utf8.elementsEqual(rhs.request.text.string.utf8))
         }
@@ -64,7 +63,6 @@ public final class LoomCoreTextBackend {
         let trailingWhitespace: Bool
         let palette: Int
         let fonts: Int
-        let shaper: Int
     }
 
     public static let shared = LoomCoreTextBackend()
@@ -116,7 +114,7 @@ public final class LoomCoreTextBackend {
     public func width(_ text: String, font: FontSpec, trailingWhitespace: Bool, palette: LoomTheme) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let key = WidthKey(text: text, font: font, trailingWhitespace: trailingWhitespace, palette: palette.identity,
-                           fonts: LoomTextMetrics.fontsRevision, shaper: LoomTextShapers.revision)
+                           fonts: LoomTextMetrics.fontsRevision)
         if let cached = lock.withLock({ widths[key] ?? previousWidths[key] }) { return cached }
         let metrics = Self.line(text, font: LoomTextMetrics.font(font, theme: palette)).metrics
         let result = trailingWhitespace ? metrics.width : metrics.inkWidth
@@ -135,7 +133,7 @@ public final class LoomCoreTextBackend {
                            nativeFaces: NativeFaces? = nil) -> LoomCoreTextLayout? {
         guard !request.text.string.isEmpty, request.maxWidth.isFinite, request.maxWidth > 0 else { return nil }
         let key = LayoutKey(request: request, nativeFont: nativeFont, nativeInk: nativeInk, nativeFaces: nativeFaces,
-                            palette: theme.identity, fonts: LoomTextMetrics.fontsRevision, shaper: LoomTextShapers.revision)
+                            palette: theme.identity, fonts: LoomTextMetrics.fontsRevision)
         if let cached = lock.withLock({ () -> LoomCoreTextLayout? in
             if let cached = layouts[key] { return cached }
             if let previous = previousLayouts.removeValue(forKey: key) {

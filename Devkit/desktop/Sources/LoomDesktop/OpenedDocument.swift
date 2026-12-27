@@ -47,6 +47,7 @@ class OpenedDocument {
     var screens: [Screen] { [screen] }
     var chrome: LoomView? { nil }
     var opens: ((String, [Value]) -> Bool)?
+    var held: LoomHeldFocus?
 
     init(_ screen: Screen) {
         self.screen = screen

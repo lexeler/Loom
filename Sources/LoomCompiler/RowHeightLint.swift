@@ -26,7 +26,7 @@ extension Codegen {
         Self.visitRenderedRepeats(root, nodes: nodes) { index, parent in
             checkExistingRepeat(index, parent: parent, written: written, sites: &sites, effects: &effects)
         }
-        warnAtNodeSites(effects)
+        warnAtNodeSites(effects, lint: "row-effect")
     }
 
     mutating func warnAboutCheckedRows(_ root: Int32, written: Set<Int32>, state: [StateSlot], sources: [Source]) {
@@ -39,7 +39,7 @@ extension Codegen {
             guard heightSites.insert("\(file ?? ""):\(line):\(column)").inserted else { return }
             var warning = CompileError(message: "This list row changes height from \(before) to \(after) points when its appearance request returns a non-nil value, which can move the surrounding rows while scrolling. Reserve the same height before and after the request with a frame on the row, and show the loading content inside it (loom docs troubleshooting).", line: line, column: column)
             warning.file = file
-            warnings.append(warning)
+            warnings.append(warning.linted("row-height"))
         }
 
         Self.visitRenderedRepeats(root, nodes: nodes) { index, parent in
@@ -54,7 +54,7 @@ extension Codegen {
             }
         }
 
-        warnAtNodeSites(effects)
+        warnAtNodeSites(effects, lint: "row-effect")
 
         if !fallbackSites.isEmpty {
             let moduleFiles = Set(modules?.sources.values.map { $0 } ?? [])

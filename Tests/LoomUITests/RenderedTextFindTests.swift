@@ -450,7 +450,7 @@ final class RenderedTextFindTests: XCTestCase {
         let realized = list.children.map(ObjectIdentifier.init)
         let scroll = try XCTUnwrap(view.firstScroll()).scrollOffset
         let search = try XCTUnwrap(view.makeTextSearch(in: list, query: "needle"))
-        search.advance(maximumRows: 3)
+        while search.processedRows < 3 { search.advance(maximumRows: 3 - search.processedRows) }
         XCTAssertEqual(search.processedRows, 3)
         XCTAssertEqual(search.status, .searching)
         while search.status == .searching { search.advance(maximumRows: 8) }

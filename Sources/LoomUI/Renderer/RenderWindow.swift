@@ -109,6 +109,7 @@ public enum RenderWindows {
     public static var parts: [UInt32: [UInt32: (Double) -> Double?]] = [:]
     static var isAppActive: () -> Bool = loom_app_active
     static var isActive: Bool { all.count > 1 ? isAppActive() : Screen.isWindowActive() }
+    static var isUnderViewer: Bool { isActive && all.contains { $0.stage?.showsViewer == true } }
     private static var wasActive = false
 
     public static func followFocus() {

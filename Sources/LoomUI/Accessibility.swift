@@ -60,14 +60,12 @@ extension LoomView {
     }
 
     func customActions(for e: Element) -> [LoomAccessibilityAction] {
-        let moves = reorderActions(for: e)
-        let list = LoomAccessibilityActions(for: e, moves: moves?.actions ?? [], charts: chartSteps(for: e))
-        let actions = list.actions(controls: sliderActions(for: e) + segmentActions(for: e)) { [weak self, weak e, weak row = list.row, weak group = moves?.group] command, name in
+        let list = LoomAccessibilityActions(for: e, moves: reorder == nil ? runtime.rowMoves(of: e) : [], charts: chartSteps(for: e))
+        let actions = list.actions(controls: sliderActions(for: e) + segmentActions(for: e)) { [weak self, weak e, weak row = list.row] command, name in
             guard let self, let e else { return false }
             switch command {
             case let .move(offset):
-                guard let group else { return false }
-                return self.accessibilityMove(group, by: offset)
+                return self.accessibilityMove(e, by: offset)
             case let .swipe(id, action):
                 guard let row, self.isAttached(row), row.style.onReveal == action,
                       let swipe = LoomSwipeAction.labels(for: e, excluding: LoomNamedAction.offered(by: e)),

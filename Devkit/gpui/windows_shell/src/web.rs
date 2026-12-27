@@ -7,10 +7,11 @@ use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, E_INVALIDARG, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_DIFF, SetWindowRgn},
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
         UI::{
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus},
+            Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus},
             Shell::{DefSubclassProc, SHCreateMemStream, SetWindowSubclass},
             WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
@@ -615,7 +616,7 @@ impl Page {
         }
     }
 
-    pub fn place(&self, window: u64, area: Area, clip: Area, scale: f64) {
+    pub fn place(&self, window: u64, area: Area, clip: Area, scale: f64, covers: &[Area], reachable: bool) {
         if self.closed.get() {
             return;
         }
@@ -623,17 +624,22 @@ impl Page {
             return self.fail();
         }
         let window = HWND(window as _);
-        let dpi = unsafe {
+        let (dpi, was_disabled) = unsafe {
             let _ = SetParent(self.pane, Some(window));
             let _ = MoveWindow(self.pane, clip.x, clip.y, clip.width, clip.height, false);
+            set_region(self.pane, uncovered(clip, covers));
+            let was_disabled = EnableWindow(self.pane, reachable).as_bool();
+            if !reachable && self.has_keys() {
+                let _ = SetFocus(Some(window));
+            }
             let _ = SetWindowPos(self.pane, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             let _ = ShowWindow(self.pane, SW_SHOWNA);
-            GetDpiForWindow(window)
+            (GetDpiForWindow(window), was_disabled)
         };
         let (left, top) = (area.x - clip.x, area.y - clip.y);
         let bounds = RECT { left, top, right: left + area.width, bottom: top + area.height };
         self.show(true, Some((bounds, zoom(scale, dpi))));
-        if !self.shown.replace(true) {
+        if !self.shown.replace(true) || was_disabled && reachable {
             self.ask_for_keys();
         }
     }
@@ -659,7 +665,7 @@ impl Page {
 
     fn ask_for_keys(&self) {
         self.enqueue(|page, _| {
-            let is_active = page.window() == unsafe { GetActiveWindow() };
+            let is_active = unsafe { page.window() == GetActiveWindow() && IsWindowEnabled(page.pane).as_bool() };
             if let Some(step) = page.wanted.get().filter(|step| is_active && (*step != 0 || !page.has_keys()))
                 && let Some(controller) = &*page.controller.borrow()
             {
@@ -745,6 +751,32 @@ impl Drop for Page {
     }
 }
 
+fn set_region(pane: HWND, region: Option<HRGN>) -> bool {
+    if unsafe { SetWindowRgn(pane, region, true) } != 0 {
+        return true;
+    }
+    if let Some(region) = region {
+        let _ = unsafe { DeleteObject(region.into()) };
+    }
+    false
+}
+
+fn uncovered(clip: Area, covers: &[Area]) -> Option<HRGN> {
+    if covers.is_empty() {
+        return None;
+    }
+    unsafe {
+        let region = CreateRectRgn(0, 0, clip.width, clip.height);
+        for cover in covers {
+            let (left, top) = (cover.x - clip.x, cover.y - clip.y);
+            let cut = CreateRectRgn(left, top, left + cover.width, top + cover.height);
+            CombineRgn(Some(region), Some(region), Some(cut), RGN_DIFF);
+            let _ = DeleteObject(cut.into());
+        }
+        Some(region)
+    }
+}
+
 unsafe extern "system" fn notice(pane: HWND, message: u32, first: WPARAM, second: LPARAM, _: usize, _: usize) -> LRESULT {
     if message == WM_PARENTNOTIFY {
         let button = match first.0 as u32 & 0xffff {
@@ -783,12 +815,107 @@ fn hear(page: &Weak<Page>, args: Option<ICoreWebView2WebMessageReceivedEventArgs
 }
 
 #[cfg(test)]
-mod zoom_tests {
-    use super::zoom;
+mod tests {
+    use super::*;
+    use std::{
+        fs, thread,
+        time::{Duration, Instant},
+    };
+    use windows::Win32::{
+        Foundation::POINT,
+        Graphics::Gdi::PtInRegion,
+        UI::{
+            Input::KeyboardAndMouse::SetActiveWindow,
+            WindowsAndMessaging::{
+                CWP_SKIPDISABLED, ChildWindowFromPointEx, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+            },
+        },
+    };
+
+    struct Focus(Rc<Cell<bool>>);
+
+    impl Client for Focus {
+        fn allows(&self, _: Navigation) -> bool {
+            true
+        }
+        fn takes(&self, _: u32, _: bool) -> bool {
+            false
+        }
+        fn receive(&self, event: Event) {
+            if let Event::Focused(focused) = event {
+                self.0.set(focused);
+            }
+        }
+    }
+
+    fn wait(done: impl Fn() -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done() && Instant::now() < end {
+            let mut message = MSG::default();
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        done()
+    }
+
+    #[test]
+    fn a_page_loses_only_the_places_something_covers() {
+        let clip = Area { x: 10, y: 20, width: 60, height: 50 };
+        let covers = [Area { x: 20, y: 30, width: 15, height: 10 }, Area { x: 55, y: 5, width: 40, height: 25 }, Area { x: 0, y: 65, width: 12, height: 40 }];
+        assert_eq!(uncovered(clip, &[]), None);
+        let region = uncovered(clip, &covers).unwrap();
+        for (x, y) in (0..100).flat_map(|x| (0..100).map(move |y| (x, y))) {
+            let within = |area: &Area| (area.x..area.x + area.width).contains(&x) && (area.y..area.y + area.height).contains(&y);
+            let shown = unsafe { PtInRegion(region, x - clip.x, y - clip.y) }.as_bool();
+            assert_eq!(shown, within(&clip) && !covers.iter().any(within), "{x} {y}");
+        }
+        assert!(!set_region(HWND::default(), Some(region)));
+    }
 
     #[test]
     fn a_page_grows_with_the_interface_and_not_twice_with_the_monitor() {
         let zooms = [(1., 96), (1.5, 96), (1.5, 144), (2.25, 144), (3., 192)].map(|(scale, dpi)| zoom(scale, dpi));
         assert_eq!(zooms, [1., 1.5, 1., 1.5, 1.5]);
+    }
+
+    #[test]
+    fn a_question_over_a_page_takes_the_clicks_and_gives_the_focus_back() {
+        if !available() {
+            return;
+        }
+        let folder = std::env::temp_dir().join(format!("loom_web_covered_{}", std::process::id()));
+        let options = Options { folder: folder.to_string_lossy().into_owned(), ..Default::default() };
+        let focused = Rc::new(Cell::new(false));
+        let page = Page::open(options, Box::new(Focus(focused.clone()))).unwrap();
+        let style = WS_POPUP | WS_VISIBLE;
+        let window = unsafe { CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), PCWSTR::null(), style, -4000, -4000, 400, 300, None, None, None, None) }.unwrap();
+        let (area, question) = (Area { x: 10, y: 20, width: 300, height: 200 }, Area { x: 100, y: 80, width: 120, height: 60 });
+        let place = |covers: &[Area], reachable| {
+            page.place(window.0 as u64, area, area, 1., covers, reachable);
+            [(160, 110), (20, 30)].map(|(x, y)| unsafe { ChildWindowFromPointEx(window, POINT { x, y }, CWP_SKIPDISABLED) } == page.pane)
+        };
+        assert_eq!(place(&[], true), [true, true]);
+        assert_eq!(place(&[question], true), [false, true]);
+        assert_eq!(place(&[question], false), [false, false]);
+        let _ = unsafe { SetActiveWindow(window) };
+        assert!(wait(|| page.controller.borrow().is_some()));
+        page.focus(0);
+        assert!(!unsafe { IsWindowEnabled(page.pane) }.as_bool());
+        assert_eq!(place(&[], true), [true, true]);
+        assert!(wait(|| focused.get()));
+        assert!(page.has_keys());
+        assert_eq!(place(&[question], false), [false, false]);
+        assert!(!page.has_keys());
+        assert!(wait(|| !focused.get()));
+        assert_eq!(place(&[], true), [true, true]);
+        assert!(wait(|| focused.get() && page.has_keys()));
+        page.close();
+        let _ = unsafe { DestroyWindow(window) };
+        wait(|| fs::remove_dir_all(&folder).is_ok());
     }
 }

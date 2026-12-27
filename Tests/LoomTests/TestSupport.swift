@@ -28,6 +28,13 @@ class DocumentCacheTestCase: XCTestCase {
     }
 }
 
+func referenceFormatter(_ locale: String, _ zone: TimeZone?, date: DateFormatter.Style = .none, time: DateFormatter.Style = .none) -> DateFormatter {
+    let formatter = DateFormatter()
+    (formatter.locale, formatter.timeZone, formatter.dateStyle, formatter.timeStyle) = (Locale(identifier: locale), zone, date, time)
+    formatter.dateFormat = LoomLocaleFormatters.spaced(formatter.dateFormat)
+    return formatter
+}
+
 class FixedEnvironment: LoomEnvironment {
     let loomLocale: Locale
     let loomTimeZone: TimeZone
@@ -45,6 +52,10 @@ func texts(_ e: Element) -> [String] {
 }
 
 func texts(_ runtime: LoomRuntime) -> [String] { texts(runtime.root) }
+
+extension Element {
+    func firstElement(_ kind: NodeKind) -> Element? { self.kind == kind ? self : children.lazy.compactMap { $0.firstElement(kind) }.first }
+}
 
 func diagnostic(_ source: String) -> String {
     do {

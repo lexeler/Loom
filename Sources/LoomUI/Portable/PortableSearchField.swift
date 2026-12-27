@@ -49,6 +49,7 @@ open class LoomSearchFieldBase {
     func configureSearchPresentation(_ presentation: LoomView) {
         self.presentation = presentation
         presentation.hostAccessibilityChildren = { [weak field] in field?.spokenChildren($0) ?? $0() }
+        presentation.opensForPaste = { [weak field] in if field?.state == LoomSearchFieldState.none { field?.answerEditor(.pointer) } }
     }
     func didUpdateLoomChrome() {}
     func didTransitionState(focused: Bool, animated: Bool) {}
@@ -72,9 +73,7 @@ open class LoomSearchFieldBase {
     func applyLoomEditorStyle(_ style: LoomSearchField.Style) { syncEditorStyle(style) }
     func applyNativeStyle(_ style: LoomSearchField.Style, placeholderImage: LoomPixelImage?) {}
 
-    func enterFocusState() {
-        if field?.becoming != true { focusSearchInput() }
-    }
+    func enterFocusState() { if field?.becoming != true { focusSearchInput() } }
 
     func leaveFocusState() {
         if field?.isResponder == true { window?.makeFirstResponder(nil) }
@@ -126,8 +125,7 @@ open class LoomSearchFieldBase {
     private func textChanged() {
         let raw = editor.view.runtime.value(of: "query")?.asString ?? ""
         if text.isEmpty, !raw.isEmpty, field?.validateReplacement(raw, in: NSRange(location: 0, length: 0), isEmpty: true) == false {
-            applyEditorString("")
-            return
+            return applyEditorString("")
         }
         let next = LoomSearchFieldText.query(LoomSearchChromeState.trimmed(LoomSingleLine.joined(raw) ?? raw))
         guard next != text, let field else { return }

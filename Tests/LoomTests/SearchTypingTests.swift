@@ -198,11 +198,7 @@ final class SearchTypingTests: XCTestCase {
     func testSearchFindsEverySpellingOfALetter() {
         let pieces = ["a", "й", "и\u{306}", "и", "\u{306}", "é", "e\u{301}", "e", "\u{301}", "K", "\u{212A}", "한", "\u{1112}\u{1161}\u{11AB}", "하", "\u{11AB}",
                       "が", "か\u{3099}", "\u{F900}", "豈", "س", "\u{64E}", "🎉", "👨", "\u{200D}", "🏽", "🇧", "🇷", "\r", "\n", " ", "কো", "ক", "\u{9C7}", "\u{9BE}", "\u{344}"]
-        var state: UInt64 = 7
-        func pick(_ limit: Int) -> Int {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(state >> 33) % limit
-        }
+        var pick = SeededNumbers(state: 7)
         func text(_ longest: Int) -> String { (0 ... pick(longest)).map { _ in pieces[pick(pieces.count)] }.joined() }
         for _ in 0 ..< 20_000 {
             let input = text(10), query = text(2)
@@ -291,10 +287,10 @@ final class SearchTypingTests: XCTestCase {
     }
 
     func testLatin1LoweringUsesTheScriptPath() {
-        XCTAssertEqual(LoomText.lowerScripts("Chloé Dubois"), "chloé dubois")
-        XCTAssertEqual(LoomText.lowerScripts("Zoë"), "zoë")
+        XCTAssertEqual(LoomText.lowerScriptsResult("Chloé Dubois")?.0, "chloé dubois")
+        XCTAssertEqual(LoomText.lowerScriptsResult("Zoë")?.0, "zoë")
         XCTAssertEqual(Array(LoomText.lower(.string("ÀÉÎ")).text.utf8), Array("àéî".utf8))
-        XCTAssertNil(LoomText.lowerScripts("İstanbul"))
+        XCTAssertNil(LoomText.lowerScriptsResult("İstanbul"))
     }
 
     func testFusedLowerContainsAndIndexOfMatchLowercasedReference() {

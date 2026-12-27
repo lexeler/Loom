@@ -12,8 +12,8 @@ final class HostTextTests: HostTextTestCase {
             defer { finished.fulfill() }
             let font = NSFont.systemFont(ofSize: 13)
             let text = NSAttributedString(string: "Type any message to create a new thread.", attributes: [.font: font])
-            guard let centered = TextSystem.prepareParagraph(text, maxWidth: 180, centered: true),
-                  let leading = TextSystem.prepareParagraph(text, maxWidth: 180, centered: false) else {
+            guard let centered = TextSystem.shapeAttributedText(text, maxWidth: 180, alignment: .center),
+                  let leading = TextSystem.shapeAttributedText(text, maxWidth: 180, alignment: .leading) else {
                 return XCTFail("Expected prepared paragraph layouts")
             }
             let lineHeight = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
@@ -212,7 +212,7 @@ final class HostTextTests: HostTextTestCase {
 
     func testHostLiveTextIsDrawnOffMainBeforeTheCommitAndMatchesTheLayerDraw() throws {
         let string = NSAttributedString(string: "Navigation title", attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.black])
-        let layout = try XCTUnwrap(TextSystem.prepareParagraph(string, maxWidth: 280, centered: false))
+        let layout = try XCTUnwrap(TextSystem.shapeAttributedText(string, maxWidth: 280, alignment: .leading))
         let registry = LoomHostText()
         let generation = registry.register("title", layout.withFixedColors())
         CATransaction.begin()
@@ -233,7 +233,7 @@ final class HostTextTests: HostTextTestCase {
         }
         XCTAssertEqual(try pixels(drawn), try pixels(direct))
         let version = live.version
-        let renamed = try XCTUnwrap(TextSystem.prepareParagraph(NSAttributedString(string: "Renamed title", attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.black]), maxWidth: 280, centered: false))
+        let renamed = try XCTUnwrap(TextSystem.shapeAttributedText(NSAttributedString(string: "Renamed title", attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.black]), maxWidth: 280, alignment: .leading))
         push(loom, id: "title", text: "Renamed title", generation: registry.register("title", renamed.withFixedColors()))
         XCTAssertEqual(live.version, version + 1)
         XCTAssertFalse(live.needsDisplay())
@@ -243,7 +243,7 @@ final class HostTextTests: HostTextTestCase {
     func testTallHostTextPaintsAtRetinaScaleAndStillSelects() throws {
         let text = (1...190).map { "\($0). Caption line." }.joined(separator: "\n")
         let string = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.black])
-        let layout = try XCTUnwrap(TextSystem.prepareParagraph(string, maxWidth: 300, centered: false))
+        let layout = try XCTUnwrap(TextSystem.shapeAttributedText(string, maxWidth: 300, alignment: .leading))
         let registry = LoomHostText()
         let generation = registry.register("tall", layout.withFixedColors())
         let loom = try view("tall", text: text, modifiers: ".contentTransition(\"textMorph\")", generation: generation, hostTextRegistry: registry, rasterizesText: true)

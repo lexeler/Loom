@@ -49,12 +49,7 @@ final class LiveResizeStackTests: XCTestCase {
             runtime = LoomRuntime(document: document, initialState: ["rows": LiveResizeStackTests.rows(rows)])
         }
 
-        var scroll: Element {
-            var found: Element?
-            func walk(_ e: Element) { if e.kind == .scroll, found == nil { found = e }; e.children.forEach(walk) }
-            walk(runtime.root)
-            return found!
-        }
+        var scroll: Element { runtime.root.firstElement(.scroll)! }
 
         func layout(_ size: CGSize) {
             _ = runtime.flush()

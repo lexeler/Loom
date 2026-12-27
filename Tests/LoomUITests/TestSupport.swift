@@ -275,11 +275,18 @@ func natives(_ view: LoomView) -> [NSView] {
     return found
 }
 
-func event(_ dy: CGFloat, phase: Int64, at time: Double) throws -> NSEvent {
-    let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0))
-    cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+func event(_ dy: CGFloat, dx: CGFloat = 0, phase: Int64 = 2, momentum: Int64 = 0, scrollCount: Int64 = 0, continuous: Bool = true, at time: Double? = nil, exact: Bool = false) throws -> NSEvent {
+    let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: continuous ? .pixel : .line, wheelCount: dx == 0 ? 1 : 2, wheel1: Int32(dy.rounded()), wheel2: Int32(dx.rounded()), wheel3: 0))
+    cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: continuous ? 1 : 0)
     cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-    cg.timestamp = CGEventTimestamp(time * 1e9)
+    cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+    cg.setIntegerValueField(.scrollWheelEventScrollCount, value: scrollCount)
+    if let time { cg.timestamp = CGEventTimestamp(time * 1e9) }
+    if let time, exact, abs(try XCTUnwrap(NSEvent(cgEvent: cg)).timestamp - time) > 0.001 {
+        var info = mach_timebase_info()
+        mach_timebase_info(&info)
+        cg.timestamp = CGEventTimestamp(time * 1e9 * Double(info.denom) / Double(info.numer))
+    }
     return try XCTUnwrap(NSEvent(cgEvent: cg))
 }
 

@@ -15,15 +15,7 @@ final class LayoutWorkFuzzTests: XCTestCase {
             engine = LayoutEngine(measurer: measurer)
         }
 
-        var scroll: Element? {
-            var found: Element?
-            func walk(_ e: Element) {
-                if found == nil, e.kind == .scroll { found = e }
-                for c in e.children where found == nil { walk(c) }
-            }
-            walk(runtime.root)
-            return found
-        }
+        var scroll: Element? { runtime.root.firstElement(.scroll) }
 
         func layout(_ size: CGSize) {
             _ = runtime.flush()

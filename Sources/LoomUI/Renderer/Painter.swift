@@ -53,7 +53,7 @@ public final class Painter {
     var time = 0.0 {
         didSet {
             active = isActive()
-            dustClock.move(to: time, runs: active)
+            dustClock.move(to: time, runs: active && !reducesMotion)
         }
     }
     var isActive: () -> Bool = { RenderWindows.current.isActive }
@@ -375,7 +375,7 @@ public final class Painter {
         hold(on: canvas)
         front = holdsContent ? (root, canvas) : nil
         if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds).shared(visible)) }
-        if let reorder, let liftedCanvas { lift(reorder, liftedCanvas) }
+        liftRow()
         if !effectClocks.isEmpty { effectClocks = effectClocks.filter { $0.value.isNeeded } }
         let oldest = oldestTurn
         if particleOverlays.values.contains(where: { $0.turn < oldest }) {
@@ -455,7 +455,13 @@ public final class Painter {
     }
 
     func paintRaised(_ plane: RaisedPlane = .view, on canvas: Canvas) {
-        paintingApart(holdingRaised: false) { paint(held.filter { $0.plane == plane }, on: canvas) }
+        var current = RaisedPlane.view
+        let parts = held.filter { part in
+            guard part.plane == .view else { return part.plane == plane }
+            defer { if scrollPlanes.contains(.over(ObjectIdentifier(part.element))) { current = .over(ObjectIdentifier(part.element)) } }
+            return current == plane
+        }
+        paintingApart(holdingRaised: false) { paint(parts, on: canvas) }
     }
 
     func paint(_ presented: RaisedLayer.Presented, in rect: CGRect, _ radii: Radii, on canvas: Canvas) -> Bool {
@@ -506,6 +512,7 @@ public final class Painter {
             heldClips = part.clips
             draw(part, through: part.clips[...])
         }
+        liftRow()
     }
 
     func hold(on canvas: Canvas) {
@@ -1430,9 +1437,9 @@ public final class Painter {
         }
         if look.hasParticleOverlay {
             if look.bounded {
-                c.clipping(bounds, radii) { particleOverlay(e, $0, bounds) }
+                c.clipping(bounds, radii) { particleOverlay(e, $0, bounds, visible.shared(c.t.area(bounds))) }
             } else {
-                particleOverlay(e, c, bounds)
+                particleOverlay(e, c, bounds, visible)
             }
         }
         if !leaf, e.kind != .scene3D {
@@ -1513,36 +1520,32 @@ public final class Painter {
         if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { finishSurface?() }
     }
 
-    private func particleOverlay(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
+    private func particleOverlay(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ visible: Area) {
         let id = ObjectIdentifier(e)
-        let overlay: ParticleOverlay
-        if let kept = particleOverlays[id], kept.owner === e {
-            overlay = kept
-        } else {
-            overlay = ParticleOverlay(e)
-            particleOverlays[id] = overlay
-        }
+        if particleOverlays[id]?.owner !== e { particleOverlays[id] = ParticleOverlay(e) }
+        guard let overlay = particleOverlays[id] else { return }
         overlay.turn = turn
         guard case let .record(fields) = e.style.particles, fields["style"]?.text == "spoiler" else {
             overlay.dust = nil
             let emitter = overlay.particles ?? Particles()
             overlay.particles = emitter
-            particles(e, c, bounds, emitter)
+            particles(e, c, bounds, emitter, visible)
             return
         }
         overlay.particles = nil
         let dust = overlay.dust ?? MediaDust()
         overlay.dust = dust
         let opacity = dust.update(revealed: fields["revealed"]?.isTruthy == true, at: time)
+        let stationary = fields["stationary"]?.isTruthy == true
+        let area = MediaDustLayout(bounds, moving: !stationary).frame
+        guard !c.t.area(area).shared(visible).isEmpty else { return }
         if dust.fading { again(1.0 / 60) }
         guard opacity > 0 else { return }
-        let stationary = fields["stationary"]?.isTruthy == true
         let holes = stationary ? [] : dustHoles(e)
-        let ink = Ink(1, 1, 1).faded(opacity)
-        var specks = Specks(c, ink, within: Area(MediaDustLayout(bounds, moving: !stationary).frame))
+        var specks = Specks(c, Ink(1, 1, 1).faded(opacity), within: Area(area))
         dust.draw(bounds, stationary: stationary, time: dustClock.now, limit: dustLimit, holes: holes) { specks.add(x: $0, y: $1, side: $2, $3) }
         specks.paint()
-        if active { again(Dust.frame) }
+        if active, !reducesMotion { again(Dust.frame) }
     }
 
     private func dustHoles(_ e: Element) -> [MediaDust.Hole] {
@@ -1591,9 +1594,10 @@ public final class Painter {
         canvas.clipping(card.rect, card.radii) { $0.fill(slot, ink) }
     }
 
-    private func lift(_ reorder: Reorder, _ canvas: Canvas) {
+    private func liftRow() {
+        guard let reorder, var canvas = liftedCanvas else { return }
+        liftedCanvas = nil
         let slot = reorder.slot, at = reorder.position(at: time), plate = plate(reorder), corners = reorder.cornersSlide(at: time)
-        var canvas = canvas
         canvas.clips = []
         canvas.t = Affine.translation(Double(at.x - slot.minX), Double(at.y - slot.minY)).then(canvas.t)
         func body(_ canvas: Canvas) {
@@ -1684,12 +1688,7 @@ public final class Painter {
     private func isOwnShown(_ e: Element) -> Bool { e.renderObject.map { ($0 as? Look)?.hidden != true } ?? false }
 
     private func areShown(from e: Element?) -> Bool {
-        var node = e
-        while let above = node {
-            if (above.renderObject as? Look)?.hidden == true { return false }
-            node = above.parent
-        }
-        return true
+        e?.nearest { ($0.renderObject as? Look)?.hidden == true } == nil
     }
 
     private func record(_ e: Element) {
@@ -1816,7 +1815,7 @@ public final class Painter {
         if let look {
             finishGlass = glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient)
         } else if let wallpaper {
-            if c.isFlat, c.place.isStraight, wallpaper.pattern?.blends == true { needsWindow = true }
+            if c.isFlat, c.place.isStraight, wallpaper.plan.hasPattern, wallpaper.plan.pattern.blend { needsWindow = true }
             paint(wallpaper, e, c, bounds, radii)
         } else if let shimmer {
             spoil()
@@ -1945,7 +1944,7 @@ public final class Painter {
         let inner = Self.inner(CGRect(origin: .zero, size: bounds.size), padding)
         switch e.kind {
         case .text:
-            if oldSide(e) != nil, let old = look.changes?.swap?.old { return draw(old.placed, e, c) }
+            if oldSide(e) != nil, let old = look.changes?.swap?.old { return draw(old.placed, e, c, visible: visible) }
             defer { paintFound(e, c) }
             guard let letters = shown?.letters else { return text(e, look, c, inner, bounds.size, visible) }
             draw(letters, e, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, c, inner)
@@ -1960,11 +1959,12 @@ public final class Painter {
                 c.vector(vector, inner, current: palette.ink(foreground(e), "text"), tint: palette.ink(s.tint), stroke: stroke, clipToFrame: true)
             }
         case .media:
-            if let parts = layers[ObjectIdentifier(e)]?.parts ?? dusts[Self.source(e)].map({ [$0] }) {
+            let parts = layers[ObjectIdentifier(e)]?.parts ?? dusts[Self.source(e)].map { [$0] }
+            if let parts, !parts.isEmpty {
                 func draw(_ c: Canvas) { self.draw(parts, of: e, c, at: bounds.origin, visible) }
                 return e.style.clip ? c.clipping(bounds, radii, draw) : draw(c)
             }
-            asking(e, look, shown: bounds.size) { media(e, c, inner, radii, visible) }
+            asking(e, look, shown: bounds.size) { media(e, c, inner, radii, visible, waiting: parts != nil) }
         case .divider: divider(e, c, inner, shown?.dividerInk)
         case .toggle: toggle(e, look, c, inner)
         case .segments: if !drawGlassSegments(e, c) { segments(e, c, blurred: blurred) }
@@ -1997,7 +1997,7 @@ public final class Painter {
         if look.isGame, game?(e, c, bounds, visible) == false { again(0) }
     }
 
-    private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ particles: Particles, _ visible: Area = .everywhere) {
+    private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ particles: Particles, _ visible: Area) {
         let seen = !reducesMotion && !c.t.area(bounds).shared(visible).isEmpty
         if particles.update(e, palette, time, in: bounds.size, limit: dustLimit, limits: limits, active: active || glass.keyWindow(), seen: seen, turn: turn) {
             let next = particles.next { $0.isEmpty ? nil : images.size($0) }
@@ -2081,7 +2081,7 @@ public final class Painter {
             let color = scene.theme.color(e.effectiveForeground, default: "text")
             guard let layout = label.replacingForeground(color).layout(width: .greatestFiniteMagnitude) else { return }
             let text = HostedText(layout, generation: 0, palette: palette)
-            return draw(text, at: .zero, ink: palette.ink(e.effectiveForeground, "text"), c)
+            return draw(text, at: .zero, ink: palette.ink(e.effectiveForeground, "text"), c, visible: visible)
         }
         #endif
         if let hosted = look.changes?.hosted(turn: turn) ?? type.hosted(e) {
@@ -2110,7 +2110,7 @@ public final class Painter {
         }
         if !s.roll.isNull || look.roll != nil, rolls(placed, e, look, c) { return }
         if physicsLetters?(e, placed, c, visible) == true { return }
-        guard let shown = look.changes else { return draw(placed, e, c) }
+        guard let shown = look.changes else { return draw(placed, e, c, visible: visible) }
         if !s.counter.isEmpty { follow(placed, e, shown) }
         if let roll = shown.roll, s.glyphRange.isNull {
             c.backgrounds(of: placed)
@@ -2119,13 +2119,13 @@ public final class Painter {
             for step in morph.letters.steps(at: time) {
                 let shown = step.isNew ? placed : morph.old, splits = shown.drawsLetters
                 draw(step, of: step.isNew ? morph.letters.new : morph.letters.old, byLines: !splits, c, visible) { c, letter in
-                    if splits { c.textPiece(type.piece(letter, of: shown.block), of: shown) } else { draw(shown, e, c, lines: shown.block.lines(around: letter.bytes)) }
+                    if splits { c.textPiece(type.piece(letter, of: shown.block), of: shown) } else { draw(shown, e, c, lines: shown.block.lines(around: letter.bytes), visible: visible) }
                 }
             }
         } else if let stream = shown.stream {
             draw(stream, placed, e, shown.frame, c)
         } else {
-            return draw(placed, e, c)
+            return draw(placed, e, c, visible: visible)
         }
         contentSteps += 1
         again(1.0 / 60)
@@ -2189,8 +2189,12 @@ public final class Painter {
     private static let capHeight = 0.7
 
     public func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, lines: Range<Int>? = nil, roll: (digits: TextRoll, progress: Double)? = nil) {
+        draw(placed, e, c, lines: lines, roll: roll, visible: .everywhere)
+    }
+
+    private func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, lines: Range<Int>? = nil, roll: (digits: TextRoll, progress: Double)? = nil, visible: Area) {
         let cut = roll == nil ? placed.cut : nil
-        c.cut(to: cut) { paint(placed, e, $0, lines: lines, roll: roll) }
+        c.cut(to: cut) { paint(placed, e, $0, lines: lines, roll: roll, visible: visible) }
         guard mountEmoji != nil else { return }
         let pictures = shownEmoji?.block === placed.block ? shownEmoji?.pictures : nil
         c.cut(to: LoomTextOutset.emojiCut(cut, of: e)) { c in
@@ -2200,7 +2204,7 @@ public final class Painter {
         }
     }
 
-    private func paint(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, lines: Range<Int>?, roll: (digits: TextRoll, progress: Double)?) {
+    private func paint(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, lines: Range<Int>?, roll: (digits: TextRoll, progress: Double)?, visible: Area) {
         let block = placed.block, x = placed.origin.x, y = placed.origin.y
         quotes(placed, c)
         c.backgrounds(of: placed)
@@ -2212,7 +2216,7 @@ public final class Painter {
         } else {
             drawText(block, c, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint, lines: lines)
         }
-        dust(e, c, placed)
+        dust(e, c, placed, visible)
         drawAttachments(placed, on: c) { name, mark, c, rect in
             if mark.isEmoji, mountEmoji != nil { return }
             let face = face(e, name)
@@ -2239,20 +2243,20 @@ public final class Painter {
         }
     }
 
-    private func dust(_ e: Element, _ c: Canvas, _ placed: Typesetter.Placed) {
+    private func dust(_ e: Element, _ c: Canvas, _ placed: Typesetter.Placed, _ visible: Area) {
         let hidden = placed.content.marks.filter { $0.spoiler && $0.shown < 1 }
         guard let shown = hidden.first?.shown else { return }
-        spoil()
         let rects = hidden.flatMap { placed.rects($0.start..<$0.end, for: .spoiler) }
-        Dust(rects, on: c, in: window).paint(c, palette.ink(foreground(e), "text").faded(1 - shown), time: dustClock.now)
-        if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
+        cover(rects, c, palette.ink(foreground(e), "text").faded(1 - shown), visible, shown: shown)
     }
 
-    func cover(_ rects: [CGRect], _ c: Canvas, _ ink: Ink) {
+    func cover(_ rects: [CGRect], _ c: Canvas, _ ink: Ink, _ visible: Area, shown: Double = 0) {
         guard !rects.isEmpty else { return }
+        let dust = Dust(rects, on: c, in: window)
         spoil()
-        Dust(rects, on: c, in: window).paint(c, ink, time: dustClock.now)
-        if active { again(Dust.frame) }
+        guard dust.patches.contains(where: { !c.t.area($0.bounds).shared(visible).isEmpty }) else { return }
+        dust.paint(c, ink, time: dustClock.now)
+        if shown > 0 { again(1.0 / 60) } else if active, !reducesMotion { again(Dust.frame) }
     }
 
     private func blur(of e: Element, _ look: Look, _ shown: Moving?) -> Double {
@@ -2501,43 +2505,37 @@ public final class Painter {
         return true
     }
 
-    func media(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String = "fit", tint: Ink? = nil) {
-        guard let resolved = mediaPicture(name, c, rect, radii, mode: mode, tint: tint)?.name else { return }
-        draw(resolved, c, rect, radii, mode: mode, current: palette.ink(.token("text"), "text"), tint: tint)
-    }
-
-    private func mediaPicture(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?, useRegistry: Bool = false, isFilled: Bool = false) -> (name: String, id: UInt32, registered: (image: LoomLottieImage, revision: Int)?)? {
+    private func mediaPicture(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?, waiting: Bool) -> (id: UInt32, registered: (image: LoomLottieImage, revision: Int)?)? {
         if art != nil { spoil() }
         if art?(name, c, rect) == true || hosted(name, c, rect, radii, mode: mode, tint: tint) { return nil }
         let source = mediaPlayers.source(name)
-        if useRegistry, let source, source.isData, source.kind == "lottie" {
-            if let registered = images.registeredPicture(source) { return (name, registered.image.id, registered) }
+        if let source, source.isData, source.kind == "lottie" {
+            if let registered = images.registeredPicture(source) { return (registered.image.id, registered) }
         } else {
-            if let id = images.picture(name) { return (name, id, nil) }
-            if let identity = source?.identity, let id = images.picture(identity) { return (identity, id, nil) }
+            if let id = images.picture(name) { return (id, nil) }
+            if let identity = source?.identity, let id = images.picture(identity) { return (id, nil) }
         }
         if name.hasPrefix("chat-reaction-emoji:"), name.dropFirst(20).count == 1 {
             let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))
             c.text(block, x: Double(rect.midX) - Double(block.size.width) / 2, y: Double(rect.midY) - Double(block.size.height) / 2, width: Double(block.size.width), align: .start)
             return nil
         }
-        if isFilled {
-            spoil()
-            return nil
+        if !waiting {
+            if !name.isEmpty, !rect.isEmpty, isFixture || images.host != nil { images.unboundMedia?(name) }
+            Log.missing("media", name)
+            placeholder(name, c, rect, radii)
         }
-        if !name.isEmpty, !rect.isEmpty, isFixture || images.host != nil { images.unboundMedia?(name) }
-        Log.missing("media", name)
-        placeholder(name, c, rect, radii)
         return nil
     }
 
-    private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii, _ visible: Area) {
+    private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii, _ visible: Area, waiting: Bool) {
         let name = Self.source(e)
         let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode
         if embed != nil { spoil() }
         if embed?(name, e, c, rect, radii, visible) == true { return }
+        if !waiting, hostsContent?(e) == true { return spoil() }
         let tint = palette.ink(e.style.tint) ?? (mediaPlayers.source(name)?.flags.contains("tint") == true ? palette.ink(e.style.foreground) : nil)
-        guard let resolved = mediaPicture(name, c, rect, radii, mode: mode, tint: tint, useRegistry: true, isFilled: hostsContent?(e) == true) else {
+        guard let resolved = mediaPicture(name, c, rect, radii, mode: mode, tint: tint, waiting: waiting) else {
             return
         }
         spoil()
@@ -2625,8 +2623,6 @@ public final class Painter {
             again(0.5 - phase.truncatingRemainder(dividingBy: 0.5) + 0.01)
         }
     }
-
-    static func scrollIndicator(_ e: Element) -> CGRect? { ScrollBar.Track(e)?.knob }
 
     func indicator(_ e: Element) -> Double {
         if bar.shown === e { return 1 }

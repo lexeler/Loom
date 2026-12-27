@@ -8,16 +8,17 @@ use javascriptcore::ValueExt;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, DirBuilder, Permissions},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     rc::Rc,
     thread,
+    time::{Duration, Instant},
 };
 use webkit2gtk::{
-    BackForwardListItem, FileChooserRequest, FindOptions, LoadEvent, NavigationPolicyDecision, NavigationType, NetworkError, OptionMenu, PermissionRequest, PolicyDecision, PolicyDecisionType, PolicyError,
+    BackForwardListItem, FileChooserRequest, FindOptions, LoadEvent, NavigationAction, NavigationPolicyDecision, NavigationType, NetworkError, OptionMenu, PermissionRequest, PolicyDecision, PolicyDecisionType, PolicyError,
     ResponsePolicyDecision, ScriptDialog, ScriptDialogType, URIRequest, URISchemeRequest, URISchemeResponse, UserContentInjectedFrames, UserContentManager, UserMediaPermissionRequest,
     UserScript, UserScriptInjectionTime, WebContext, WebView, WebsiteDataManager, WebsiteDataTypes, AuthenticationRequestExt, BackForwardListExt, HitTestResultExt, CookieManagerExt, DownloadExt, FileChooserRequestExt, FindControllerExt, NavigationPolicyDecisionExt, OptionMenuExt, PermissionRequestExt, PolicyDecisionExt, ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URISchemeRequestExt, URISchemeResponseExt, UserContentManagerExt, UserMediaPermissionRequestExt, WebContextExt, WebViewExt, WebsiteDataManagerExt, WebsiteDataManagerExtManual, WebViewExtManual,
 };
@@ -46,6 +47,11 @@ struct Page {
     searching: Cell<Option<u64>>,
     options: RefCell<Option<OptionMenu>>,
     inner: Cell<Option<(f64, f64)>>,
+    schemes: Vec<String>,
+    wanted: RefCell<HashSet<String>>,
+    clicked: Cell<bool>,
+    touched: Cell<Option<Instant>>,
+    starting: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -55,6 +61,14 @@ struct Pages {
 }
 
 const UNBOXED: &str = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
+
+const WEB: [&str; 7] = ["about", "blob", "data", "file", "http", "https", "javascript"];
+
+const TOUCH: Duration = Duration::from_secs(10);
+
+const MOST_WANTED: usize = 256;
+
+const LONGEST_WANTED: usize = 1 << 16;
 
 const CLIPBOARD: &str = "WebKitClipboardPermissionRequest";
 
@@ -187,10 +201,14 @@ impl Page {
         content.add_script(&UserScript::for_world(&scripts::caret_side(), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
         content.add_script(&UserScript::for_world(&scripts::engine_side(name), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
         content.add_script(&UserScript::new(&scripts::page_side(name), everywhere, UserScriptInjectionTime::Start, &[], &[]));
+        content.register_script_message_handler_in_world(scripts::ASKS, scripts::WORLD);
+        content.add_script(&UserScript::for_world(&scripts::asking_engine_side(), UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
+        content.add_script(&UserScript::new(&scripts::asking_page_side(), UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, &[], &[]));
         if on_wayland() {
             content.register_script_message_handler_in_world(scripts::COPY, scripts::WORLD);
             content.add_script(&UserScript::for_world(&scripts::copying_engine_side(), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
             content.add_script(&UserScript::new(&scripts::copying_page_side(), everywhere, UserScriptInjectionTime::Start, &[], &[]));
+            content.add_script(&UserScript::for_world(scripts::STAYS, everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
         }
         for script in command["scripts"].as_array().into_iter().flatten() {
             let frames = if script["main"] == true { UserContentInjectedFrames::TopFrame } else { everywhere };
@@ -227,6 +245,11 @@ impl Page {
             searching: Cell::new(None),
             options: RefCell::default(),
             inner: Cell::new(None),
+            schemes: command["schemes"].as_array().into_iter().flatten().filter_map(Value::as_str).chain(WEB).map(str::to_owned).collect(),
+            wanted: RefCell::default(),
+            clicked: Cell::new(false),
+            touched: Cell::new(None),
+            starting: Cell::new(false),
         });
         page.listen(&context, &content, name, command);
         page
@@ -257,6 +280,23 @@ impl Page {
                 if let Some(sent) = sent {
                     with(&|page| page.focused(&sent));
                 }
+            }
+        });
+        content.connect_script_message_received(Some(scripts::ASKS), {
+            let with = with.clone();
+            move |_, result| {
+                let Some(address) = result.js_value().map(|value| value.to_str()) else { return };
+                with(&|page| {
+                    if address.is_empty() {
+                        page.clicked.set(true);
+                    } else if address.len() <= LONGEST_WANTED {
+                        let mut wanted = page.wanted.borrow_mut();
+                        if wanted.len() == MOST_WANTED {
+                            wanted.clear();
+                        }
+                        wanted.insert(address.to_string());
+                    }
+                });
             }
         });
         content.connect_script_message_received(Some(scripts::COPY), {
@@ -300,10 +340,14 @@ impl Page {
                     let kind = match event {
                         LoadEvent::Started => {
                             page.failed.set(false);
+                            page.starting.set(true);
                             "started"
                         }
                         LoadEvent::Redirected => "redirected",
                         LoadEvent::Committed => {
+                            page.starting.set(false);
+                            page.wanted.borrow_mut().clear();
+                            page.touched.set(None);
                             page.history();
                             "committed"
                         }
@@ -319,6 +363,7 @@ impl Page {
             move |_, event, _, error| {
                 with(&|page| {
                     page.failed.set(true);
+                    page.starting.set(false);
                     page.address();
                     page.tell("failed", json!({"reason": reason(error), "committed": event == LoadEvent::Committed}));
                 });
@@ -330,6 +375,7 @@ impl Page {
             move |_, _, _, _| {
                 with(&|page| {
                     page.failed.set(true);
+                    page.starting.set(false);
                     page.address();
                     page.tell("failed", json!({"reason": "other", "committed": false}));
                 });
@@ -364,7 +410,11 @@ impl Page {
             let with = with.clone();
             move |_, action| {
                 let url = action.request().and_then(|request| request.uri()).unwrap_or_default();
-                with(&|page| page.tell("window", json!({"url": url.as_str()})));
+                with(&|page| {
+                    if page.is_allowed(&url, &mut action.clone()) {
+                        page.tell("window", json!({"url": url.as_str()}));
+                    }
+                });
                 None
             }
         });
@@ -562,9 +612,30 @@ impl Page {
         let action = decision.downcast_ref::<NavigationPolicyDecision>().and_then(|decision| decision.navigation_action());
         let Some(mut action) = action else { return decision.ignore() };
         let url = action.request().and_then(|request| request.uri()).unwrap_or_default();
-        let is_link = action.navigation_type() == NavigationType::LinkClicked;
+        let is_allowed = self.is_allowed(&url, &mut action);
+        if !is_allowed && !self.is_web(&url) {
+            return decision.ignore();
+        }
+        let is_link = is_allowed && action.navigation_type() == NavigationType::LinkClicked;
         let kind = json!({"url": url.as_str(), "link": is_link, "redirect": action.is_redirect(), "window": kind == PolicyDecisionType::NewWindowAction});
         self.ask("decide", kind, Question::Decision(decision.clone()));
+    }
+
+    fn is_web(&self, url: &str) -> bool {
+        let scheme = url.split(':').next().unwrap_or("").to_ascii_lowercase();
+        self.schemes.contains(&scheme)
+    }
+
+    fn is_allowed(&self, url: &str, action: &mut NavigationAction) -> bool {
+        self.is_wanted(url, action) || self.is_web(url) && self.touched.get().is_some_and(|time| time.elapsed() < TOUCH)
+    }
+
+    fn is_wanted(&self, url: &str, action: &mut NavigationAction) -> bool {
+        let (is_form, wanted) = (action.navigation_type() == NavigationType::FormSubmitted, self.wanted.borrow());
+        wanted.contains(url)
+            || is_form && url.split(['?', '#']).next().is_some_and(|action| wanted.contains(action))
+            || action.is_redirect() && self.starting.get()
+            || self.clicked.get() && action.is_user_gesture()
     }
 
     fn answer(&self, command: &Value) {
@@ -687,9 +758,20 @@ impl Page {
                 self.pixels.shown();
                 self.pixels.send(&self.window);
             }
-            "pointer" => input::pointer(view, command),
+            "pointer" => {
+                if command["kind"] == 1 {
+                    self.clicked.set(false);
+                    self.touched.set(Some(Instant::now()));
+                }
+                input::pointer(view, command);
+            }
             "wheel" => input::wheel(view, command),
-            "key" => input::key(view, command),
+            "key" => {
+                if command["down"] == true {
+                    self.touched.set(Some(Instant::now()));
+                }
+                input::key(view, command);
+            }
             "focus" => input::focus(view, command["value"] == true),
             _ => {}
         }

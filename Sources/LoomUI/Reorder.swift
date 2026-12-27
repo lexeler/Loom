@@ -48,7 +48,6 @@ final class LoomLift {
 }
 
 final class LoomReorder: RowDrag {
-    var holding: DispatchWorkItem?
     var sliding = false
     var lift: LoomLift?
     var gap: CALayer?
@@ -62,9 +61,7 @@ extension LoomView {
     public var isReordering: Bool { reorder != nil }
 
     func reorderItem(at p: CGPoint) -> (loop: Element, row: Element)? {
-        guard let (e, _) = hit(runtime.root, p, { _ in true }) else { return nil }
-        if let (control, _) = hit(runtime.root, p, isInteractive), RowDrag.leavesPress(to: control.kind) { return nil }
-        return e.reorderableRow
+        RowDrag.row(isInteractive: isInteractive) { hit(runtime.root, p, $0)?.0 }
     }
 
     func moveRange(_ fe: Element, around index: Int) -> ClosedRange<Int>? { fe.movableRange(around: index) }
@@ -74,21 +71,20 @@ extension LoomView {
     }
 
     func reorderMouseDown(_ p: CGPoint) {
-        reorder?.holding?.cancel()
+        reorder?.cancelHold?()
         reorder = nil
         guard let (loop, row) = reorderItem(at: p), let rect = slotRect(row), let r = LoomReorder(loop, row, in: runtime, down: p, slot: rect) else { return }
         reorder = r
         guard r.drag.hold else { return }
         let item = DispatchWorkItem { [weak self, weak r] in
             guard let self, let r, self.reorder === r, !r.drag.isActive else { return }
-            r.holding = nil
             guard r.drag.finishHold(), self.beginReorder(r) else {
                 self.reorder = nil
                 return
             }
             self.cancelPressForReorder()
         }
-        r.holding = item
+        r.cancelHold = item.cancel
         LoomView.scheduleLongPressWork(LoomView.longPressDelay, item)
     }
 
@@ -102,17 +98,21 @@ extension LoomView {
             }
             return true
         }
-        autoscrollReorder(r, p)
+        carryReorder(r, to: p, isResting: false)
+        return true
+    }
+
+    private func carryReorder(_ r: LoomReorder, to p: CGPoint, isResting: Bool) {
+        autoscrollReorder(r, p, isResting: isResting)
         followReorder(r, p)
         updateHole(r, p)
-        return true
     }
 
     func reorderMouseUp() -> Bool {
         guard let r = reorder else { return false }
         guard r.drag.phase == .dragging else {
             if !r.drag.isActive {
-                r.holding?.cancel()
+                r.cancelHold?()
                 reorder = nil
             }
             return r.landing
@@ -132,6 +132,7 @@ extension LoomView {
         renderer.liftHost = lift.content
         LoomPresentationPlan.markForRender(r.row)
         updateForReorder(animation: 0, curve: nil)
+        installDragEscape()
         return true
     }
 
@@ -166,11 +167,12 @@ extension LoomView {
         lift.move(to: target, curve: r.drag.springsToPointer() ? RowDrag.followCurve : nil, key: "loom.reorder.follow")
     }
 
-    private func autoscrollReorder(_ r: LoomReorder, _ p: CGPoint) {
+    private func autoscrollReorder(_ r: LoomReorder, _ p: CGPoint, isResting: Bool) {
         guard let s = r.scroll else { return }
-        let distance = r.drag.autoscroll(at: p, in: frameInRoot(s))
+        let distance = r.autoscroll(at: p, in: frameInRoot(s), isResting: isResting), start = s.scrollPosition
         guard distance != 0 else { return }
         if r.drag.horizontal { scroll(s, byX: distance) } else { scroll(s, by: distance) }
+        if s.scrollPosition != start { r.scrollOn { [weak self, weak r] in if let self, let r, self.reorder === r { self.carryReorder(r, to: p, isResting: true) } } }
     }
 
     private func updateHole(_ r: LoomReorder, _ p: CGPoint) {
@@ -201,6 +203,7 @@ extension LoomView {
 
     func landReorder(_ r: LoomReorder, emit: Bool) {
         reorder = nil
+        removeDragEscape()
         renderer.lifted = nil
         renderer.liftHost = nil
         LoomLayerTransaction.begin(animated: false)
@@ -226,7 +229,7 @@ extension LoomView {
     func cancelReorder(revert: Bool) {
         guard let r = reorder else { return }
         guard r.drag.isActive else {
-            r.holding?.cancel()
+            r.cancelHold?()
             reorder = nil
             return
         }
@@ -292,19 +295,8 @@ extension LoomView {
         }
     }
 
-    func reorderActions(for e: Element) -> (group: Element, actions: [ReorderMove.Action])? {
-        guard reorder == nil, let (fe, group) = e.reorderableRow, let index = fe.reorderIndex(of: group), let range = moveRange(fe, around: index) else { return nil }
-        let horizontal = group.layoutChildren.first?.layoutParent?.rowLineIsHorizontal ?? false
-        let actions = ReorderMove.actions(from: index, in: range, horizontal: horizontal) { runtime.environment?.localized($0) }
-        return (group, actions)
-    }
-
-    func accessibilityMove(_ group: Element, by offset: Int) -> Bool {
-        guard reorder == nil, let fe = group.parent, fe.kind == .forEach, fe.style.onMove != nil, let from = fe.reorderIndex(of: group) else { return false }
-        guard let range = moveRange(fe, around: from), let to = ReorderMove.destination(from: from, by: offset, in: range),
-              runtime.moveRow(fe, from: from, to: to) else { return false }
-        updateForReorder(animation: 0, curve: nil)
-        runtime.performMove(fe, from: from, to: to)
+    func accessibilityMove(_ e: Element, by offset: Int) -> Bool {
+        guard reorder == nil, runtime.moveRow(of: e, by: offset, shown: { updateForReorder(animation: 0, curve: nil) }) else { return false }
         postLayoutChange()
         return true
     }

@@ -20,11 +20,11 @@ final class HorizontalReorderTests: LoomUITestCase {
     }.background(.background)
     """
 
-    private func makeView(_ source: String = HorizontalReorderTests.source, width: CGFloat = 400, rtl: Bool = false) throws -> LoomView {
+    private func makeView(_ source: String = HorizontalReorderTests.source, width: CGFloat = 400, rtl: Bool = false, deferred: Bool = true) throws -> LoomView {
         let doc = try LoomCompiler.compile(source)
         let view = LoomView(document: try Document(data: doc.encoded()), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: width, height: 100))
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: width, height: 100), deferred: true)
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: width, height: 100), deferred: deferred)
         view.onEmit = { [weak self] name, args in self?.events.append(name + ":" + args.map { $0.text }.joined(separator: ",")) }
         window.contentView = view
         windows.append(window)
@@ -179,8 +179,40 @@ final class HorizontalReorderTests: LoomUITestCase {
         XCTAssertEqual(scroll.scrollOffset.x, 0)
         view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: 212, y: p.y), in: view))
         XCTAssertEqual(scroll.scrollOffset.x, 12)
+        waitUntil(timeout: 1) { scroll.scrollOffset.x >= 60 }
+        XCTAssertGreaterThanOrEqual(scroll.scrollOffset.x, 60, "the strip goes on while the pointer rests past its edge")
         view.mouseUp(with: event(.leftMouseUp, NSPoint(x: 212, y: p.y), in: view))
         waitUntil { self.lift(view) == nil }
+    }
+
+    func testACancelledDragPutsTheRowBackAndLeavesNothingRunning() throws {
+        let endings: [(String, (LoomView) -> Void)] = [
+            ("Escape", { view in
+                NSApplication.shared.postEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!, atStart: true)
+                NSApplication.shared.nextEvent(matching: .keyDown, until: Date() + 1, inMode: .default, dequeue: true).map(NSApplication.shared.sendEvent)
+            }),
+            ("another window", { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: $0.window) }),
+            ("another app", { _ in NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil) }),
+            ("the page goes away", { $0.window?.contentView = nil }),
+        ]
+        for (name, end) in endings {
+            let view = try makeView(width: 200, deferred: false), p = try center(view, "a")
+            view.mouseDown(with: event(.leftMouseDown, p, in: view))
+            view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: p.x + 40, y: p.y), in: view))
+            view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: 212, y: p.y), in: view))
+            let scroll = try XCTUnwrap(view.reorder?.scroll)
+            waitUntil { scroll.scrollOffset.x > 12 }
+            XCTAssertNotEqual(try keys(view), ["all", "a", "b", "c", "add"], name)
+            weak var drag = view.reorder
+            end(view)
+            XCTAssertNil(view.reorder, name)
+            let left = scroll.scrollOffset.x
+            waitUntil(timeout: 0.2) { false }
+            XCTAssertNil(drag, "\(name): the drag is gone, and its timer with it")
+            XCTAssertEqual(scroll.scrollOffset.x, left, name)
+            XCTAssertEqual(try keys(view), ["all", "a", "b", "c", "add"], name)
+        }
+        XCTAssertEqual(events, [])
     }
 
     func testVoiceOverMovesEarlierAndLater() throws {

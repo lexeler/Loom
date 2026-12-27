@@ -17,13 +17,6 @@ public struct LoomUTF16Range: Equatable, Hashable, Sendable {
     }
 }
 
-public struct LoomFieldSurrounding: Equatable, Hashable, Sendable {
-    public let text: String
-    public let selectionStart: Int
-    public let selectionEnd: Int
-    public let offset: Int
-}
-
 public struct LoomFieldEditResult: Equatable, Hashable, Sendable {
     public var textChanged: Bool
     public var selectionChanged: Bool
@@ -218,23 +211,6 @@ public struct LoomFieldEditor: Equatable, Sendable {
 
     @discardableResult
     public mutating func redo() -> LoomFieldEditResult { apply(commits: edit.canRedo) { $0.edit.redo() } }
-
-    public func textBeforeCursor(maxUTF16: Int) -> String {
-        let end = edit.selection.lowerBound
-        return maxUTF16 > 0 ? edit[min(end, unit(end - maxUTF16, .up))..<end] : ""
-    }
-
-    public func textAfterCursor(maxUTF16: Int) -> String {
-        let start = edit.selection.upperBound
-        return maxUTF16 > 0 ? edit[start..<max(start, unit(start + min(edit.length, maxUTF16), .down))] : ""
-    }
-
-    public func surroundingText(beforeUTF16: Int, afterUTF16: Int) -> LoomFieldSurrounding {
-        let selection = edit.selection, before = textBeforeCursor(maxUTF16: beforeUTF16)
-        let offset = selection.lowerBound - before.utf16.count
-        return LoomFieldSurrounding(text: before + edit.selected + textAfterCursor(maxUTF16: afterUTF16),
-                                    selectionStart: selection.lowerBound - offset, selectionEnd: selection.upperBound - offset, offset: offset)
-    }
 
     private func accept(_ session: UInt64?) -> Bool { session.map { $0 != 0 && $0 == sessionID } ?? true }
 

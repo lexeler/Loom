@@ -34,37 +34,43 @@ final class PortableTextEditorTests: XCTestCase {
     private var drawn: String? { layout.map { layout in layout.lines.map { layout.string.substring(with: $0.characterRange) }.joined() } }
 
     @discardableResult
-    private func key(_ name: String, _ modifiers: LoomModifierFlags = []) -> Bool {
-        let event = InputEventStub()
-        (event.eventKind, event.eventModifiers, event.keyCode, event.eventWindow) = (.keyDown, modifiers, LoomKeyNames.code(of: name) ?? 0, window)
-        if name.count == 1 { event.charactersIgnoringModifiers = name }
-        return window.send(event)
+    private func key(_ name: String, _ modifiers: LoomModifierFlags = [], expecting result: EditorExpectation? = nil, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        defer { result?.check(editor, file: file, line: line) }
+        return window.send(InputEventStub(.keyDown, in: window, key: LoomKeyNames.code(of: name) ?? 0, characters: name.count == 1 ? name : nil, modifiers: modifiers))
     }
 
     @discardableResult
-    private func pointer(_ kind: LoomEventKind, at index: Int, clicks: Int = 1, moved: CGFloat = 0, modifiers: LoomModifierFlags = []) -> Bool {
-        let caret = editor.caretRect(at: index), event = InputEventStub()
-        (event.eventKind, event.clickCount, event.eventWindow) = (kind, clicks, window)
-        event.eventModifiers = modifiers
-        event.locationInWindow = view.convert(CGPoint(x: caret.minX + moved, y: caret.midY), to: nil)
+    private func pointer(_ kind: LoomEventKind, at index: Int, clicks: Int = 1, moved: CGFloat = 0, modifiers: LoomModifierFlags = [], expecting result: EditorExpectation? = nil, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let caret = editor.caretRect(at: index)
+        let event = InputEventStub(kind, in: window, at: view.convert(CGPoint(x: caret.minX + moved, y: caret.midY), to: nil), modifiers: modifiers)
+        event.clickCount = clicks
+        defer { result?.check(editor, file: file, line: line) }
         return window.send(event)
     }
 
     private let main = LoomModifierFlags.command
+    private let word: LoomModifierFlags = LoomSystem.current == .mac ? .option : .command
+
+    func testArrowsCollapseToTheVisualEdgeInsideTheOppositeRun() {
+        for (text, end, left, right) in [("A אבגד B", 5, 5, 3), ("א abcd ב", 5, 3, 5),
+                                       ("A אבגד B", 6, 3, 6), ("א abcd ב", 6, 6, 3)] {
+            editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
+            for (keyName, edge) in [("left", left), ("right", right)] {
+                editor.select(NSRange(location: 3, length: end - 3))
+                XCTAssertTrue(key(keyName, expecting: .selection(NSRange(location: edge, length: 0))))
+            }
+        }
+    }
 
     func testKeysReachTheFocusedEditor() {
         editor.insert("one two", replacing: NSRange(location: NSNotFound, length: 0))
         XCTAssertTrue(key("left"))
-        XCTAssertTrue(key("backspace"))
-        XCTAssertEqual(editor.string, "one to")
-        XCTAssertTrue(key("enter"))
-        XCTAssertEqual(editor.string, "one t\no")
-        XCTAssertTrue(key("a", main))
-        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 7))
+        XCTAssertTrue(key("backspace", expecting: .string("one to")))
+        XCTAssertTrue(key("enter", expecting: .string("one t\no")))
+        XCTAssertTrue(key("a", main, expecting: .selection(NSRange(location: 0, length: 7))))
         XCTAssertFalse(key("escape"))
         editor.keyHandler = { $0.keyCode == LoomKeyNames.code(of: "enter") }
-        XCTAssertTrue(key("enter"))
-        XCTAssertEqual(editor.string, "one t\no")
+        XCTAssertTrue(key("enter", expecting: .string("one t\no")))
         window.makeFirstResponder(nil)
         XCTAssertFalse(key("backspace"))
     }
@@ -81,49 +87,45 @@ final class PortableTextEditorTests: XCTestCase {
     }
 
     func testKeysTakeOneWordOfATextWithoutSpaces() {
-        let word: LoomModifierFlags = LoomSystem.current == .mac ? .option : main
         editor.insert("我们周末去公园散步", replacing: NSRange(location: NSNotFound, length: 0))
-        XCTAssertTrue(key("backspace", word))
-        XCTAssertEqual(editor.string, "我们周末去公园")
-        XCTAssertTrue(key("z", main))
-        XCTAssertEqual(editor.string, "我们周末去公园散步")
+        XCTAssertTrue(key("backspace", word, expecting: .string("我们周末去公园")))
+        XCTAssertTrue(key("z", main, expecting: .string("我们周末去公园散步")))
         editor.select(NSRange(location: 2, length: 0))
-        XCTAssertTrue(key("delete", word))
-        XCTAssertEqual(editor.string, "我们去公园散步")
-        XCTAssertTrue(key("right", word))
-        XCTAssertEqual(editor.selection, NSRange(location: 3, length: 0))
-        XCTAssertTrue(key("right", word.union(.shift)))
-        XCTAssertEqual(editor.selection, NSRange(location: 3, length: 2))
+        XCTAssertTrue(key("delete", word, expecting: .string("我们去公园散步")))
+        XCTAssertTrue(key("right", word, expecting: .selection(NSRange(location: 3, length: 0))))
+        XCTAssertTrue(key("right", word.union(.shift), expecting: .selection(NSRange(location: 3, length: 2))))
         XCTAssertTrue(key("left", word))
-        XCTAssertTrue(key("left", word))
-        XCTAssertEqual(editor.selection, NSRange(location: 2, length: 0))
+        XCTAssertTrue(key("left", word, expecting: .selection(NSRange(location: 2, length: 0))))
         pointer(.primaryDown, at: 5, clicks: 2)
-        pointer(.primaryUp, at: 5, clicks: 2)
-        XCTAssertEqual(editor.selection, NSRange(location: 5, length: 2))
+        pointer(.primaryUp, at: 5, clicks: 2, expecting: .selection(NSRange(location: 5, length: 2)))
+    }
+
+    func testWordDeletionStopsAtTheLineBreak() {
+        for (text, caret, command, result) in [("one\r\ntwo", 5, "backspace", "onetwo"), ("one\ntwo", 3, "delete", "onetwo"),
+                                               ("one\n\ntwo", 5, "backspace", "one\ntwo"), ("one\n  two", 6, "backspace", "one\ntwo"), ("one\r\ntwo", 4, "delete", "one\rtwo")] {
+            editor.setAttributedText(NSAttributedString(string: text))
+            editor.select(NSRange(caret))
+            XCTAssertTrue(key(command, word, expecting: .string(result)))
+        }
     }
 
     func testAWordGoesWithTheSpaceBehindItOnWindowsOnly() {
-        let windows = LoomSystem.current == .windows, word: LoomModifierFlags = LoomSystem.current == .mac ? .option : main
+        let windows = LoomSystem.current == .windows
         editor.insert("one two three", replacing: NSRange(location: NSNotFound, length: 0))
         editor.select(NSRange(location: 0, length: 0))
-        key("right", word)
-        XCTAssertEqual(editor.selection, NSRange(location: windows ? 4 : 3, length: 0))
+        key("right", word, expecting: .selection(NSRange(location: windows ? 4 : 3, length: 0)))
         key("right", word.union(.shift))
         XCTAssertEqual(editor.selectedText, windows ? "two " : " two")
-        key("left", word.union(.shift))
-        XCTAssertEqual(editor.selection, NSRange(location: windows ? 4 : 3, length: windows ? 0 : 1))
+        key("left", word.union(.shift), expecting: .selection(NSRange(location: windows ? 4 : 3, length: windows ? 0 : 1)))
         editor.select(NSRange(location: 0, length: 0))
-        key("delete", word)
-        XCTAssertEqual(editor.string, windows ? "two three" : " two three")
-        key("z", main)
-        XCTAssertEqual(editor.string, "one two three")
+        key("delete", word, expecting: .string(windows ? "two three" : " two three"))
+        key("z", main, expecting: .string("one two three"))
     }
 
     func testAHandlerOfTheWindowComesBeforeTheEditor() {
         let owner = NSObject()
         window.router.setKey(LoomKeyNames.code(of: "enter") ?? 0, with: owner, priority: .modal, modifiers: nil) { _ in .invoked }
-        XCTAssertTrue(key("enter"))
-        XCTAssertEqual(editor.string, "")
+        XCTAssertTrue(key("enter", expecting: .string("")))
     }
 
     func testCopyCutPasteAndUndo() {
@@ -138,10 +140,8 @@ final class PortableTextEditorTests: XCTestCase {
         editor.paste("1")
         XCTAssertEqual(editor.string, "1 two")
         key("z", main)
-        key("z", main)
-        XCTAssertEqual(editor.string, "one two")
-        key("z", main.union(.shift))
-        XCTAssertEqual(editor.string, " two")
+        key("z", main, expecting: .string("one two"))
+        key("z", main.union(.shift), expecting: .string(" two"))
         view.copyAttributedText = { copied.append("rich " + $0.string); return true }
         key("a", main)
         key("c", main)
@@ -154,8 +154,7 @@ final class PortableTextEditorTests: XCTestCase {
         LoomTypesetEditor.pastesText = { "pasted" }
         _ = editor.performCommand("paste:")
         XCTAssertEqual(editor.string, "pasted")
-        key("z", main)
-        XCTAssertEqual(editor.string, "")
+        key("z", main, expecting: .string(""))
         _ = editor.performCommand("paste:")
         editor.isEditable = false
         _ = editor.performCommand("paste:")
@@ -170,17 +169,13 @@ final class PortableTextEditorTests: XCTestCase {
         editor.insert("typed", replacing: NSRange(location: NSNotFound, length: 0))
         write("one", before: "typed")
         write("two", before: "one")
-        key("z", main)
-        XCTAssertEqual(editor.string, "one")
-        key("z", main)
-        XCTAssertEqual(editor.string, "typed")
+        key("z", main, expecting: .string("one"))
+        key("z", main, expecting: .string("typed"))
         key("z", main.union(.shift))
-        key("z", main.union(.shift))
-        XCTAssertEqual(editor.string, "two")
+        key("z", main.union(.shift), expecting: .string("two"))
         XCTAssertFalse(editor.isApplyingHistory)
         editor.clearHistory()
-        key("z", main)
-        XCTAssertEqual(editor.string, "two")
+        key("z", main, expecting: .string("two"))
     }
 
     func testAnAppMeasuresAndFindsTextInTheEditor() throws {
@@ -215,15 +210,12 @@ final class PortableTextEditorTests: XCTestCase {
         pointer(.primaryDown, at: 4)
         XCTAssertIdentical(window.focusTarget, view)
         XCTAssertTrue(window.isPressingText)
-        pointer(.primaryDragged, at: 7)
-        XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
-        pointer(.primaryDragged, at: 0, moved: -30)
-        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 4))
+        pointer(.primaryDragged, at: 7, expecting: .selection(NSRange(location: 4, length: 3)))
+        pointer(.primaryDragged, at: 0, moved: -30, expecting: .selection(NSRange(location: 0, length: 4)))
         pointer(.primaryUp, at: 0, moved: -30)
         XCTAssertFalse(window.isPressingText)
         pointer(.primaryDown, at: 5, clicks: 2)
-        pointer(.primaryUp, at: 5, clicks: 2)
-        XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
+        pointer(.primaryUp, at: 5, clicks: 2, expecting: .selection(NSRange(location: 4, length: 3)))
     }
 
     func testPressesReachTheEditorInsideASlot() throws {
@@ -258,16 +250,14 @@ final class PortableTextEditorTests: XCTestCase {
         cover.removeFromSuperview()
         slot.hitPolicy = .none
         XCTAssertNil(window.textInput(at: place))
-        XCTAssertFalse(pointer(.primaryDown, at: 4))
-        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 0))
+        XCTAssertFalse(pointer(.primaryDown, at: 4, expecting: .selection(NSRange(location: 0, length: 0))))
     }
 
     func testADragFromOutsideIsLeftToTheOthers() {
         editor.setAttributedText(NSAttributedString(string: "one two", attributes: editor.typingAttributes))
         editor.select(NSRange(location: 1, length: 2))
         XCTAssertFalse(pointer(.primaryDragged, at: 5))
-        XCTAssertFalse(pointer(.primaryUp, at: 5))
-        XCTAssertEqual(editor.selection, NSRange(location: 1, length: 2))
+        XCTAssertFalse(pointer(.primaryUp, at: 5, expecting: .selection(NSRange(location: 1, length: 2))))
     }
 
     private func dragSelection(_ modifiers: LoomModifierFlags = []) {
@@ -280,16 +270,13 @@ final class PortableTextEditorTests: XCTestCase {
 
     func testTheModifierAtReleaseCopiesAndUndoKeepsTheOriginal() {
         dragSelection()
-        pointer(.primaryUp, at: 7, modifiers: main)
-        XCTAssertEqual(editor.string, "one twoone ")
+        pointer(.primaryUp, at: 7, modifiers: main, expecting: .string("one twoone "))
         XCTAssertEqual(editor.selection, NSRange(location: 7, length: 4))
         XCTAssertNil(editor.dropCaretIndex)
         XCTAssertNil(editor.draggedRange)
-        key("z", main)
-        XCTAssertEqual(editor.string, "one two")
+        key("z", main, expecting: .string("one two"))
         XCTAssertEqual(editor.allowsAction("undo:"), false)
-        key("z", [main, .shift])
-        XCTAssertEqual(editor.string, "one twoone ")
+        key("z", [main, .shift], expecting: .string("one twoone "))
     }
 
     func testCopyingWithinTheEditorKeepsAttachments() {
@@ -299,8 +286,7 @@ final class PortableTextEditorTests: XCTestCase {
         editor.select(NSRange(location: 1, length: 2))
         pointer(.primaryDown, at: 2)
         pointer(.primaryDragged, at: 0)
-        pointer(.primaryUp, at: 0, modifiers: .option)
-        XCTAssertEqual(editor.string, "b\u{fffc}ab\u{fffc}")
+        pointer(.primaryUp, at: 0, modifiers: .option, expecting: .string("b\u{fffc}ab\u{fffc}"))
         XCTAssertEqual(editor.selection, NSRange(location: 0, length: 2))
         XCTAssertEqual(editor.plainString(in: editor.selection), "b(face)")
         XCTAssertIdentical(editor.attributedText.attribute(.attachment, at: 1, effectiveRange: nil) as? LoomTextInlineAttachment, face)
@@ -317,8 +303,7 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertEqual(escapes, 0)
         XCTAssertFalse(window.isPressingText)
         XCTAssertNil(editor.dropCaretIndex)
-        pointer(.primaryUp, at: 7)
-        XCTAssertEqual(editor.string, "one two")
+        pointer(.primaryUp, at: 7, expecting: .string("one two"))
         XCTAssertEqual(editor.selection, NSRange(location: 0, length: 4))
         XCTAssertTrue(key("escape"))
         XCTAssertEqual(escapes, 1)
@@ -329,8 +314,7 @@ final class PortableTextEditorTests: XCTestCase {
         window.makeFirstResponder(nil)
         XCTAssertFalse(window.isPressingText)
         XCTAssertNil(editor.dropCaretIndex)
-        pointer(.primaryUp, at: 7)
-        XCTAssertEqual(editor.string, "one two")
+        pointer(.primaryUp, at: 7, expecting: .string("one two"))
         XCTAssertNil(window.focusTarget)
         dragSelection()
         editor.detach()
@@ -339,8 +323,7 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertNil(editor.draggedRange)
         XCTAssertNil(editor.dropCaretIndex)
         pointer(.primaryDown, at: 7)
-        pointer(.primaryUp, at: 7)
-        XCTAssertEqual(editor.selection, NSRange(location: 7, length: 0))
+        pointer(.primaryUp, at: 7, expecting: .selection(NSRange(location: 7, length: 0)))
     }
 
     func testTheWindowCancelsTheDropBeforeSendingASyntheticRelease() {
@@ -370,24 +353,20 @@ final class PortableTextEditorTests: XCTestCase {
     func testCopyChecksTheDestinationAndNeverRevivesReplacedText() {
         dragSelection()
         editor.shouldChangeText = { _, _ in false }
-        pointer(.primaryUp, at: 7, modifiers: main)
-        XCTAssertEqual(editor.string, "one two")
+        pointer(.primaryUp, at: 7, modifiers: main, expecting: .string("one two"))
         XCTAssertEqual(editor.selection, NSRange(location: 0, length: 4))
         editor.shouldChangeText = nil
         dragSelection()
         editor.setAttributedText(NSAttributedString(string: "different"))
-        pointer(.primaryUp, at: 7, modifiers: main)
-        XCTAssertEqual(editor.string, "different")
+        pointer(.primaryUp, at: 7, modifiers: main, expecting: .string("different"))
         XCTAssertNil(editor.dropCaretIndex)
     }
 
     func testReleasingTheModifierBeforeTheButtonStillMovesAsOneUndoStep() {
         dragSelection(main)
-        pointer(.primaryUp, at: 7)
-        XCTAssertEqual(editor.string, "twoone ")
+        pointer(.primaryUp, at: 7, expecting: .string("twoone "))
         XCTAssertEqual(editor.selection, NSRange(location: 3, length: 4))
-        key("z", main)
-        XCTAssertEqual(editor.string, "one two")
+        key("z", main, expecting: .string("one two"))
     }
 
     func testACompositionIsUnderlinedCancelledAndCommitted() throws {
@@ -398,8 +377,7 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertEqual(drawn, "ani")
         XCTAssertEqual(layout?.fills.count, 1)
         XCTAssertEqual(try XCTUnwrap(editor.rect(for: editor.selection)).rect, editor.caretRect(at: 3))
-        XCTAssertTrue(key("backspace"))
-        XCTAssertEqual(editor.string, "a")
+        XCTAssertTrue(key("backspace", expecting: .string("a")))
         editor.mark("ni", selecting: place, replacing: place)
         editor.insert("\u{4F60}", replacing: place)
         XCTAssertEqual(editor.string, "a\u{4F60}")
@@ -423,6 +401,50 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(layout).pieces.first?.text.hasPrefix("second"), true)
     }
     #endif
+
+    private func everySelection(of text: String, _ isRight: (Range<Int>) -> Bool) {
+        editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
+        let all = (0..<editor.length).flatMap { start in (start + 1...editor.length).map { start..<$0 } }
+        XCTAssertNil(all.first { editor.select(NSRange($0)); return !isRight($0) }, text)
+    }
+
+    func testTheSelectionCoversALetterExactlyWhenItIsSelectedWhereDirectionsMix() {
+        for text in ["we met דוד ורות today", "שלום we met ורות", "שלום 2026 עולם abc", "abc שלום\ndef", "שלום abc\nעולם def"] {
+            everySelection(of: text) { chosen in
+                text.utf16.enumerated().allSatisfy { unit, code in
+                    let box = editor.lines.segments(of: NSRange(location: unit, length: 1))[0].bounds
+                    return code == 10 || editor.pointInSelection(CGPoint(x: box.midX + editor.textInset.width, y: box.midY + editor.textOriginY)) == chosen.contains(unit)
+                }
+            }
+        }
+    }
+
+    func testTheSelectionOfLatinTextKeepsItsRectanglesWhereALineWraps() {
+        everySelection(of: "one two three" + String(repeating: " ", count: 40) + "four five six seven eight nine ten eleven twelve thirteen") { _ in
+            editor.selectionRects().elementsEqual(editor.lines.segments(of: editor.selection)) { rect, segment in
+                let end = segment.continues ? segment.line.maxX : segment.bounds.maxX, x = editor.textInset.width
+                return abs(rect.minX - segment.bounds.minX - x) < 0.001 && abs(rect.maxX - end - x) < 0.001 && rect.minY == segment.line.minY + editor.textOriginY
+            }
+        }
+    }
+
+    func testAClickPutsTheCaretBesideTheLetterWhereDirectionsMeet() {
+        for text in ["we met דוד ורות today", "שלום we met ורות", "שלום 2026 עולם abc", "abc שלום def", "one two three four five six שלום עולם seven eight nine ten טוב"] {
+            editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
+            for index in 0..<editor.length where (text as NSString).character(at: index) != 32 {
+                let box = editor.lines.segments(of: NSRange(location: index, length: 1))[0].bounds.offsetBy(dx: editor.textInset.width, dy: editor.textOriginY)
+                for x in [box.minX + box.width * 0.2, box.maxX - box.width * 0.2] {
+                    let point = CGPoint(x: x, y: box.midY), found = editor.index(at: point), upstream = editor.hitIsUpstream(point, found)
+                    let caret = editor.caretRectInContainer(at: found, upstream: upstream).offsetBy(dx: editor.textInset.width, dy: editor.textOriginY)
+                    XCTAssertLessThanOrEqual(abs(caret.midX - x), box.width * 0.5 + 1, "\(text) \(index) \(x - box.minX)")
+                    XCTAssertEqual(caret.midY, box.midY, accuracy: 2, "\(text) \(index) \(x - box.minX)")
+                }
+            }
+        }
+        editor.setAttributedText(NSAttributedString(string: "hello\n", attributes: editor.typingAttributes))
+        let below = CGPoint(x: 150, y: editor.caretRect(at: 6).midY)
+        XCTAssertEqual([editor.index(at: below), editor.hitIsUpstream(below, 6) ? 1 : 0], [6, 0])
+    }
 
     func testTheViewShowsTextSelectionAndCaret() throws {
         XCTAssertNil(drawn)

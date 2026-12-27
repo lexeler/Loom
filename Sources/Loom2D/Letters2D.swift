@@ -7,9 +7,3 @@ extension LoomLetters: LoomPhysicsLetters {
         setTransform(index, LoomTransform3D(affine: LoomTransform(a: transform.cos, b: transform.sin, c: -transform.sin, d: transform.cos, tx: transform.dx, ty: transform.dy)))
     }
 }
-
-extension LoomPhysicsPlugin {
-    public var activeLetterSets: Int { activePortableLetterSets }
-
-    public var letterBodies: Int { portableLetterBodies }
-}

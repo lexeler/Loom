@@ -18,7 +18,18 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     public var pasteHandler: ((_ native: () -> Void) -> Void)?
     public var onProcessEditing: ((NSRange) -> Void)?
 
-    override var draggedRange: NSRange? { didSet { if oldValue != nil, draggedRange == nil { Self.dragsText("") } } }
+    public override var isEditable: Bool {
+        didSet { if oldValue && !isEditable { cancelTextDrag() } }
+    }
+
+    override var draggedRange: NSRange? {
+        didSet {
+            if oldValue != nil, draggedRange == nil {
+                Self.dragsText("")
+                _ = view?.surface.routeTextDrag(at: nil, text: nil)
+            }
+        }
+    }
     let typeset: TextEditorTypesetterLayout
     public private(set) lazy var editedText: LoomEditorText = {
         let text = LoomEditorText(typeset)
@@ -64,6 +75,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
 
     override func didDetach(from view: LoomView) {
         cancelTextDrag(in: view)
+        _ = view.surface.routeTextDrag(at: nil, text: nil)
         followKeyWindow(false)
         isPressed = false
         (below + above + carets + [page]).forEach { $0.removeFromSuperview() }
@@ -128,13 +140,13 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
         guard isPressed || event.eventKind == .primaryDown else { return false }
         if event.eventKind == .primaryDown { cancelTextDrag() }
         isPressed = event.eventKind != .primaryUp
-        guard draggedRange != nil else {
+        guard let range = draggedRange else {
             guard let pressHandler, event.eventKind == .primaryDown else { return press(event, at: point) }
             var taken = true
             pressHandler(event) { taken = press(event, at: point) }
             return taken
         }
-        guard isEditable, isVisible(point) else {
+        guard isEditable, view?.surface.routeTextDrag(at: point, text: isPressed ? nil : plainString(in: range)) == nil, isVisible(point) else {
             if isPressed { endDrag() } else { cancelTextDrag() }
             return true
         }
@@ -161,12 +173,8 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     }
 
     @_spi(LoomDesktop) public func dropExternalText(_ text: String, at point: CGPoint) -> Bool {
-        guard isEditable, !text.isEmpty else {
-            endDrag()
-            return false
-        }
-        let action = dropAction(at: point, offer: LoomTextDropOffer(copy: true, generic: true), fromSelf: false)
-        return drop(action, at: point, fromSelf: false) { NSAttributedString(string: text, attributes: typingAttributes) }
+        guard !text.isEmpty, hoverExternalText(at: point) else { endDrag(); return false }
+        return drop(.copy, at: point, fromSelf: false) { NSAttributedString(string: text, attributes: typingAttributes) }
     }
 
     override func pastedText(rich _: Bool) -> NSAttributedString? { Self.pastesText().map { NSAttributedString(string: $0, attributes: typingAttributes) } }

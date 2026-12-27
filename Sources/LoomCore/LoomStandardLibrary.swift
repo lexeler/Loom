@@ -441,7 +441,7 @@ public enum LoomStandardLibrary {
     private static func clockText(_ formatter: DateFormatter, _ date: Date) -> String {
         let zone = LoomLocaleFormatters.formatterZone(.current, at: date)
         if formatter.timeZone != zone { formatter.timeZone = zone }
-        return formatter.string(from: date)
+        return LoomLocaleFormatters.spaced(formatter.string(from: date))
     }
 
     private static func formatNumber(_ value: Int64) -> String {

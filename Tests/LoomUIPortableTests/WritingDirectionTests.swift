@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 @testable import LoomUI
 import XCTest
 
@@ -19,10 +20,10 @@ final class WritingDirectionTests: XCTestCase {
 
     func testAnArrowLeavesASelectionAtTheEdgeItPointsTo() {
         let selection = NSRange(location: 3, length: 4)
-        XCTAssertEqual(LoomWritingDirection.edge(of: selection, right: true, rightToLeft: false), 7)
-        XCTAssertEqual(LoomWritingDirection.edge(of: selection, right: false, rightToLeft: false), 3)
-        XCTAssertEqual(LoomWritingDirection.edge(of: selection, right: true, rightToLeft: true), 3)
-        XCTAssertEqual(LoomWritingDirection.edge(of: selection, right: false, rightToLeft: true), 7)
+        XCTAssertEqual(LoomFieldCaret.edge(of: selection, right: true, rightToLeft: false), 7)
+        XCTAssertEqual(LoomFieldCaret.edge(of: selection, right: false, rightToLeft: false), 3)
+        XCTAssertEqual(LoomFieldCaret.edge(of: selection, right: true, rightToLeft: true), 3)
+        XCTAssertEqual(LoomFieldCaret.edge(of: selection, right: false, rightToLeft: true), 7)
     }
 
     func testTheCaretOfAnEmptyLineStandsAtItsEdge() {

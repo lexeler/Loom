@@ -2,14 +2,6 @@ import XCTest
 import LoomCore
 
 final class ChartStepSamplingTests: XCTestCase {
-    private enum Paths: ChartPathBuilder {
-        static func polyline(_ points: [CGPoint], closed: Bool) -> [CGPoint] { points }
-        static func outline(_ line: [CGPoint], step: Bool) -> [CGPoint] { line }
-        static func underlay(_ line: [CGPoint], end: CGPoint, start: CGPoint) -> [CGPoint]? { nil }
-        static func rectangles(_ rects: [CGRect]) -> [CGPoint] { [] }
-        static func rectangle(_ rect: CGRect) -> [CGPoint] { [] }
-    }
-
     private func assertStepPaths(columnValues: [[Double]], file: StaticString = #filePath, line: UInt = #line) {
         let columnX = [50.0, 50.2, 50.6, 50.9]
         let tail = (0...100).map { 60 + Double($0) * 0.4 }
@@ -19,7 +11,7 @@ final class ChartStepSamplingTests: XCTestCase {
         })
         let input = ChartPlotInput(data: data, type: .step, size: CGSize(width: 100, height: 100), scale: 1,
                                    range: 0...1, left: 0...10, right: nil, weights: Array(repeating: 1, count: data.series.count))
-        let paths = ChartPlotLayout<Paths>().makePaths(input)
+        let paths = ChartPlotLayout<ChartPointerStateTests.StepPath>().makePaths(input)
 
         XCTAssertEqual(paths.map(\.seriesIndex), Array(columnValues.indices), file: file, line: line)
         for (path, values) in zip(paths, columnValues) {

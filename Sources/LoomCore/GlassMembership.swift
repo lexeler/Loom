@@ -16,12 +16,7 @@ public struct LoomBlendingGlassRole: Equatable {
 
 public enum LoomGlassMembership {
     package static func boundary(above e: Element) -> Element? {
-        var parent = e.parent
-        while let element = parent {
-            if element.style.glassGroup >= 0 { return element }
-            parent = element.parent
-        }
-        return nil
+        e.parent?.nearest { $0.style.glassGroup >= 0 }
     }
 
     public static func isPlainLeaf(_ e: Element) -> Bool {

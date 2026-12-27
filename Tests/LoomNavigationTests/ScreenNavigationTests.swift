@@ -6,9 +6,10 @@ import XCTest
 final class ScreenNavigationTests: XCTestCase {
     private final class Item {}
 
+    private let root = Item(), chat = Item(), profile = Item(), window = Window()
+    private lazy var navigation = ScreenNavigation(root: self.root)
+
     func testATurnLocksUntilItsScreenArrives() {
-        let root = Item(), chat = Item()
-        var navigation = ScreenNavigation(root: root)
         XCTAssertNil(navigation.previous)
         navigation.stack.insert(chat, at: 1)
         XCTAssertTrue(navigation.previous === root)
@@ -26,8 +27,6 @@ final class ScreenNavigationTests: XCTestCase {
     }
 
     func testAnOlderTurnNeitherArrivesNorUnlocks() {
-        let root = Item(), chat = Item(), profile = Item()
-        var navigation = ScreenNavigation(root: root)
         let first = navigation.begin(chat)
         navigation.show(first)
         let second = navigation.begin(profile)
@@ -43,8 +42,6 @@ final class ScreenNavigationTests: XCTestCase {
     }
 
     func testAReturnToTheSameScreenHasNotLeftIt() {
-        let root = Item()
-        var navigation = ScreenNavigation(root: root)
         let turn = navigation.begin(root)
         navigation.show(turn)
         XCTAssertFalse(navigation.hasLeft(turn))
@@ -77,9 +74,11 @@ final class ScreenNavigationTests: XCTestCase {
         init(_ host: Host) { focusHost = host }
     }
 
+    private lazy var page: Host = Host(window: self.window)
+    private lazy var field: Host = Host(in: self.page, window: self.window)
+    private var focus = ScreenFocus()
+
     func testAScreenGetsItsFocusBackOnce() {
-        let chat = Item(), profile = Item(), window = Window(), page = Host(window: window), field = Host(in: page, window: window)
-        var focus = ScreenFocus()
         focus.remember(LoomFocusReturn(nil, host: nil), for: chat, page: page)
         focus.remember(LoomFocusReturn(page, host: page), for: chat, page: page)
         focus.remember(LoomFocusReturn(field, host: field), for: chat, page: Host(window: window))
@@ -91,8 +90,6 @@ final class ScreenNavigationTests: XCTestCase {
     }
 
     func testAFocusThatCannotReturnIsForgotten() {
-        let chat = Item(), window = Window(), page = Host(window: window), field = Host(in: page, window: window)
-        var focus = ScreenFocus()
         focus.remember(LoomFocusReturn(field, host: field), for: chat, page: page)
         XCTAssertNil(focus.take(for: chat, page: page, in: Window()))
         XCTAssertEqual(focus.count, 0)
@@ -106,8 +103,6 @@ final class ScreenNavigationTests: XCTestCase {
     }
 
     func testARememberedViewIsNotKeptAlive() {
-        let chat = Item(), window = Window(), page = Host(window: window)
-        var focus = ScreenFocus()
         weak var gone: Host?
         do {
             let field = Host(in: page, window: window)
@@ -119,8 +114,7 @@ final class ScreenNavigationTests: XCTestCase {
     }
 
     func testAFieldOfADocumentIsRememberedByItself() {
-        let chat = Item(), window = Window(), page = Host(window: window), document = Host(in: page, window: window)
-        var focus = ScreenFocus()
+        let document = Host(in: page, window: window)
         weak var field: Input?
         do {
             let input = Input(document)

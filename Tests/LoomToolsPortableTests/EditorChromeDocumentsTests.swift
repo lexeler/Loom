@@ -7,6 +7,7 @@ final class EditorChromeDocumentsTests: XCTestCase {
     func testEditorDocumentsCompileWithTheirInitialBindings() throws {
         let panels: [(String, String, Value)] = [
             (EditorChromeDocuments.consentGate, "detail", .string("")),
+            (EditorChromeDocuments.barMenu, "items", .list([])),
             (EditorChromeDocuments.previewBar, "themes", .list([.string("Day"), .string("Night")])),
             (EditorChromeDocuments.statusBar, "statusSummary", .string("Ready")),
             (EditorChromeDocuments.bottomHeader, "selected", .string("state")),

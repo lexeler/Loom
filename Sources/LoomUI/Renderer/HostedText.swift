@@ -20,14 +20,6 @@ public final class HostedText {
         }
     }
 
-    struct Line {
-        let units: Range<Int>
-        let origin: CGPoint
-        let metrics: LoomLineMetrics
-        let isMirrored: Bool
-        let isMixed: Bool
-    }
-
     enum Step {
         case fill(CGRect, Ink)
         case letters(Piece)
@@ -81,7 +73,7 @@ public final class HostedText {
     let bounds: CGRect
     let baseline: CGFloat?
     let lines: Int
-    let shapedLines: () -> [Line]
+    let shapedLines: Zip2Sequence<[LoomShapedLine], [CGPoint]>
     let splitsLetters: Bool
     let steps: [Step]
     let tiles: (() -> Tiles)?
@@ -103,12 +95,7 @@ public final class HostedText {
         size = layout.size
         baseline = layout.origins.first?.y
         lines = layout.lines.count
-        shapedLines = {
-            zip(layout.lines, layout.origins).map { line, origin in
-                let range = line.characterRange
-                return Line(units: range.location..<NSMaxRange(range), origin: origin, metrics: line.metrics, isMirrored: !line.runsLeftToRight, isMixed: line.mixesDirections)
-            }
-        }
+        shapedLines = zip(layout.lines, layout.origins)
         splitsLetters = layout.splitsLetters
         bounds = layout.drawnBounds
         steps = layout.steps.flatMap { step -> [Step] in
@@ -186,7 +173,7 @@ extension HostedText {
 extension Painter {
     func draw(_ text: HostedText, _ e: Element, _ look: Look, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
         let ink = palette.ink(e.effectiveForeground, "text")
-        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, look, at: origin, ink: ink, c, visible))
+        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, look, at: origin, ink: ink, c, visible), visible: visible)
     }
 
     private func tiles(of text: HostedText, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
@@ -208,13 +195,13 @@ extension Painter {
         }
     }
 
-    func draw(_ text: HostedText, at origin: CGPoint, ink base: Ink, _ c: Canvas, tiles: [HostedText.Tile]? = nil) {
+    func draw(_ text: HostedText, at origin: CGPoint, ink base: Ink, _ c: Canvas, tiles: [HostedText.Tile]? = nil, visible: Area) {
         if let tiles {
             for tile in tiles { _ = c.image(recorded(tile.picture.id), tile.frame, picture: tile.frame, Radii(), time: 0, tint: nil) }
         } else {
             text.draw(on: c, at: origin, type: type, current: base)
         }
-        cover(text.spoilers.map { $0.offsetBy(dx: origin.x, dy: origin.y) }, c, text.spoilerInk ?? base)
+        cover(text.spoilers.map { $0.offsetBy(dx: origin.x, dy: origin.y) }, c, text.spoilerInk ?? base, visible)
     }
 }
 

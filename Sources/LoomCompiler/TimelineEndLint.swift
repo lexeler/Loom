@@ -95,7 +95,7 @@ extension Codegen {
                 continue
             }
             places[place] = warnings.count
-            warnings.append(warning)
+            warnings.append(warning.linted("timeline-end"))
         }
     }
 

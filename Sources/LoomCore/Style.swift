@@ -882,40 +882,67 @@ struct RareLayout: StylePart {
     }
 
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<Rare, T>) -> T {
-        @inline(__always) get { rare?.v[keyPath: part] ?? Rare.defaults[keyPath: part] }
-        @inline(__always) set { if rare != nil || newValue != Rare.defaults[keyPath: part] { ownRare().v[keyPath: part] = newValue } }
+        @_transparent get { rare?.v[keyPath: part] ?? Rare.defaults[keyPath: part] }
+        @_transparent set {
+            if rare == nil && newValue == Rare.defaults[keyPath: part] { return }
+            ownRare().v[keyPath: part] = newValue
+        }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareFx, T>) -> T {
-        @inline(__always) get { rare?.v.fx?.v[keyPath: part] ?? RareFx.defaults[keyPath: part] }
-        @inline(__always) set { if rare?.v.fx != nil || newValue != RareFx.defaults[keyPath: part] { ownFx().v[keyPath: part] = newValue } }
+        @_transparent get { rare?.v.fx?.v[keyPath: part] ?? RareFx.defaults[keyPath: part] }
+        @_transparent set {
+            if rare?.v.fx == nil && newValue == RareFx.defaults[keyPath: part] { return }
+            ownFx().v[keyPath: part] = newValue
+        }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareText, T>) -> T {
-        @inline(__always) get { rare?.v.text?.v[keyPath: part] ?? RareText.defaults[keyPath: part] }
-        @inline(__always) set { if rare?.v.text != nil || newValue != RareText.defaults[keyPath: part] { ownText().v[keyPath: part] = newValue } }
+        @_transparent get { rare?.v.text?.v[keyPath: part] ?? RareText.defaults[keyPath: part] }
+        @_transparent set {
+            if rare?.v.text == nil && newValue == RareText.defaults[keyPath: part] { return }
+            ownText().v[keyPath: part] = newValue
+        }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareControl, T>) -> T {
-        @inline(__always) get { rare?.v.control?.v[keyPath: part] ?? RareControl.defaults[keyPath: part] }
-        @inline(__always) set { if rare?.v.control != nil || newValue != RareControl.defaults[keyPath: part] { ownControl().v[keyPath: part] = newValue } }
+        @_transparent get { rare?.v.control?.v[keyPath: part] ?? RareControl.defaults[keyPath: part] }
+        @_transparent set {
+            if rare?.v.control == nil && newValue == RareControl.defaults[keyPath: part] { return }
+            ownControl().v[keyPath: part] = newValue
+        }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareAccess, T>) -> T {
-        @inline(__always) get { rare?.v.access?.v[keyPath: part] ?? RareAccess.defaults[keyPath: part] }
-        @inline(__always) set { if rare?.v.access != nil || newValue != RareAccess.defaults[keyPath: part] { ownAccess().v[keyPath: part] = newValue } }
+        @_transparent get { rare?.v.access?.v[keyPath: part] ?? RareAccess.defaults[keyPath: part] }
+        @_transparent set {
+            if rare?.v.access == nil && newValue == RareAccess.defaults[keyPath: part] { return }
+            ownAccess().v[keyPath: part] = newValue
+        }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareMotion, T>) -> T {
-        @inline(__always) get { rare?.v.motion?.v[keyPath: part] ?? RareMotion.defaults[keyPath: part] }
-        @inline(__always) set { if rare?.v.motion != nil || newValue != RareMotion.defaults[keyPath: part] { ownMotion().v[keyPath: part] = newValue } }
+        @_transparent get { rare?.v.motion?.v[keyPath: part] ?? RareMotion.defaults[keyPath: part] }
+        @_transparent set {
+            if rare?.v.motion == nil && newValue == RareMotion.defaults[keyPath: part] { return }
+            ownMotion().v[keyPath: part] = newValue
+        }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareInteract, T>) -> T {
-        @inline(__always) get { rare?.v.interact?.v[keyPath: part] ?? RareInteract.defaults[keyPath: part] }
-        @inline(__always) set { if rare?.v.interact != nil || newValue != RareInteract.defaults[keyPath: part] { ownInteract().v[keyPath: part] = newValue } }
+        @_transparent get { rare?.v.interact?.v[keyPath: part] ?? RareInteract.defaults[keyPath: part] }
+        @_transparent set {
+            if rare?.v.interact == nil && newValue == RareInteract.defaults[keyPath: part] { return }
+            ownInteract().v[keyPath: part] = newValue
+        }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareLayout, T>) -> T {
-        @inline(__always) get { rare?.v.layout?.v[keyPath: part] ?? RareLayout.defaults[keyPath: part] }
-        @inline(__always) set { if rare?.v.layout != nil || newValue != RareLayout.defaults[keyPath: part] { ownLayout().v[keyPath: part] = newValue } }
+        @_transparent get { rare?.v.layout?.v[keyPath: part] ?? RareLayout.defaults[keyPath: part] }
+        @_transparent set {
+            if rare?.v.layout == nil && newValue == RareLayout.defaults[keyPath: part] { return }
+            ownLayout().v[keyPath: part] = newValue
+        }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareChart, T>) -> T {
-        @inline(__always) get { rare?.v.control?.v.chart?.v[keyPath: part] ?? RareChart.defaults[keyPath: part] }
-        @inline(__always) set { if rare?.v.control?.v.chart != nil || newValue != RareChart.defaults[keyPath: part] { ownChart().v[keyPath: part] = newValue } }
+        @_transparent get { rare?.v.control?.v.chart?.v[keyPath: part] ?? RareChart.defaults[keyPath: part] }
+        @_transparent set {
+            if rare?.v.control?.v.chart == nil && newValue == RareChart.defaults[keyPath: part] { return }
+            ownChart().v[keyPath: part] = newValue
+        }
     }
 
     package var isPlainLeaf: Bool {
@@ -1016,14 +1043,13 @@ struct RareLayout: StylePart {
 
     public var hasNonShapeEffects: Bool {
         guard let f = rare?.v.fx else { return false }
-        return f.v.shader != .null || f.v.gradient != .null || f.v.shadowStyle != .null || f.v.blur > 0 || f.v.rotation3D != .null || (f.v.mask != .null && f.v.mask != .string("row") && f.v.mask != .string("thumb")) || f.v.preventsCapture || f.v.hidesBackface || f.v.cube != .null || !f.v.pathData.isEmpty || Style.surface(f)
+        return f.v.preventsCapture || f.v.hidesBackface || Style.paints(f)
     }
-    public var hasSurface: Bool {
-        get {
-            guard let f = rare?.v.fx else { return false }
-            return Style.surface(f)
-        }
+    var paintsEffects: Bool { rare?.v.fx.map(Style.paints) == true || hasBoxShape }
+    static func paints(_ f: StyleBox<RareFx>) -> Bool {
+        f.v.shader != .null || f.v.gradient != .null || f.v.shadowStyle != .null || f.v.blur > 0 || f.v.rotation3D != .null || (f.v.mask != .null && f.v.mask != .string("row") && f.v.mask != .string("thumb")) || f.v.cube != .null || !f.v.pathData.isEmpty || surface(f)
     }
+    public var hasSurface: Bool { rare?.v.fx.map(Style.surface) == true }
     static func surface(_ f: StyleBox<RareFx>) -> Bool {
         f.v.alphaMorphology != .null || f.v.pointerTransform != .null || f.v.particles != .null || f.v.replicate != .null || f.v.transform != .null || f.v.anchor != .null || !f.v.blend.isEmpty || !f.v.sampling.isEmpty || f.v.backdrop != .null
             || f.v.stroke != .null || f.v.dash != .null || !f.v.lineCap.isEmpty || !f.v.lineJoin.isEmpty || !f.v.fillRule.isEmpty

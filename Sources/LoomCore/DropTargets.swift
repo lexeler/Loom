@@ -43,13 +43,7 @@ public struct LoomDropTargets {
     }
 
     public static func chain(from element: Element?, kinds: UInt8) -> [Element] {
-        var chain: [Element] = []
-        var next = element
-        while let element = next {
-            if accepts(element, kinds: kinds) { chain.append(element) }
-            next = element.parent
-        }
-        return chain.reversed()
+        element.map { sequence(first: $0, next: \.parent).filter { accepts($0, kinds: kinds) }.reversed() } ?? []
     }
 
     public mutating func move(to chain: [Element]) -> (left: [Element], entered: [Element]) {

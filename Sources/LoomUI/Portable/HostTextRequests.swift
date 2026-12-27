@@ -10,16 +10,16 @@ private struct LineFrameKey: Hashable {
 
 private enum LineFrames {
     private static let lock = NSLock()
-    private static var revision = (0, 0)
+    private static var revision = 0
     private static var frames = LoomTextMeasure.MeasureCache<LineFrameKey, [CGRect]>(limit: 256)
 
-    static func value(for key: LineFrameKey, revision wanted: (Int, Int)) -> [CGRect]? {
+    static func value(for key: LineFrameKey, revision wanted: Int) -> [CGRect]? {
         lock.withLock { revision == wanted ? frames[key] : nil }
     }
 
-    static func insert(_ value: [CGRect], for key: LineFrameKey, revision current: (Int, Int)) {
+    static func insert(_ value: [CGRect], for key: LineFrameKey, revision current: Int) {
         lock.withLock {
-            guard current.0 >= revision.0, current.1 >= revision.1 else { return }
+            guard current >= revision else { return }
             if current != revision {
                 frames = .init(limit: 256)
                 revision = current
@@ -65,10 +65,10 @@ extension LoomTextMetrics {
         }
         guard text.utf8.count <= 256, width.isFinite else { return measure() }
         let key = LineFrameKey(bytes: Array(text.utf8), font: spec, width: width, limit: lineLimit)
-        let epoch = (fontsRevision, LoomTextShapers.revision)
+        let epoch = fontsRevision
         if let cached = LineFrames.value(for: key, revision: epoch) { return cached }
         let result = measure()
-        if (fontsRevision, LoomTextShapers.revision) == epoch { LineFrames.insert(result, for: key, revision: epoch) }
+        if fontsRevision == epoch { LineFrames.insert(result, for: key, revision: epoch) }
         return result
     }
 }

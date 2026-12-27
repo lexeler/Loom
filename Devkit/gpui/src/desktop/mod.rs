@@ -3,6 +3,8 @@ mod access;
 mod address;
 #[cfg(target_os = "linux")]
 mod activation;
+#[cfg(target_os = "linux")]
+mod awake;
 mod audio;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod camera;
@@ -33,6 +35,7 @@ mod blur;
 #[cfg(target_os = "linux")]
 mod bus;
 mod field;
+mod fonts;
 mod frame;
 #[cfg(any(target_os = "windows", test))]
 mod file_name;

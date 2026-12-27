@@ -32,7 +32,6 @@ final class LoomMetalLens {
     private var isDark: Bool { glass?.look.dark ?? dark }
     private let pictures = (0..<3).map { _ in CALayer() }
     private(set) var draws = 0
-    private(set) var lastSeconds = 0.0
     var scale: CGFloat = 2
 
     init(in host: LoomHostLayer) {
@@ -295,7 +294,6 @@ final class LoomMetalLens {
         let shown = raises ? raised : output, hidden = raises ? output : raised
         if !LoomMetalGlass.stills, inFlight >= 2 { return }
         let root = LoomMetalGlassLayer.captureRoot(for: host, still: LoomMetalGlass.stills)
-        let start = LoomHostClock.now
         let rect = host.convert(frame, to: root)
         let canvas = [Double(root.bounds.width), Double(root.bounds.height)]
         let tabs = springs.followsTabs ? GlassTabLens(rect: rect, size: size, optics: progress, progress: springs.progress(at: t, grid: grid)) : nil
@@ -380,6 +378,5 @@ final class LoomMetalLens {
             }
         }
         draws += 1
-        lastSeconds = LoomHostClock.now - start
     }
 }

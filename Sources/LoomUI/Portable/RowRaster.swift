@@ -6,14 +6,7 @@ public enum LoomRasterSpace {
 
     static func inRowGroup(_ e: Element) -> Bool {
         guard e.style.mask == thumb else { return false }
-        var p = e.parent
-        var depth = 0
-        while let x = p, depth < 6 {
-            if x.style.mask == group { return true }
-            p = x.parent
-            depth += 1
-        }
-        return false
+        return sequence(first: e, next: \.parent).dropFirst().prefix(6).contains { $0.style.mask == group }
     }
 
     static func sourceSpace(_ e: Element, window: LoomColorSpace, sRGB: LoomColorSpace, drawsRowThumbInWindowSpace: (String) -> Bool) -> LoomColorSpace? {

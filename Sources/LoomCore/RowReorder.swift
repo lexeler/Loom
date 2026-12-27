@@ -3,10 +3,8 @@ import LoomGeometry
 
 public extension Element {
     var reorderableRow: (loop: Element, row: Element)? {
-        var node: Element? = self
-        while let row = node {
-            if row.kind == .group, let loop = row.parent, loop.kind == .forEach, loop.style.onMove != nil { return (loop, row) }
-            node = row.parent
+        for row in sequence(first: self, next: \.parent) where row.kind == .group {
+            if let loop = row.parent, loop.kind == .forEach, loop.style.onMove != nil { return (loop, row) }
         }
         return nil
     }
@@ -87,5 +85,21 @@ public extension Element {
         if main >= end(last) { return slots.count - 1 }
         let low = slots.prefixEnd { end($0) <= main }
         return low < slots.count && main >= start(slots[low]) ? low : hole
+    }
+}
+
+public extension LoomRuntime {
+    func rowMoves(of e: Element) -> [ReorderMove.Action] {
+        guard let (loop, row) = e.reorderableRow, let index = loop.reorderIndex(of: row), let range = loop.movableRange(around: index, reach: 1) else { return [] }
+        return ReorderMove.actions(from: index, in: range, horizontal: row.layoutChildren.first?.layoutParent?.rowLineIsHorizontal == true) { environment?.localized($0) }
+    }
+
+    func moveRow(of e: Element, by offset: Int, shown: () -> Void = {}) -> Bool {
+        guard let (loop, row) = e.reorderableRow, let from = loop.reorderIndex(of: row) else { return false }
+        realize(loop, row: from + offset)
+        guard let range = loop.movableRange(around: from, reach: 1), let to = ReorderMove.destination(from: from, by: offset, in: range), moveRow(loop, from: from, to: to) else { return false }
+        shown()
+        performMove(loop, from: from, to: to)
+        return true
     }
 }

@@ -11,7 +11,7 @@ use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use safer_ffi::prelude::*;
 use std::{
     borrow::Cow,
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, VecDeque},
     hash::{BuildHasherDefault, Hash, Hasher},
     ops::Range,
@@ -268,6 +268,7 @@ struct Source {
     text: String,
     spans: Vec<Span>,
     base: Style,
+    is_outdated: Cell<bool>,
 }
 
 enum Storage {
@@ -610,6 +611,22 @@ fn text_key(text: &str, spans: &[Span], base: &Style) -> u64 {
         (end, [style.size, style.font.weight.0, h, s, l, a].map(f32_key)).hash(&mut hasher);
     }
     hasher.finish()
+}
+
+#[cfg(any(test, target_os = "android"))]
+pub fn outdate(letters: &[String]) {
+    STATE.with_borrow(|s| {
+        for source in s.blocks.values().filter_map(|block| block.source.as_ref()) {
+            if letters.iter().any(|letter| source.text.contains(letter)) {
+                source.is_outdated.set(true);
+            }
+        }
+    });
+}
+
+#[ffi_export]
+pub fn loom_text_is_outdated(id: u32) -> bool {
+    STATE.with_borrow(|s| s.blocks.get(&id).and_then(|block| block.source.as_ref()).is_some_and(|source| source.is_outdated.get()))
 }
 
 fn remove_source(s: &mut State, id: u32, block: &Block) {
@@ -2310,7 +2327,25 @@ fn text_style(family: &str, size: f32, weight: f32, flags: u32, color: u32, gap:
     }
 }
 
+#[cfg(target_os = "linux")]
+fn installed(family: SharedString) -> SharedString {
+    static MONOSPACED: OnceLock<SharedString> = OnceLock::new();
+    if family.as_ref() != "DejaVu Sans Mono" {
+        return family;
+    }
+    let choose = || {
+        let system = shared();
+        match system.font_id(&font(family.clone())) {
+            Ok(_) => family,
+            Err(_) => system.generic_font_family(gpui::GenericFontFamily::Monospace).unwrap_or(family),
+        }
+    };
+    MONOSPACED.get_or_init(choose).clone()
+}
+
 pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
+    #[cfg(target_os = "linux")]
+    let family = installed(family);
     let mut face: Font = font(family);
     face.weight = FontWeight(finite(weight).clamp(100., 900.));
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -2389,7 +2424,7 @@ fn finish_block(s: &mut State, system: Rc<WindowTextSystem>, base: Style, known_
     if known_miss.is_none() {
         let newest = s.texts.get(&key).and_then(|id| s.blocks.get(id)).or_else(|| s.recent.get(&key));
         let same = newest.and_then(|block| match &block.source {
-            Storage::Saved(source) if source.text == s.text && source.spans == s.spans && source.base == base => Some((block.clone(), source.clone())),
+            Storage::Saved(source) if !source.is_outdated.get() && source.text == s.text && source.spans == s.spans && source.base == base => Some((block.clone(), source.clone())),
             _ => None,
         });
         if let Some((known, source)) = same {
@@ -2411,7 +2446,7 @@ fn finish_block(s: &mut State, system: Rc<WindowTextSystem>, base: Style, known_
         for id in ids.iter().rev() {
             let Some(candidate) = s.blocks.get(id) else { continue };
             let Some(source) = candidate.source.as_ref() else { continue };
-            if source.base != base || source.text.len() <= first_end {
+            if source.is_outdated.get() || source.base != base || source.text.len() <= first_end {
                 continue;
             }
             let unchanged = shaper.unchanged(source);
@@ -2432,6 +2467,7 @@ fn finish_block(s: &mut State, system: Rc<WindowTextSystem>, base: Style, known_
         text: std::mem::take(&mut s.text),
         spans: std::mem::take(&mut s.spans),
         base,
+        is_outdated: Cell::default(),
     }));
     store(s, Rc::new(block))
 }
@@ -3159,7 +3195,7 @@ pub mod tests {
             let spans = sized(&text, &[(text.len(), 13.)]);
             let shaper = Shaper::new(&system, &text, &spans);
             let mut block = shaper.block(&rows, &base, known);
-            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text, spans, base: base.clone() }));
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text, spans, base: base.clone(), is_outdated: Cell::default() }));
             block
         };
         let old = layout("call", None);
@@ -3621,7 +3657,7 @@ pub mod tests {
             let mut block = shaper.block(&rows, &base, known.as_ref());
             assert_eq!(shown(&block), shown(&shaper.block(&rows, &base, None)), "{text}");
             kept += known.as_ref().map_or(0, |b| b.lines.iter().zip(&block.lines).filter(|(a, b)| Rc::ptr_eq(a, b)).count());
-            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text: text.clone(), spans: spans.into(), base: base.clone() }));
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text: text.clone(), spans: spans.into(), base: base.clone(), is_outdated: Cell::default() }));
             known = Some(block);
         }
         assert!(kept > 1000, "{kept}");
@@ -4155,6 +4191,24 @@ pub mod tests {
         .unwrap();
         install(bundled());
         assert!(!loom_ink_begin());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn code_has_one_width_for_every_letter() {
+        std::thread::spawn(|| {
+            assert!(loom_ink_begin());
+            if super::shared().generic_font_family(gpui::GenericFontFamily::Monospace).is_none() {
+                return;
+            }
+            let [narrow, wide] = [c"iiii", c"mmmm"].map(|text| {
+                let count = loom_text_shape(text.into(), c"DejaVu Sans Mono".into(), 20., 400., 0, 0.);
+                (0..count).map(|index| loom_text_cluster(index).advance).sum::<f32>()
+            });
+            assert!(narrow > 0. && (narrow - wide).abs() < 0.01, "{narrow} {wide}");
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

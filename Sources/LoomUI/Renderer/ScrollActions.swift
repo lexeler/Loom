@@ -13,7 +13,7 @@ final class ScrollActions {
     }
 
     private var motions: [ObjectIdentifier: Motion] = [:]
-    private var requests: [(request: LoomScrollRequest, scroll: Element?)] = []
+    private var requests: [(request: LoomScrollRequest, scroll: Element?, start: Double?)] = []
 
     func install(in libraries: LoomLibraries, for document: Document) -> LoomLibraries {
         guard document.functions.contains(where: { LoomScrollRequest.actions[$0] != nil }) else { return libraries }
@@ -21,7 +21,7 @@ final class ScrollActions {
         for (name, parse) in LoomScrollRequest.actions where document.functions.contains(name) {
             result.implementAction(name) { [weak self] args, _ in
                 guard let self, let request = parse(args) else { return }
-                self.requests.append((request, nil))
+                self.requests.append((request, nil, nil))
                 loom_host_redraw()
             }
         }
@@ -39,9 +39,9 @@ final class ScrollActions {
         if motions[ObjectIdentifier(scroll)]?.isKeyed == true { cancel(scroll) }
     }
 
-    func glide(_ scroll: Element, to target: LoomScrollRequest.Target) {
+    func glide(_ scroll: Element, to target: LoomScrollRequest.Target, start: Double? = nil) {
         cancel(scroll)
-        requests.append((LoomScrollRequest(id: scroll.style.id, target: target, animated: true), scroll))
+        requests.append((LoomScrollRequest(id: scroll.style.id, target: target, animated: true), scroll, start))
     }
 
     func turn(_ e: Element, _ action: Access.Action, toPercent percent: Double, in screen: Screen) {
@@ -68,7 +68,7 @@ final class ScrollActions {
         if !pending.isEmpty { screen.finishOpening() }
         let kept = session.keptElements
         defer { session.keptElements = kept }
-        for (request, keyed) in pending {
+        for (request, keyed, start) in pending {
             guard let target = request.resolveTarget(target: keyed, in: session.runtime, find: { id in session.runtime.root.flatMap { LoomInputLookup.element(id: id, in: $0) } }, onRealized: {
                 session.keptElements.append($0)
                 screen.relayout()
@@ -103,7 +103,7 @@ final class ScrollActions {
                 screen.relayout()
             }
             motions[ObjectIdentifier(scroll)] = Motion(scroll: scroll, target: target, request: request,
-                                                       flight: .init(to: to, shown: scroll.scrollPosition, endsAtBottom: endsAtBottom, parts: [(way: from - to, curve: LoomScrollFlight.curve(horizontal: scroll.kind == .hscroll), start: time)]),
+                                                       flight: .init(to: to, shown: scroll.scrollPosition, endsAtBottom: endsAtBottom, parts: [(way: from - to, curve: LoomScrollFlight.curve(horizontal: scroll.kind == .hscroll), start: start ?? time)]),
                                                        isKeyed: keyed != nil, sticksToBottom: destination.sticksToBottom)
         }
         var needsLayout = false

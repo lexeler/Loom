@@ -75,11 +75,7 @@ extension Painter {
         let look = look(e)
         let covered = covers(e, look, at: p)
         guard covered || look.draws else { return false }
-        var node: Element? = e
-        while let x = node, x !== row {
-            if x.style.opacity <= 0.001 { return false }
-            node = x.parent
-        }
+        if sequence(first: e, next: \.parent).prefix(while: { $0 !== row }).contains(where: { $0.style.opacity <= 0.001 }) { return false }
         return covered || e.kind != .text || type.placed(e).covers(p)
     }
 

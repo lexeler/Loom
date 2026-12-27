@@ -45,6 +45,7 @@ final class HostMainQueueTests: XCTestCase {
         assertWakes("tray click") { tray.receive(2, id: 0) }
         assertWakes("player") { controls.publish(song) }
         assertWakes("media key") { player.receive(4, value: 0, track: "") }
+        assertWakes("media card") { player.receive(9, value: 0, track: "") }
     }
 
     private func assertWakes(_ name: String, _ ask: () -> Void) {

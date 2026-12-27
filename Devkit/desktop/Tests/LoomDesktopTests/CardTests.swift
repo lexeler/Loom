@@ -722,7 +722,7 @@ final class CardTests: DocumentsCase {
         XCTAssertEqual(StringsFiles.readings, readings)
         XCTAssertNoThrow(try place("badge"))
         XCTAssertEqual([look("title"), look("button")], [.string("Titel"), .string("Sichern")])
-        XCTAssertEqual(top?.type.palette.isDark, true)
+        XCTAssertEqual([top, Desktop.card?.chrome?.screen].map { $0?.type.palette.isDark }, [true, true])
     }
 
     func testADocumentStartedByItselfIsShownAsACard() throws {
@@ -747,8 +747,8 @@ final class CardTests: DocumentsCase {
 
     func testAssistiveTechnologySeesOnlyTheModal() throws {
         _ = try openModal("title \"Name\"\nmeta closeButton = true\nmeta button = \"Save\"\nText(\"Body\")")
-        XCTAssertEqual(Desktop.screen?.accessNodes().map(\.label), ["Name", "Close", "Save", "Body"])
-        for (meta, labels) in [("", ["Name", "Body"]), ("meta header = false\n", ["Body"])] {
+        XCTAssertEqual(Desktop.screen?.accessNodes().map(\.label), ["", "Name", "Close", "Save", "Body"])
+        for (meta, labels) in [("", ["", "Name", "Body"]), ("meta header = false\n", ["", "Body"])] {
             _ = try openModal("title \"Name\"\n\(meta)Text(\"Body\")")
             XCTAssertEqual(Desktop.screen?.accessNodes().map(\.label), labels)
         }

@@ -248,14 +248,18 @@ final class PortableContextPaintTests: XCTestCase {
         XCTAssertEqual(tiles.paintedPixels, 600 * 1024)
     }
 
-    func testTextIsPlacedAndClippedAndKept() {
-        LoomTextShapers.current = PlainShaper()
+    private func textBackend() -> Backend {
         let backend = Backend()
-        LoomPictureBackends.current = backend
-        defer {
+        (LoomTextShapers.current, LoomPictureBackends.current) = (PlainShaper(), backend)
+        addTeardownBlock {
             LoomTextShapers.reset()
             LoomPictureBackends.current = nil
         }
+        return backend
+    }
+
+    func testTextIsPlacedAndClippedAndKept() {
+        let backend = textBackend()
         let label = LoomCoreTextBackend.Label("abc", font: LoomFont.systemFont(ofSize: 10), color: .black)
         let tiles = LoomContextPaintTiles()
         tiles.plan = .text(LoomContextText(label, at: CGPoint(x: 2, y: 3)))
@@ -276,13 +280,7 @@ final class PortableContextPaintTests: XCTestCase {
     }
 
     func testUprightTextKeepsEveryPixelOfItsPicture() {
-        LoomTextShapers.current = PlainShaper()
-        let backend = Backend()
-        LoomPictureBackends.current = backend
-        defer {
-            LoomTextShapers.reset()
-            LoomPictureBackends.current = nil
-        }
+        let backend = textBackend()
         backend.ink = { x, y in [UInt8(x * 3 % 200), UInt8(y * 5 % 200), UInt8((x + y) % 200), 200] }
         let label = LoomCoreTextBackend.Label("abc", font: LoomFont.systemFont(ofSize: 10), color: .black)
         for scale in [CGFloat(1), 1.5, 2] {

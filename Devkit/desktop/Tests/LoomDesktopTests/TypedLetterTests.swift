@@ -61,47 +61,53 @@ final class TypedLetterTests: WindowStageTestCase {
         draw()
     }
 
-    private func type(_ text: String) { text.forEach { typeText(0, session: 0, text: String($0)) } }
+    private func type(_ text: String) { typeText(0, session: 0, text: text) }
     private var query: String? { view.runtime.value(of: "query")?.asString }
 
-    func testALetterThatOpensASearchStandsInIt() {
+    private func checkSearch(_ text: String) {
         onLetterSearch()
-        type("l")
-        XCTAssertEqual(query, "l")
+        type(text)
+        XCTAssertEqual(query, text)
         draw()
         XCTAssertTrue(stage.screen.editing)
-        XCTAssertEqual(query, "l")
-        XCTAssertEqual(heard, ["l"])
+        XCTAssertEqual(query, text)
+        XCTAssertEqual(heard, [String(text.prefix(1))])
     }
 
-    func testLettersTypedBeforeTheNextFrameAllArriveInOrder() {
-        onLetterSearch()
-        type("Lab 2")
-        XCTAssertEqual(query, "Lab 2")
-        XCTAssertEqual(heard, ["L"])
+    func testALetterThatOpensASearchStandsInIt() { checkSearch("l") }
+    func testLettersTypedBeforeTheNextFrameAllArriveInOrder() { checkSearch("Lab 2") }
+
+    func testSpacesPressedBeforeTheNextFrameStandBetweenTheWords() throws {
+        let editor = LoomTypesetEditor(), message = try page("Rect().fillWidth().fillHeight()", at: 100), space = UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "space")))
+        editor.attach(to: message)
+        for (field, text) in [(searchInput(), { [unowned self] in query }), (message, { editor.string })] as [(LoomFocusTarget?, () -> String?)] {
+            window.makeFirstResponder(field)
+            type("Lab")
+            key(0, space, 0)
+            type("2")
+            for modifiers: UInt32 in [1, 32, 2, 4] { key(0, space, modifiers) }
+            type("b")
+            XCTAssertEqual(text(), "Lab 2  b")
+            draw()
+            XCTAssertEqual(text(), "Lab 2  b")
+        }
     }
 
-    func testLettersOfEveryAlphabetReachTheKeysOfTheWindow() {
+    private func eachReachesTheKeysOfTheWindow(_ letters: [String]) {
         onLetterSearch()
-        for letter in ["п", "é", "ł", "ش", "語"] {
+        for letter in letters {
             view.runtime.set("query", .string(""))
             leaveTheField()
             type(letter)
             XCTAssertEqual(query, letter)
         }
-        XCTAssertEqual(heard, ["п", "é", "ł", "ش", "語"])
+        XCTAssertEqual(heard, letters)
     }
 
+    func testLettersOfEveryAlphabetReachTheKeysOfTheWindow() { eachReachesTheKeysOfTheWindow(["п", "é", "ł", "ش", "語"]) }
+
     func testSignsAndDigitsOfEveryAlphabetReachTheKeysOfTheWindow() {
-        let signs = ["@", "#", ":", "?", "!", "(", "\"", "_", "+", "$", "€", "№", "«", "¿", "—", "٣", "/", "7"]
-        onLetterSearch()
-        for sign in signs {
-            view.runtime.set("query", .string(""))
-            leaveTheField()
-            type(sign)
-            XCTAssertEqual(query, sign)
-        }
-        XCTAssertEqual(heard, signs)
+        eachReachesTheKeysOfTheWindow(["@", "#", ":", "?", "!", "(", "\"", "_", "+", "$", "€", "№", "«", "¿", "—", "٣", "/", "7"])
     }
 
     func testALetterThatAKeyUsesIsNotTyped() {
@@ -155,7 +161,7 @@ final class TypedLetterTests: WindowStageTestCase {
     func testALetterReturnsTheKeyboardToTheFieldOfThePage() {
         let field = searchInput()
         window.router.setResponder(with: self, priority: .low, ignoring: LoomWindowRouter.movementKeys) { field }
-        for text in ["so", "@ada", ":)"] {
+        for text in ["so", "@ada", ":)", "'q", "e\u{301}"] {
             view.runtime.set("query", .string(""))
             leaveTheField()
             type(text)

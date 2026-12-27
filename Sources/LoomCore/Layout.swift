@@ -3,6 +3,8 @@ import LoomGeometry
 public protocol TextMeasurer: AnyObject {
     func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize
     func textBrokeLines(_ element: Element) -> Bool?
+    func forgetShapes() -> Bool
+    func isOutdated(_ element: Element) -> Bool
     func imageSize(_ element: Element) -> CGSize
     func imagePlaced(_ element: Element)
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize?
@@ -13,6 +15,8 @@ public protocol TextMeasurer: AnyObject {
 
 public extension TextMeasurer {
     func textBrokeLines(_ element: Element) -> Bool? { nil }
+    func forgetShapes() -> Bool { false }
+    func isOutdated(_ element: Element) -> Bool { true }
     func imagePlaced(_ element: Element) {}
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { nil }
     func mediaSize(_ element: Element, offered: CGSize) -> CGSize? { measureControl(element, maxWidth: offered.width) }
@@ -122,12 +126,7 @@ public final class LayoutEngine {
     }
 
     static func belowDeferredStack(_ e: Element) -> Bool {
-        var p = e.parent
-        while let a = p {
-            if a.resizeDeferred && a.kind == .vstack { return true }
-            p = a.parent
-        }
-        return false
+        e.parent?.nearest { $0.resizeDeferred && $0.kind == .vstack } != nil
     }
 
     private func revisitDeferredStacks() {

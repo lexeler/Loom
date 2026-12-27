@@ -25,7 +25,7 @@ final class AttributedParagraphTests: XCTestCase {
     }
 
     private func tokenColor(_ line: CTLine) -> CGColor? {
-        (CTLineGetGlyphRuns(line) as! [CTRun]).last.flatMap(LoomCoreTextBackend.glyphColor)
+        (CTLineGetGlyphRuns(line) as! [CTRun]).last.flatMap { LoomCoreTextBackend.ink(CTRunGetAttributes($0) as NSDictionary) } as! CGColor?
     }
 
     func testExistingEntryPointKeepsAdjacentQuotesOfStarsTransactions() {

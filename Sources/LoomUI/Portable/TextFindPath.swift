@@ -24,9 +24,7 @@ enum LoomTextFindPath {
     }
 
     static func scroll(to row: Element, of list: Element, frame: (Element) -> CGRect) -> (scroll: Element, offset: CGFloat)? {
-        var scroll = list.layoutParent
-        while let ancestor = scroll, ancestor.kind != .scroll { scroll = ancestor.layoutParent }
-        guard let scroll else { return nil }
+        guard let scroll = sequence(first: list, next: \.layoutParent).dropFirst().first(where: { $0.kind == .scroll }) else { return nil }
         return (scroll, frame(row).minY - frame(scroll).minY + scroll.scrollOffset.y - scroll.frame.height / 2)
     }
 

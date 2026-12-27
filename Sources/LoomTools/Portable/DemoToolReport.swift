@@ -162,3 +162,55 @@ extension DemoReplayLog {
         element.kind.isScroll && !element.style.id.isEmpty && (element.kind != .hscroll || element.style.pager || element.contentSize.width > element.frame.width)
     }
 }
+
+final class ToolPaneControl {
+    enum Kind: String { case button, check, menu, field }
+
+    let kind: Kind, title: String, action: ((Int) -> Void)?
+    var choices: [String] = [], selected = 0
+    var changed: (() -> Void)?
+    var stringValue = "" { didSet { changed?() } }
+    var titleOfSelectedItem: String? { choices.indices.contains(selected) ? choices[selected] : nil }
+
+    init(_ kind: Kind, _ title: String, action: ((Int) -> Void)? = nil) { (self.kind, self.title, self.action) = (kind, title, action) }
+}
+
+struct ToolPaneState {
+    var controls: [ToolPaneControl] = []
+    private(set) var help = ""
+    var text = ""
+
+    mutating func reset(help: String) { (self.help, controls, text) = (help, [], "") }
+
+    func handle(_ event: String, _ args: [Value]) {
+        guard let index = args.first?.asInt, controls.indices.contains(index) else { return }
+        let control = controls[index]
+        switch event {
+        case "press":
+            if control.kind == .check { control.selected = 1 - control.selected }
+            control.action?(control.selected)
+        case "input": if let text = args.last?.asString, text != control.stringValue { control.stringValue = text }
+        case "choose":
+            guard let choice = args.last?.asInt, control.choices.indices.contains(choice) else { return }
+            control.selected = choice
+            control.action?(choice)
+        default: break
+        }
+    }
+
+    var values: [(String, Value)] {
+        var fields = 0
+        let list = controls.enumerated().map { index, control -> Value in
+            let mark = control.kind == .check ? (control.selected == 1 ? "☑ " : "☐ ") : ""
+            let label = control.kind == .menu ? (control.titleOfSelectedItem ?? "") + " ▾" : mark + control.title
+            defer { if control.kind == .field { fields += 1 } }
+            return ["id": .int(index), "kind": .string(control.kind.rawValue), "label": .string(label), "tip": .string(control.title), "slot": .int(fields),
+                    "role": .string(control.kind == .check ? "checkBox" : "button"), "on": .bool(control.kind == .check && control.selected == 1),
+                    "choice": .string(control.titleOfSelectedItem ?? "")]
+        }
+        let typed = controls.filter { $0.kind == .field }.map(\.stringValue) + ["", ""]
+        let lines = text.isEmpty ? [] : text.split(separator: "\n", omittingEmptySubsequences: false)
+        let parts = stride(from: 0, to: lines.count, by: 100).map { Value.string(lines[$0..<min($0 + 100, lines.count)].joined(separator: "\n")) }
+        return [("help", .string(help)), ("parts", .list(parts)), ("controls", .list(list)), ("first", .string(typed[0])), ("second", .string(typed[1]))]
+    }
+}

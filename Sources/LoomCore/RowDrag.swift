@@ -11,6 +11,8 @@ open class RowDrag {
     public let row: Element
     public let container: Element
     public var drag: ReorderDrag
+    public var cancelHold: (() -> Void)?
+    private var nextScroll: DispatchWorkItem? { willSet { nextScroll?.cancel() } }
     private let runtime: LoomRuntime
     private var order: [Int]?
     private var slots: [CGRect] = []
@@ -22,11 +24,10 @@ open class RowDrag {
                            grid: loop.isLazyGrid || container.kind == .grid && row.layoutChildren.count == 1, lazy: loop.isLazy)
     }
 
+    deinit { nextScroll?.cancel() }
+
     public var isCurrent: Bool {
-        guard row.parent === loop, loop.reorderIndex(of: row) == drag.hole, loop.displayOrder == order else { return false }
-        var top = loop
-        while let parent = top.parent { top = parent }
-        return top === runtime.root
+        row.parent === loop && loop.reorderIndex(of: row) == drag.hole && loop.displayOrder == order && loop.topmostParent === runtime.root
     }
 
     public func fate(isBusy: Bool) -> Fate {
@@ -56,9 +57,25 @@ open class RowDrag {
         return true
     }
 
-    public func land() { drag.land() }
+    public func autoscroll(at p: CGPoint, in frame: CGRect, isResting: Bool) -> CGFloat {
+        nextScroll = nil
+        let distance = drag.autoscroll(at: p, in: frame)
+        return isResting ? LoomAutoscroll.step(past: distance) : distance
+    }
+
+    public func scrollOn(_ scroll: @escaping () -> Void) {
+        let next = DispatchWorkItem(block: scroll)
+        nextScroll = next
+        DispatchQueue.main.asyncAfter(deadline: .now() + LoomAutoscroll.interval, execute: next)
+    }
+
+    public func land() {
+        nextScroll = nil
+        drag.land()
+    }
 
     public func finish(emit: Bool) {
+        nextScroll = nil
         let moves = emit && drag.hasMoved && isCurrent
         runtime.releaseDisplayOrder()
         if moves { runtime.performMove(loop, from: drag.from, to: drag.hole) }

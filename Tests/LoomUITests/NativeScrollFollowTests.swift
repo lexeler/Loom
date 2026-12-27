@@ -181,24 +181,8 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
         return (drift, clip, count)
     }
 
-    private func event(_ dy: CGFloat, phase: Int64, momentum: Int64 = 0, continuous: Bool = true, at time: Double) throws -> NSEvent {
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: continuous ? .pixel : .line, wheelCount: 1, wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0))
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: continuous ? 1 : 0)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        cg.timestamp = CGEventTimestamp(time * 1e9)
-        var e = try XCTUnwrap(NSEvent(cgEvent: cg))
-        if abs(e.timestamp - time) > 0.001 {
-            var info = mach_timebase_info()
-            mach_timebase_info(&info)
-            cg.timestamp = CGEventTimestamp(time * 1e9 * Double(info.denom) / Double(info.numer))
-            e = try XCTUnwrap(NSEvent(cgEvent: cg))
-        }
-        return e
-    }
-
     private func send(_ s: Scene, _ dy: CGFloat, phase: Int64 = 0, momentum: Int64 = 0, continuous: Bool = true) throws {
-        s.view.scrollWheel(with: try event(dy, phase: phase, momentum: momentum, continuous: continuous, at: clock), at: CGPoint(x: 150, y: 300))
+        s.view.scrollWheel(with: try event(dy, phase: phase, momentum: momentum, continuous: continuous, at: clock, exact: true), at: CGPoint(x: 150, y: 300))
     }
 
     private func tick(_ s: Scene, _ m: inout Measure) {

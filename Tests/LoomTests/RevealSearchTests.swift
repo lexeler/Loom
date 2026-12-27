@@ -3,17 +3,6 @@ import LoomCompiler
 import XCTest
 
 final class RevealSearchTests: XCTestCase {
-    private struct Randomness {
-        var seed: UInt64
-
-        mutating func below(_ count: Int) -> Int {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int((seed >> 33) % UInt64(count))
-        }
-
-        mutating func pick<T>(_ values: [T]) -> T { values[below(values.count)] }
-    }
-
     func testAJumpToAFarRowReadsNoCellsOfTheRowsBeforeIt() throws {
         let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Sections", functions: ["title", "cells"].map {
             LoomFunction($0, ["section"], kind: .pure, access: .public, summary: "A part of a section")
@@ -121,7 +110,7 @@ final class RevealSearchTests: XCTestCase {
     }
 
     func testRandomListsGiveTheRowOfTheSearchThatReadsEveryID() throws {
-        var random = Randomness(seed: 7), names = 0
+        var random = SeededNumbers(state: 7), names = 0
         func name(_ kind: String) -> String {
             names += 1
             return "\(kind)\(names)"
@@ -141,8 +130,8 @@ final class RevealSearchTests: XCTestCase {
         }
         func block(_ depth: Int, _ records: [String], _ texts: [String]) -> String {
             var texts = texts, lines: [String] = []
-            for _ in 0...random.below(3) {
-                switch random.below(depth == 0 ? 4 : 11) {
+            for _ in 0...random(3) {
+                switch random(depth == 0 ? 4 : 11) {
                 case 0, 1: lines.append(#"Text("x").id(\#(id(records, texts)))"#)
                 case 2, 3:
                     let text = name("text")
@@ -168,19 +157,19 @@ final class RevealSearchTests: XCTestCase {
         }
         func list() -> String {
             let section = name("section"), at = name("at"), items = random.pick(["sections", "sections", "filter(sections, x => x.flag)", "sortBy(sections, x => x.n)"])
-            let content = block(2 + random.below(2), [section], [at]), pinned = random.pick(["", ".section(\(section).flag).sticky()"])
+            let content = block(2 + random(2), [section], [at]), pinned = random.pick(["", ".section(\(section).flag).sticky()"])
             return "ScrollView {\n\(random.pick(["List", "LazyGrid(columns: 2)"])) {\nfor \(section), \(at) in \(items) key \(section).key {\nVStack {\n\(content)\n}\(pinned)\n}\n}\n}"
         }
         func record(_ key: Int, _ depth: Int) -> Value {
             let ids: [Value] = ["", "a", "a.", "1", "a.1", "u.", "u.1", ".", "e", "\u{301}1", "\u{E9}1", "\u{212A}", "K", "set_1", .null, 1, 2, true]
-            let cells = (0..<(depth == 0 ? 0 : random.below(4))).map { record($0, depth - 1) }
-            return .record(["key": .int(key), "id": random.pick(ids), "n": .int(random.below(3)), "flag": .bool(random.below(2) == 0), "cells": .list(cells)])
+            let cells = (0..<(depth == 0 ? 0 : random(4))).map { record($0, depth - 1) }
+            return .record(["key": .int(key), "id": random.pick(ids), "n": .int(random(3)), "flag": .bool(random(2) == 0), "cells": .list(cells)])
         }
 
         let count = 12, others = ["", "a", "a.1", "u.1", "set_1", "K", "\u{E9}1", "none"]
         var found = 0, missing = 0, evaluations = [0, 0]
         for _ in 0..<150 {
-            let views = random.below(2) == 0 ? list() : "ViewThatFits {\n\(list()).frame(width: 600)\n\(list())\n}"
+            let views = random(2) == 0 ? list() : "ViewThatFits {\n\(list()).frame(width: 600)\n\(list())\n}"
             let source = "state sections = []\nstate mark = \"a.\"\nfunc dotted(a, b) = a + \".\" + b\n" + views
             let document: Document
             do { document = try LoomCompiler.compile(source) } catch { return XCTFail("\(error)\n\(source)") }
@@ -198,17 +187,17 @@ final class RevealSearchTests: XCTestCase {
                 return ids(below: whole.root)
             }
             let runtimes = [runtime(.app), runtime(.untrusted)]
-            for row in (0..<4).map({ _ in random.below(count) }) {
+            for row in (0..<4).map({ _ in random(count) }) {
                 for runtime in runtimes { for list in runtime.lazyForEaches { runtime.realize(list, row: row) } }
             }
             var known = others + everyID()
             for _ in 0..<12 {
-                switch random.below(8) {
+                switch random(8) {
                 case 0:
-                    let from = random.below(count), to = random.below(count)
+                    let from = random(count), to = random(count)
                     for runtime in runtimes { for list in runtime.lazyForEaches { runtime.moveRow(list, from: from, to: to) } }
                 case 1:
-                    let change = random.below(2) == 0 ? ("mark", Value.string(random.pick(["u.", "a", ""]))) : ("sections", .list((0..<count).map { record($0, 2) }))
+                    let change = random(2) == 0 ? ("mark", Value.string(random.pick(["u.", "a", ""]))) : ("sections", .list((0..<count).map { record($0, 2) }))
                     state[change.0] = change.1
                     for runtime in runtimes { runtime.set(change.0, change.1) }
                     known = others + everyID()
@@ -216,7 +205,7 @@ final class RevealSearchTests: XCTestCase {
                 }
                 for runtime in runtimes { _ = runtime.flush() }
                 XCTAssertEqual(ids(below: runtimes[0].root), ids(below: runtimes[1].root), source)
-                let pick = random.pick(random.below(3) == 0 ? others : known), asked = random.below(6) == 0 ? pick + "1" : pick
+                let pick = random.pick(random(3) == 0 ? others : known), asked = random(6) == 0 ? pick + "1" : pick
                 let before = runtimes.map(\.stats.evaluations), rows = runtimes.map { $0.realizeRow(withId: asked) }
                 XCTAssertEqual(place(of: rows[0], in: runtimes[0]), place(of: rows[1], in: runtimes[1]), "\(asked.debugDescription)\n\(source)")
                 XCTAssertEqual(builtRows(runtimes[0]), builtRows(runtimes[1]), "\(asked.debugDescription)\n\(source)")
@@ -226,7 +215,7 @@ final class RevealSearchTests: XCTestCase {
                     continue
                 }
                 found += 1
-                guard random.below(3) > 0 else { continue }
+                guard random(3) > 0 else { continue }
                 for runtime in runtimes { runtime.unrealize(runtime.lazyForEaches[place[0]], row: place[1]) }
             }
             XCTAssertNil(runtimes[1].exceeded, source)
@@ -237,22 +226,22 @@ final class RevealSearchTests: XCTestCase {
     }
 
     func testRandomExpressionsBeginWithTheirStart() {
-        var random = Randomness(seed: 11)
+        var random = SeededNumbers(state: 11)
         let long = Value.string(String(repeating: "s", count: VM.stringLimit - 2)), short: [Value] = ["", "a", "a.", "\u{301}", "b", 1, .null, true, ["a"]]
-        func value() -> Value { random.below(20) == 0 ? long : random.pick(short) }
+        func value() -> Value { random(20) == 0 ? long : random.pick(short) }
         func code(_ depth: Int, from start: Int) -> [Instr] {
-            func part(from start: Int) -> [Instr] { code(random.below(depth), from: start) }
-            switch random.below(depth == 0 ? 4 : 11) {
-            case 0: return [.slot(Int32(random.below(2)))]
-            case 1: return [.local(Int32(random.below(4)))]
+            func part(from start: Int) -> [Instr] { code(random(depth), from: start) }
+            switch random(depth == 0 ? 4 : 11) {
+            case 0: return [.slot(Int32(random(2)))]
+            case 1: return [.local(Int32(random(4)))]
             case 2, 3: return [.push(value())]
             case 4: return part(from: start) + [.call(.str, 1)]
             case 5, 6, 7:
                 let left = part(from: start)
-                return left + part(from: start + left.count) + [.binary(random.below(4) == 0 ? .eq : .add)]
+                return left + part(from: start + left.count) + [.binary(random(4) == 0 ? .eq : .add)]
             case 8, 9:
                 var parts: [Instr] = []
-                let count = 1 + random.below(3)
+                let count = 1 + random(3)
                 for _ in 0..<count { parts += part(from: start + parts.count) }
                 return parts + [.concat(UInt16(count))]
             default:

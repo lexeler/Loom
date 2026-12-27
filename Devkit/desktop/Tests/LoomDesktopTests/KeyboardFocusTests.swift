@@ -337,10 +337,10 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         XCTAssertGreaterThan(sent, 0)
         XCTAssertEqual(press("tab", "space", "enter"), ["switch true", "switch false"])
         XCTAssertEqual(press("tab", "right", "right", "left"), ["step 1", "step 2", "step 1"])
-        XCTAssertEqual(press("tab", "space", "right"), [])
+        XCTAssertEqual(press("tab", "space", "right"), ["tab 2"])
         let tabs = try XCTUnwrap(screen.focused)
         XCTAssertNotNil(screen.painter.glassControl(tabs))
-        XCTAssertEqual(screen.accessNodes().filter(\.focused).map(\.label), ["Two"])
+        XCTAssertEqual(screen.accessNodes().filter(\.focused).map(\.label), ["Three"])
         let ring = try XCTUnwrap(screen.focusRing).frame, control = screen.window(tabs).bounds(CGRect(origin: .zero, size: tabs.frame.size))
         XCTAssertEqual(ring, control.insetBy(dx: -3, dy: -3))
         XCTAssertEqual(press("tab", "space"), ["glass"])
@@ -502,5 +502,52 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         _ = press(screen, "escape")
         XCTAssertFalse(screen.editing)
         XCTAssertNil(screen.focusRing)
+    }
+
+    func testTabLeavesATimePickerAfterItsLastPartAndBeforeItsFirst() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            Button("One") { }.id("before")
+            TimePicker(time: ["hours": 9, "minutes": 5]).frame(width: 120, height: 30).onChange { emit("time", newValue.hours, newValue.minutes) }
+            Button("Two") { }.id("after")
+        }
+        """)
+        _ = press(screen, "tab", "tab", "tab")
+        XCTAssertTrue(screen.editing)
+        events = []
+        screen.type("1")
+        XCTAssertEqual(events, ["time 9 1"])
+        _ = press(screen, "tab")
+        XCTAssertFalse(screen.editing)
+        XCTAssertEqual(focusedID(screen), "after")
+        _ = press(screen, "shift+tab")
+        XCTAssertTrue(screen.editing)
+        _ = press(screen, "shift+tab")
+        XCTAssertFalse(screen.editing)
+        XCTAssertEqual(focusedID(screen), "before")
+    }
+
+    func testLeftAndRightChooseASegmentAndStopAtTheEnds() throws {
+        for rightToLeft in [false, true] {
+            let screen = try Screen(document: LoomCompiler.compile("""
+            state tab = 0
+            Segments(titles: ["One", "Two", "Three"], binding: $tab).onChange { emit("pick", newValue) }
+            """), title: "", size: size, state: [:], rightToLeft: rightToLeft)
+            screen.hear { [unowned self] name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
+            screen.frame(size, scale: 1, time: 0)
+            let forward = rightToLeft ? "left" : "right", back = rightToLeft ? "right" : "left"
+            XCTAssertEqual(press(screen, "tab", back), [], "\(rightToLeft)")
+            XCTAssertEqual(press(screen, forward, forward, forward), ["pick 1", "pick 2"], "\(rightToLeft)")
+            XCTAssertEqual(press(screen, back), ["pick 1"], "\(rightToLeft)")
+        }
+    }
+
+    func testABusyOrDisabledSegmentsKeepsItsChoice() throws {
+        let screen = try open("""
+        state on = true
+        state tab = 0
+        Segments(titles: ["One", "Two"], binding: $tab).busy(on).onChange { emit("pick", newValue) }
+        """)
+        XCTAssertEqual(press(screen, "tab", "right"), [])
     }
 }

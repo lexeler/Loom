@@ -563,9 +563,7 @@ final class PortableLoomViewTests: HeldMotionTestCase {
     }
 
     func testAForwardedWheelAndAPictureComeFromTheSurface() {
-        let event = InputEventStub()
-        event.locationInWindow = CGPoint(x: 15, y: 35)
-        view.scrollWheel(with: event)
+        view.scrollWheel(with: InputEventStub(.scroll, at: CGPoint(x: 15, y: 35)))
         XCTAssertEqual(surface.events, ["scroll 5 25"])
         XCTAssertEqual(view.snapshotImage(scale: 2)?.width, 2)
         XCTAssertFalse(view.isAccessibilityHidden)
@@ -660,16 +658,20 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, 400)
     }
 
-    func testRowsThatChangeDuringAScrollMoveItsGoalAndItGoesOn() throws {
-        _ = try makeScroll()
-        LoomView.makeSurface = { Surface($0, visibleRowsOnly: true) }
+    private func thirtyRows() throws -> Element {
         view = try shown("""
         state rows = []
         ScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(width: 100, height: 100) } } }.fillWidth().fillHeight()
         """)
         view.publish("rows", .list((0 ..< 30).map { .int($0) }))
         view.updateNow()
-        let scroll = try XCTUnwrap(view.firstScroll()), goal = scroll.maxScrollOffset, viewport = scroll.frame.height
+        return try XCTUnwrap(view.firstScroll())
+    }
+
+    func testRowsThatChangeDuringAScrollMoveItsGoalAndItGoesOn() throws {
+        _ = try makeScroll()
+        LoomView.makeSurface = { Surface($0, visibleRowsOnly: true) }
+        let scroll = try thirtyRows(), goal = scroll.maxScrollOffset, viewport = scroll.frame.height
         var results: [Bool] = [], heard: [CGFloat] = []
         view.scroll(scroll, toOffset: goal, animated: true, duration: 1, timing: .named("linear")) { results.append($0) }
         XCTAssertEqual(view.restingScrollOffset(of: scroll), goal)
@@ -701,13 +703,7 @@ final class PortableLoomViewTests: HeldMotionTestCase {
 
     func testAListThatEndsBeforeTheGoalOfARunningScrollStaysAtItsEnd() throws {
         _ = try makeScroll()
-        view = try shown("""
-        state rows = []
-        ScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(width: 100, height: 100) } } }.fillWidth().fillHeight()
-        """)
-        view.publish("rows", .list((0 ..< 30).map { .int($0) }))
-        view.updateNow()
-        let scroll = try XCTUnwrap(view.firstScroll()), end = 700 - scroll.frame.height
+        let scroll = try thirtyRows(), end = 700 - scroll.frame.height
         _ = view.scroll(scroll, toOffset: end + 400, animated: true, duration: 1, timing: .named("linear"))
         advanceScroll(by: 0.9)
         XCTAssertGreaterThan(scroll.scrollOffset.y, end)
