@@ -204,21 +204,21 @@ final class WallpaperTests: XCTestCase {
         XCTAssertEqual(try swirl(", canvas: \"screen\""), try swirl(", canvas: [100, 100]"))
     }
 
-    private func pattern(_ fields: [String: Value], colors: Int = 4, dark: Bool = false) throws -> WallpaperPattern {
+    private func pattern(_ fields: [String: Value], colors: Int = 4, dark: Bool = false) throws -> LoomWallpaperPatternArgs {
         let wallpaper: [String: Value] = ["type": "wallpaper", "pattern": "stars", "colors": .list(Array(repeating: "red", count: colors))]
-        return try XCTUnwrap(Wallpaper(.record(LoomRecord(fields.merging(wallpaper) { $1 })), Palette(file: nil, name: dark ? "Night" : "Day"))?.pattern)
+        return try XCTUnwrap(Wallpaper(.record(LoomRecord(fields.merging(wallpaper) { $1 })), Palette(file: nil, name: dark ? "Night" : "Day"))?.plan.pattern)
     }
 
     func testAPatternIsMixedOnlyOverSeveralLightColors() throws {
-        XCTAssertTrue(try pattern([:]).blends)
-        XCTAssertEqual(try pattern([:]).args.opacity, 0.5)
-        XCTAssertEqual(try pattern(["intensity": .int(-30)]).args.opacity, 0.3)
+        XCTAssertTrue(try pattern([:]).blend)
+        XCTAssertEqual(try pattern([:]).opacity, 0.5)
+        XCTAssertEqual(try pattern(["intensity": .int(-30)]).opacity, 0.3)
         for plain in [try pattern([:], colors: 1), try pattern([:], colors: 0), try pattern([:], dark: true), try pattern(["invert": .bool(true)])] {
-            XCTAssertFalse(plain.blends)
-            XCTAssertEqual(plain.args.opacity, 1)
+            XCTAssertFalse(plain.blend)
+            XCTAssertEqual(plain.opacity, 1)
         }
-        XCTAssertTrue(try pattern(["invert": .bool(false)], dark: true).blends)
-        XCTAssertTrue(try pattern(["invert": .null]).blends)
+        XCTAssertTrue(try pattern(["invert": .bool(false)], dark: true).blend)
+        XCTAssertTrue(try pattern(["invert": .null]).blend)
     }
 
     func testTilesStartAtTheBottomOfTheWallpaper() throws {
@@ -230,13 +230,14 @@ final class WallpaperTests: XCTestCase {
 
     private func patterned(_ options: String, _ modifiers: String = "", colors: String = "[\"#6080a0\", \"#6080a0\"]", prepare: (Screen) throws -> Void = { _ in }) throws -> Data {
         let folder = try temporaryFolder()
+        try #"<svg width="40" height="40"><rect width="20" height="40" fill="currentColor"/></svg>"#.write(to: folder.appendingPathComponent("half.svg"), atomically: true, encoding: .utf8)
         let sample = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures/sample.jpg").standardizedFileURL
         try FileManager.default.copyItem(at: sample, to: folder.appendingPathComponent("stars.jpg"))
         try Data(#"{"stars": "stars.jpg"}"#.utf8).write(to: folder.appendingPathComponent("media.json"))
         let source = "ZStack { Rect().gradient(colors: \(colors), type: \"wallpaper\"\(options)).frame(width: 120, height: 100)\(modifiers) }.fillWidth().fillHeight()"
         try Data(source.utf8).write(to: folder.appendingPathComponent("wall.loom"))
         let picture = folder.appendingPathComponent("out.png")
-        let options = try Options([folder.appendingPathComponent("wall.loom").path, "--media", folder.appendingPathComponent("media.json").path, "--size", "160x120", "--shot", picture.path])
+        let options = try Options([folder.appendingPathComponent("wall.loom").path, "--icons", folder.path, "--media", folder.appendingPathComponent("media.json").path, "--size", "160x120", "--shot", picture.path])
         let screen = try Screen(options)
         try prepare(screen)
         XCTAssertTrue(try Desktop.run(screen, options))
@@ -258,6 +259,13 @@ final class WallpaperTests: XCTestCase {
         XCTAssertNotEqual(flat, try patterned(", pattern: \"stars\"", turn))
         XCTAssertNotEqual(flat, try patterned("", turn))
         XCTAssertNotEqual(try patterned(", pattern: \"stars\"", colors: "[]"), try patterned("", ".hidden(true)"))
+    }
+    func testVectorPatternBlendsAtTheRequestedIntensity() throws {
+        let plain = try patterned("")
+        let mixed = try patterned(#", pattern: "half""#)
+        XCTAssertNotEqual(mixed, plain)
+        XCTAssertEqual(try patterned(#", pattern: "half", intensity: 0"#), plain)
+        XCTAssertNotEqual(try patterned(#", pattern: "half", invert: true"#), mixed)
     }
     func testAPatternOfTheHostIsPaintedLikeAPatternOfTheDocument() throws {
         for options in ["", ", invert: true", ", patternSize: [300, 100]"] {
@@ -281,7 +289,7 @@ final class WallpaperTests: XCTestCase {
     func testUntrustedWallpaperClampsTransitionDuration() throws {
         let value: Value = .record(["type": "wallpaper", "colors": .list(["#7FA381", "#FFF5C5", "#336F55", "#FBE37D"]), "duration": .double(60)])
         let day = try Palette(file: nil, name: "Day")
-        XCTAssertEqual(Wallpaper(value, day)?.duration, 60)
-        XCTAssertEqual(Wallpaper(value, day, maxDuration: LoomLimits.untrusted.duration)?.duration, 10)
+        XCTAssertEqual(Wallpaper(value, day)?.plan.duration, 60)
+        XCTAssertEqual(Wallpaper(value, day, maxDuration: LoomLimits.untrusted.duration)?.plan.duration, 10)
     }
 }
