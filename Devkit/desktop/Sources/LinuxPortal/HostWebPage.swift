@@ -72,7 +72,7 @@ public final class HostWebPage: LinuxWebPage {
     private var answers: [Int: (Result<Any?, PlatformWebScriptError>) -> Void] = [:]
     private var lastCall = 0
     private let scrolls: Bool
-    private var place: (width: Int, height: Int, scale: Double)?
+    private var place: Place?
     private var scale = 1.0
     private var heldButton: UInt32?
     private var fillsScreen = false

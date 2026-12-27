@@ -82,6 +82,22 @@ final class TypedLetterTests: WindowStageTestCase {
         XCTAssertEqual(heard, ["L"])
     }
 
+    func testSpacesPressedBeforeTheNextFrameStandBetweenTheWords() throws {
+        let editor = LoomTypesetEditor(), message = try page("Rect().fillWidth().fillHeight()", at: 100), space = UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "space")))
+        editor.attach(to: message)
+        for (field, text) in [(searchInput(), { [unowned self] in query }), (message, { editor.string })] as [(LoomFocusTarget?, () -> String?)] {
+            window.makeFirstResponder(field)
+            type("Lab")
+            key(0, space, 0)
+            type("2")
+            for modifiers: UInt32 in [1, 32, 2, 4] { key(0, space, modifiers) }
+            type("b")
+            XCTAssertEqual(text(), "Lab 2  b")
+            draw()
+            XCTAssertEqual(text(), "Lab 2  b")
+        }
+    }
+
     func testLettersSignsAndDigitsOfEveryAlphabetReachTheKeysOfTheWindow() {
         let signs = ["п", "é", "ł", "ش", "語", "@", "#", ":", "?", "!", "(", "\"", "_", "+", "$", "€", "№", "«", "¿", "—", "٣", "/", "7"]
         onLetterSearch()
