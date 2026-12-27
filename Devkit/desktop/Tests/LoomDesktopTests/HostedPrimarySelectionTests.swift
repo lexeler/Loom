@@ -191,6 +191,40 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
     }
 
+    func testAMiddleClickOpensASearchThatIsClosedAndPastesIntoIt() throws {
+        let icon = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 0, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
+        let search = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30), style: .init(background: .clear, searchImage: icon, clearImage: icon, placeholder: "Search", textColor: .black, placeholderColor: .black))
+        let closed = search.makeLoomPresentation(document: try LoomCompiler.compile("""
+        state width = 200
+        state height = 30
+        state facts = [:]
+        on searchChrome(value, animated) { facts = value }
+        on searchPointerDown(x, y) { }
+        on searchPointerUp(x, y) { emit("searchFocus") }
+        Media("search.editor").frame(width: 200, height: 18)
+        """))
+        closed.frame = CGRect(x: 20, y: 60, width: 200, height: 30)
+        shown.root.addSubview(closed)
+        settle()
+        let paste = Screen.pasteSelection
+        Screen.pasteSelection = nil
+        press(CGPoint(x: 100, y: 75), button: 2)
+        XCTAssertEqual(search.state, .none)
+        Screen.pasteSelection = paste
+        press(CGPoint(x: 100, y: 75), button: 2)
+        XCTAssertEqual(search.state, .focus)
+        XCTAssertEqual(pastes, 1)
+        let session = session
+        typeText(4, session: session, text: "orange banana")
+        settle()
+        XCTAssertEqual(search.query, "orange banana")
+        press(CGPoint(x: 210, y: 75), button: 2)
+        XCTAssertEqual(pastes, 2)
+        typeText(4, session: session, text: "!")
+        settle()
+        XCTAssertEqual(search.query, "orange banana!")
+    }
+
     func testAMiddleClickEndsACompositionBeforeItPastes() {
         press(point(18))
         XCTAssertTrue(stage.takesText(1, session: session, text: "ni", selected: 2..<2))

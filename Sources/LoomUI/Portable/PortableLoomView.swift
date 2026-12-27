@@ -538,6 +538,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var effectBudget: LoomEffectBudget?
     public var onHostPrimaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostSecondaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
+    @_spi(LoomDesktop) public var opensForPaste: (() -> Void)?
     public var onHostScrollWheel: ((LoomInputEvent) -> Bool)?
     @_spi(LoomDesktop) public var onHostFieldCommand: ((LoomFieldCommand) -> Bool)?
     public var onHostAppearanceChange: (() -> Void)?
