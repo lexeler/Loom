@@ -167,7 +167,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if hostedPage == nil, let reason = RustHostedPage.refusal(document, runtime) { return refuse(reason) }
         if painter.isStage { return "stage" }
-        if let parent, !parent.painter.isStage || parent.size != size { return "page that doesn't fill the window" }
         if !nested.isEmpty { return "child page" }
         if painter.menu != nil || painter.field != nil { return "open menu or field" }
         clock.advance(to: time, with: clock)
