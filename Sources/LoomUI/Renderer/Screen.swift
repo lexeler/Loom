@@ -811,7 +811,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         forgetDrawnSecrets()
         drawnPointer = pointerLook
         if parent == nil { closeStaleMenu() }
-        if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
+        if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, tip.palette, on: canvas) }
         let hinting = PointerLock.paintHint(on: self, canvas, at: time)
         if let child = pressedChild, !nested.values.contains(where: { $0 === child }) {
             if hosts(child) {
