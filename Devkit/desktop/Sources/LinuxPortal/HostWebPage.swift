@@ -119,7 +119,7 @@ public final class HostWebPage: LinuxWebPage {
         case "paste":
             let answer: (Any) -> Void = reply(values) { $0 }
             show([HostWebOption(["title": pane?.pasteTitle ?? ""])], over: nil) { answer($0 == nil ? false : Platform.current.pasteboard.string(forType: .string) ?? "") }
-        case "copied": loom_host_copy(values["text"] as? String ?? "")
+        case "copied": if let text = values["text"] as? String, LinuxPlatform.copyThroughPasteboard()?(text) != true { loom_host_copy(text) }
         case "answer": answer(values)
         case "fullscreen": fillsScreen = values["value"] as? Bool ?? false
         case "message" where keys.hears(values["body"] as? String ?? ""): break
