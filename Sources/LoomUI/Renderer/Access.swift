@@ -4,7 +4,7 @@ import LoomCore
 
 public struct Access {
     public enum Role: UInt32 {
-        case group, button, checkBox, radioButton, text, link, image, slider, progress, meter, field, area, search, secret, radioGroup, row, menuItem, tabGroup, tab, toggle, scrollBar
+        case group, button, checkBox, radioButton, text, link, image, slider, progress, meter, field, area, search, secret, radioGroup, row, menuItem, tabGroup, tab, toggle, scrollBar, dialog
 
         init(_ role: LoomAccessibilityRole) {
             switch role {

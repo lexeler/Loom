@@ -42,6 +42,10 @@ const MIN_SHRUNK_ACTIONS: usize = 16;
 const MIN_SHRUNK_TEXT: usize = 512;
 
 const SCROLL_BAR_ROLE: u32 = 20;
+const LABEL_ROLE: u32 = 4;
+const FIELD_ROLE: u32 = 10;
+const SEARCH_ROLE: u32 = 12;
+const DIALOG_ROLE: u32 = 21;
 
 const WINDOW: NodeId = NodeId(0);
 
@@ -57,7 +61,7 @@ const ACTIONS: [(u32, AccessibleAction); 9] = [
     (SELECT, AccessibleAction::SetTextSelection),
 ];
 
-const ROLES: [Role; 21] = [
+const ROLES: [Role; 22] = [
     Role::Group,
     Role::Button,
     Role::CheckBox,
@@ -79,6 +83,7 @@ const ROLES: [Role; 21] = [
     Role::Tab,
     Role::Switch,
     Role::ScrollBar,
+    Role::Dialog,
 ];
 
 #[derive_ReprC]
@@ -578,7 +583,7 @@ fn platform_node(snapshot: &Snapshot, entry: &Entry, scale: f64, values_are_lost
     ));
     let value = snapshot.str(entry.value);
     let help = snapshot.str(entry.help);
-    if info.role == 4 {
+    if info.role == LABEL_ROLE {
         node.set_value(label.as_ref());
     } else {
         let joins = values_are_lost && !has(SECRET);
@@ -644,6 +649,16 @@ fn platform_node(snapshot: &Snapshot, entry: &Entry, scale: f64, values_are_lost
     node
 }
 
+fn dialog_title(snapshot: &Snapshot) -> Option<String> {
+    let texts = snapshot
+        .nodes
+        .iter()
+        .filter(|entry| matches!(entry.info.role, LABEL_ROLE | FIELD_ROLE | SEARCH_ROLE))
+        .map(|entry| snapshot.str(entry.label))
+        .filter(|label| !label.is_empty());
+    Some(texts.take(3).collect::<Vec<_>>().join(". ")).filter(|title| !title.is_empty())
+}
+
 fn describe(builder: &mut A11ySubtreeBuilder) {
     TREE.with_borrow_mut(|tree| {
         tree.ids.clear();
@@ -651,6 +666,9 @@ fn describe(builder: &mut A11ySubtreeBuilder) {
         tree.stand_ins.clear();
         builder.parent_node().set_active_descendant(WINDOW);
         let mut runs = vec![];
+        let (mut dialog, mut inside, mut focused) = (None, vec![], false);
+        let title = dialog_title(&tree.current);
+        let before = builder.parent_node().children().len();
         for (index, entry) in tree.current.nodes.iter().enumerate() {
             let id = builder.synthetic_node_id(entry.key);
             let mut made = node(&tree.current, entry, tree.scale);
@@ -671,7 +689,20 @@ fn describe(builder: &mut A11ySubtreeBuilder) {
                     value,
                 });
             }
-            if builder.push_child(id, made) {
+            let is_dialog = index == 0 && entry.info.role == DIALOG_ROLE;
+            if is_dialog {
+                made.set_modal();
+                if let Some(title) = title.as_deref() {
+                    made.set_label(title);
+                }
+                dialog = Some((id, made));
+                runs.extend(buttons);
+                let ids = lines.iter().enumerate();
+                tree.run_ids
+                    .extend(ids.map(|(run, &(id, _))| text::RunId { id, node: index, run }));
+                runs.extend(lines);
+            } else if builder.push_child(id, made) {
+                inside.push(id);
                 runs.extend(buttons);
                 let ids = lines.iter().enumerate();
                 tree.run_ids
@@ -680,6 +711,7 @@ fn describe(builder: &mut A11ySubtreeBuilder) {
             }
             if entry.info.flags & FOCUSED != 0 {
                 builder.parent_node().set_active_descendant(id);
+                focused = true;
             }
             tree.ids.push(id);
         }
@@ -689,6 +721,17 @@ fn describe(builder: &mut A11ySubtreeBuilder) {
                 builder.push_child(id, run);
             }
             builder.parent_node().set_children(children);
+        }
+        if let Some((id, mut made)) = dialog {
+            made.set_children(inside);
+            if builder.push_child(id, made) {
+                let mut children = builder.parent_node().children()[..before].to_vec();
+                children.push(id);
+                builder.parent_node().set_children(children);
+                if !focused {
+                    builder.parent_node().set_active_descendant(id);
+                }
+            }
         }
         tree.shown.copy_from(&tree.current);
         if tree.frame_open {
@@ -949,6 +992,22 @@ mod tests {
         assert_eq!(button.bounds(), Some(Rect::new(20., 40., 20., 40.)));
         assert!(button.supports_action(AccessibleAction::Click));
         assert!(!button.supports_action(AccessibleAction::Focus));
+    }
+
+    #[test]
+    fn a_dialog_is_named_by_its_first_three_texts() {
+        let mut snapshot = single_snapshot((7, u32::MAX), sample_info(DIALOG_ROLE, 0), "", "", "", &[]);
+        assert_eq!(node(&snapshot, &snapshot.nodes[0], 1.).role(), Role::Dialog);
+        assert_eq!(dialog_title(&snapshot), None);
+        snapshot.push_node((8, 0), sample_info(1, PRESS), "Cancel", "", "");
+        snapshot.push_node((9, 0), sample_info(LABEL_ROLE, 0), "Delete selected message?", "", "");
+        snapshot.push_node((10, 0), sample_info(LABEL_ROLE, 0), "Are you sure?", "", "");
+        snapshot.push_node((11, 0), sample_info(SEARCH_ROLE, 0), "Search", "", "");
+        snapshot.push_node((12, 0), sample_info(LABEL_ROLE, 0), "Fourth", "", "");
+        assert_eq!(
+            dialog_title(&snapshot).as_deref(),
+            Some("Delete selected message?. Are you sure?. Search")
+        );
     }
 
     #[test]

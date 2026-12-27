@@ -838,9 +838,11 @@ final class DesktopStageTests: LayerWindowTestCase {
         let button = LoomView(document: try LoomCompiler.compile("ZStack { Rect().frame(width: 100, height: 40).onTap { emit(\"ok\") }.id(\"ok\") }.fillWidth().fillHeight()"), context: root.document.context, trust: .app, rendersInitially: false)
         button.onEmit = { name, _ in if name == "ok" { picked += 1 } }
         let modal = LoomDocumentModal(content: Card(button, try LoomCompiler.compile(Self.chrome)), window: window)
+        root.document.hostAccessibilityIsElement = { true }
         modal.show()
         settle()
         XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === button.surface })
+        XCTAssertEqual(stage.screen.accessNodes().map(\.role), [.dialog, .button, .button])
         try click("ok", in: button)
         XCTAssertEqual(picked, 1)
         try click("second", in: root.document)
