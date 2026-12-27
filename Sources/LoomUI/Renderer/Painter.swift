@@ -375,7 +375,7 @@ public final class Painter {
         hold(on: canvas)
         front = holdsContent ? (root, canvas) : nil
         if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds).shared(visible)) }
-        if let reorder, let liftedCanvas { lift(reorder, liftedCanvas) }
+        liftRow()
         if !effectClocks.isEmpty { effectClocks = effectClocks.filter { $0.value.isNeeded } }
         let oldest = oldestTurn
         if particleOverlays.values.contains(where: { $0.turn < oldest }) {
@@ -512,6 +512,7 @@ public final class Painter {
             heldClips = part.clips
             draw(part, through: part.clips[...])
         }
+        liftRow()
     }
 
     func hold(on canvas: Canvas) {
@@ -1597,9 +1598,10 @@ public final class Painter {
         canvas.clipping(card.rect, card.radii) { $0.fill(slot, ink) }
     }
 
-    private func lift(_ reorder: Reorder, _ canvas: Canvas) {
+    private func liftRow() {
+        guard let reorder, var canvas = liftedCanvas else { return }
+        liftedCanvas = nil
         let slot = reorder.slot, at = reorder.position(at: time), plate = plate(reorder), corners = reorder.cornersSlide(at: time)
-        var canvas = canvas
         canvas.clips = []
         canvas.t = Affine.translation(Double(at.x - slot.minX), Double(at.y - slot.minY)).then(canvas.t)
         func body(_ canvas: Canvas) {
