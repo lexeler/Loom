@@ -348,7 +348,6 @@ impl InputHandler for Session {
         self.place(Some(range), window)
     }
 
-    #[cfg(target_os = "android")]
     fn element_bounds(&mut self, window: &mut Window, _: &mut App) -> Option<Bounds<Pixels>> {
         self.place(None, window)
     }
@@ -498,6 +497,8 @@ mod tests {
             }
             assert_eq!(TYPED.take(), [(0, session); 3]);
         }
+        let field = cx.update_window(window.into(), |_, window, cx| Session(9).element_bounds(window, cx)).unwrap();
+        assert_eq!(field, Some(bounds(point(px(0.), px(0.)), size(px(1.), px(16.)))), "a tap finds the field and opens the keyboard");
         reset();
     }
 

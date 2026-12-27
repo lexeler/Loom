@@ -7,6 +7,7 @@ pub const SELECTED: &str = "(() => { const field = document.activeElement; if (f
 pub const CARET: &str = "loom-caret";
 pub const COPY: &str = "loom-copy";
 pub const ASKS: &str = "loom-asks";
+pub const TIP: &str = "loom-tip";
 pub const STAYS: &str = "window.addEventListener('dragstart', event => event.preventDefault(), true)";
 const EVENT: &str = "loom-message";
 
@@ -31,6 +32,10 @@ pub fn engine_side(name: &str) -> String {
 
 pub fn caret_side() -> String {
     include_str!("caret.js").replace("NAME", &json!(CARET).to_string())
+}
+
+pub fn tip_side() -> String {
+    include_str!("tip.js").replace("NAME", &json!(TIP).to_string())
 }
 
 pub fn copying_page_side() -> String {
