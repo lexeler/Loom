@@ -1,5 +1,5 @@
 use crate::{
-    input, pixels::Pixels, scripts, window,
+    input, pixels::Pixels, scripts, tip::Tip, window,
     wire::{self, Host},
 };
 use glib::ControlFlow;
@@ -39,6 +39,7 @@ struct Page {
     window: Window,
     view: WebView,
     pixels: Pixels,
+    tip: Rc<Tip>,
     questions: RefCell<HashMap<u64, Question>>,
     asked: Cell<u64>,
     items: RefCell<HashMap<u64, BackForwardListItem>>,
@@ -203,6 +204,8 @@ impl Page {
         content.register_script_message_handler_in_world(scripts::CARET, scripts::WORLD);
         let everywhere = UserContentInjectedFrames::AllFrames;
         content.add_script(&UserScript::for_world(&scripts::caret_side(), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
+        content.register_script_message_handler_in_world(scripts::TIP, scripts::WORLD);
+        content.add_script(&UserScript::for_world(&scripts::tip_side(), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
         content.add_script(&UserScript::for_world(&scripts::engine_side(name), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
         content.add_script(&UserScript::new(&scripts::page_side(name), everywhere, UserScriptInjectionTime::Start, &[], &[]));
         content.register_script_message_handler_in_world(scripts::ASKS, scripts::WORLD);
@@ -232,14 +235,15 @@ impl Page {
             window.set_visual(Some(&visual));
         }
         window.set_app_paintable(true);
-        window.add(&view);
-        view.show();
+        let tip = Tip::new(&view);
+        window.add(&tip.over);
         window.realize();
         let page = Rc::new(Self {
             id,
             window,
             view,
             pixels: Pixels::new(id, host.clone()),
+            tip,
             host,
             questions: RefCell::default(),
             asked: Cell::new(0),
@@ -286,6 +290,13 @@ impl Page {
                 if let Some(sent) = sent {
                     with(&|page| page.focused(&sent));
                 }
+            }
+        });
+        content.connect_script_message_received(Some(scripts::TIP), {
+            let with = with.clone();
+            move |_, result| {
+                let Some(text) = result.js_value().map(|value| value.to_str()) else { return };
+                with(&|page| page.tip.aim(&text));
             }
         });
         content.connect_script_message_received(Some(scripts::ASKS), {
@@ -356,6 +367,7 @@ impl Page {
                             page.starting.set(false);
                             page.wanted.borrow_mut().clear();
                             page.touched.set(None);
+                            page.tip.hide();
                             page.history();
                             "committed"
                         }
@@ -819,6 +831,7 @@ impl Page {
                 }
                 let side = |name| input::number(command, name).clamp(1.0, MAX_SIDE).round() as i32;
                 view.set_zoom_level(input::number(command, "scale").clamp(0.25, 8.0));
+                self.tip.scaled(view.zoom_level());
                 view.set_size_request(side("width"), side("height"));
                 self.window.resize(side("width"), side("height"));
                 self.window.show();
@@ -829,7 +842,9 @@ impl Page {
                 self.pixels.send(&self.window);
             }
             "pointer" => {
+                self.tip.moved(input::number(command, "x"), input::number(command, "y"));
                 if command["kind"] == 1 {
+                    self.tip.hide();
                     self.clicked.set(false);
                     self.touched.set(Some(Instant::now()));
                 }
@@ -838,6 +853,7 @@ impl Page {
             "wheel" => input::wheel(view, command),
             "key" => {
                 if command["down"] == true {
+                    self.tip.hide();
                     self.touched.set(Some(Instant::now()));
                 }
                 input::key(view, command);

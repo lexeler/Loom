@@ -134,6 +134,9 @@ impl Engine {
                     "app://site/drags" => DRAGS,
                     "app://site/clipboard" | "app://other/clipboard" => CLIPBOARD,
                     "app://site/form-frame" => "<body style='margin:0'><input style='position:absolute;left:20px;top:10px;width:80px;height:20px;padding:0;border:0'>",
+                    "app://site/tips" => "<title>Tips</title><body style='margin:0'><div title='A tip' style='width:60px;height:20px'><b>one</b></div><iframe src='tips-frame' style='position:absolute;left:0;top:80px;width:100px;height:20px;border:0'></iframe><form style='position:absolute;left:100px;top:0;margin:0'><input name=title style='display:none'><input name=parentNode style='display:none'><input name=getAttribute style='display:none'><b>form</b></form>\
+<div title='Outer' style='position:absolute;left:100px;top:40px'><form style='margin:0'><input name=title style='display:none'><b>form</b></form></div>",
+                    "app://site/tips-frame" => "<body style='margin:0'><svg width=60 height=20><title>Drawn</title><rect width=60 height=20 fill='#0f0'/></svg>",
                     "app://site/second" => "<title>Second</title>two",
                     "app://site/go-link" => "<body style='margin:0'><a href='second' style='position:absolute;width:100px;height:40px'>a</a>",
                     "app://site/go-script" => "<body style='margin:0'><button style='position:absolute;width:100px;height:40px' onclick=\"location.href='second'\">b</button>",
@@ -661,6 +664,28 @@ fn a_list_offers_its_entries_and_takes_a_choice() {
     }
     engine.wait(|event| event["body"]["chosen"] == "3");
     assert!(!engine.seen.iter().any(|event| event["body"]["chosen"] == "One"));
+}
+
+#[test]
+fn the_title_of_an_element_is_shown_in_the_page_under_the_mouse() {
+    let (mut engine, tip, page) = (Engine::start(json!({})), [51; 3], [255; 3]);
+    engine.load("app://site/tips");
+    let mouse = |engine: &mut Engine, x: u32, y: u32| engine.send(json!({"do": "pointer", "kind": 0, "x": x, "y": y}));
+    mouse(&mut engine, 10, 10);
+    engine.color(20, 32, tip);
+    mouse(&mut engine, 110, 10);
+    engine.color(20, 32, page);
+    mouse(&mut engine, 110, 50);
+    engine.color(120, 72, tip);
+    mouse(&mut engine, 110, 10);
+    engine.color(120, 72, page);
+    mouse(&mut engine, 10, 90);
+    engine.color(20, 112, tip);
+    engine.click(10, 90);
+    engine.color(20, 112, page);
+    engine.send(json!({"do": "size", "width": 200, "height": 160, "scale": 2}));
+    mouse(&mut engine, 10, 10);
+    engine.color(30, 54, tip);
 }
 
 #[test]
