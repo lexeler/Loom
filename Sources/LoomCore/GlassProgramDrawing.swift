@@ -9,11 +9,9 @@ public enum GlassProgramDrawing {
     }
 
     public static func encodeResult(frame: GlassProgramFrame, build: (GlassProgramBuilder) -> Bool) -> EncodeResult {
-        let builder = GlassProgramBuilder(frame: frame)
+        let builder = GlassProgramBuilder(frame: frame, answers: false)
         guard build(builder) else { return .noProgram }
-        if builder.steps.isEmpty { return .empty }
-        guard let bytes = builder.finish()?.encoded() else { return .invalid }
-        return .encoded(bytes)
+        return builder.result()
     }
 
     public static func encode(frame: GlassProgramFrame, build: (GlassProgramBuilder) -> Bool) -> [UInt8]? {

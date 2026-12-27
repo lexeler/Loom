@@ -38,6 +38,7 @@ pub struct Outline {
     edges: Vec<Edge>,
     area: Rect,
     scale: f64,
+    given: Option<Vec<u8>>,
 }
 
 fn mix(weights: &[f64], points: &[Point]) -> Point {
@@ -215,12 +216,33 @@ pub fn outline(steps: &[Step], box_rect: Rect, rect: Rect, origin: Point, scale:
         edges: build_edges(steps),
         area: rect,
         scale,
+        given: None,
     }
 }
 
 impl Outline {
+    pub fn covered(
+        steps: Vec<Step>,
+        box_rect: [f64; 4],
+        rect: [f64; 4],
+        coverage: Vec<u8>,
+    ) -> Self {
+        Self {
+            steps,
+            box_rect,
+            rect,
+            edges: Vec::new(),
+            area: Rect::new(rect[0], rect[1], rect[2], rect[3]),
+            scale: 1.0,
+            given: Some(coverage),
+        }
+    }
+
     pub fn coverage(&self, width: usize, height: usize) -> Option<Vec<u8>> {
-        rasterize(&self.edges, self.area, self.scale, width, height)
+        match &self.given {
+            Some(given) => Some(given.clone()),
+            None => rasterize(&self.edges, self.area, self.scale, width, height),
+        }
     }
 }
 

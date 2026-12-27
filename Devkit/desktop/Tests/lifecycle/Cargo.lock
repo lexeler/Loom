@@ -3171,6 +3171,7 @@ dependencies = [
  "loom-audio-mixer",
  "loom-charts",
  "loom-game",
+ "loom-glass",
  "loom-motion",
  "loom-physics-2d",
  "loom-physics-ffi",

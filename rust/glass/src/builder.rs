@@ -1202,6 +1202,7 @@ impl Builder {
         if g.parts.contains(Parts::RIM)
             && let Some(rim) = scene.rim_values(1.0)
         {
+            let rim = pad::<52>(&rim);
             self.mixed(area, g.opacity, |this| {
                 let bindings = this.glass_bindings(Binding::Frame, &u, &rim, sdf.as_ref());
                 this.draw(
@@ -1339,6 +1340,7 @@ impl Builder {
             return self.fail();
         }
         if let Some(values) = scene.rim_values(o) {
+            let values = pad::<52>(&values);
             let u = self.uniforms(plan, [0, 0], None);
             let bindings = self.glass_bindings(Binding::Frame, &u, &values, None);
             self.draw(

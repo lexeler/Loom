@@ -1,0 +1,283 @@
+import CLoomBridge
+import Foundation
+import LoomBridge
+
+struct GlassProgramWords {
+    private var words: [UInt64] = []
+    private var pixels: [UInt8] = []
+    private var list = 5
+    private(set) var isSound = true
+
+    init(frame: GlassProgramFrame) {
+        words.reserveCapacity(384)
+        flag(true)
+        integers(frame.originPixels)
+        integers(frame.size)
+        word(0)
+    }
+
+    var isEmpty: Bool { words[5] == 0 }
+
+    func build() -> [UInt8]? {
+        let spare: [UInt8] = [0]
+        return try? loom_glass_program(words, words.count, pixels.isEmpty ? spare : pixels, pixels.count).bytes()
+    }
+
+    mutating func command(_ tag: UInt64) {
+        words[list] += 1
+        word(tag)
+    }
+
+    mutating func openList() -> Int {
+        let outer = list
+        list = words.count
+        word(0)
+        return outer
+    }
+
+    mutating func closeList(_ outer: Int) { list = outer }
+
+    mutating func word(_ v: UInt64) { words.append(v) }
+    mutating func integer(_ v: Int) { word(UInt64(bitPattern: Int64(v))) }
+    mutating func integers(_ v: [Int]) { for x in v { integer(x) } }
+    mutating func flag(_ v: Bool) { word(v ? 1 : 0) }
+    mutating func number(_ v: Double) { word(v.bitPattern) }
+    mutating func numbers(_ v: [Double]) { for x in v { number(x) } }
+    mutating func point(_ p: CGPoint) { number(Double(p.x)); number(Double(p.y)) }
+    mutating func size(_ s: CGSize) { number(Double(s.width)); number(Double(s.height)) }
+    mutating func rect(_ r: CGRect) { numbers([Double(r.origin.x), Double(r.origin.y), Double(r.size.width), Double(r.size.height)]) }
+
+    mutating func optional<T>(_ value: T?, _ write: (inout GlassProgramWords, T) -> Void) {
+        flag(value != nil)
+        if let value { write(&self, value) }
+    }
+
+    mutating func element(_ e: MetalGlassElement) {
+        numbers(e.frame)
+        number(e.cornerRadius)
+        flag(e.continuous)
+        number(e.gradientOvalization)
+        size(e.stretch)
+    }
+
+    mutating func inputs(_ i: MetalGlassInputs) {
+        let at = words.count
+        word(0)
+        word(0)
+        for n in MetalGlassNumber.allCases {
+            guard let v = i.numbers[n] else { continue }
+            words[at + n.rawValue / 64] |= 1 << UInt64(n.rawValue % 64)
+            number(v)
+        }
+        optional(i.colors["ShadowColorMatrixFillColor"]) { $0.numbers($1) }
+        optional(i.colors["FaceColorMatrixFillColor"]) { $0.numbers($1) }
+        optional(i.colors["BleedColorMatrixFillColor"]) { $0.numbers($1) }
+        optional(i.shadowOffset) { $0.numbers($1) }
+    }
+
+    mutating func rim(_ r: MetalGlassRim) {
+        numbers([r.keyAngle, r.fillAngle, r.keySpread, r.fillSpread, r.keyHeight, r.fillHeight, r.keyAmount, r.fillAmount, r.curvature,
+                 r.diffuseAmountScale, r.diffuseHeightScale, r.diffuseSpreadScale])
+        numbers(r.keyColor)
+        numbers(r.fillColor)
+        number(r.opacity)
+        numbers(r.matrix)
+        number(r.clamp)
+    }
+
+    mutating func tint(_ t: MetalGlassTint) {
+        numbers(t.matrix)
+        number(t.clamp)
+        numbers(t.distances)
+        numbers(t.alphas)
+        number(t.fillOffset)
+        numbers(t.bezier)
+    }
+
+    mutating func foreground(_ f: MetalGlassForeground) {
+        numbers([f.refractionAmount, f.refractionHeight, f.refractionOffset, f.refractionAngle, f.aberrationAmount, f.aberrationHeight,
+                 f.aberrationOffset, f.aberrationAngle, f.edgeStart, f.edgeEnd, f.edgeOpacityStart, f.edgeOpacityEnd])
+    }
+
+    mutating func options(_ o: MetalGlassOptions) {
+        let snap = o.captureSnap
+        word(snap == "none" ? 0 : snap == "nearest" ? 1 : 2)
+        number(snap.hasPrefix("down") ? Double(snap.dropFirst(4)) ?? 1 : 1)
+        number(o.pyramidApronK)
+        integer(o.pyramidEdgeMode)
+        number(o.pyramidReach)
+        number(o.pyramidExtraOutset)
+        flag(o.pyramidCoversStretch)
+        flag(o.pyramidYUp)
+        word(o.pyramidCaptureFormat == "8" ? 1 : o.pyramidCaptureFormat == "16f" ? 2 : 0)
+        integer(o.pyramidNoBaseMip)
+        flag(o.pyramidLossy)
+        flag(o.captureLossy)
+        flag(o.compressionRule)
+        flag(o.drawRim)
+        flag(o.drawGlass)
+        number(o.headroom)
+        number(o.targetGamma)
+    }
+
+    mutating func scene(_ s: MetalGlassScene) {
+        numbers(s.canvas)
+        number(s.scale)
+        number(s.backdropScale)
+        number(s.marginWidth)
+        number(s.smoothness)
+        numbers(s.originPx)
+        integer(s.elements.count)
+        for e in s.elements { element(e) }
+        inputs(s.inputs)
+        optional(s.rim) { $0.rim($1) }
+        optional(s.tint) { $0.tint($1) }
+        optional(s.foreground) { $0.foreground($1) }
+        optional(s.contentFill) { $0.tint($1) }
+        options(s.renderOptions)
+        optional(s.shapeTransform) { $0.numbers($1) }
+    }
+
+    mutating func glass(_ g: GlassProgramGlass) {
+        plan(g.plan)
+        let scale = g.plan.root.scale
+        switch g.shape {
+        case .analytic: word(0)
+        case let .path(path, dark):
+            word(1)
+            flag(dark)
+            outline(path, size: path.rect.count == 4 ? MetalGlassPathSDF.pixelSize(width: path.rect[2], height: path.rect[3], scale: scale) : nil)
+        case let .group(members, box, smoothness, clamp):
+            word(2)
+            let shapes = members.map { (rect: CGRect(glassBox: four($0.rect)), shape: CGSize(width: four($0.box)[2], height: four($0.box)[3])) }
+            let union = MetalGlassFieldUnion(shapes, rect: CGRect(glassBox: four(box)), smoothness: smoothness, clamp: clamp, scale: scale)
+            integer(members.count)
+            for (i, member) in members.enumerated() {
+                switch member {
+                case let .rounded(e, box):
+                    word(0)
+                    element(e)
+                    numbers(box)
+                case let .path(path):
+                    word(1)
+                    outline(path, size: union.map { ($0.parts[i].width, $0.parts[i].height) })
+                }
+            }
+            numbers(box)
+            number(smoothness)
+            number(clamp)
+        }
+        optional(g.content) {
+            if $1.width <= 0 || $1.height <= 0 || $1.rgba.count != $1.width * $1.height * 4 { $0.isSound = false }
+            $0.integer($1.width)
+            $0.integer($1.height)
+            $0.numbers($1.rect)
+            $0.pixels += $1.rgba
+        }
+        optional(g.foregroundAspect) { $0.number($1) }
+        optional(g.opacity) { $0.number($1) }
+        integer(g.press.count)
+        for p in g.press { press(p) }
+        word(UInt64(g.parts.rawValue))
+        optional(g.lit) {
+            $0.integer($1.count)
+            $0.integers($1)
+        }
+    }
+
+    private func four(_ box: [Double]) -> [Double] { box.count == 4 ? box : [0, 0, 0, 0] }
+
+    mutating func plan(_ plan: MetalGlassPlan) {
+        scene(plan.root)
+        numbers(plan.canvas)
+        integers(plan.originPixels)
+        integers(plan.rootPixels)
+        integer(plan.width)
+        integer(plan.height)
+    }
+
+    mutating func outline(_ o: GlassProgramOutline, size: (width: Int, height: Int)?) {
+        integer(o.steps.count)
+        for step in o.steps {
+            switch step {
+            case let .move(a): word(0); numbers(a)
+            case let .line(a): word(1); numbers(a)
+            case let .quad(a, b): word(2); numbers(a); numbers(b)
+            case let .cubic(a, b, c): word(3); numbers(a); numbers(b); numbers(c)
+            case .close: word(4)
+            }
+        }
+        numbers(four(o.box))
+        numbers(four(o.rect))
+        guard let size, MetalGlassFieldPasses(steps: o.localSteps, width: size.width, height: size.height).floods,
+              let coverage = o.coverage?(size.width, size.height), coverage.count == size.width * size.height else { return flag(false) }
+        flag(true)
+        integer(size.width)
+        integer(size.height)
+        pixels += coverage
+    }
+
+    mutating func vibrant(_ v: MetalGlassVibrant) {
+        numbers(Array(v.matrix.prefix(20)))
+        number(v.clamp)
+        number(v.opacity)
+        optional(v.shape) { $0.rect($1.0); $0.number($1.1) }
+        optional(v.mask) { $0.rect($1) }
+        optional(v.clip) { $0.rect($1.0); $0.number($1.1) }
+        optional(v.knock) { $0.rect($1.0); $0.number($1.1) }
+        optional(v.boxShadow) { $0.point($1.0); $0.number($1.1) }
+        optional(v.shadowBaseSide) { $0.number($1) }
+        flag(v.offscreen8)
+        flag(v.glow)
+        flag(v.direct)
+        flag(v.floors)
+        optional(v.stretch) { $0.size($1) }
+    }
+
+    mutating func state(_ s: MetalGlassPress.State) {
+        number(s.scale)
+        point(s.glowCenter)
+        numbers([s.glowSize, s.glowBaseSize, s.glowLimit])
+        flag(s.glowIsWhite)
+        numbers([s.glowOpacity, s.bigGlowOpacity])
+        flag(s.active)
+    }
+
+    mutating func press(_ p: GlassProgramPress) {
+        state(p.state)
+        rect(p.frame)
+        number(p.radius)
+        flag(p.dark)
+        optional(p.highlight) { $0.vibrant($1) }
+        optional(p.origin) { $0.point($1) }
+        optional(p.stretch) { $0.size($1) }
+    }
+
+    mutating func mask(_ mask: GlassProgramMask?) {
+        optional(mask) {
+            if $1.width <= 0 || $1.height <= 0 || $1.coverage.count != $1.width * $1.height { $0.isSound = false }
+            $0.rect($1.rect)
+            $0.integer($1.width)
+            $0.integer($1.height)
+            $0.pixels += $1.coverage
+        }
+    }
+
+    mutating func canvas(_ canvas: CGSize, scale: Double, gamma: Double) {
+        size(canvas)
+        number(scale)
+        number(gamma)
+    }
+
+    mutating func lensState(_ s: MetalGlassSegmentedLens.State) {
+        rect(s.rect)
+        number(s.p)
+        flag(s.lifted)
+        integer(s.selected)
+        state(s.platter)
+        flag(s.animating)
+        integer(s.pillLayers)
+        flag(s.clonesGrouped)
+        size(s.lensScale)
+    }
+}

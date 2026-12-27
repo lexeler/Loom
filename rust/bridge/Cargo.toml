@@ -27,3 +27,4 @@ loom-text-tools = { path = "../text-tools" }
 loom-wire-bytes = { path = "../wire-bytes" }
 loom-svg = { path = "../svg" }
 loom-animation-clock = { path = "../animation-clock" }
+loom-glass = { path = "../glass" }
