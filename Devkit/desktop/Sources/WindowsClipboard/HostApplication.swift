@@ -12,6 +12,7 @@ struct HostWindowControl {
     var observe: (@escaping (UInt64) -> Void, @escaping () -> Void) -> Void = { changed, ending in
         #if os(Windows)
         (WindowsHostApplication.changed, WindowsHostApplication.ending) = (changed, ending)
+        loom_window_icon_sender { window, size, icon in SendMessageW(HWND(bitPattern: UInt(window)), UINT(WM_SETICON), WPARAM(size), LPARAM(bitPattern: icon)) }
         loom_window_observe({ WindowsHostApplication.changed?($0) }, { WindowsHostApplication.ending?() })
         #endif
     }
@@ -44,7 +45,6 @@ struct HostWindowControl {
     }
     var icon: (PlatformApplicationIcon?) -> Void = { icon in
         #if os(Windows)
-        loom_window_icon_sender { window, size, icon in SendMessageW(HWND(bitPattern: UInt(window)), UINT(WM_SETICON), WPARAM(size), LPARAM(bitPattern: icon)) }
         HostWindowIcon.show(icon)
         #endif
     }

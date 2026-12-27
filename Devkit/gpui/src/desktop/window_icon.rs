@@ -13,6 +13,8 @@ mod win32;
 mod x11;
 #[cfg(target_os = "windows")]
 use win32 as native;
+#[cfg(target_os = "windows")]
+pub use win32::hide_in_caption;
 #[cfg(target_os = "linux")]
 use x11 as native;
 
