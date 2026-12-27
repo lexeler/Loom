@@ -186,7 +186,7 @@ extension HostedText {
 extension Painter {
     func draw(_ text: HostedText, _ e: Element, _ look: Look, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
         let ink = palette.ink(e.effectiveForeground, "text")
-        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, look, at: origin, ink: ink, c, visible))
+        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, look, at: origin, ink: ink, c, visible), visible: visible)
     }
 
     private func tiles(of text: HostedText, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
@@ -208,13 +208,13 @@ extension Painter {
         }
     }
 
-    func draw(_ text: HostedText, at origin: CGPoint, ink base: Ink, _ c: Canvas, tiles: [HostedText.Tile]? = nil) {
+    func draw(_ text: HostedText, at origin: CGPoint, ink base: Ink, _ c: Canvas, tiles: [HostedText.Tile]? = nil, visible: Area) {
         if let tiles {
             for tile in tiles { _ = c.image(recorded(tile.picture.id), tile.frame, picture: tile.frame, Radii(), time: 0, tint: nil) }
         } else {
             text.draw(on: c, at: origin, type: type, current: base)
         }
-        cover(text.spoilers.map { $0.offsetBy(dx: origin.x, dy: origin.y) }, c, text.spoilerInk ?? base)
+        cover(text.spoilers.map { $0.offsetBy(dx: origin.x, dy: origin.y) }, c, text.spoilerInk ?? base, visible)
     }
 }
 

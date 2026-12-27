@@ -256,7 +256,9 @@ extension DesktopStage {
     }
 }
 
-final class TestRenderWindow: LoomRenderWindow {
+class TestRenderWindow: LoomRenderWindow {
+    var isActive: Bool { loom_host_active() }
+    func pace(_ seconds: Double) { loom_host_pace(seconds) }
     let id: UInt32
     var isOccluded = false
     var screen: Screen?
