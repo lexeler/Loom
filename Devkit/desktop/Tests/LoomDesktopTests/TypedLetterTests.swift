@@ -61,8 +61,8 @@ final class TypedLetterTests: WindowStageTestCase {
         draw()
     }
 
-    private func type(_ text: String) { text.forEach { $0 == " " ? press("space") : typeText(0, session: 0, text: String($0)) } }
-    private func press(_ name: String, _ modifiers: UInt32 = 0) { key(0, UInt32(Screen.keys.firstIndex(of: name)!), modifiers) }
+    private func type(_ text: String) { text.forEach { $0 == " " ? keyTap("space") : typeText(0, session: 0, text: String($0)) } }
+    private func keyTap(_ name: String, _ modifiers: UInt32 = 0) { key(0, UInt32(Screen.keys.firstIndex(of: name)!), modifiers) }
     private var query: String? { view.runtime.value(of: "query")?.asString }
 
     func testALetterThatOpensASearchStandsInIt() {
@@ -331,7 +331,7 @@ final class TypedLetterTests: WindowStageTestCase {
         let field = searchInput()
         window.router.setResponder(with: self, priority: .low, ignoring: LoomWindowRouter.movementKeys) { field }
         for (name, modifiers) in [("down", 0), ("escape", 0), ("space", 0), ("f", 2), ("f", 4), ("f", 2 | 16)] as [(String, UInt32)] {
-            press(name, modifiers)
+            keyTap(name, modifiers)
             XCTAssertNil(window.focusTarget, name)
         }
         type(" \u{a0}")
@@ -363,7 +363,7 @@ final class TypedLetterTests: WindowStageTestCase {
 
     func testAShortcutThatOpensAFieldTypesNothing() throws {
         onLetterSearch()
-        press("f", 2)
+        keyTap("f", 2)
         draw()
         XCTAssertTrue(stage.screen.editing)
         XCTAssertEqual(query, "")
