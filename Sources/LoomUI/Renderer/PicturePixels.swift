@@ -124,7 +124,7 @@ extension PicturePixels: LoomContextPictureBackend {
         painter.scale = scale
         let hosted = HostedText(text, generation: 0, palette: palette)
         let drawn = PictureSheet().draw(frame.size, scale: Double(scale), with: painter) { canvas in
-            painter.draw(hosted, at: CGPoint(x: -frame.minX, y: -frame.minY), ink: Ink(0, 0, 0, 1), canvas)
+            painter.draw(hosted, at: CGPoint(x: -frame.minX, y: -frame.minY), ink: Ink(0, 0, 0, 1), canvas, visible: Area(CGRect(origin: .zero, size: frame.size)))
         }
         guard case let .drawn(columns, rows, texels) = drawn else { return nil }
         return Self.picture(texels, columns: columns, rows: rows, width: width, height: height, over: nil, space: nil)

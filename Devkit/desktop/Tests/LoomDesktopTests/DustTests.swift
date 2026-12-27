@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class DustTests: XCTestCase {
+final class DustTests: DesktopTextTestCase {
     func testDustCoversOnlyWhatTheWindowShows() {
         let line = CGRect(x: 10, y: 10, width: 80, height: 16), below = CGRect(x: 10, y: 300, width: 80, height: 16)
         XCTAssertEqual(Dust([line, below], on: Canvas(), in: CGRect(x: 0, y: 0, width: 100, height: 100)).patches.map(\.rect), [line.insetBy(dx: 2, dy: 2)])
@@ -13,9 +13,10 @@ final class DustTests: XCTestCase {
         XCTAssertEqual(Dust([line, below], on: canvas, in: CGRect(x: 0, y: 500, width: 100, height: 100)).patches.map(\.rect), [line.insetBy(dx: 2, dy: 2)])
     }
 
-    private let size = CGSize(width: 300, height: 100), middle = CGPoint(x: 150, y: 50)
+    override var size: CGSize { CGSize(width: 300, height: 100) }
+    private let middle = CGPoint(x: 150, y: 50)
 
-    private func open(_ text: String, state: String = "", parent: String = "", above: String = "", _ events: @escaping (String) -> Void) throws -> Screen {
+    private func spoiler(_ text: String, state: String = "", parent: String = "", above: String = "") throws -> Screen {
         let source = """
         \(state)
         ZStack {
@@ -26,16 +27,14 @@ final class DustTests: XCTestCase {
         \(above)
         }
         """
-        let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         screen.type.rects = { _, _, _ in [CGRect(x: 100, y: -50, width: 100, height: 101)] }
-        screen.hear { name, arguments in events(([name] + arguments.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
 
     func testAClickRevealsASpoilerOnce() throws {
-        var events: [String] = []
-        let screen = try open("Text { Span(\"MMMM\").spoiler() }") { events.append($0) }
+        let screen = try spoiler("Text { Span(\"MMMM\").spoiler() }")
         let beside = CGPoint(x: 50, y: 50)
         screen.click(beside)
         screen.click(middle, to: beside)
@@ -48,8 +47,7 @@ final class DustTests: XCTestCase {
     }
 
     func testAHiddenLinkOpensOnlyAfterItIsRevealed() throws {
-        var events: [String] = []
-        let screen = try open("Text { Span(\"MMMM\").link(\"https://example.com\").spoiler() }") { events.append($0) }
+        let screen = try spoiler("Text { Span(\"MMMM\").link(\"https://example.com\").spoiler() }")
         screen.click(middle)
         XCTAssertEqual(events, ["action reveal spoiler"])
         screen.frame(size, scale: 1, time: 1)
@@ -58,9 +56,8 @@ final class DustTests: XCTestCase {
     }
 
     func testASpoilerUnderATapAreaIsRevealedBeforeTheAreaIsTapped() throws {
-        var events: [String] = []
         let area = "Rect().background(\"clear\").frame(width: 300, height: 100).onTap { emit(\"card\") }"
-        let screen = try open("Text { Span(\"MMMM\").spoiler() }", above: area) { events.append($0) }
+        let screen = try spoiler("Text { Span(\"MMMM\").spoiler() }", above: area)
         screen.click(middle)
         XCTAssertEqual(events, ["action reveal spoiler"])
         screen.frame(size, scale: 1, time: 1)
@@ -70,8 +67,7 @@ final class DustTests: XCTestCase {
     }
 
     func testReleasingOverASpoilerDoesNotOpenTheLinkAboveIt() throws {
-        var events: [String] = []
-        let screen = try open("Text { Span(\"Terms\").link(\"terms\"); Span(\"Hidden\").spoiler() }") { events.append($0) }
+        let screen = try spoiler("Text { Span(\"Terms\").link(\"terms\"); Span(\"Hidden\").spoiler() }")
         screen.type.rects = { block, mark, _ in
             let boundary = 50 - max(0, ((100 - block.size.height) / 2).rounded())
             return [CGRect(x: 100, y: mark.spoiler ? boundary : boundary - 10, width: 100, height: 10)]
@@ -85,8 +81,7 @@ final class DustTests: XCTestCase {
     }
 
     func testAHoldOnAHiddenLinkDoesNotReachTheParent() throws {
-        var events: [String] = []
-        let screen = try open("Text { Span(\"MMMM\").link(\"terms\").spoiler() }", parent: ".onLongPress { emit(\"hold\") }") { events.append($0) }
+        let screen = try spoiler("Text { Span(\"MMMM\").link(\"terms\").spoiler() }", parent: ".onLongPress { emit(\"hold\") }")
         XCTAssertEqual(screen.holdDelay(CGPoint(x: 50, y: 50)), 0.35)
         XCTAssertNil(screen.holdDelay(middle))
         screen.hold(middle)
@@ -96,8 +91,7 @@ final class DustTests: XCTestCase {
     }
 
     func testALinkConcealedDuringAPressNeedsANewClickToReveal() throws {
-        var events: [String] = []
-        let screen = try open("Text(message).markdown(.rich)", state: "state message = \"[MMMM](https://example.com)\"") { events.append($0) }
+        let screen = try spoiler("Text(message).markdown(.rich)", state: "state message = \"[MMMM](https://example.com)\"")
         screen.click(middle)
         XCTAssertEqual(events, ["link https://example.com"])
         events = []
@@ -118,19 +112,15 @@ final class DustTests: XCTestCase {
 
     func testReplacingTextConcealsTheReturningSpoiler() throws {
         for (replacement, shown) in [("||NNNN||", [0.0]), ("NNNN", []), ("MMMM", []), ("M||MM||M", [0.0])] {
-            var events: [String] = []
-            let screen = try open("Text(message).markdown(.rich)", state: "state message = \"||MMMM||\"") { events.append($0) }
-            var label: Element?
-            screen.change(0) { $0.root.forEachDescendant { if $0.kind == .text { label = $0 } } }
-            let text = try XCTUnwrap(label)
+            let screen = try spoiler("Text(message).markdown(.rich).id(\"label\")", state: "state message = \"||MMMM||\"")
+            let text = try element(screen, "label")
             screen.click(middle)
             screen.frame(size, scale: 1, time: 1)
             XCTAssertEqual(screen.type.content(text).marks.first?.shown, 1)
 
             screen.change(0) { $0.set("message", .string(replacement)) }
             screen.frame(size, scale: 1, time: 2)
-            screen.change(0) { $0.root.forEachDescendant { if $0.kind == .text { label = $0 } } }
-            XCTAssertTrue(text === label)
+            XCTAssertTrue(text === find(screen, "label"))
             XCTAssertEqual(text.style.rawText, replacement)
             XCTAssertEqual(screen.type.content(text).marks.map(\.shown), shown, replacement)
 
@@ -142,17 +132,16 @@ final class DustTests: XCTestCase {
         }
     }
 
-    func testMeasuringTextDoesNotRetireThePaintedSpoiler() throws {
-        let source = """
-        state message = "||MMMM MMMM MMMM||"
-        VStack { Text(message).markdown(.rich) }
-        """
+    private func textRuntime(_ source: String) throws -> (LoomRuntime, Element, Typesetter) {
         let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
         _ = runtime.flush()
-        var element: Element?
-        runtime.root.forEachDescendant { if $0.kind == .text { element = $0 } }
-        let text = try XCTUnwrap(element)
-        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
+        var found: Element?
+        runtime.root.forEachDescendant { if $0.kind == .text { found = $0 } }
+        return (runtime, try XCTUnwrap(found), try typesetter())
+    }
+
+    func testMeasuringTextDoesNotRetireThePaintedSpoiler() throws {
+        let (runtime, text, type) = try textRuntime("state message = \"||MMMM MMMM MMMM||\"\nVStack { Text(message).markdown(.rich) }")
         type.spoilers.reveal(text)
         type.spoilers.time = Spoilers.duration
         XCTAssertEqual(type.content(text, drawing: true).marks.map(\.shown), [1])
@@ -169,15 +158,8 @@ final class DustTests: XCTestCase {
     }
 
     func testReplacingAnAttachmentConcealsTheNewImage() throws {
-        let source = """
-        state asset = "icon.one"
-        VStack { Text { Span("MMMM").image(asset).spoiler() } }
-        """
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
-        var element: Element?
-        screen.change(0) { $0.root.forEachDescendant { if $0.kind == .text { element = $0 } } }
-        let text = try XCTUnwrap(element)
+        let screen = try open("state asset = \"icon.one\"\nVStack { Text { Span(\"MMMM\").image(asset).spoiler() }.id(\"label\") }")
+        let text = try element(screen, "label")
         screen.type.spoilers.reveal(text)
         screen.frame(size, scale: 1, time: 1)
         XCTAssertEqual(screen.type.content(text).marks.first?.shown, 1)
@@ -190,12 +172,7 @@ final class DustTests: XCTestCase {
     }
 
     func testHiddenTextHasNoInkUntilItIsRevealed() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("VStack { Text { Span(\"Code \"); Span(\"1234\").background(.red).spoiler() } }"))
-        _ = runtime.flush()
-        var text: Element?
-        runtime.root.forEachDescendant { if $0.kind == .text { text = $0 } }
-        let label = try XCTUnwrap(text)
-        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
+        let (_, label, type) = try textRuntime("VStack { Text { Span(\"Code \"); Span(\"1234\").background(.red).spoiler() } }")
         XCTAssertEqual(type.content(label).spans.map(\.ink.a), [1, 0])
         XCTAssertEqual(type.content(label).backgrounds.map(\.color.a), [0])
         type.spoilers.reveal(label)
