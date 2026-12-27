@@ -925,7 +925,7 @@ impl Render for Screen {
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
                 } else if let Some(text) = typed(event) {
                     held_keys::press(event, text);
-                    field::type_before_paint(text, event.is_held);
+                    held_keys::with_letter_key(&event.keystroke.key, || field::type_before_paint(text, event.is_held));
                 } else {
                     return;
                 }

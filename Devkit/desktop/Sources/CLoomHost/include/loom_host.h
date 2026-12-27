@@ -1052,6 +1052,7 @@ static inline bool loom_host_drop_picture(uint8_t *_Nonnull data, size_t length)
     return length > 0 && loom_host_drop_picture_read((LoomMaskBuffer){data, length});
 }
 void loom_host_on_key_up(void (*_Nonnull released)(const char *_Nonnull name));
+uint32_t loom_host_letter_key(void);
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
 void loom_host_on_turn(void (*_Nonnull change)(uint32_t kind, float x, float y, float degrees));
 void loom_host_on_finger(bool (*_Nonnull change)(uint32_t kind, float x, float y));
