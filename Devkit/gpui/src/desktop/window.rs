@@ -77,7 +77,8 @@ thread_local! {
     #[cfg(target_os = "windows")]
     static PREPARED: Cell<Option<ManuallyDrop<Rc<dyn Platform>>>> = const { Cell::new(None) };
     static PASTE: Cell<Option<extern "C" fn(bool)>> = const { Cell::new(None) };
-    static PICTURE: Cell<Option<extern "C" fn(u32, u32, u32, *const u8)>> = const { Cell::new(None) };
+    static PICTURE: Cell<Option<extern "C" fn(u32, u32, u32)>> = const { Cell::new(None) };
+    static HANDED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static ASKED: RefCell<Asked> = RefCell::default();
     static PRESENCE: RefCell<Vec<extern "C" fn(bool, bool)>> = const { RefCell::new(Vec::new()) };
     static LOW_MEMORY: RefCell<Vec<extern "C" fn()>> = const { RefCell::new(Vec::new()) };
@@ -209,6 +210,7 @@ const PICTURE_LIFE: Duration = Duration::from_millis(100);
 struct Asked(Vec<(u32, Instant)>);
 
 impl Asked {
+    #[cfg(any(feature = "capture", test))]
     fn add(&mut self, id: u32, now: Instant) {
         if !self.0.iter().any(|(asked, _)| *asked == id) {
             self.0.push((id, now));
@@ -228,7 +230,7 @@ impl Asked {
 
 fn no_picture(id: u32) {
     if let Some(done) = PICTURE.get() {
-        done(id, 0, 0, std::ptr::null());
+        done(id, 0, 0);
     }
 }
 
@@ -244,6 +246,13 @@ fn picture_expired() {
     }
 }
 
+#[cfg(any(feature = "capture", test))]
+fn hand(done: extern "C" fn(u32, u32, u32), id: u32, width: u32, height: u32, pixels: Vec<u8>) {
+    HANDED.set(pixels);
+    done(id, width, height);
+    HANDED.take();
+}
+
 #[cfg(feature = "capture")]
 fn hand_frame(window: &Window) {
     let id = panes::id_of(window).unwrap_or_else(panes::current);
@@ -255,7 +264,7 @@ fn hand_frame(window: &Window) {
     match window.render_to_image() {
         Ok(image) => {
             let size = image.size();
-            done(id, size.width.0 as u32, size.height.0 as u32, image.as_bytes().as_ptr());
+            hand(done, id, size.width.0 as u32, size.height.0 as u32, image.into_bytes());
         }
         Err(error) => {
             eprintln!("Loom frame picture: {error:#}");
@@ -1385,8 +1394,19 @@ pub fn loom_host_attend(work: extern "C" fn()) {
 }
 
 #[ffi_export]
-pub fn loom_host_on_frame_picture(done: extern "C" fn(u32, u32, u32, *const u8)) {
+pub fn loom_host_on_frame_picture(done: extern "C" fn(u32, u32, u32)) {
     PICTURE.set(Some(done));
+}
+
+#[ffi_export]
+pub fn loom_host_frame_picture_read(mut bytes: c_slice::Mut<'_, u8>) -> bool {
+    HANDED.with_borrow(|pixels| {
+        let fits = !pixels.is_empty() && pixels.len() == bytes.len();
+        if fits {
+            bytes.copy_from_slice(pixels);
+        }
+        fits
+    })
 }
 
 #[cfg(feature = "capture")]
@@ -2390,8 +2410,23 @@ mod tests {
 
     thread_local! { static ANSWERS: RefCell<Vec<(u32, u32)>> = const { RefCell::new(Vec::new()) }; }
 
-    extern "C" fn answered(id: u32, width: u32, _: u32, _: *const u8) {
+    extern "C" fn answered(id: u32, width: u32, _: u32) {
         ANSWERS.with_borrow_mut(|answers| answers.push((id, width)));
+    }
+
+    extern "C" fn fetched(_: u32, width: u32, height: u32) {
+        let mut pixels = vec![0; (width * height * 4) as usize];
+        assert!(!loom_host_frame_picture_read(pixels[1..].as_mut().into()));
+        assert!(loom_host_frame_picture_read(pixels.as_mut_slice().into()));
+        ANSWERS.with_borrow_mut(|answers| answers.push((width, u32::from(pixels[5]))));
+    }
+
+    #[test]
+    fn the_pixels_of_a_picture_are_there_only_while_it_is_handed_over() {
+        ANSWERS.take();
+        hand(fetched, 1, 1, 2, (0..8).collect());
+        assert_eq!(ANSWERS.take(), vec![(1, 5)]);
+        assert!(!loom_host_frame_picture_read(vec![0; 8].as_mut_slice().into()));
     }
 
     #[test]

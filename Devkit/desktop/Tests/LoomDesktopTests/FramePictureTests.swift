@@ -14,7 +14,10 @@ final class FramePictureTests: XCTestCase {
         func screen(_ source: String) throws -> Screen { try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:]) }
         var shown = try screen("ZStack(alignment: .topLeading) { Rect().fill(\"#2060d0\").frame(width: 160, height: 120) Rect().fill(\"#00000000\").frame(width: 80, height: 50).glass(radius: 10).offset(x: 40, y: 30) }.frame(width: 160, height: 120)")
         let blank = try screen("Rect().fill(\"#ffffff\").frame(width: 160, height: 120)")
-        loom_host_on_frame_picture { _, width, height, pixels in FramePictureTests.handed = pixels.map { Array(UnsafeBufferPointer(start: $0, count: Int(width * height) * 4)) } }
+        loom_host_on_frame_picture { _, width, height in
+            var pixels = [UInt8](repeating: 0, count: Int(width * height) * 4)
+            FramePictureTests.handed = loom_host_frame_picture(&pixels, pixels.count) ? pixels : nil
+        }
         _ = try captureData(size, frame: { shown.frame(size, scale: $0, time: 0) }, step: { step in
             guard step == 0 else { return false }
             XCTAssertTrue(loom_host_ask_frame_picture())

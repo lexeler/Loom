@@ -25,7 +25,7 @@ final class PresentedWindows: LoomWindowPresenter {
         LoomWindowScale.shared.show = { Desktop.percent = $0 }
         if let window = main as? LoomPresentedWindow { prepare(Desktop.main, for: window) }
         loom_host_on_close { PresentedWindows.shared.allowsClosing(Desktop.windows[$0]) }
-        loom_host_on_frame_picture { PresentedWindows.shared.handed($0, width: Int($1), height: Int($2), pixels: $3) }
+        loom_host_on_frame_picture { PresentedWindows.shared.handed($0, width: Int($1), height: Int($2)) }
         let early = waiting
         waiting = []
         for window in early where window !== main { present(window) }
@@ -92,8 +92,9 @@ final class PresentedWindows: LoomWindowPresenter {
         framePictures[host.id, default: []].append(done)
     }
 
-    private func handed(_ id: UInt32, width: Int, height: Int, pixels: UnsafePointer<UInt8>?) {
-        let image = pixels.flatMap { LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: Array(UnsafeBufferPointer(start: $0, count: width * height * 4))) }
+    private func handed(_ id: UInt32, width: Int, height: Int) {
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let image = loom_host_frame_picture(&pixels, pixels.count) ? LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: pixels) : nil
         framePictures.removeValue(forKey: id)?.forEach { $0(image) }
     }
 
