@@ -11513,6 +11513,38 @@ fn a_field_whose_frame_the_app_draws_has_no_plate_and_its_text_starts_at_the_edg
     }
 }
 
+struct FieldViews;
+impl loom_runtime::access::AccessHost for FieldViews {}
+impl TextHost for FieldViews {
+    fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
+        Room.text(item, width)
+    }
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+    fn page_control(&mut self, _: u32, width: f64, _: &Session<'_>) -> Option<Size> {
+        (width == 100.).then_some(Size { width, height: 30. })
+    }
+}
+
+#[test]
+fn only_a_field_the_app_gives_a_view_loses_the_page_text() {
+    use loom_runtime::{controls::field_style::FieldHost, display::Op, page::{Page, Surface}};
+    for (value, opacity) in [("", ""), ("abc", ""), ("abc", ".opacity(0.5)")] {
+        let source = format!("state text = \"{value}\"\nVStack {{ TextField(\"Name\", text: $text).frame(width: 200, height: 30)\nTextField(\"Bio\", text: $text).frame(width: 100, height: 30) }}{opacity}");
+        let bytes = compiled(&source);
+        let base = Surface { viewport: Size { width: 200., height: 80. }, grid: loom_runtime::display::Grid { factor: 1., backing: 1. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut FieldViews).unwrap();
+        for hosts_text_fields in [false, true, false] {
+            let fields = FieldHost { hosts_text_fields, ..FieldHost::PLAIN };
+            page.step(&[], &[], Surface { fields, ..base }, &mut FieldViews).unwrap();
+            let view = page.snapshot().unwrap();
+            let texts = view.display.ops.iter().filter(|op| matches!(op, Op::Text { .. })).count();
+            assert_eq!(texts, if hosts_text_fields { 1 } else { 2 }, "{value} {opacity} {hosts_text_fields}");
+        }
+    }
+}
+
 #[test]
 fn a_field_takes_its_inset_and_its_side_from_the_app() {
     use loom_runtime::{controls::{field_label::FieldLabel, field_style::FieldHost}, layout::{style::Align, tree::Kind}, page::{Page, Surface}};
