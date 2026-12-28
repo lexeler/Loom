@@ -156,6 +156,9 @@ package final class LoomRustSession: LoomPageSession {
             let message = String(decoding: bytes, as: UTF8.self)
             if let owner = session.owner { owner.reason = message } else { NSLog("Loom page session %@", message) }
         case 12: answer = environment.map { Array($0.localized(String(decoding: bytes, as: UTF8.self)).utf8) }
+        case 21:
+            guard let key = reader.text(), let args = reader.values() else { return }
+            answer = environment?.formatted(key, args).map { Array($0.utf8) }
         case 16:
             guard let fn = reader.byte().flatMap(Builtin.init(rawValue:)), let args = reader.values(),
                   let fields = LoomLocaleFormatters.nativeFields(fn, arguments: args, environment: environment) else { return }
