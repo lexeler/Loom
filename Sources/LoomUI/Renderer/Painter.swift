@@ -1903,7 +1903,6 @@ public final class Painter {
         case .spinner: spinnerFins(e, &look.pause, c, inner, palette.ink(DesktopSpinner.colorRef(e), "text"))
         case .infiniteProgress: infinite(e, c, bounds, visible)
         case .radialProgress: radial(e, c, bounds, visible)
-        case .pieChart: pieChart(e, c, bounds)
         case .fireTimer: fireTimer(e, c, bounds, visible, sendsEvents: !drawsGone && !isBetweenFrames)
         case .textField, .searchField: input(e, c, bounds)
         case .tokenField:
@@ -1911,9 +1910,6 @@ public final class Painter {
             scroller(e, c)
         case .codeField: code(e, c)
         case .colorPicker: ColorPicker.of(e).paint(c, bounds, clip: s.clip ? Self.clipRadii(e, look, radii) : nil)
-        case .chart: chart(e, c, bounds)
-        case .chartPreview: chartPreview(e, c, bounds)
-        case .chartLegend: chartLegend(e, c, bounds)
         case .particles: particles(e, c, bounds, visible)
         case .voiceBlob: voiceBlob(e, c, bounds, visible)
         case .timePicker: timePicker(e, c)

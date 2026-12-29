@@ -3071,10 +3071,12 @@ impl<'doc> Page<'doc> {
         if self.layout.holds_tab() {
             return Ok(Some(CursorName::ClosedHand.as_str()));
         }
-        Ok(self
-            .interaction
-            .as_mut()
-            .and_then(|state| state.view.cursor_at(point, button_pointer)))
+        let found = self.interaction.as_mut().and_then(|state| state.view.cursor_at(point, button_pointer));
+        Ok(match found {
+            Some(Ok(name)) => Some(name),
+            Some(Err((instance, local))) => self.layout.strip_cursor(&self.session, instance, local),
+            None => None,
+        })
     }
 
     pub fn cursor_kind_at(&mut self, point: Point, button_pointer: bool) -> Result<Option<u32>> {

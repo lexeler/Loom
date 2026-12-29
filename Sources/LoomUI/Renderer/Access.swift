@@ -185,7 +185,7 @@ public struct Access {
             node.text = [.field, .area, .search].contains(node.role) ? fieldText(e) : nil
             if node.text != nil, !s.disabled { node.allowed.insert(.select) }
             if !waiting {
-                node.actions = LoomAccessibilityActions(for: e, moves: screen.rowMoves(e), charts: screen.chartSteps(e))
+                node.actions = LoomAccessibilityActions(for: e, moves: screen.rowMoves(e), charts: [])
             }
             if hidesText { (node.value, node.range) = ("", nil) }
             add(&node)
@@ -317,7 +317,7 @@ extension Access: LoomAccessibilityReader {
     public func readsParts(of e: Element) -> Bool { !LoomAccessibilityRole.exposesNestedChildren(named: e.style.accessibilityRole) }
     public func shownChoice(_ e: Element) -> Bool { screen.painter.toggleChoice(e) ?? (e.style.value != 0) }
     public func shownStep(_ e: Element, count _: Int) -> Int { screen.shownStep(e) }
-    public func shownChart(_ e: Element) -> ChartAccessibility { ChartAccessibility(e) }
+    public func shownChart(_ e: Element) -> ChartAccessibility { ChartAccessibility(unmounted: e) }
     public func fieldValue(_ e: Element) -> String? { Field.secret(e) ? nil : field?.element === e ? field?.edit.text ?? "" : texts.text(e) }
 
     public func styledText(_ e: Element) -> LoomAccessibilityText? {

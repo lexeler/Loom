@@ -223,7 +223,7 @@ public final class TextSystem: TextMeasurer {
                 return CGSize(width: min(maxWidth, style.slotWidths(segments.sizes).reduce(0, +)), height: style.height)
             }
         }
-        if element.kind == .tokenField || element.kind == .chartLegend || element.kind == .chart {
+        if element.kind == .tokenField {
             return Self.controlSize(element, maxWidth: maxWidth, theme: current)
         }
         if let m = measureNativeControl?(element, maxWidth) { return m }

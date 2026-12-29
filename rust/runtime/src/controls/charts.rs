@@ -589,6 +589,27 @@ impl PageLayout {
         Ok(true)
     }
 
+    /// The cursor over a range strip, by the part of it that a press there would take.
+    pub(crate) fn strip_cursor(&self, session: &Session<'_>, instance: u32, local: Point) -> Option<&'static str> {
+        let element = self.element(instance as usize)?;
+        let frame = self.layout.tree.n(element).frame;
+        let width = (frame.width - SIDE * 2.).max(1.);
+        if local.x < SIDE || local.x >= SIDE + width || local.y < 1. || local.y >= (frame.height - 1.).max(2.) {
+            return None;
+        }
+        let (source, _) = self.chart_source(session, element).ok()?;
+        let settings = source.settings().ok()?;
+        let (range, paged) = match self.charts.pie_zoom(element) {
+            Some(zoom) => (zoom.range, true),
+            None => (source.shown_range(settings.minimum).ok()?, settings.paged),
+        };
+        Some(match strip::hit(local.x, SIDE, width, range, paged) {
+            strip::Hit::Lower | strip::Hit::Upper => "resizeLeftRight",
+            strip::Hit::Pan => "openHand",
+            strip::Hit::Recenter => "pointingHand",
+        })
+    }
+
     fn press_strip(
         &mut self,
         session: &Session<'_>,

@@ -13,7 +13,6 @@ extension TextSystem {
     }
 
     static func controlSize(_ element: Element, maxWidth: CGFloat, theme: LoomTheme) -> CGSize? {
-        func chip(_ title: String) -> CGFloat { width(title, font: .systemFont(ofSize: ChartLegendChip.fontSize, weight: .medium)) }
         switch element.kind {
         case .tokenField:
             let width = maxWidth.isFinite ? maxWidth : 200
@@ -21,8 +20,6 @@ extension TextSystem {
             let widths = LoomInputToken.list(element.style.steps).map { min(Self.width($0.title, font: font), width - 40) + LoomTokenFlow.tokenChrome }
             let height = LoomTokenFlow.layout(widths: widths, width: width, heightOnly: true).contentHeight
             return CGSize(width: width, height: min(height, LoomTokenFlow.maximumHeight))
-        case .chartLegend: return ChartLegendState.measure(series: element.style.series, maxWidth: maxWidth, textWidth: chip)
-        case .chart: return ChartLegendState.measureChart(options: element.style.chartOptions, maxWidth: maxWidth, textWidth: chip)
         default: return nil
         }
     }

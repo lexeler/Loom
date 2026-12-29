@@ -320,8 +320,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             else { tooltips.aim(at: showsTooltip ? hostTooltip(p) : nil, p) }
         }
         rustLook = (id, p, runtime.changeCount, page.scrollGeneration, heldCursor)
-        let chart = document.memoized("hasPreview") { document.nodes.contains { $0.kind == .chartPreview } }
-        let cursor = chart && !page.wheelFrames ? self.cursor(at: p) : kind == UInt32.max ? nil : UInt32(kind)
+        let cursor = kind == UInt32.max ? nil : UInt32(kind)
         shownCursor = heldCursor ?? .some(flags & 2 == 0 ? pointerCursor?(p).map(CursorName.kind) ?? cursor : cursor)
         RenderWindows.current.show(cursor: pointerCursorKind)
     }
@@ -1391,9 +1390,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if firstText == nil, takesText(e) { firstText = (e, local) }
             if firstTextOrInteractive == nil, takesText(e) || Self.interactive(e) { firstTextOrInteractive = (e, local) }
             if name.isEmpty, shaped == nil, LoomPointerShape.belongs(to: e, pointsAtButtons: LoomView.buttonPointer, isInteractive: Self.interactive) { shaped = (e, local) }
-            if name.isEmpty, shaped == nil, e.kind == .chartPreview, !e.style.disabled {
-                if isBusy(e) { shaped = (e, local) } else { name = ChartPreview.of(e).state.cursor(at: local, in: ChartPreview.area(e.frame.size)) ?? "" }
-            }
             return false
         }
         if let (e, local) = field { return isBusy(e) || clears(e, at: local) || token(e, at: local) != nil ? 0 : 2 }
@@ -2439,18 +2435,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let action = s.onTap else { return }
         let arguments: [Value] = s.tapPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y)), Self.modifiers(modifiers)] : []
         runtime.perform(action: action, on: e, arguments: arguments, directInput: modifiers & 32 == 0)
-    }
-
-    private func legendTarget(_ e: Element) -> ChartLegendTarget {
-        let legend = ChartLegend.of(e)
-        return ChartLegendTarget(legend: legend, frames: legend.frames(type, width: e.frame.width))
-    }
-
-    private func showSeries(_ ids: [String], in e: Element) { ChartCard(around: e).choose(ids, in: e, runtime: runtime) }
-
-    private func choose(_ range: ClosedRange<Double>, in e: Element, dragging: Bool = false) {
-        ChartCard(around: e).choose(range, in: e, on: ChartPreview.of(e), dragging: dragging, runtime: runtime)
-        loom_host_redraw()
     }
 
     public func change(_ e: Element, _ value: Value) {
@@ -4110,16 +4094,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             refresh(field, notify: false)
             onFieldSync?(field, true)
         case .named:
-            guard let command = node.actions.selection(at: value, matching: .init(for: e, moves: rowMoves(e), charts: chartSteps(e))) else { return }
+            guard let command = node.actions.selection(at: value, matching: .init(for: e, moves: rowMoves(e), charts: [])) else { return }
             switch command {
             case let .move(offset): moveRow(of: e, by: offset)
             case let .swipe(id, action):
                 guard let row = node.actions.row else { return }
                 runtime.perform(action: action, on: row, arguments: [.string(id)], directInput: true)
             case let .named(named): runtime.perform(action: named.action, on: e, arguments: [.int(named.index)], directInput: true)
-            case let .chart(step):
-                if case let .series(series) = step { return legendTarget(e).toggle(index: series).map { showSeries($0, in: e) } ?? () }
-                if let range = ChartPreview.of(e).state.take(step) { choose(range, in: e) }
+            case .chart: break
             }
         case .reveal: break
         }

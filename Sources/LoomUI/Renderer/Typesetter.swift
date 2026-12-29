@@ -1062,7 +1062,6 @@ public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
             var lines = min(field.lines, max(1, s.lineLimit))
             if Field.wrapsPlaceholder(element) { lines = max(lines, Field.block(element, self, width: inner, text: "").lines) }
             return CGSize(width: width, height: LoomFieldLine.fieldHeight(lines: lines, advance: CGFloat(field.height)))
-        case .chart, .chartLegend: return measureChart(element, width: maxWidth)
         default:
             return nil
         }

@@ -204,6 +204,23 @@ fn a_press_beside_the_window_moves_it_and_a_double_click_shows_everything() {
 }
 
 #[test]
+fn the_cursor_names_what_a_press_on_the_strip_would_take() {
+    let data = bytes(BOUND);
+    let mut charts = Charts::open(&data, &[(RANGE, Input::List(&PART))]);
+    for (at, expected) in [
+        (strip(0.2), Some("resizeLeftRight")),
+        (strip(0.8), Some("resizeLeftRight")),
+        (strip(0.5), Some("openHand")),
+        (strip(0.05), Some("pointingHand")),
+        (Point { x: 8., y: 274. }, None),
+    ] {
+        assert_eq!(charts.page.cursor_at(at, true).unwrap(), expected, "{}", at.x);
+    }
+    charts.set(BUSY, Input::Bool(true));
+    assert_eq!(charts.page.cursor_at(strip(0.5), true).unwrap(), None);
+}
+
+#[test]
 fn a_disabled_strip_stays() {
     let data = bytes(BOUND);
     let mut charts = Charts::open(&data, &[(RANGE, Input::List(&PART)), (BUSY, Input::Bool(true))]);
