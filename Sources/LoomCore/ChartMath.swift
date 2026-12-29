@@ -3,11 +3,6 @@ import LoomGeometry
 import Foundation
 
 public enum ChartMath {
-    public static func visibleIndexWindow(x: [Double], range: ClosedRange<Double>, bleed: Int = 1, leadingInterval: Double = 0) -> Range<Int> {
-        let window = loom_charts_window(x, x.count, range.lowerBound, range.upperBound, leadingInterval, max(0, bleed))
-        return window.first..<window.end
-    }
-
     public static func verticalScaleWindow(
         x: [Double], range: ClosedRange<Double>, leadingInterval: Double = 0
     ) -> Range<Int> {

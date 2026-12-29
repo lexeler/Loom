@@ -33,7 +33,6 @@ uint32_t loom_charts_plot(uint64_t layout, uint64_t data, LoomChartFrame frame, 
 LoomChartPoint loom_charts_next(uint64_t layout, const double *_Nonnull weights, size_t count, void *_Nonnull output, size_t length);
 uint32_t loom_charts_buckets(uint64_t data, size_t first, size_t end, size_t buckets, double step, const double *_Nonnull weights, size_t count, double *_Nonnull numbers, size_t length);
 uint32_t loom_charts_bands(uint64_t data, size_t first, size_t end, size_t buckets, bool normalized, const double *_Nonnull weights, size_t count, double *_Nonnull bands, size_t length);
-LoomChartRun loom_charts_window(const double *_Nonnull x, size_t length, double lower, double upper, double leading, size_t bleed);
 LoomChartRun loom_charts_scale_window(const double *_Nonnull x, size_t length, double lower, double upper, double leading);
 typedef struct { size_t left, right, intervals; } LoomAxisCounts;
 LoomAxisCounts loom_charts_align(size_t left, size_t right, bool show_left, bool show_right);

@@ -1575,22 +1575,6 @@ fn chart_window(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_charts_window(
-    x: *const f64,
-    length: usize,
-    lower: f64,
-    upper: f64,
-    leading: f64,
-    bleed: usize,
-) -> LoomChartRun {
-    guard((0..0).into(), || {
-        chart_window(x, length, |x| {
-            loom_charts::visible_window(x, Span::new(lower, upper), bleed, leading)
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn loom_charts_scale_window(
     x: *const f64,
     length: usize,
