@@ -37,7 +37,7 @@ public final class LinuxPlatform: HostServices {
     public let secrets: PlatformSecrets
     public let processUsage: PlatformProcessUsage = LinuxProcessUsage()
     public let memoryPressure: PlatformMemoryPressure
-    public let power: PlatformPower = LinuxPower(bus: HostPowerBus.shared)
+    public let power: PlatformPower = HostPowerBus.shared
     public let pasteboard: PlatformPasteboard
     public let cursor: PlatformCursor
     private let web: HostWebViews?

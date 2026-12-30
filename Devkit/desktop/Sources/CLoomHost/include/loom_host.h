@@ -1213,8 +1213,8 @@ void loom_monitors_list(void (*_Nonnull monitor)(const char *_Nonnull name, Loom
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_mutter(void);
 int64_t loom_idle_screen_saver(void);
-void loom_power_observe(uint64_t id, void (*_Nonnull changed)(uint64_t id, bool known, bool present, double percentage));
-void loom_power_stop(void);
+void loom_power_observe(uint64_t id, void (*_Nonnull changed)(uint64_t id, bool present, double percentage));
+void loom_power_stop(uint64_t id);
 void loom_session_observe(void (*_Nonnull event)(uint32_t kind, uint64_t id, int32_t first, int32_t second));
 bool loom_session_read(uint64_t id, uint32_t service);
 bool loom_session_delay_sleep(uint64_t id);
