@@ -6766,7 +6766,7 @@ fn identical_loop_frames_only_keep_pace_when_the_player_emits_events() {
         players.begin(0., true, [7].into_iter());
         let id = players.frame_picture(7, 0, name, [2, 2], emits).id;
         players.finish_frames();
-        (id, players.moves(), players.waits(true))
+        (id, players.moves() || players.next_pictures().next().is_some(), players.waits(true))
     };
     for (name, key, frames, stride, changes, idle) in [
         ("frames:equal:loop", b"equal".as_slice(), 2, 8, false, true),
@@ -6792,6 +6792,37 @@ fn identical_loop_frames_only_keep_pace_when_the_player_emits_events() {
         assert_ne!(id, 0);
         assert_eq!((moves, waits), (true, false));
     }
+}
+
+#[test]
+fn a_slow_frames_picture_asks_for_its_own_pictures_only() {
+    use media::frame_pictures::{loom_frames_deliver, loom_frames_opened};
+    let _guard = media::tests::exclusive();
+    let mut players = resources::MediaPlayers::default();
+    let mut show = |players: &mut resources::MediaPlayers| {
+        players.begin(0., true, [7].into_iter());
+        let id = players.frame_picture(7, 0, "frames:slow:loop", [2, 2], true).id;
+        players.finish_frames();
+        id
+    };
+    show(&mut players);
+    taken_ask();
+    loom_frames_opened(b"slow".as_slice().into(), 2, 2, 2, 10, false);
+    show(&mut players);
+    let (_, request, _) = taken_ask();
+    assert!(loom_frames_deliver(request, 8, [[0u8; 16], [255u8; 16]].concat().as_slice().into()));
+    assert!(show(&mut players) != 0);
+    let wait = players.next_pictures().next().expect("a time for the next picture");
+    assert!(wait > 0. && wait <= 0.1 + 1e-9, "{wait}");
+    assert!(!players.moves() && !players.waits(true));
+}
+
+#[test]
+fn pictures_due_within_one_screen_frame_are_drawn_together() {
+    let together = |waits: &[f64]| resources::drawn_together(waits.iter().copied());
+    assert_eq!(together(&[]), None);
+    assert_eq!(together(&[0.03, 0.001, 0.015]), Some(0.015));
+    assert_eq!(together(&[0.005, 0.03]), Some(0.005));
 }
 
 #[test]

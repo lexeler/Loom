@@ -696,18 +696,19 @@ fn show_rust_page(
     let _child = crate::desktop::media::named_pictures::ChildImages::enter(0);
     page.confirm_shield(protected_surface());
     let shown = draw(&mut page).map_err(|error| page.failed(handle, error)).ok().map(|is_seen| {
-        (page.is_guarded(), is_seen && page.plays(), if is_seen { page.wait(handle, STAGED_AT.get()) } else { f64::INFINITY })
+        let next = page.next_picture().filter(|_| is_seen);
+        (page.is_guarded(), is_seen && page.plays(), if is_seen { page.wait(handle, STAGED_AT.get()) } else { f64::INFINITY }, next)
     });
     RUST_PAGE.set(page);
-    let Some((guarded, plays, wait)) = shown else {
+    let Some((guarded, plays, wait, next)) = shown else {
         note_rust_page_shield(true);
         return false;
     };
     note_rust_page_shield(guarded);
     if plays { frame_log::source(84); }
     if wait.is_finite() { frame_log::source(85); }
-    if !plays && wait <= SOON && contact::defer_until_refill() { return true; }
-    let mut pace = if plays { 1. / 60. } else { f64::INFINITY };
+    if !plays && next.is_none() && wait <= SOON && contact::defer_until_refill() { return true; }
+    let mut pace = if plays { 1. / 60. } else { next.map_or(f64::INFINITY, |next| next + 2. * EARLY) };
     if wait > 0. && wait <= SOON { pace = pace.min(wait + EARLY) } else { loom_host_wake(wait) }
     if pace.is_finite() { loom_host_pace(pace) }
     #[cfg(feature = "capture")]

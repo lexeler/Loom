@@ -612,6 +612,10 @@ impl NativePage {
         self.players.moves() || self.scenes.refining() || self.pictures.is_fading()
     }
 
+    pub(super) fn next_pictures(&self, waits: &mut Vec<f64>) {
+        waits.extend(self.players.next_pictures());
+    }
+
     #[cfg(test)]
     pub(super) fn take_media_event(&mut self) -> Option<(u32, loom_render::motion::MediaEvent)> {
         self.players.take_event()
@@ -1680,6 +1684,14 @@ impl DesktopPages {
         self.last().is_some_and(DesktopPage::plays)
     }
 
+    pub(crate) fn next_picture(&self) -> Option<f64> {
+        let mut waits = Vec::new();
+        if let Some(page) = self.last() {
+            page.next_pictures(&mut waits);
+        }
+        resources::drawn_together(waits.iter().copied())
+    }
+
     #[cfg(feature = "capture")]
     pub(crate) fn watch_swap(&mut self, handle: u64, remember: bool) -> Option<[bool; 4]> {
         let (_, _, page) = self.pages.iter().find(|(id, _, page)| *id == handle && !page.is_guarded())?;
@@ -2337,6 +2349,13 @@ impl DesktopPage {
     pub(crate) fn plays(&self) -> bool {
         self.root.plays()
             || self.children.iter().enumerate().any(|(i, (_, _, page))| self.active_children.has(i) && page.plays())
+    }
+
+    pub(crate) fn next_pictures(&self, waits: &mut Vec<f64>) {
+        self.root.next_pictures(waits);
+        for (_, (_, _, page)) in self.children.iter().enumerate().filter(|(i, _)| self.active_children.has(*i)) {
+            page.next_pictures(waits);
+        }
     }
 
     pub(crate) fn wait(&self, handle: u64, time: f64) -> f64 {

@@ -13,6 +13,7 @@ pub const MAX_BATCH_STEP: usize = 2;
 pub const MAX_FRAME_INDEX: usize = 100_000;
 pub const FRAME_RATES: std::ops::RangeInclusive<u32> = 1..=240;
 pub const SHOWN_RATE: u32 = 60;
+const EVERY_SCREEN_FRAME: f64 = 0.02;
 pub const STORE_BYTES: usize = 64 << 20;
 pub const MAX_KEY_BYTES: usize = 4096;
 const BATCH_BYTES: usize = 1 << 20;
@@ -47,13 +48,14 @@ pub struct FramePixels {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FrameShown {
     pub index: Option<usize>,
     pub moves: bool,
     pub identical_frames: bool,
     pub tintable: bool,
     pub events: Vec<MediaEvent>,
+    pub wait: f64,
 }
 
 enum SourceState {
@@ -173,6 +175,18 @@ fn stride(rate: u32, source: &MediaSource<'_>) -> usize {
     rate.div_ceil(source.rate().map_or(SHOWN_RATE, |rate| rate.clamp(1, SHOWN_RATE))).max(1) as usize
 }
 
+fn period(rate: u32, every: usize) -> f64 {
+    let period = every as f64 / f64::from(rate);
+    if period > EVERY_SCREEN_FRAME { period } else { 0. }
+}
+
+fn step(elapsed: f64, rate: u32, length: usize, every: usize) -> (usize, f64) {
+    let rate = f64::from(rate);
+    let position = (elapsed * rate + 1e-9).rem_euclid(length as f64);
+    let at = position as usize / every * every;
+    (at, ((at + every).min(length) as f64 - position) / rate)
+}
+
 fn end_frame(source: &MediaSource<'_>, (first, last): (usize, usize)) -> usize {
     if source.has("end=first") { first } else { last }
 }
@@ -218,7 +232,7 @@ impl<P> FrameStore<P> {
     }
 
     pub fn show(&mut self, owner: u64, element: u64, name: &str, width: u32, height: u32) -> FrameShown {
-        let mut shown = FrameShown { index: None, moves: false, identical_frames: false, tintable: false, events: Vec::new() };
+        let mut shown = FrameShown { index: None, moves: false, identical_frames: false, tintable: false, events: Vec::new(), wait: 0. };
         let Some(source) = MediaSource::read(name) else { return shown };
         let Some(key) = frame_key(name).filter(|key| key.len() <= MAX_KEY_BYTES) else {
             let turn = self.turns.get(&owner).copied().unwrap_or(0);
@@ -299,6 +313,9 @@ impl<P> FrameStore<P> {
             }
             if pictures.frames.contains_key(&wanted) {
                 (index, shown.moves) = (Some(wanted), plays);
+                if let Some(clock) = self.clocks.get(&id).filter(|_| plays && period(info.rate, every) > 0.) {
+                    shown.wait = step(clock.clock.elapsed(now), info.rate, range.1 - range.0 + 1, every).1;
+                }
                 shown.identical_frames = source.repeats() && pictures.identical_frames && pictures.frames.len() == info.frames;
             } else {
                 let shared = pictures.latest.filter(|latest| pictures.frames.contains_key(latest)).or(pictures.on_screen);
@@ -676,10 +693,7 @@ impl<P> FrameStore<P> {
         let clock = self.clocks.get(&item.clock)?;
         if clock.shown.as_ref().is_none_or(|shown| !shown.moves) { return None; }
         let length = last - first + 1;
-        let rate = f64::from(info.rate);
-        let position = (clock.clock.elapsed(now) * rate + 1e-9).rem_euclid(length as f64);
-        let at = position as usize / every * every;
-        let wait = ((at + every).min(length) as f64 - position) / rate;
+        let (at, wait) = step(clock.clock.elapsed(now), info.rate, length, every);
         Some((self.picture(&item.frame, first + at)?, wait))
     }
 
@@ -764,6 +778,31 @@ mod tests {
             host.log();
             host
         }
+    }
+
+    #[test]
+    fn a_slow_loop_says_when_its_next_picture_is_due() {
+        let mut host = Host::started(30, 30, LOOP);
+        host.see(1., &[(1, LOOP)]);
+        while host.answer() {}
+        host.see(1., &[(1, LOOP)]);
+        for now in [1.001, 1.02, 1.047] {
+            host.store.begin(0, now, true, false);
+            let shown = host.store.show(0, 1, LOOP, 8, 8);
+            host.store.end(0);
+            let next = 1. + ((now - 1.) * 30.0_f64).floor() / 30. + 1. / 30.;
+            assert!((now + shown.wait - next).abs() < 1e-6, "{now}: {shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_that_changes_every_screen_frame_names_no_wait() {
+        let mut host = Host::started(60, 60, LOOP);
+        host.see(1., &[(1, LOOP)]);
+        while host.answer() {}
+        host.store.begin(0, 1.01, true, false);
+        let shown = host.store.show(0, 1, LOOP, 8, 8);
+        assert!(shown.moves && shown.wait == 0., "{shown:?}");
     }
 
     #[test]

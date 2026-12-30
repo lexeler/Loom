@@ -30,6 +30,8 @@ pub struct MediaPlayers {
     now: f64,
     is_active: bool,
     moves: bool,
+    due: Vec<f64>,
+    loop_due: Vec<f64>,
     loops: Vec<(u32, frame_pictures::ResidentLoop)>,
     retained: bool,
     generation: u64,
@@ -38,6 +40,13 @@ pub struct MediaPlayers {
     frames: HashMap<u64, u32>,
     shown: HashSet<u64>,
     arrived: u64,
+}
+
+const ONE_SCREEN_FRAME: f64 = 0.02;
+
+pub fn drawn_together(waits: impl Iterator<Item = f64> + Clone) -> Option<f64> {
+    let first = waits.clone().reduce(f64::min)?;
+    waits.filter(|wait| *wait <= first + ONE_SCREEN_FRAME).reduce(f64::max)
 }
 
 impl Drop for MediaPlayers {
@@ -99,6 +108,8 @@ impl MediaPlayers {
         self.arrived = frame_pictures::arrived();
         self.shown.clear();
         self.loops.clear();
+        self.due.clear();
+        self.loop_due.clear();
         self.retained = false;
         if self.owner != 0 {
             frame_pictures::begin(self.owner, is_active || self.never_key);
@@ -121,6 +132,9 @@ impl MediaPlayers {
         if shown.moves && (emits || !shown.identical_frames) {
             if !emits && image.id != 0 {
                 self.loops.push((image.id, frame_pictures::ResidentLoop::new(self.owner, element)));
+                self.loop_due.push(shown.wait);
+            } else if image.id != 0 && shown.wait > 0. {
+                self.due.push(shown.wait);
             } else {
                 self.moves = true;
             }
@@ -206,17 +220,22 @@ impl MediaPlayers {
     }
 
     pub(crate) fn retain_loops(&mut self, mut play: impl FnMut(u32, frame_pictures::ResidentLoop, f64) -> bool) {
-        self.retained = !self.moves && self.loops.iter().all(|&(id, cycle)| {
+        self.retained = !self.moves && self.due.is_empty() && self.loops.iter().all(|&(id, cycle)| {
             cycle.sample(0.).is_some_and(|(current, wait)| current == id && play(id, cycle, wait))
         });
     }
 
     pub fn moves(&self) -> bool {
-        self.moves || !self.loops.is_empty() && !self.retained
+        self.moves || !self.retained && self.loop_due.contains(&0.)
+    }
+
+    pub(crate) fn next_pictures(&self) -> impl Iterator<Item = f64> + '_ {
+        let loops = self.loop_due.iter().filter(|wait| !self.retained && **wait > 0.);
+        self.due.iter().chain(loops).copied()
     }
 
     pub fn waits(&self, is_active: bool) -> bool {
-        !self.moves && self.loops.is_empty()
+        !self.moves && self.due.is_empty() && self.loops.is_empty()
             && (self.frames.is_empty() || self.arrived == frame_pictures::arrived() && self.is_active == is_active)
             && (self.players.is_empty() || self.is_active == is_active)
             && self.players.values().all(|p| {
