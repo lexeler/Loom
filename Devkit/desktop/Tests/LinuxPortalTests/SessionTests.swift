@@ -7,12 +7,6 @@ import XCTest
 final class SessionTests: XCTestCase {
     func testTheSessionOnPrivateBuses() throws {
         guard ProcessInfo.processInfo.environment["LOOM_SESSION_SMOKE"] != nil else { throw XCTSkip("LOOM_SESSION_SMOKE is not set") }
-        var answers = 0
-        HostSessionBus.shared.readLoginSession { XCTAssertEqual($0 ?? [:], [:]); answers += 1 }
-        HostSessionBus.shared.readScreenSaver { XCTAssertNil($0); answers += 1 }
-        HostSessionBus.shared.readPowerSaveMode { XCTAssertEqual($0 ?? -1, -1); answers += 1 }
-        HostSessionBus.shared.inhibitSleep { XCTAssertNil($0); answers += 1 }
-        XCTAssertEqual(answers, 4)
         XCTAssertTrue(LinuxPlatform.install())
         var events: [PlatformWorkspaceEvent] = []
         var delaysBeforeSleep: [Int?] = []
@@ -74,7 +68,7 @@ final class SessionTests: XCTestCase {
 
         observations.forEach { $0.cancel() }
         try check("LockedHint", true)
-        var second: DesktopSessionEvents? = DesktopSessionEvents(bus: LinuxSessionBus(host: HostSessionBus.shared))
+        var second: DesktopSessionEvents? = DesktopSessionEvents(bus: HostSessionBus.shared)
         try waitForDelays(2, "second listener")
         wait { second?.isSessionAvailable == false }
         XCTAssertEqual(second?.isSessionAvailable, false)

@@ -1,7 +1,7 @@
 use super::bus::{self, BUS};
 use safer_ffi::prelude::*;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap, HashSet},
     num::NonZeroU32,
     sync::{Mutex, MutexGuard, Once, PoisonError},
     thread,
@@ -256,15 +256,167 @@ impl State {
     }
 }
 
-fn deliver(event: Event, outcomes: Vec<Outcome>) {
-    for outcome in outcomes {
-        match outcome {
-            Outcome::Running(service, on) => event(0, service as u64, on.into(), UNKNOWN),
-            Outcome::Changed(service) => event(1, service as u64, UNKNOWN, UNKNOWN),
-            Outcome::Sleep(on) => event(2, 0, on.into(), UNKNOWN),
-            Outcome::ScreenSaver(on) => event(3, 0, on.into(), UNKNOWN),
-            Outcome::Answered(id, first, second) => event(4, id, first, second),
+const SLEEPING: u32 = 0;
+const SCREEN_SAVER: u32 = 1;
+const ACTIVE: u32 = 2;
+const LOCKED: u32 = 3;
+const DISPLAYS_ASLEEP: u32 = 4;
+const SERVICE_LOST: [u32; 3] = [5, 6, 7];
+
+#[derive(Clone, Copy)]
+struct Watcher {
+    event: Event,
+    reads: [u64; 3],
+    delay: u64,
+    sleeping: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    Ask(u64, Request),
+    Release(u64),
+    Tell(Event, u32, u64, bool, u64),
+}
+
+#[derive(Default)]
+struct Watchers {
+    watching: BTreeMap<u64, Watcher>,
+    asked: HashMap<u64, (u64, Service, u64)>,
+    wanted: HashSet<u64>,
+    last: u64,
+}
+
+impl Watchers {
+    fn next(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
+    fn watch(&mut self, id: u64, event: Event) -> Vec<Step> {
+        self.watching.insert(id, Watcher { event, reads: [0; 3], delay: 0, sleeping: false });
+        let mut steps = self.delay_sleep(id);
+        for service in Service::ALL {
+            steps.extend(self.read(id, service));
         }
+        steps
+    }
+
+    fn stop(&mut self, id: u64) -> Vec<Step> {
+        self.asked.retain(|_, (watcher, _, _)| *watcher != id);
+        self.watching.remove(&id).map(|watcher| self.allow_sleep(watcher.delay)).unwrap_or_default()
+    }
+
+    fn allow_sleep(&mut self, delay: u64) -> Vec<Step> {
+        if self.wanted.remove(&delay) { vec![Step::Release(delay)] } else { Vec::new() }
+    }
+
+    fn delay_sleep(&mut self, id: u64) -> Vec<Step> {
+        let delay = self.next();
+        let Some(watcher) = self.watching.get_mut(&id) else { return Vec::new() };
+        let previous = std::mem::replace(&mut watcher.delay, delay);
+        watcher.sleeping = false;
+        self.wanted.insert(delay);
+        let mut steps = self.allow_sleep(previous);
+        steps.push(Step::Ask(delay, Request::DelaySleep));
+        steps
+    }
+
+    fn read(&mut self, id: u64, service: Service) -> Vec<Step> {
+        let call = self.next();
+        let Some(watcher) = self.watching.get_mut(&id) else { return Vec::new() };
+        watcher.reads[service as usize] += 1;
+        self.asked.insert(call, (id, service, watcher.reads[service as usize]));
+        vec![Step::Ask(call, Request::Read(service))]
+    }
+
+    fn answered(&mut self, call: u64, first: i32, second: i32) -> Vec<Step> {
+        let Some((id, service, number)) = self.asked.remove(&call) else {
+            return if first == 1 && !self.wanted.contains(&call) { vec![Step::Release(call)] } else { Vec::new() };
+        };
+        let Some(watcher) = self.watching.get(&id).filter(|watcher| watcher.reads[service as usize] == number) else { return Vec::new() };
+        let tell = |signal, on: bool| Step::Tell(watcher.event, signal, id, on, 0);
+        let known = |signal, value: i32| (value >= 0).then(|| tell(signal, value == 1));
+        match service {
+            Service::Login => {
+                let (active, locked) = (known(ACTIVE, first), known(LOCKED, second));
+                if first == 0 { [active, locked] } else { [locked, active] }.into_iter().flatten().collect()
+            }
+            Service::ScreenSaver => known(SCREEN_SAVER, first).into_iter().collect(),
+            Service::Display => (0..=3).contains(&first).then(|| tell(DISPLAYS_ASLEEP, first > 0)).into_iter().collect(),
+        }
+    }
+
+    fn outcome(&mut self, outcome: &Outcome) -> Vec<Step> {
+        if let Outcome::Answered(call, first, second) = *outcome {
+            return self.answered(call, first, second);
+        }
+        let ids: Vec<u64> = self.watching.keys().copied().collect();
+        ids.into_iter().flat_map(|id| self.follow_change(id, outcome)).collect()
+    }
+
+    fn follow_change(&mut self, id: u64, outcome: &Outcome) -> Vec<Step> {
+        let Some(watcher) = self.watching.get_mut(&id) else { return Vec::new() };
+        let event = watcher.event;
+        let tell = |signal, on, delay| Step::Tell(event, signal, id, on, delay);
+        match *outcome {
+            Outcome::Sleep(true) => {
+                let delay = if watcher.sleeping { 0 } else { watcher.delay };
+                watcher.sleeping = true;
+                vec![tell(SLEEPING, true, delay)]
+            }
+            Outcome::Sleep(false) => {
+                let mut steps = vec![tell(SLEEPING, false, 0)];
+                steps.extend(self.delay_sleep(id));
+                steps
+            }
+            Outcome::ScreenSaver(on) => {
+                watcher.reads[Service::ScreenSaver as usize] += 1;
+                vec![tell(SCREEN_SAVER, on, 0)]
+            }
+            Outcome::Changed(service) => self.read(id, service),
+            Outcome::Running(service, true) => {
+                let mut steps = if service == Service::Login { self.delay_sleep(id) } else { Vec::new() };
+                steps.extend(self.read(id, service));
+                steps
+            }
+            Outcome::Running(service, false) => {
+                watcher.reads[service as usize] += 1;
+                vec![tell(SERVICE_LOST[service as usize], false, 0)]
+            }
+            Outcome::Answered(..) => Vec::new(),
+        }
+    }
+}
+
+static WATCHERS: Mutex<Option<Watchers>> = Mutex::new(None);
+static DELIVERY: Mutex<()> = Mutex::new(());
+
+fn watchers<T>(work: impl FnOnce(&mut Watchers) -> T) -> T {
+    work(WATCHERS.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_default())
+}
+
+fn perform(steps: Vec<Step>) {
+    for step in steps {
+        match step {
+            Step::Ask(id, request) => {
+                if !ask(id, request) {
+                    watchers(|watchers| watchers.asked.remove(&id));
+                }
+            }
+            Step::Release(delay) => {
+                if let Some(link) = &mut lock()[Service::Login.link()] {
+                    link.state.sleep_delays.remove(&delay);
+                }
+            }
+            Step::Tell(event, signal, id, on, delay) => event(signal, id, on.into(), delay as i32),
+        }
+    }
+}
+
+fn deliver(outcomes: Vec<Outcome>) {
+    let _order = DELIVERY.lock().unwrap_or_else(PoisonError::into_inner);
+    for outcome in outcomes {
+        perform(watchers(|watchers| watchers.outcome(&outcome)));
     }
 }
 
@@ -291,18 +443,18 @@ fn connect(link: usize) -> zbus::Result<(Link, MessageIterator)> {
     Ok((Link { connection, state }, messages))
 }
 
-fn follow(link: usize, event: Event) {
+fn follow(link: usize) {
     let Ok((connected, messages)) = connect(link) else { return };
     let running = connected.state.running().map(|service| Outcome::Running(service, true)).collect();
     lock()[link] = Some(connected);
-    deliver(event, running);
+    deliver(running);
     for message in messages {
         let Ok(message) = message else { break };
         let outcomes = lock()[link].as_mut().map(|link| link.state.receive(&message));
-        deliver(event, outcomes.unwrap_or_default());
+        deliver(outcomes.unwrap_or_default());
     }
     let ended = lock()[link].take();
-    deliver(event, ended.map(|link| link.state.lost()).unwrap_or_default());
+    deliver(ended.map(|link| link.state.lost()).unwrap_or_default());
 }
 
 fn ask(id: u64, request: Request) -> bool {
@@ -312,7 +464,7 @@ fn ask(id: u64, request: Request) -> bool {
 }
 
 #[ffi_export]
-pub fn loom_session_observe(event: extern "C" fn(u32, u64, i32, i32)) {
+pub fn loom_session_observe(id: u64, event: extern "C" fn(u32, u64, i32, i32)) {
     static START: Once = Once::new();
     START.call_once(|| {
         for link in [Service::Login.link(), Service::Display.link()] {
@@ -320,7 +472,7 @@ pub fn loom_session_observe(event: extern "C" fn(u32, u64, i32, i32)) {
                 let mut delay = FIRST_RETRY;
                 loop {
                     let start = Instant::now();
-                    follow(link, event);
+                    follow(link);
                     if start.elapsed() >= MAX_RETRY {
                         delay = FIRST_RETRY;
                     }
@@ -330,23 +482,17 @@ pub fn loom_session_observe(event: extern "C" fn(u32, u64, i32, i32)) {
             });
         }
     });
+    perform(watchers(|watchers| watchers.watch(id, event)));
 }
 
 #[ffi_export]
-pub fn loom_session_read(id: u64, service: u32) -> bool {
-    Service::ALL.get(service as usize).is_some_and(|service| ask(id, Request::Read(*service)))
+pub fn loom_session_stop(id: u64) {
+    perform(watchers(|watchers| watchers.stop(id)));
 }
 
 #[ffi_export]
-pub fn loom_session_delay_sleep(id: u64) -> bool {
-    ask(id, Request::DelaySleep)
-}
-
-#[ffi_export]
-pub fn loom_session_allow_sleep(id: u64) {
-    if let Some(link) = &mut lock()[Service::Login.link()] {
-        link.state.sleep_delays.remove(&id);
-    }
+pub fn loom_session_allow_sleep(delay: u64) {
+    perform(watchers(|watchers| watchers.allow_sleep(delay)));
 }
 
 #[cfg(test)]
@@ -834,5 +980,263 @@ mod tests {
             change_owner_from(&mut initialized, BUS, LOGIND, ":1.10", ":1.11"),
             [Outcome::Running(Service::Login, false), Outcome::Running(Service::Login, true)]
         );
+    }
+
+    extern "C" fn unheard(_: u32, _: u64, _: i32, _: i32) {}
+
+    struct Host {
+        watchers: Watchers,
+        session: (i32, i32),
+        saver: i32,
+        mode: i32,
+        grants: bool,
+        later: bool,
+        held: Vec<u64>,
+        answers: Vec<(u64, i32, i32)>,
+        told: Vec<(u32, bool, u64)>,
+        by: Vec<(u64, u32, bool)>,
+        reads: u32,
+    }
+
+    impl Host {
+        fn new() -> Self {
+            Self { watchers: Watchers::default(), session: (1, 0), saver: 0, mode: 0, grants: true, later: false, held: Vec::new(), answers: Vec::new(), told: Vec::new(), by: Vec::new(), reads: 0 }
+        }
+
+        fn act(&mut self, steps: Vec<Step>) {
+            for step in steps {
+                match step {
+                    Step::Ask(id, request) => {
+                        let (first, second) = match request {
+                            Request::Read(Service::Login) => self.session,
+                            Request::Read(Service::ScreenSaver) => (self.saver, UNKNOWN),
+                            Request::Read(Service::Display) => (self.mode, UNKNOWN),
+                            Request::DelaySleep => (if self.grants { 1 } else { UNKNOWN }, UNKNOWN),
+                        };
+                        self.reads += u32::from(matches!(request, Request::Read(_)));
+                        self.answers.push((id, first, second));
+                        if !self.later {
+                            self.answer(false);
+                        }
+                    }
+                    Step::Release(delay) => self.held.retain(|held| *held != delay),
+                    Step::Tell(_, signal, id, on, delay) => {
+                        self.told.push((signal, on, delay));
+                        self.by.push((id, signal, on));
+                    }
+                }
+            }
+        }
+
+        fn answer(&mut self, newest_first: bool) {
+            let mut answers = std::mem::take(&mut self.answers);
+            if newest_first {
+                answers.reverse();
+            }
+            for (id, first, second) in answers {
+                if first == 1 && !self.watchers.asked.contains_key(&id) {
+                    self.held.push(id);
+                }
+                let steps = self.watchers.answered(id, first, second);
+                self.act(steps);
+            }
+        }
+
+        fn start(&mut self, id: u64) {
+            let steps = self.watchers.watch(id, unheard);
+            self.act(steps);
+        }
+
+        fn send(&mut self, outcome: Outcome) -> Vec<(u32, bool)> {
+            let steps = self.watchers.outcome(&outcome);
+            self.act(steps);
+            self.heard()
+        }
+
+        fn heard(&mut self) -> Vec<(u32, bool)> {
+            std::mem::take(&mut self.told).into_iter().map(|(signal, on, _)| (signal, on)).collect()
+        }
+
+        fn delay_of_sleep(&mut self) -> u64 {
+            self.told.clear();
+            let steps = self.watchers.outcome(&Outcome::Sleep(true));
+            self.act(steps);
+            std::mem::take(&mut self.told)[0].2
+        }
+
+        fn allow(&mut self, delay: u64) {
+            let steps = self.watchers.allow_sleep(delay);
+            self.act(steps);
+        }
+    }
+
+    #[test]
+    fn a_start_takes_a_delay_and_reads_the_three_services() {
+        let mut host = Host::new();
+        (host.session, host.mode) = ((1, 1), 3);
+        host.start(1);
+        assert_eq!((host.held.len(), host.reads), (1, 3));
+        assert_eq!(host.heard(), [(LOCKED, true), (ACTIVE, true), (SCREEN_SAVER, false), (DISPLAYS_ASLEEP, true)]);
+    }
+
+    #[test]
+    fn a_watcher_that_joins_while_locked_hears_each_change_once_and_in_order() {
+        let mut host = Host::new();
+        host.start(1);
+        (host.session, host.saver) = ((1, 1), 1);
+        host.send(Outcome::Changed(Service::Login));
+        host.send(Outcome::ScreenSaver(true));
+        host.by.clear();
+        host.start(2);
+        assert_eq!(std::mem::take(&mut host.by), [(2, LOCKED, true), (2, ACTIVE, true), (2, SCREEN_SAVER, true), (2, DISPLAYS_ASLEEP, false)]);
+        host.send(Outcome::ScreenSaver(false));
+        host.session = (1, 0);
+        host.send(Outcome::Changed(Service::Login));
+        assert_eq!(host.by, [(1, SCREEN_SAVER, false), (2, SCREEN_SAVER, false), (1, LOCKED, false), (1, ACTIVE, true), (2, LOCKED, false), (2, ACTIVE, true)]);
+    }
+
+    #[test]
+    fn a_session_that_is_switched_away_is_said_so_before_the_lock() {
+        let mut host = Host::new();
+        host.start(1);
+        host.heard();
+        host.session = (0, 0);
+        assert_eq!(host.send(Outcome::Changed(Service::Login)), [(ACTIVE, false), (LOCKED, false)]);
+        host.session = (UNKNOWN, 1);
+        assert_eq!(host.send(Outcome::Changed(Service::Login)), [(LOCKED, true)]);
+    }
+
+    #[test]
+    fn displays_ignore_unknown_modes() {
+        let mut host = Host::new();
+        host.start(1);
+        host.heard();
+        for (mode, told) in [(UNKNOWN, None), (4, None), (1, Some(true)), (2, Some(true)), (3, Some(true)), (0, Some(false))] {
+            host.mode = mode;
+            let expected: Vec<_> = told.map(|on| (DISPLAYS_ASLEEP, on)).into_iter().collect();
+            assert_eq!(host.send(Outcome::Changed(Service::Display)), expected, "{mode}");
+        }
+    }
+
+    #[test]
+    fn sleep_waits_for_the_observer_and_the_next_one_is_delayed_again() {
+        let mut host = Host::new();
+        host.start(1);
+        for _ in 0..2 {
+            assert_eq!(host.held.len(), 1);
+            let delay = host.delay_of_sleep();
+            assert_eq!(host.delay_of_sleep(), 0);
+            assert_eq!(host.held, [delay]);
+            host.allow(delay);
+            assert!(host.held.is_empty());
+            host.heard();
+            assert_eq!(host.send(Outcome::Sleep(false)), [(SLEEPING, false)]);
+        }
+        assert_eq!(host.held.len(), 1);
+    }
+
+    #[test]
+    fn a_late_release_of_an_old_delay_leaves_the_new_one() {
+        let mut host = Host::new();
+        host.start(1);
+        let old = host.delay_of_sleep();
+        host.send(Outcome::Sleep(false));
+        let new = host.held.clone();
+        host.allow(old);
+        assert_eq!(host.held, new);
+        assert_eq!(new.len(), 1);
+    }
+
+    #[test]
+    fn a_delay_granted_after_its_release_is_dropped() {
+        let mut host = Host::new();
+        host.later = true;
+        host.start(1);
+        let delay = host.delay_of_sleep();
+        host.allow(delay);
+        host.answer(false);
+        assert!(host.held.is_empty());
+    }
+
+    #[test]
+    fn a_refused_delay_still_reports_sleep() {
+        let mut host = Host::new();
+        host.grants = false;
+        host.start(1);
+        host.heard();
+        assert_eq!(host.send(Outcome::Sleep(true)), [(SLEEPING, true)]);
+        assert_eq!(host.send(Outcome::Sleep(false)), [(SLEEPING, false)]);
+        assert!(host.held.is_empty());
+    }
+
+    #[test]
+    fn a_restart_of_the_login_service_takes_a_new_delay_and_reads_again() {
+        let mut host = Host::new();
+        host.start(1);
+        let delay = host.delay_of_sleep();
+        host.allow(delay);
+        host.heard();
+        assert_eq!(host.send(Outcome::Running(Service::Login, false)), [(SERVICE_LOST[0], false)]);
+        assert_eq!(host.send(Outcome::Running(Service::Login, true)), [(LOCKED, false), (ACTIVE, true)]);
+        assert_eq!(host.held.len(), 1);
+    }
+
+    #[test]
+    fn restarts_of_the_screen_saver_and_the_display_service() {
+        let mut host = Host::new();
+        host.start(1);
+        host.heard();
+        (host.saver, host.mode) = (1, 3);
+        assert_eq!(host.send(Outcome::Running(Service::ScreenSaver, true)), [(SCREEN_SAVER, true)]);
+        assert_eq!(host.send(Outcome::Running(Service::ScreenSaver, false)), [(SERVICE_LOST[1], false)]);
+        assert_eq!(host.send(Outcome::Running(Service::Display, true)), [(DISPLAYS_ASLEEP, true)]);
+        assert_eq!(host.send(Outcome::Running(Service::Display, false)), [(SERVICE_LOST[2], false)]);
+        assert_eq!(host.held.len(), 1);
+    }
+
+    #[test]
+    fn a_late_reply_never_replaces_a_newer_signal_and_only_the_newest_read_counts() {
+        let mut host = Host::new();
+        (host.mode, host.later) = (3, true);
+        host.start(1);
+        assert_eq!(host.send(Outcome::ScreenSaver(true)), [(SCREEN_SAVER, true)]);
+        host.send(Outcome::Running(Service::Display, false));
+        host.session = (1, 1);
+        host.send(Outcome::Changed(Service::Login));
+        host.answer(true);
+        assert_eq!(host.heard(), [(LOCKED, true), (ACTIVE, true)]);
+    }
+
+    #[test]
+    fn a_stop_drops_the_delay_and_hears_nothing_more() {
+        let mut host = Host::new();
+        host.start(1);
+        assert_eq!(host.held.len(), 1);
+        let steps = host.watchers.stop(1);
+        host.act(steps);
+        assert!(host.held.is_empty());
+        host.heard();
+        host.later = true;
+        host.start(2);
+        let steps = host.watchers.stop(2);
+        host.act(steps);
+        host.answer(false);
+        assert_eq!((host.held.len(), host.heard().len()), (0, 0));
+        assert!(host.send(Outcome::Sleep(true)).is_empty());
+    }
+
+    #[test]
+    fn no_state_is_locked_while_swift_is_called() {
+        static HEARD: Mutex<Vec<(u32, u64, i32)>> = Mutex::new(Vec::new());
+        extern "C" fn probe(signal: u32, id: u64, on: i32, delay: i32) {
+            assert!(WATCHERS.try_lock().is_ok() && LINKS.try_lock().is_ok());
+            loom_session_allow_sleep(delay as u64);
+            HEARD.lock().unwrap().push((signal, id, on));
+        }
+        watchers(|watchers| watchers.watch(9, probe));
+        deliver(vec![Outcome::Sleep(true)]);
+        loom_session_stop(9);
+        deliver(vec![Outcome::Sleep(true)]);
+        assert_eq!(*HEARD.lock().unwrap(), [(SLEEPING, 9, 1)]);
     }
 }
