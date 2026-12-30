@@ -20,7 +20,6 @@ final class MenuPointerRowsTests: XCTestCase {
             menu?.windows.first?.ignoresMouseEvents = true
         }
         var actions: [String] = []
-        menu.onHover = { _, entry in actions.append(entry.title) }
         let picked = expectation(description: "Fresh shortcut")
         menu.onPick = { [weak menu] _ in
             actions.append(menu?.pickedRow?.entry.title ?? "")
@@ -31,18 +30,14 @@ final class MenuPointerRowsTests: XCTestCase {
         menu.show(event: click, from: try XCTUnwrap(window.contentView))
         defer { menu.close() }
         let level = try XCTUnwrap(menu.levels.first)
-        menu.arm(level, 1)
-        let timer = try XCTUnwrap(level.hoverTimer)
         menu.invokeKeyEquivalent("⌘C")
         XCTAssertEqual(level.selected, 1)
         menu.update(source: source, entries: [copy, other])
-        timer.fire()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         XCTAssertTrue(actions.isEmpty)
-        menu.arm(level, 0)
-        try XCTUnwrap(level.hoverTimer).fire()
         menu.invokeKeyEquivalent("⌘C")
         wait(for: [picked], timeout: 1)
-        XCTAssertEqual(actions, ["Copy", "Copy"])
+        XCTAssertEqual(actions, ["Copy"])
     }
 
     func testSpaceStaysInTheOpenMenuAndContinuesTypeSelect() throws {

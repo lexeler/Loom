@@ -41,8 +41,9 @@ enum LoomMenuEventPolicy {
         return .init(swallows: flags & 1 != 0, removesMonitor: flags & 2 != 0)
     }
 
-    static func route(_ event: EventKind, context: Context, interacted: inout Bool, consumeKeepOpen: () -> Bool = { false }) -> Action {
-        let r = loom_menu_route(event.code, context, interacted)
+    static func route(_ event: EventKind, stack: UInt64 = 0, context: Context, interacted: inout Bool, wake: (Double) -> Void = { _ in }, consumeKeepOpen: () -> Bool = { false }) -> Action {
+        let r = loom_menu_route(stack, event.code, context, interacted)
+        wake(r.wake)
         interacted = r.interacted
         if r.consumeToken, consumeKeepOpen(), r.action == 5 { return .passThrough }
         switch r.action {

@@ -9,9 +9,6 @@ final class MenuRuntimePlanTests: XCTestCase {
         XCTAssertEqual(LoomMenuLayout.minWidth, 100)
         XCTAssertEqual(LoomMenuPresenter.AppearMode.click.maxHeight, 600)
         XCTAssertEqual(LoomMenuPresenter.AppearMode.hover.maxHeight, 288)
-        XCTAssertEqual(LoomMenuPresenter.submenuDelay, 0.157)
-        XCTAssertEqual(LoomMenuPresenter.submenuCancelDelay, 0.1)
-        XCTAssertEqual(LoomMenuPresenter.hoverDelay, 0.5)
     }
 
     func testAMenuScrollsOnlyWhenItIsTallerThanItsLimit() throws {

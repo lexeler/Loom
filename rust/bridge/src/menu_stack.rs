@@ -5,11 +5,17 @@ use loom_runtime::controls::{
     Point,
     keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
     menu::{MenuKey, UnicodeMenuText},
-    menu_stack::{Change, KeyAction, Loaded, MenuStack, Pointer, Row},
-    submenu::{Arm, Focus, Rows},
+    menu_stack::{Change, Due, KeyAction, Loaded, MenuStack, Pointer, Row, Spot},
+    submenu::{Focus, Rows},
 };
 use loom_runtime::model::Frame;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::Instant;
+
+fn now() -> f64 {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    START.elapsed().as_secs_f64()
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -22,73 +28,59 @@ pub struct RowText {
     flags: u8,
 }
 
-/// What an event changed. -1 is no row or level; `timer` -2 keeps the hover timer.
+/// What an event changed. -1 is no row or level. `wake` is the seconds until the next
+/// deadline: -1 is none, -2 keeps the one that runs.
 #[repr(C)]
 pub struct Step {
     stack: LoomBridgeAnswer,
-    keyboard: u64,
     revision: u64,
     load: u64,
     selected: isize,
     hovered: isize,
-    timer: isize,
     dismiss: isize,
     child_parent: isize,
     present: isize,
-    open_after: isize,
+    level: isize,
+    wake: f64,
     row: isize,
     action: u8,
     selects: bool,
     reveals: bool,
     hovers: bool,
     cleared: bool,
-    stops: bool,
-    rest: bool,
-    cancels: bool,
     opens: bool,
-    quiet: bool,
 }
 
 impl Step {
     pub const NONE: Self = Self {
         stack: FAILED_ANSWER,
-        keyboard: 0,
         revision: 0,
         load: 0,
         selected: -1,
         hovered: -1,
-        timer: -2,
         dismiss: -1,
         child_parent: -1,
         present: -1,
-        open_after: -1,
+        level: -1,
+        wake: -2.,
         row: -1,
         action: 0,
         selects: false,
         reveals: false,
         hovers: false,
         cleared: false,
-        stops: false,
-        rest: false,
-        cancels: false,
         opens: false,
-        quiet: false,
     };
 
     fn changed(stack: &MenuStack, change: Change) -> Self {
         Self {
-            keyboard: stack.keyboard_revision(),
             revision: stack.revision(),
             selected: output(change.selected.flatten()),
             selects: change.selected.is_some(),
             reveals: change.reveal,
             hovered: output(change.hovered.flatten()),
             hovers: change.hovered.is_some(),
-            timer: match change.timer {
-                None => -2,
-                Some(Arm::Cancel) => -1,
-                Some(Arm::Schedule(row)) => row as isize,
-            },
+            wake: stack.wake(now()).unwrap_or(-1.),
             dismiss: output(change.dismiss),
             cleared: change.parent_cleared,
             ..Self::NONE
@@ -122,7 +114,7 @@ pub struct Opening {
     pub parent: isize,
     pub submenus: bool,
     pub from: Option<Point>,
-    pub pending: bool,
+    pub keyboard: bool,
 }
 
 pub fn rows(id: u64, opening: Opening, rows: &[RowText], mut text: &str) -> Step {
@@ -157,12 +149,12 @@ pub fn rows(id: u64, opening: Opening, rows: &[RowText], mut text: &str) -> Step
             rows,
             index(opening.parent),
             opening.from,
-            opening.pending,
+            opening.keyboard,
+            now(),
         );
         Step {
             child_parent: output(change.child_parent),
             present: output(change.present),
-            open_after: output(change.open_after),
             ..Step::changed(stack, change.change)
         }
     });
@@ -179,19 +171,6 @@ pub fn select(id: u64, level: usize, row: isize, reveals: bool) -> Step {
     })
 }
 
-pub fn arm(id: u64, level: usize, row: isize, handles: bool) -> Step {
-    on(id, |stack| {
-        let timer = stack.arm(level, index(row), handles);
-        Step::changed(
-            stack,
-            Change {
-                timer,
-                ..Default::default()
-            },
-        )
-    })
-}
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PointerEvent {
@@ -203,7 +182,6 @@ pub struct PointerEvent {
     submenu: ControlRect,
     handles: bool,
     rested: bool,
-    pending: bool,
 }
 
 pub fn pointer(id: u64, level: usize, event: PointerEvent) -> Step {
@@ -229,30 +207,89 @@ pub fn pointer(id: u64, level: usize, event: PointerEvent) -> Step {
                 },
                 handles_hover: event.handles,
                 rested: event.rested,
-                submenu_pending: event.pending,
             },
+            now(),
         );
+        Step::changed(stack, change.change)
+    })
+}
+
+/// Where the pointer is on the page of one level.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PointerSpot {
+    page: u64,
+    x: f64,
+    y: f64,
+    inside: bool,
+}
+
+pub fn exited(id: u64, level: usize, handles: bool, leaves: bool, inside: bool) -> Step {
+    on(id, |stack| {
+        if leaves {
+            stack.check_hover(inside, now());
+        }
+        let change = stack.exited(level, handles, now());
+        Step::changed(stack, change)
+    })
+}
+
+pub fn route(id: u64, code: u32, context: menu::Context, interacted: bool) -> menu::Route {
+    let (known, inside) = (context.hover_known, context.hover_inside);
+    let mut route = menu::route(code, context, interacted);
+    route.wake = if route.action == menu::CHECK_HOVER && known {
+        check_hover(id, inside)
+    } else {
+        -2.
+    };
+    route
+}
+
+fn check_hover(id: u64, inside: bool) -> f64 {
+    with::<Mutex<MenuStack>, _>(id, |stack| {
+        let mut stack = stack.lock().unwrap_or_else(PoisonError::into_inner);
+        stack.check_hover(inside, now());
+        stack.wake(now()).unwrap_or(-1.)
+    })
+    .unwrap_or(-2.)
+}
+
+pub fn shortcut(id: u64, level: usize, row: usize) -> Step {
+    on(id, |stack| {
+        let waits = stack.shortcut(level, row, now());
         Step {
-            stops: change.stop_submenu,
-            open_after: output(change.open_after),
-            rest: change.rest,
-            cancels: change.cancel_child,
-            ..Step::changed(stack, change.change)
+            opens: waits,
+            ..Step::changed(stack, Change::default())
         }
     })
 }
 
-pub fn exited(id: u64, level: usize, handles: bool) -> Step {
+pub fn due(id: u64, spots: &[PointerSpot]) -> Step {
     on(id, |stack| {
-        let change = stack.exited(level, handles);
-        Step::changed(stack, change)
-    })
-}
-
-pub fn cancel(id: u64, child: usize, keyboard: u64, inside: bool, under: isize) -> Step {
-    on(id, |stack| {
-        let change = stack.cancel_due(child, keyboard, inside, index(under));
-        Step::changed(stack, change)
+        let due = stack.due(now(), |level, flags| {
+            spots.get(level).map_or_else(Spot::default, |s| Spot {
+                row: index(menu::live_rows(s.page, flags, s.x, s.y, false).hovered),
+                inside: s.inside,
+            })
+        });
+        let change = match due {
+            Due::Cancel(change) => change,
+            _ => Change::default(),
+        };
+        let (action, level, row) = match due {
+            Due::Nothing | Due::Cancel(_) => (0, -1, -1),
+            Due::Open { level, row } => (1, level as isize, row as isize),
+            Due::Rest { level } => (2, level as isize, -1),
+            Due::Hover { level, row } => (3, level as isize, row as isize),
+            Due::Close => (4, -1, -1),
+            Due::Shortcut { level, row } => (5, level as isize, row as isize),
+        };
+        Step {
+            action,
+            level,
+            row,
+            ..Step::changed(stack, change)
+        }
     })
 }
 
@@ -315,34 +352,30 @@ pub fn key(id: u64, stroke: Stroke, mut text: &str) -> Step {
         Step {
             action,
             row,
-            quiet: change.quiet,
             ..Step::changed(stack, change.change)
         }
     })
 }
 
-pub fn child(id: u64, level: usize, row: isize, empty: bool, can_load: bool) -> Step {
+pub fn child(
+    id: u64,
+    level: usize,
+    row: isize,
+    empty: bool,
+    can_load: bool,
+    keyboard: bool,
+) -> Step {
     let Some(row) = index(row) else {
         return Step::NONE;
     };
     on(id, |stack| {
-        let change = stack.child(level, row, empty, can_load);
+        let change = stack.child(level, row, empty, can_load, keyboard);
         Step {
             action: u8::from(change.wanted),
             opens: change.open,
             load: change.load.unwrap_or(0),
             ..Step::changed(stack, change.change)
         }
-    })
-}
-
-pub fn focus(id: u64, row: isize, keyboard: bool) -> Step {
-    let Some(row) = index(row) else {
-        return Step::NONE;
-    };
-    on(id, |stack| {
-        let change = stack.focus(row, keyboard);
-        Step::changed(stack, change)
     })
 }
 
@@ -394,12 +427,12 @@ mod tests {
         let page = crate::page::motion_tests::test_page(
             r#"ZStack { Rect().frame(width: 80, height: 80).id("menu.0") }"#,
         );
-        let opening = Opening { level: 0, parent: -1, submenus: false, from: None, pending: false };
+        let opening = Opening { level: 0, parent: -1, submenus: false, from: None, keyboard: false };
         let row = RowText { id: 1, source: 0, title: 0, searchable: 0, equivalent: 0, flags: 4 };
         let stack = rows(0, opening, &[row], "").stack.id;
         let submenu = ControlRect { x: 0., y: 0., width: 0., height: 0. };
         let at = |x| PointerEvent {
-            page, x, y: 660., screen_x: x, screen_y: 660., submenu, handles: false, rested: true, pending: false,
+            page, x, y: 660., screen_x: x, screen_y: 660., submenu, handles: false, rested: true,
         };
         let (done, waited) = mpsc::channel();
         let ends = AtomicBool::new(false);

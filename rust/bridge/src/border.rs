@@ -5128,7 +5128,7 @@ mod search_field {
 }
 
 control_calls! {
-    fn loom_menu_route(code:u32,context:menu::Context,interacted:bool) -> menu::Route = menu::Route::default(), menu::route(code,context,interacted);
+    fn loom_menu_route(stack:u64,code:u32,context:menu::Context,interacted:bool) -> menu::Route = menu::Route::default(), crate::menu_stack::route(stack,code,context,interacted);
     fn loom_menu_monitor(same:bool,drag:bool,up:bool) -> u32 = 0, menu::monitor(same,drag,up);
     fn loom_menu_activate(flags:u8,mouse:bool) -> u32 = 0, menu::activate(flags,mouse);
 }
@@ -5158,29 +5158,31 @@ extern "C" fn loom_menu_size(width: f64, height: f64, min: f64, max: f64, screen
 
 mod menu_exports {
     use super::{LoomBridgeAnswer, Number, guard, lend, shown_string};
-    use crate::menu_stack::{self, Arrival, Opening, PointerEvent, RowText, Step, Stroke};
+    use crate::menu_stack::{self, Arrival, Opening, PointerEvent, PointerSpot, RowText, Step, Stroke};
     use loom_runtime::controls::Point;
 
-    numbers!(RowText);
+    numbers!(RowText PointerSpot);
 
     control_calls! {
-        fn loom_menu_stack_rows(stack: u64, level: usize, parent: isize, submenus: bool, from: bool, x: f64, y: f64, pending: bool, rows: *const RowText, count: usize, text: *const u8, size: usize) -> Step = Step::NONE, {
+        fn loom_menu_stack_rows(stack: u64, level: usize, parent: isize, submenus: bool, from: bool, x: f64, y: f64, keyboard: bool, rows: *const RowText, count: usize, text: *const u8, size: usize) -> Step = Step::NONE, {
             if count > 65536 { return Step::NONE; }
-            let opening = Opening { level, parent, submenus, from: from.then_some(Point { x, y }), pending };
+            let opening = Opening { level, parent, submenus, from: from.then_some(Point { x, y }), keyboard };
             shown_string(text, size, |text| {
                 lend(rows, count, |rows| Some(menu_stack::rows(stack, opening, rows?, text)))
             }).unwrap_or(Step::NONE)
         };
         fn loom_menu_stack_select(stack: u64, level: usize, row: isize, reveals: bool) -> Step = Step::NONE, menu_stack::select(stack, level, row, reveals);
-        fn loom_menu_stack_arm(stack: u64, level: usize, row: isize, handles: bool) -> Step = Step::NONE, menu_stack::arm(stack, level, row, handles);
         fn loom_menu_stack_pointer(stack: u64, level: usize, event: PointerEvent) -> Step = Step::NONE, menu_stack::pointer(stack, level, event);
-        fn loom_menu_stack_exited(stack: u64, level: usize, handles: bool) -> Step = Step::NONE, menu_stack::exited(stack, level, handles);
-        fn loom_menu_stack_cancel(stack: u64, child: usize, keyboard: u64, inside: bool, under: isize) -> Step = Step::NONE, menu_stack::cancel(stack, child, keyboard, inside, under);
+        fn loom_menu_stack_exited(stack: u64, level: usize, handles: bool, leaves: bool, inside: bool) -> Step = Step::NONE, menu_stack::exited(stack, level, handles, leaves, inside);
+        fn loom_menu_stack_due(stack: u64, spots: *const PointerSpot, count: usize) -> Step = Step::NONE, {
+            if count > 65536 { return Step::NONE; }
+            lend(spots, count, |spots| Some(menu_stack::due(stack, spots?))).unwrap_or(Step::NONE)
+        };
+        fn loom_menu_stack_shortcut(stack: u64, level: usize, row: usize) -> Step = Step::NONE, menu_stack::shortcut(stack, level, row);
         fn loom_menu_stack_key(stack: u64, stroke: Stroke, text: *const u8, size: usize) -> Step = Step::NONE, {
             shown_string(text, size, |text| Some(menu_stack::key(stack, stroke, text))).unwrap_or(Step::NONE)
         };
-        fn loom_menu_stack_child(stack: u64, level: usize, row: isize, empty: bool, can_load: bool) -> Step = Step::NONE, menu_stack::child(stack, level, row, empty, can_load);
-        fn loom_menu_stack_focus(stack: u64, row: isize, keyboard: bool) -> Step = Step::NONE, menu_stack::focus(stack, row, keyboard);
+        fn loom_menu_stack_child(stack: u64, level: usize, row: isize, empty: bool, can_load: bool, keyboard: bool) -> Step = Step::NONE, menu_stack::child(stack, level, row, empty, can_load, keyboard);
         fn loom_menu_stack_loaded(stack: u64, level: usize, row: isize, arrival: Arrival) -> Step = Step::NONE, menu_stack::loaded(stack, level, row, arrival);
     }
 }
@@ -5915,10 +5917,6 @@ extern "C" fn loom_scroll_enqueue(page:u64, id:*const u8, count:usize, kind:u8, 
         } else { (value, None) };
         crate::page::request_scroll(page,scroll::request(name,kind,a,number,animated)?,previous,queues)
     })).unwrap_or_default())
-}
-
-control_calls! {
-    fn loom_menu_delay(kind:u8) -> f64 = 0., menu::delay(kind);
 }
 
 control_calls! {

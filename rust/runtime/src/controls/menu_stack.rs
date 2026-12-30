@@ -57,6 +57,9 @@ struct Pending {
 
 #[derive(Default)]
 struct Level {
+    serial: u64,
+    pending: Option<(f64, Wait)>,
+    hover: Option<(f64, usize)>,
     rows: Vec<Row>,
     parent: Option<usize>,
     selected: Option<usize>,
@@ -64,6 +67,53 @@ struct Level {
     armed: Option<usize>,
     loading: Option<Pending>,
     way: Way,
+}
+
+#[derive(Clone, Copy)]
+enum Wait {
+    Rest,
+    Open(usize),
+}
+
+struct Cancel {
+    at: f64,
+    child: u64,
+    keyboard: u64,
+}
+
+struct Shortcut {
+    at: f64,
+    level: u64,
+    row: usize,
+    revision: u64,
+}
+
+/// What stands under the pointer at one level when a deadline comes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spot {
+    pub row: Option<usize>,
+    pub inside: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Due {
+    #[default]
+    Nothing,
+    Open { level: usize, row: usize },
+    Rest { level: usize },
+    Hover { level: usize, row: usize },
+    Close,
+    Shortcut { level: usize, row: usize },
+    Cancel(Change),
+}
+
+#[derive(Clone, Copy)]
+enum Next {
+    Pending(usize),
+    Hover(usize),
+    Cancel(usize),
+    Close,
+    Shortcut,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -92,7 +142,6 @@ pub struct Pointer {
     pub submenu: Frame,
     pub handles_hover: bool,
     pub rested: bool,
-    pub submenu_pending: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -100,7 +149,6 @@ pub struct RowsChange {
     pub change: Change,
     pub child_parent: Option<usize>,
     pub present: Option<usize>,
-    pub open_after: Option<usize>,
     pub clear_hover: bool,
 }
 
@@ -148,6 +196,10 @@ pub struct MenuStack {
     keyboard_revision: u64,
     revision: u64,
     request: u64,
+    serial: u64,
+    cancels: Vec<Cancel>,
+    leaving: Option<f64>,
+    shortcut: Option<Shortcut>,
 }
 
 impl MenuStack {
@@ -160,6 +212,10 @@ impl MenuStack {
             keyboard_revision: 0,
             revision: 0,
             request: 0,
+            serial: 0,
+            cancels: Vec::new(),
+            leaving: None,
+            shortcut: None,
         }
     }
 
@@ -214,12 +270,137 @@ impl MenuStack {
         })
     }
 
-    pub fn arm(&mut self, level: usize, row: Option<usize>, handles_hover: bool) -> Option<Arm> {
+    pub fn arm(
+        &mut self,
+        level: usize,
+        row: Option<usize>,
+        handles_hover: bool,
+        now: f64,
+    ) -> Option<Arm> {
         let entry = row.and_then(|row| self.entry(level, row));
         let l = self.levels.get_mut(level)?;
         let arm = submenu::arm_entry(row, l.armed, entry, handles_hover)?;
         l.armed = row;
+        l.hover = match arm {
+            Arm::Cancel => None,
+            Arm::Schedule(row) => Some((now + submenu::HOVER_DELAY, row)),
+        };
         Some(arm)
+    }
+
+    fn deadlines(&self) -> impl Iterator<Item = (f64, Next)> + '_ {
+        let levels = self.levels.iter().enumerate().flat_map(|(i, l)| {
+            let pending = l.pending.map(|(at, _)| (at, Next::Pending(i)));
+            let hover = l.hover.map(|(at, _)| (at, Next::Hover(i)));
+            pending.into_iter().chain(hover)
+        });
+        let cancels = self.cancels.iter().enumerate();
+        levels
+            .chain(cancels.map(|(i, c)| (c.at, Next::Cancel(i))))
+            .chain(self.leaving.map(|at| (at, Next::Close)))
+            .chain(self.shortcut.as_ref().map(|s| (s.at, Next::Shortcut)))
+    }
+
+    fn next(&self) -> Option<(f64, Next)> {
+        self.deadlines().min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// Seconds until the earliest deadline.
+    pub fn wake(&self, now: f64) -> Option<f64> {
+        self.next().map(|(at, _)| (at - now).max(0.))
+    }
+
+    fn place(&self, serial: u64) -> Option<usize> {
+        self.levels.iter().position(|l| l.serial == serial)
+    }
+
+    /// Takes one deadline that has come; `spot` asks where the pointer is now.
+    pub fn due(&mut self, now: f64, spot: impl Fn(usize, &[u8]) -> Spot) -> Due {
+        let Some((at, next)) = self.next() else {
+            return Due::Nothing;
+        };
+        if at > now {
+            return Due::Nothing;
+        }
+        match next {
+            Next::Pending(level) => match self.levels[level].pending.take() {
+                Some((_, Wait::Rest)) => Due::Rest { level },
+                Some((_, Wait::Open(row))) => {
+                    let flags = self.flags(level).collect::<Vec<_>>();
+                    if spot(level, &flags).row == Some(row) && row < flags.len() {
+                        Due::Open { level, row }
+                    } else {
+                        Due::Nothing
+                    }
+                }
+                None => Due::Nothing,
+            },
+            Next::Hover(level) => match self.levels[level].hover.take() {
+                Some((_, row)) if row < self.levels[level].rows.len() => Due::Hover { level, row },
+                _ => Due::Nothing,
+            },
+            Next::Cancel(i) => {
+                let cancel = self.cancels.remove(i);
+                let Some(child) = self.place(cancel.child).filter(|child| *child > 0) else {
+                    return Due::Nothing;
+                };
+                let flags = self.flags(child).collect::<Vec<_>>();
+                let inside = spot(child, &flags).inside;
+                let flags = self.flags(child - 1).collect::<Vec<_>>();
+                let under = if inside { None } else { spot(child - 1, &flags).row };
+                Due::Cancel(self.cancel_due(child, cancel.keyboard, inside, under))
+            }
+            Next::Close => {
+                self.leaving = None;
+                Due::Close
+            }
+            Next::Shortcut => {
+                let Some(shortcut) = self.shortcut.take() else {
+                    return Due::Nothing;
+                };
+                let last = self.levels.len().checked_sub(1);
+                match self.place(shortcut.level) {
+                    Some(level) if Some(level) == last && shortcut.revision == self.revision => {
+                        Due::Shortcut {
+                            level,
+                            row: shortcut.row,
+                        }
+                    }
+                    _ => Due::Nothing,
+                }
+            }
+        }
+    }
+
+    /// The pointer of a hover menu is over its button or a level, or outside all of them.
+    pub fn check_hover(&mut self, inside: bool, now: f64) {
+        if inside {
+            self.leaving = None;
+        } else if self.leaving.is_none() {
+            self.leaving = Some(now + submenu::CLOSE_DELAY);
+        }
+    }
+
+    /// The row of a key equivalent is lit for a moment before it is picked.
+    pub fn shortcut(&mut self, level: usize, row: usize, now: f64) -> bool {
+        let Some(serial) = self.levels.get(level).map(|l| l.serial) else {
+            return false;
+        };
+        let revision = self.revision;
+        let waits = self
+            .shortcut
+            .as_ref()
+            .is_some_and(|s| s.level == serial && s.revision == revision);
+        if waits {
+            return false;
+        }
+        self.shortcut = Some(Shortcut {
+            at: now + submenu::SHORTCUT_DELAY,
+            level: serial,
+            row,
+            revision,
+        });
+        true
     }
 
     fn dismiss(&mut self, from: usize, change: &mut Change) {
@@ -248,17 +429,23 @@ impl MenuStack {
         rows: Vec<Row>,
         parent: Option<usize>,
         from: Option<Point>,
-        submenu_pending: bool,
+        keyboard: bool,
+        now: f64,
     ) -> RowsChange {
         let mut answer = RowsChange::default();
         if level >= self.levels.len() {
             if level == self.levels.len() {
+                self.serial = self.serial.wrapping_add(1);
                 self.levels.push(Level {
+                    serial: self.serial,
                     rows,
                     parent,
                     way: from.map(Way::from).unwrap_or_default(),
                     ..Default::default()
                 });
+                if keyboard {
+                    answer.change = self.first(level);
+                }
             }
             return answer;
         }
@@ -273,6 +460,7 @@ impl MenuStack {
         };
         let new = entries(&rows);
         let old = entries(&self.levels[level].rows);
+        let pending = self.levels[level].pending.is_some();
         let update = submenu::update(
             &new,
             &old,
@@ -308,13 +496,45 @@ impl MenuStack {
             && self.levels[level].selected == Some(row)
         {
             answer.present = Some(row);
-        } else if !submenu_pending {
-            answer.open_after = update.gained_hovered;
+        } else if !pending && let Some(row) = update.gained_hovered {
+            self.levels[level].pending = Some((now + submenu::OPEN_DELAY, Wait::Open(row)));
+        }
+        for l in self.levels.iter_mut().skip(level) {
+            if l.hover.take().is_some() {
+                l.armed = None;
+            }
         }
         answer
     }
 
-    pub fn pointer(&mut self, level: usize, event: Pointer) -> PointerChange {
+    pub fn pointer(&mut self, level: usize, event: Pointer, now: f64) -> PointerChange {
+        self.leaving = None;
+        let pending = self.levels.get(level).is_some_and(|l| l.pending.is_some());
+        let answer = self.moved(level, event, pending, now);
+        if answer.cancel_child
+            && let Some(child) = self.levels.get(level + 1)
+        {
+            self.cancels.push(Cancel {
+                at: now + submenu::CLOSE_DELAY,
+                child: child.serial,
+                keyboard: self.keyboard_revision,
+            });
+        }
+        if let Some(l) = self.levels.get_mut(level) {
+            if answer.stop_submenu {
+                l.pending = None;
+            }
+            if answer.rest {
+                l.pending = Some((now + submenu::WAY_REST, Wait::Rest));
+            }
+            if let Some(row) = answer.open_after {
+                l.pending = Some((now + submenu::OPEN_DELAY, Wait::Open(row)));
+            }
+        }
+        answer
+    }
+
+    fn moved(&mut self, level: usize, event: Pointer, pending: bool, now: f64) -> PointerChange {
         let mut answer = PointerChange::default();
         if level >= self.levels.len() {
             return answer;
@@ -331,9 +551,9 @@ impl MenuStack {
             let way = child.way.step(event.at, event.submenu);
             if way != WayStep::Off {
                 answer.change.hovered = self.hover(level, child_parent);
-                answer.change.timer = self.arm(level, child_parent, event.handles_hover);
+                answer.change.timer = self.arm(level, child_parent, event.handles_hover, now);
                 answer.change.selected = self.select(level, child_parent, false).selected;
-                answer.rest = way == WayStep::Ahead || !event.submenu_pending;
+                answer.rest = way == WayStep::Ahead || !pending;
                 answer.stop_submenu = answer.rest;
                 return answer;
             }
@@ -347,7 +567,7 @@ impl MenuStack {
             child_parent,
         );
         answer.change.hovered = self.hover(level, moved.highlighted);
-        answer.change.timer = self.arm(level, moved.highlighted, event.handles_hover);
+        answer.change.timer = self.arm(level, moved.highlighted, event.handles_hover, now);
         if moved.clears_selection {
             answer.change.selected = self.select(level, None, true).selected;
         }
@@ -363,12 +583,16 @@ impl MenuStack {
         answer
     }
 
-    pub fn exited(&mut self, level: usize, handles_hover: bool) -> Change {
-        Change {
+    pub fn exited(&mut self, level: usize, handles_hover: bool, now: f64) -> Change {
+        let change = Change {
             hovered: self.hover(level, None),
-            timer: self.arm(level, None, handles_hover),
+            timer: self.arm(level, None, handles_hover, now),
             ..Default::default()
+        };
+        if let Some(l) = self.levels.get_mut(level) {
+            l.pending = None;
         }
+        change
     }
 
     pub fn cancel_due(
@@ -410,6 +634,8 @@ impl MenuStack {
             self.keyboard_revision = self.keyboard_revision.wrapping_add(1);
             for l in &mut self.levels {
                 l.armed = None;
+                l.pending = None;
+                l.hover = None;
             }
             answer.quiet = true;
         }
@@ -465,7 +691,14 @@ impl MenuStack {
             })
     }
 
-    pub fn child(&mut self, level: usize, row: usize, empty: bool, can_load: bool) -> ChildChange {
+    pub fn child(
+        &mut self,
+        level: usize,
+        row: usize,
+        empty: bool,
+        can_load: bool,
+        keyboard: bool,
+    ) -> ChildChange {
         let mut answer = ChildChange::default();
         let count = self.levels.len();
         if level >= count || row >= self.levels[level].rows.len() {
@@ -473,6 +706,9 @@ impl MenuStack {
         }
         if level + 1 < count {
             if self.levels[level + 1].parent == Some(row) {
+                if keyboard && level + 2 == count {
+                    answer.change = self.first(level + 1);
+                }
                 return answer;
             }
             self.dismiss(level + 1, &mut answer.change);
@@ -499,20 +735,13 @@ impl MenuStack {
         answer
     }
 
-    pub fn focus(&mut self, row: usize, keyboard: bool) -> Change {
-        let Some(last) = self.levels.len().checked_sub(1) else {
+    fn first(&mut self, level: usize) -> Change {
+        let Some(l) = self.levels.get(level) else {
             return Change::default();
         };
-        if !keyboard || self.levels[last].parent != Some(row) {
-            return Change::default();
-        }
-        let items = self.levels[last]
-            .rows
-            .iter()
-            .map(Row::item)
-            .collect::<Vec<_>>();
+        let items = l.rows.iter().map(Row::item).collect::<Vec<_>>();
         let first = step(&items, None, true, self.submenus);
-        self.select(last, first, true)
+        self.select(level, first, true)
     }
 
     /// Request 0 is rows set from outside: the row has a submenu from now on.
