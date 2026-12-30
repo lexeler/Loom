@@ -6,7 +6,6 @@ public enum ChartLegendLayout {
     public static let itemHeight: CGFloat = 30
     public static let itemSpacing: CGFloat = 8
     public static let itemTextPadding: CGFloat = 40
-    public static let baseCardContentHeight: CGFloat = 308
 
     public static func approxTextWidth(_ text: String) -> CGFloat {
         CGFloat(text.count) * 8.2
@@ -14,14 +13,6 @@ public enum ChartLegendLayout {
 
     public static func titles(from series: Value) -> [String] {
         ChartData.parse(x: .null, series: series, includeValues: false).series.map(\.name)
-    }
-
-    public static func fittedTitle(
-        _ title: String,
-        width: CGFloat,
-        measureTextWidth: (String) -> CGFloat = ChartLegendLayout.approxTextWidth
-    ) -> String {
-        measuredTitle(title, width: width, measureTextWidth: measureTextWidth).text
     }
 
     private static func measuredTitle(
@@ -87,16 +78,5 @@ public enum ChartLegendLayout {
             x += itemW + itemSpacing
         }
         return (items, y + itemHeight)
-    }
-
-    public static func skeletonHeight(
-        width: CGFloat,
-        seriesCount: Int,
-        measureTextWidth: (String) -> CGFloat = ChartLegendLayout.approxTextWidth
-    ) -> CGFloat {
-        guard seriesCount > 1 else { return baseCardContentHeight }
-        let placeholder = [String](repeating: "Series", count: min(ChartData.seriesLimit, seriesCount))
-        let legendH = frames(width: width, titles: placeholder, measureTextWidth: measureTextWidth).height
-        return baseCardContentHeight + legendH
     }
 }

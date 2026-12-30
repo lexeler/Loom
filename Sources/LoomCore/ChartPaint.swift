@@ -1,42 +1,10 @@
 import Foundation
 import LoomGeometry
 
-public struct ChartSeriesPaint: Equatable {
-    public static let lineWidth: CGFloat = 2
-    public static let fillAlpha = 0.28
-
-    public let isMitered: Bool
-    public let opacity: Double
-    public let fillOpacity: Double?
-
-    public init(type: ChartType, weight: Double, highlighting: Bool) {
-        isMitered = type == .step
-        opacity = highlighting ? 0.5 : (type.startsAtZero ? 1 : weight)
-        fillOpacity = type == .area ? weight : nil
-    }
-
-    public static func previewLineWidth(_ type: ChartType) -> CGFloat { type == .step ? 2 : 1 }
-}
-
 public enum ChartAxisLine {
     case grid
     case barGrid
     case baseline
-}
-
-public struct ChartAxisPaint: Equatable {
-    public let grid: ChartAxisLine
-    public let baseline: ChartAxisLine
-    public let leftSeries: Int?
-    public let rightSeries: Int?
-
-    public init(type: ChartType, dualAxis: Bool, seriesCount: Int) {
-        let usesBarGrid = ChartAxisLayout.usesBarGrid(type: type, dualAxis: dualAxis)
-        grid = usesBarGrid ? .barGrid : .grid
-        baseline = usesBarGrid ? .barGrid : .baseline
-        leftSeries = dualAxis && seriesCount > 0 ? 0 : nil
-        rightSeries = dualAxis && seriesCount > 1 ? 1 : nil
-    }
 }
 
 extension ChartColors {

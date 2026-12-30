@@ -31,76 +31,6 @@ public enum ChartMath {
         (0..<count).map { $0 >= visible.count || visible[$0] ? 1 : 0 }
     }
 
-    public static func pixelColumnSamples(
-        x: [Double], y: [Double], window: Range<Int>, lowerX: Double, upperX: Double, columns: Int, into indices: inout [Int]
-    ) {
-        pixelColumnSamples(x: x, y: y, window: window, lowerX: lowerX, upperX: upperX, columns: columns,
-                           preserveColumnEndpoints: false, into: &indices)
-    }
-
-    static func pixelColumnSamples(
-        x: [Double], y: [Double], window: Range<Int>, lowerX: Double, upperX: Double, columns: Int,
-        preserveColumnEndpoints: Bool, into indices: inout [Int]
-    ) {
-        indices.removeAll(keepingCapacity: true)
-        let lo = max(0, window.lowerBound)
-        let hi = min(x.count, y.count, window.upperBound)
-        guard lo < hi else { return }
-        let span = upperX - lowerX
-        guard columns > 0, span > 0, span.isFinite, hi - lo > columns else {
-            indices.append(contentsOf: lo..<hi)
-            return
-        }
-
-        let runs = columnRuns(x: x, window: lo..<hi, lower: lowerX, upper: upperX, columns: columns)
-        indices = columnSamples(y: y, runs: runs, endpoints: preserveColumnEndpoints)
-    }
-
-    package static func pixelColumnRuns(
-        x: [Double], window: Range<Int>, lowerX: Double, upperX: Double, columns: Int, into runs: inout [Range<Int>]
-    ) {
-        runs = columnRuns(x: x, window: window.clamped(to: x.indices), lower: lowerX, upper: upperX, columns: columns).map { $0.first..<$0.end }
-    }
-
-    private static func columnRuns(x: [Double], window: Range<Int>, lower: Double, upper: Double, columns: Int) -> [LoomChartRun] {
-        guard columns > 0, window.count > columns else { return [] }
-        var runs = [LoomChartRun](repeating: LoomChartRun(), count: window.count)
-        let count = loom_charts_runs(x, x.count, window.lowerBound, window.upperBound, lower, upper, columns, &runs, runs.count)
-        return Array(runs.prefix(count))
-    }
-
-    package static func pixelColumnSamples(
-        y: [Double], runs: [Range<Int>], preserveColumnEndpoints: Bool = false, into indices: inout [Int]
-    ) {
-        indices = columnSamples(y: y, runs: runs.map { LoomChartRun(first: $0.lowerBound, end: $0.upperBound) }, endpoints: preserveColumnEndpoints)
-    }
-
-    private static func columnSamples(y: [Double], runs: [LoomChartRun], endpoints: Bool) -> [Int] {
-        var samples = [Int](repeating: 0, count: runs.count * (endpoints ? 4 : 2) + 2)
-        let count = loom_charts_samples(y, y.count, runs, runs.count, endpoints, &samples, samples.count)
-        return Array(samples.prefix(count))
-    }
-
-    public static func decimateBars(
-        x: [Double],
-        series: [ChartSeries],
-        weights: [Double],
-        window: Range<Int>,
-        maxBuckets: Int,
-        stepInterval: Double
-    ) -> [ChartBarBucket] {
-        let first = max(0, window.lowerBound), end = max(first, min(x.count, window.upperBound))
-        let buckets = max(8, maxBuckets), width = 3 + series.count
-        var numbers = [Double](repeating: 0, count: min(end - first, buckets) * width)
-        let isKnown = ChartData(x: x, series: series).kept.fill(&numbers) {
-            loom_charts_buckets($0, first, end, buckets, stepInterval, weights, weights.count, &$1, $1.count)
-        }
-        guard isKnown else { return [] }
-        return stride(from: 0, to: numbers.count, by: width).map {
-            ChartBarBucket(x: numbers[$0], width: numbers[$0 + 1], index: Int(numbers[$0 + 2]), values: Array(numbers[($0 + 3)..<($0 + width)]))
-        }
-    }
-
     public static func decimateStacked(
         x: [Double],
         series: [ChartSeries],
@@ -193,34 +123,6 @@ public enum ChartMath {
 
     public static func resolvedXFormat(_ xFormat: ChartXFormat, x: [Double], stepInterval: Double) -> ChartXFormat {
         ChartXFormat.allCases[Int(loom_charts_x_format(x, x.count, xFormat.number, stepInterval))]
-    }
-
-    public static func horizontalTicks(
-        x: [Double],
-        plotWidth: CGFloat,
-        sideInset: CGFloat = 0,
-        xFormat: ChartXFormat,
-        stepInterval: Double,
-        range: ClosedRange<Double>,
-        type: ChartType = .line
-    ) -> [ChartXTick] {
-        var labels = ChartXLabels()
-        return labels.ticks(x: x, plotWidth: plotWidth, sideInset: sideInset, xFormat: xFormat, stepInterval: stepInterval, range: range, type: type)
-    }
-
-    public static func horizontalTickIndices(
-        x: [Double], plotWidth: CGFloat, sideInset: CGFloat, format: ChartXFormat, stepInterval: Double,
-        range: ClosedRange<Double>, type: ChartType, into indices: inout [Int]
-    ) {
-        let axis = LoomChartAxis(width: plotWidth, inset: sideInset, step: stepInterval, lower: range.lowerBound, upper: range.upperBound,
-                                 kind: type.number, daily: format == .day || format == .timeOfDay)
-        var count = 32
-        repeat {
-            indices.removeAll(keepingCapacity: true)
-            indices.append(contentsOf: repeatElement(0, count: count))
-            count = loom_charts_ticks(x, x.count, axis, &indices, indices.count)
-        } while count > indices.count
-        indices.removeLast(indices.count - count)
     }
 
     public static func formatXLabel(_ xValue: Double, format: ChartXFormat) -> String {

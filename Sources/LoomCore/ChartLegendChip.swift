@@ -22,8 +22,6 @@ public struct ChartLegendChip: Equatable {
     }
 
     public static let fontSize: CGFloat = 14
-    public static let shakeOffsets: [Double] = [0, -5, 5, -3.5, 3.5, -1.5, 0]
-    public static let shakeDuration = 0.28
 
     public let title: String
     public let frame: CGRect

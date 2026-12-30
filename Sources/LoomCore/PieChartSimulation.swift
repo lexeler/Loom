@@ -6,10 +6,6 @@ public enum LoomPieChartSimulation {
     public static let hoverRate: Double = 120
     public static let hoverStep: Double = 0.016 * 8 * 60 / hoverRate
 
-    public static func easeInOut(_ x: Double) -> Double {
-        LoomAnimationTiming.snappingBezier(0.42, 0, 0.58, 1, x)
-    }
-
     public static func simulate(_ sel0: [Double], _ rad0: [Double], selected: Int?, step: Double = hoverStep) -> (selection: [Double], radius: [Double], count: Int) {
         let n = min(sel0.count, rad0.count)
         var frames: [Double] = [], room = 0, count = 40

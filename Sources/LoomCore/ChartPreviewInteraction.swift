@@ -58,17 +58,6 @@ public enum ChartPreviewInteraction {
         return press.known ? Start(drag: Drag(press.drag), range: press.range.known ? press.range.lower...press.range.upper : nil) : nil
     }
 
-    public static func continueDrag(_ drag: Drag, to x: CGFloat, in area: CGRect, range: ClosedRange<Double>, minRange: Double, pageCount: Int?) -> ClosedRange<Double>? {
-        let next = loom_charts_strip_drag(strip(x, area, range, pageCount), drag.kept, minRange)
-        return next.known ? next.lower...next.upper : nil
-    }
-
-    public static func adjacentPage(of range: ClosedRange<Double>, offset: Int, count: Int) -> ClosedRange<Double>? {
-        let index = pagedIndex(center: (range.lowerBound + range.upperBound) / 2, count: count)
-        let next = pagedRange(index: index + offset, count: count)
-        return next == range ? nil : next
-    }
-
     static func pagedRange(index: Int, count: Int) -> ClosedRange<Double> {
         let page = loom_charts_page(Int64(index), max(0, count))
         return page.x...page.y

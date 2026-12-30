@@ -25,13 +25,6 @@ public enum ChartType: String, CaseIterable, Hashable {
         }
     }
 
-    public var startsAtZero: Bool {
-        switch self {
-        case .bars, .stackedBars, .stackedArea, .percent: return true
-        case .line, .area, .step, .pie: return false
-        }
-    }
-
     public var isBar: Bool {
         self == .bars || self == .stackedBars
     }
@@ -221,22 +214,6 @@ public enum ChartVisibility {
             return [Bool](repeating: true, count: series.count)
         }
     }
-
-    public static func visibleIds(series: [ChartSeries], mask: [Bool]) -> [String] {
-        var ids: [String] = []
-        ids.reserveCapacity(series.count)
-        for (i, s) in series.enumerated() where i < mask.count && mask[i] {
-            ids.append(s.id)
-        }
-        return ids
-    }
-}
-
-public struct ChartBarBucket: Equatable {
-    public var x: Double
-    public var width: Double
-    public var index: Int
-    public var values: [Double]
 }
 
 public struct ChartVerticalScale: Equatable {
@@ -252,12 +229,6 @@ public struct ChartVerticalScale: Equatable {
 public struct ChartYTick: Equatable {
     public var value: Double
     public var normalizedY: Double
-    public var label: String
-}
-
-public struct ChartXTick: Equatable {
-    public var x: Double
-    public var index: Int
     public var label: String
 }
 

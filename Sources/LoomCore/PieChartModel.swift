@@ -175,9 +175,7 @@ public struct PieChartLayout {
 
     public static let side: CGFloat = 200
     public let center = CGPoint(x: 100, y: 100)
-    public var chartFrame: CGRect { CGRect(x: size.width / 2 - 100, y: size.height / 2 - 100, width: Self.side, height: Self.side) }
     public var innerRadius: CGFloat { min(size.width, size.height) / 5 }
-    public var baseRadius: CGFloat { min(size.width, size.height) / 2 - strokeWidth - 8 }
     private var frame: LoomPieFrame { LoomPieFrame(width: size.width, height: size.height, stroke: strokeWidth) }
 
     public func radius(shrink: CGFloat, visibleCount: Int) -> CGFloat {
@@ -199,17 +197,6 @@ public struct PieChartLayout {
         return shown.total
     }
 
-    public var totalLimit: CGFloat { innerRadius * 2 }
-
-    public func totalFrame(_ total: CGSize) -> CGRect {
-        CGRect(x: ((size.width - total.width) / 2).rounded(), y: ((size.height - total.height) / 2).rounded(), width: total.width, height: total.height)
-    }
-
-    public func percentage(_ count: Int, total: CGFloat) -> String? {
-        let fraction = CGFloat(count) / total
-        return fraction >= 0.04 && fraction != 1 ? "\(Int(CGFloat(count) * 100 / total))%" : nil
-    }
-
     public func label(_ middle: CGFloat, _ r: CGFloat) -> (CGFloat, CGPoint) {
         let label = loom_charts_pie_label(middle, r)
         return (label.size, CGPoint(x: label.x, y: label.y))
@@ -223,17 +210,6 @@ public struct PieChartLayout {
     public func tooltipOrigin(_ sector: PieChartSector) -> CGPoint {
         let origin = loom_charts_pie_tooltip(frame, sector.middle)
         return CGPoint(x: origin.x, y: origin.y)
-    }
-}
-
-public enum PieChartShade {
-    public static let brightness = 0.96
-    public static let stops: [(place: Double, amount: Double)] = [(0.5, 1), (0.65, 0), (0.75, 0), (0.85, 0), (1, 1)]
-
-    public static func amount(at place: Double) -> Double {
-        guard let next = stops.firstIndex(where: { $0.place >= place }), next > 0 else { return 1 }
-        let from = stops[next - 1], to = stops[next]
-        return from.amount + (to.amount - from.amount) * (place - from.place) / (to.place - from.place)
     }
 }
 

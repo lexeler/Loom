@@ -20,7 +20,6 @@ public struct ChartPlotOverlay: Equatable {
     }
 
     public static let bulletDiameter: CGFloat = 8
-    public static let bulletLineWidth: CGFloat = 2
 
     public let hoveredIndex: Int
     public let x: CGFloat
