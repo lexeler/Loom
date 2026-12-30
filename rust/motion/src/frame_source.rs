@@ -734,10 +734,12 @@ impl<P> FrameStore<P> {
         let (first, last, every) = match &item.clock {
             ClockId::Shared(name) => {
                 let pictures = self.pictures.get(&item.frame)?;
-                if pictures.frames.len() != info.frames || pictures.identical_frames { return None; }
+                if pictures.identical_frames { return None; }
                 let source = MediaSource::read(name)?;
                 let (first, last) = source.range(info.frames)?;
-                (first, last, stride(info.rate, &source))
+                let every = stride(info.rate, &source);
+                if !(first..=last).step_by(every).all(|at| pictures.frames.contains_key(&at)) { return None; }
+                (first, last, every)
             }
             ClockId::Own(..) => {
                 let clip = clock.clip?;
@@ -930,6 +932,29 @@ mod tests {
         assert!(host.store.loop_frame(0, 1, 2.).is_none());
         host.see(3., &[]);
         assert!(host.store.loop_frame(0, 1, 3.).is_none());
+    }
+
+    #[test]
+    fn a_loop_is_resident_with_only_the_pictures_it_shows() {
+        for (name, shown) in [("frames:a:loop:rate=30", &[0u8, 2, 4][..]), ("frames:a:loop:from=1:rate=30", &[1, 3, 5]),
+            ("frames:a:loop:rate=25", &[0, 3]), ("frames:a:loop:from=2:to=2", &[2])]
+        {
+            let mut host = Host::started(6, 60, name);
+            host.see(0., &[(1, name)]);
+            for tick in 1..9 {
+                while host.answer() {}
+                host.see(f64::from(tick) / 60., &[(1, name)]);
+            }
+            assert!(host.store.bytes() < 6 * 256, "{name}");
+            let mut seen: Vec<u8> = (0..60)
+                .map(|tick| host.store.loop_frame(0, 1, 1. + f64::from(tick) / 120.).expect(name).0.bytes[0])
+                .collect();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen, shown, "{name}");
+            host.store.retain_pixels(|picture| picture.bytes[0] != *shown.last().unwrap());
+            assert!(host.store.loop_frame(0, 1, 1.).is_none(), "{name}");
+        }
     }
 
     #[test]
