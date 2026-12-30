@@ -5,7 +5,7 @@ use futures::{
 };
 use safer_ffi::prelude::*;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     fs,
     num::NonZeroU32,
     path::Path,
@@ -157,34 +157,48 @@ fn system_battery(directory: &Path) -> Option<Battery> {
 
 struct Watch {
     abort: AbortHandle,
-    _stop: mpsc::Sender<()>,
+    _stop: [mpsc::Sender<()>; 2],
 }
 
 #[derive(Default)]
 struct Power {
     readings: Readings,
-    subscribers: BTreeMap<u64, (Changed, mpsc::Sender<()>)>,
+    subscribers: BTreeMap<u64, Changed>,
     generation: u64,
     watch: Option<Watch>,
+    reports: VecDeque<(u64, Battery)>,
+    delivering: bool,
 }
 
 static POWER: Mutex<Option<Power>> = Mutex::new(None);
-static DELIVERY: Mutex<()> = Mutex::new(());
 
 fn power() -> MutexGuard<'static, Option<Power>> {
     POWER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn next_report() -> Option<(Changed, u64, Battery)> {
+    let mut guard = power();
+    let power = guard.as_mut()?;
+    while let Some((id, battery)) = power.reports.pop_front() {
+        if let Some(&changed) = power.subscribers.get(&id) {
+            return Some((changed, id, battery));
+        }
+    }
+    power.delivering = false;
+    None
+}
+
 fn deliver(only: Option<u64>, polling: bool) {
-    let _order = DELIVERY.lock().unwrap_or_else(PoisonError::into_inner);
-    let reports: Vec<_> = power()
-        .as_mut()
-        .map(|power| {
-            let reports = power.readings.reports(only, polling, Instant::now(), || system_battery(Path::new(SUPPLIES)));
-            reports.into_iter().filter_map(|(id, battery)| power.subscribers.get(&id).map(|(changed, _)| (*changed, id, battery))).collect()
-        })
-        .unwrap_or_default();
-    for (changed, id, battery) in reports {
+    {
+        let mut guard = power();
+        let Some(power) = guard.as_mut() else { return };
+        let reports = power.readings.reports(only, polling, Instant::now(), || system_battery(Path::new(SUPPLIES)));
+        power.reports.extend(reports);
+        if std::mem::replace(&mut power.delivering, true) {
+            return;
+        }
+    }
+    while let Some((changed, id, battery)) = next_report() {
         match battery {
             Battery::Absent => changed(id, false, 0.),
             Battery::Level(percent) => changed(id, true, percent),
@@ -287,6 +301,12 @@ async fn observe(id: u64) -> zbus::Result<()> {
 fn watch(generation: u64) -> Watch {
     let (abort, registration) = AbortHandle::new_pair();
     let (stop, stopped) = mpsc::channel();
+    let (stop_polling, polling) = mpsc::channel();
+    _ = thread::Builder::new().name("loom-power-poll".into()).spawn(move || {
+        while polling.recv_timeout(POLL) == Err(mpsc::RecvTimeoutError::Timeout) {
+            deliver(None, true);
+        }
+    });
     _ = thread::Builder::new().name("loom-power".into()).spawn(move || {
         let attempts = futures::stream::repeat(()).then(|()| observe(generation));
         let mut attempts = std::pin::pin!(Abortable::new(attempts, registration));
@@ -306,27 +326,21 @@ fn watch(generation: u64) -> Watch {
             delay = (delay * 2).min(MAX_RETRY);
         }
     });
-    Watch { abort, _stop: stop }
+    Watch { abort, _stop: [stop, stop_polling] }
 }
 
 #[ffi_export]
 pub fn loom_power_observe(id: u64, changed: extern "C" fn(u64, bool, f64)) {
-    let (stop, stopped) = mpsc::channel();
     {
         let mut guard = power();
         let power = guard.get_or_insert_default();
         power.readings.unknown_since.insert(id, None);
-        power.subscribers.insert(id, (changed, stop));
+        power.subscribers.insert(id, changed);
         if power.watch.is_none() {
             power.generation += 1;
             power.watch = Some(watch(power.generation));
         }
     }
-    _ = thread::Builder::new().name("loom-power-poll".into()).spawn(move || {
-        while stopped.recv_timeout(POLL) == Err(mpsc::RecvTimeoutError::Timeout) {
-            deliver(Some(id), true);
-        }
-    });
     deliver(Some(id), false);
 }
 
@@ -548,19 +562,29 @@ mod tests {
     }
 
     #[test]
-    fn no_state_is_locked_while_swift_is_called_and_an_older_watch_is_ignored() {
+    fn a_callback_finds_no_lock_and_may_observe_and_stop() {
         static HEARD: Mutex<Vec<(u64, bool, f64)>> = Mutex::new(Vec::new());
+        extern "C" fn quiet(_: u64, _: bool, _: f64) {
+            panic!("a stopped subscription was told");
+        }
         extern "C" fn probe(id: u64, present: bool, percent: f64) {
             assert!(POWER.try_lock().is_ok());
+            loom_power_observe(8, quiet);
+            loom_power_stop(8);
             HEARD.lock().unwrap().push((id, present, percent));
         }
-        let (stop, _stopped) = mpsc::channel();
-        let mut state = Power { generation: 2, ..Power::default() };
+        let (stops, _stopped): (Vec<_>, Vec<_>) = (0..2).map(|_| mpsc::channel()).unzip();
+        let mut state = Power { generation: 2, watch: Some(Watch { abort: AbortHandle::new_pair().0, _stop: stops.try_into().unwrap() }), ..Power::default() };
         state.readings.unknown_since.insert(7, None);
-        state.subscribers.insert(7, (probe, stop));
+        state.subscribers.insert(7, probe);
         *power() = Some(state);
         update(1, Some((true, 90.)));
-        update(2, Some((true, 41.)));
+        let (done, finished) = mpsc::channel();
+        thread::spawn(move || {
+            update(2, Some((true, 41.)));
+            done.send(()).unwrap();
+        });
+        finished.recv_timeout(Duration::from_secs(10)).expect("the callback's own calls returned");
         loom_power_stop(7);
         update(2, Some((true, 40.)));
         assert_eq!(*HEARD.lock().unwrap(), [(7, true, 41.)]);
