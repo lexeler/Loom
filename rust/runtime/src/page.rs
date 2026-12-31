@@ -3827,16 +3827,9 @@ impl<'doc> Page<'doc> {
         self.interaction.as_mut()?.edit_menus.take_choice()
     }
 
-    /// The menu of the field that types, or of a field whose text the host holds: then the host says which
+    /// The offer of the field that types, or of a field whose text the host holds: then the host says which
     /// edits work. A secret field never offers Cut or Copy, whatever the host says.
-    pub fn open_edit_menu(
-        &mut self,
-        click: Point,
-        field: Option<crate::identity::InstanceId>,
-        host_edits: Option<[bool; 7]>,
-        correction: Option<Correction>,
-        host: &mut impl TextHost,
-    ) -> Result<()> {
+    pub fn field_offer(&mut self, field: Option<crate::identity::InstanceId>, host_edits: Option<[bool; 7]>, correction: Option<Correction>) -> Result<EditOffer> {
         use crate::controls::{edit_menu::EditCommand, field::TextEdit};
         let field = field.or_else(|| self.focused_identity()).ok_or(Error::InvalidReference)?;
         let typed = self.interaction.as_ref().and_then(|state| state.typing.as_ref()).filter(|typing| typing.identity == field);
@@ -3854,6 +3847,19 @@ impl<'doc> Page<'doc> {
                 offered.enabled = works[index] && !(is_secret && matches!(offered.command, EditCommand::Cut | EditCommand::Copy));
             }
         }
+        Ok(offer)
+    }
+
+    /// Copy, or Copy Link over a link, for text that is shown and not edited. The host holds what is copied.
+    pub fn copy_offer(&self, link: bool) -> EditOffer {
+        use crate::controls::edit_menu::{EditCommand, OfferedCommand};
+        let command = if link { EditCommand::CopyLink } else { EditCommand::Copy };
+        let title = command.title(|key| self.session.translated_text(key));
+        EditOffer { commands: vec![OfferedCommand { title, enabled: true, command }], correction: None }
+    }
+
+    /// Measures the titles with the host's fonts and shows the menu at the click.
+    pub fn show_measured_edit_menu(&mut self, click: Point, offer: EditOffer, host: &mut impl TextHost) -> Result<()> {
         let widest = offer.commands.iter().filter_map(|offered| host.line_size(&offered.title, 13., 400., None)).fold(0., |widest: f64, size| widest.max(size.width));
         self.show_edit_menu(click, offer, widest);
         self.revision = self.revision.checked_add(1).ok_or(Error::Limit("revision"))?;

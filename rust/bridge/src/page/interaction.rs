@@ -99,22 +99,37 @@ pub(super) fn field_room(page: &loom_runtime::page::Page<'_>) -> Option<FieldRoo
 /// Set by a host that asks the document's `fieldKey` and `paste` handlers itself, as the desktop host does.
 const DOCUMENT_ASKED: u32 = 1 << 30;
 
-struct EditMenuRequest<'a> {
-    field: Option<loom_runtime::identity::InstanceId>,
+/// What the menu is about: a field of this page or of a page it hosts, or text that is shown.
+enum MenuTarget {
+    Field(Option<loom_runtime::identity::InstanceId>),
+    Hosted(u64, Option<loom_runtime::identity::InstanceId>),
+    Text { link: bool },
+}
+
+struct EditMenuRequest {
+    target: MenuTarget,
     at: Point,
     host_edits: Option<[bool; 7]>,
     correction: Option<loom_runtime::controls::edit_menu::Correction>,
-    _borrows: std::marker::PhantomData<&'a ()>,
 }
 
-impl<'a> EditMenuRequest<'a> {
-    /// `[field or null, x, y, the seven edits that work or null, [word, from, to, guesses] or null]`
-    fn read(values: &[Input<'a>]) -> Option<Self> {
-        let &[field, x, y, works, correction] = values else { return None };
-        let field = match field {
-            Input::Null => None,
-            Input::Int(id) => Some(loom_runtime::identity::InstanceId(id as u64)),
-            _ => return None,
+impl EditMenuRequest {
+    /// `[target, x, y, the seven edits that work or null, [word, from, to, guesses] or null]`, the target being a
+    /// field or null, `[page, field or null]` of a hosted page, or whether shown text is a link.
+    fn read(values: &[Input<'_>]) -> Option<Self> {
+        let &[target, x, y, works, correction] = values else { return None };
+        let field = |value: Input<'_>| match value {
+            Input::Null => Some(None),
+            Input::Int(id) => Some(Some(loom_runtime::identity::InstanceId(id as u64))),
+            _ => None,
+        };
+        let target = match target {
+            Input::Bool(link) => MenuTarget::Text { link },
+            Input::List(_) => {
+                let &[Input::Int(page), hosted] = list(target)? else { return None };
+                MenuTarget::Hosted(page as u64, field(hosted)?)
+            }
+            _ => MenuTarget::Field(field(target)?),
         };
         let host_edits = match works {
             Input::Null => None,
@@ -131,12 +146,36 @@ impl<'a> EditMenuRequest<'a> {
                 Some(loom_runtime::controls::edit_menu::Correction { range: integer::<usize>(from)?..integer::<usize>(to)?, word: word.to_owned(), guesses })
             }
         };
-        Some(Self { field, at: point(x, y)?, host_edits, correction, _borrows: std::marker::PhantomData })
+        Some(Self { target, at: point(x, y)?, host_edits, correction })
     }
 
-    fn open(self, live: &mut super::LivePage) -> Option<()> {
-        live.page.open_edit_menu(self.at, self.field, self.host_edits, self.correction, &mut live.metrics).ok()
+    fn open(self, id: u64, live: &mut super::LivePage) -> Option<()> {
+        let offer = match self.target {
+            MenuTarget::Text { link } => live.page.copy_offer(link),
+            MenuTarget::Field(field) => live.page.field_offer(field, self.host_edits, self.correction).ok()?,
+            MenuTarget::Hosted(page, field) => {
+                let hosted = (page != id).then(|| find::<PageHandle>(page)).flatten()?;
+                let mut guard = hosted.try_lock().ok()?;
+                guard.as_mut()?.page.field_offer(field, self.host_edits, self.correction).ok()?
+            }
+        };
+        live.page.show_measured_edit_menu(self.at, offer, &mut live.metrics).ok()
     }
+}
+
+/// The rows of the open edit menu for a screen reader: each a title, its rectangle, whether it works and
+/// whether it is the one the keys are on.
+fn edit_menu_rows(page: &mut loom_runtime::page::Page<'_>) -> Option<Vec<u8>> {
+    let mut w = frame::Writer(Vec::new());
+    let Some(menu) = page.edit_menus().open().filter(|menu| menu.is_ready()) else { return Some(w.0) };
+    w.count(menu.rows.len())?;
+    for (index, row) in menu.rows.iter().enumerate() {
+        w.string(&row.title)?;
+        w.floats(&[row.frame.x, row.frame.y, row.frame.width, row.frame.height])?;
+        w.byte(row.enabled.into())?;
+        w.byte((menu.selected == Some(index)).into())?;
+    }
+    Some(w.0)
 }
 
 /// An answer that follows a chosen command of the edit menu starts with `LPM1`, the command and, for spelling,
@@ -295,6 +334,7 @@ pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], r
             }
             Some(w.0)
         }
+        [Input::Text("editMenu")] => edit_menu_rows(&mut live.page),
         [Input::List(_), ref question @ ..] => field_reply(live, question, Vec::new()),
         [] | [Input::Text("drag")] => {
             if live.editing.0.is_none() || live.page.focused_identity() != live.editing.0 { return Some(Vec::new()) }
@@ -1231,7 +1271,7 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             let mut moved = None;
             if let Some(menu) = show {
                 live.surface = surface;
-                menu.open(live)?;
+                menu.open(id, live)?;
             }
             let under_menu = live.page.edit_menu_holds_input();
             let is_release = |input: &&TimedInput<'_>| matches!(input.event, Control::Release { .. });
@@ -7909,6 +7949,65 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let told = [&b"LPM1\x08"[..], &4u32.to_le_bytes(), b"ward", &[1], &4u32.to_le_bytes(), b"word", &0u32.to_le_bytes(), &4u32.to_le_bytes(), b"LPU1"].concat();
         assert!(answer.starts_with(&told), "{answer:?}");
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn shown_text_has_a_menu_that_copies_it_or_its_link() {
+        use Input::{Bool, Double, Int, Null};
+        for (link, title, code) in [(false, "Copy", 3), (true, "Copy Link", 7)] {
+            let id = field_under_a_menu("TextField(\"Name\", text: $name)");
+            tell_menu(id, &[Int(30), Bool(link), Double(40.), Double(20.), Null, Null]);
+            assert_eq!(rows_told(id), [(title.to_owned(), true, false)]);
+            let (at, _) = menu_row(id, title).unwrap();
+            press_at(id, at);
+            assert_eq!(release_at(id, at), Some(code));
+            assert_eq!(rows_told(id), []);
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn a_screen_reader_is_told_the_rows_of_the_edit_menu() {
+        let id = field_under_a_menu("TextField(\"Name\", text: $name)");
+        assert_eq!(rows_told(id), []);
+        show_menu(id, &[]);
+        type_reply(id, Typed::Key { code: 125, letter: None, flags: 0 });
+        let rows = rows_told(id);
+        let told: Vec<_> = rows.iter().map(|(title, enabled, selected)| (title.as_str(), *enabled, *selected)).collect();
+        assert_eq!(told, [("Undo", true, true), ("Redo", false, false), ("Cut", true, false), ("Copy", true, false), ("Paste", true, false), ("Delete", true, false), ("Select All", false, false)]);
+        assert!(crate::free(id));
+    }
+
+    fn rows_told(id: u64) -> Vec<(String, bool, bool)> {
+        let data = super::super::queries::query(id, &[Input::Text("editing"), Input::Text("editMenu")]).unwrap();
+        if data.is_empty() { return Vec::new() }
+        let mut data = &data[..];
+        let count = |data: &mut &[u8]| u32::from_le_bytes(data.split_off(..4).unwrap().try_into().unwrap()) as usize;
+        (0..count(&mut data)).map(|_| {
+            let length = count(&mut data);
+            let title = String::from_utf8(data.split_off(..length).unwrap().to_vec()).unwrap();
+            data.split_off(..32).unwrap();
+            let [enabled, selected] = data.split_off(..2).unwrap().try_into().unwrap();
+            (title, enabled != 0, selected != 0)
+        }).collect()
+    }
+
+    #[test]
+    fn a_hosted_page_field_has_its_menu_on_the_page_around_it() {
+        use Input::{Double, Int, List, Null};
+        for (field, copy) in [("TextField(\"Name\", text: $name)", true), ("TextField(\"Hidden\").secretField(\"hidden\")", false)] {
+            let child = field_under_a_menu(field);
+            install_field_host();
+            let root = open("Rect().frame(width: 320, height: 240)");
+            tell_menu(root, &[Int(30), List(&[Int(child as i64), Null]), Double(40.), Double(20.), Null, Null]);
+            assert!(is_open(root) && !is_open(child));
+            assert_eq!(menu_row(root, "Copy").unwrap().1, copy);
+            let (at, _) = menu_row(root, "Paste").unwrap();
+            press_at(root, at);
+            assert_eq!(release_at(root, at), Some(4));
+            assert!(crate::free(child));
+            assert!(crate::free(root));
+        }
     }
 
     #[test]
