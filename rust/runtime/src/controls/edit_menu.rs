@@ -1,5 +1,6 @@
 use super::{
     Point,
+    batch::Input,
     field::TextEdit,
     menu::{MenuAction, MenuEntry, MenuKey, MenuKeyboard, MenuText, MenuTextUnavailable},
 };
@@ -242,6 +243,8 @@ pub struct ShownEditMenu<'a> {
 pub struct EditMenus {
     open: Option<Shown>,
     closing: Option<Shown>,
+    swallows: bool,
+    choice: Option<EditChoice>,
 }
 
 impl EditMenus {
@@ -303,6 +306,66 @@ impl EditMenus {
         let choice = EditChoice { command: menu.rows.get(row)?.command.clone(), correction: menu.correction.clone() };
         self.close();
         Some(choice)
+    }
+
+    /// Whether the next press, release or move belongs to a menu and not to a view.
+    pub fn holds_input(&self) -> bool {
+        self.open.is_some() || self.swallows
+    }
+
+    /// The command a person chose, given out once.
+    pub fn take_choice(&mut self) -> Option<EditChoice> {
+        self.choice.take()
+    }
+
+    /// Gives the input of a window to the open menu first. True when no view may hear it.
+    pub fn take(&mut self, rules: &impl MenuText, input: &Input<'_>) -> bool {
+        let is_open = self.open.is_some();
+        match *input {
+            Input::ClickPress { point, .. } | Input::Press { point } | Input::BarPress { point } | Input::ContextMenu { point, .. } => {
+                self.swallows = is_open;
+                self.press(point);
+                is_open
+            }
+            Input::Release { point, cancelled, .. } => {
+                let held = self.holds_input();
+                self.swallows = false;
+                if is_open && !cancelled {
+                    self.choice = self.release(point);
+                }
+                held
+            }
+            Input::Hover { point, .. } | Input::HoverAction { point: Some(point), .. } => {
+                self.point_at(point);
+                is_open
+            }
+            Input::MovePress { point, .. } => {
+                self.point_at(point);
+                self.holds_input()
+            }
+            Input::Key(name) => {
+                if is_open {
+                    self.choice = self.key(rules, name).ok().flatten();
+                }
+                is_open
+            }
+            Input::CancelPress => {
+                self.swallows = false;
+                false
+            }
+            Input::Wheel { .. } | Input::Pinch { .. } | Input::HostPress { .. } => is_open,
+            Input::DoubleTap { .. }
+            | Input::CheckHold { .. }
+            | Input::DragBegin { .. }
+            | Input::DragMove { .. }
+            | Input::DragEnd { .. }
+            | Input::PressHandlerBegin { .. }
+            | Input::PressHandlerEnd { .. }
+            | Input::HoldShift
+            | Input::KeepPage
+            | Input::RepeatsKey => self.holds_input(),
+            _ => false,
+        }
     }
 
     pub fn resize(&mut self, window: Size) {

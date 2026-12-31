@@ -2414,6 +2414,18 @@ impl<'doc> Page<'doc> {
         tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
     ) -> Result<(Snapshot<'_, 'doc>, &[Change])> {
         self.cancelled_row_move = None;
+        let unheard;
+        let inputs = match &mut self.interaction {
+            Some(state) if state.edit_menus.holds_input() => {
+                use crate::controls::menu::UnicodeMenuText;
+                unheard = inputs.iter().copied().filter(|input| !state.edit_menus.take(&UnicodeMenuText, &input.event)).collect::<Vec<_>>();
+                if unheard.len() < inputs.len() {
+                    self.revision = self.revision.checked_add(1).ok_or(Error::Limit("revision"))?;
+                }
+                unheard.as_slice()
+            }
+            _ => inputs,
+        };
         let kept;
         let inputs = if self.holds_scene() && inputs.iter().any(|i| self.scenes.takes(&i.event)) {
             kept = inputs
@@ -3805,6 +3817,47 @@ impl<'doc> Page<'doc> {
 
     pub fn edit_menus(&mut self) -> &mut EditMenus {
         &mut self.interaction.get_or_insert_with(Box::default).edit_menus
+    }
+
+    pub fn edit_menu_holds_input(&self) -> bool {
+        self.interaction.as_ref().is_some_and(|state| state.edit_menus.holds_input())
+    }
+
+    pub fn take_edit_choice(&mut self) -> Option<crate::controls::edit_menu::EditChoice> {
+        self.interaction.as_mut()?.edit_menus.take_choice()
+    }
+
+    /// The menu of the field that types, or of a field whose text the host holds: then the host says which
+    /// edits work. A secret field never offers Cut or Copy, whatever the host says.
+    pub fn open_edit_menu(
+        &mut self,
+        click: Point,
+        field: Option<crate::identity::InstanceId>,
+        host_edits: Option<[bool; 7]>,
+        correction: Option<Correction>,
+        host: &mut impl TextHost,
+    ) -> Result<()> {
+        use crate::controls::{edit_menu::EditCommand, field::TextEdit};
+        let field = field.or_else(|| self.focused_identity()).ok_or(Error::InvalidReference)?;
+        let typed = self.interaction.as_ref().and_then(|state| state.typing.as_ref()).filter(|typing| typing.identity == field);
+        let edit = typed.map(|typing| typing.editor.edit.clone());
+        let empty = TextEdit::new("", 0, false);
+        let at = self.session.instances().iter().position(|node| node.identity == field).ok_or(Error::InvalidReference)?;
+        if edit.is_none() && host_edits.is_none() && !self.is_code(at as u32) {
+            return Err(Error::InvalidReference);
+        }
+        let mut offer = self.edit_offer(field, edit.as_ref().unwrap_or(&empty), correction)?;
+        if let Some(works) = host_edits {
+            let is_secret = access::is_secret(&self.session, at as u32)?;
+            for offered in &mut offer.commands {
+                let Some(index) = EditCommand::EDITING.iter().position(|command| *command == offered.command) else { continue };
+                offered.enabled = works[index] && !(is_secret && matches!(offered.command, EditCommand::Cut | EditCommand::Copy));
+            }
+        }
+        let widest = offer.commands.iter().filter_map(|offered| host.line_size(&offered.title, 13., 400., None)).fold(0., |widest: f64, size| widest.max(size.width));
+        self.show_edit_menu(click, offer, widest);
+        self.revision = self.revision.checked_add(1).ok_or(Error::Limit("revision"))?;
+        Ok(())
     }
 
     pub fn tooltip(&self) -> Option<crate::controls::tooltip::ShownTooltip<'_>> {
