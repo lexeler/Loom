@@ -3132,6 +3132,7 @@ dependencies = [
  "loom-charts",
  "loom-code-editor",
  "loom-compiler",
+ "loom-editor-blocks",
  "loom-glass",
  "loom-gltf",
  "loom-model-payload",
